@@ -1,0 +1,26 @@
+2025-08-04 16:27:53,635 - app.api.v1.helper.auth - WARNING - Missing API key for GET /api/generate from 172.18.0.1
+2025-08-04 16:29:48,348 - app.api.v1.helper.auth - WARNING - Missing API key for GET /api/generate from 172.18.0.1
+2025-08-04 16:30:20,792 - app.api.v1.helper.auth - WARNING - Missing API key for GET /api/generate from 172.18.0.1
+2025-08-04 16:30:46,752 - app.api.v1.helper.auth - WARNING - Missing API key for GET /api/generate from 172.18.0.1
+2025-08-04 16:32:02,050 - app.api.v1.helper.auth - WARNING - Missing API key for GET /api/generate from 172.18.0.1
+2025-08-04 16:32:03,956 - app.api.v1.helper.auth - WARNING - Missing API key for GET /api/generate from 172.18.0.1
+2025-08-04 16:33:19,870 - app.api.v1.helper.auth - WARNING - Missing API key for GET /api/generate from 172.18.0.1
+2025-08-04 16:35:06,373 - app.api.v1.helper.auth - INFO - Received API key: 'None'
+2025-08-04 16:35:06,373 - app.api.v1.helper.auth - INFO - Expected API key: 'dev-api-key-123'
+2025-08-04 16:35:06,374 - app.api.v1.helper.auth - INFO - Keys match: False
+2025-08-04 16:35:06,374 - app.api.v1.helper.auth - WARNING - Missing API key for GET /api/generate from 172.18.0.1
+2025-08-04 16:36:06,962 - app.api.v1.helper.auth - INFO - Received API key: 'dev-api-key-123'
+2025-08-04 16:36:06,963 - app.api.v1.helper.auth - INFO - Expected API key: 'dev-api-key-123'
+2025-08-04 16:36:06,964 - app.api.v1.helper.auth - INFO - Keys match: True
+2025-08-04 16:38:12,105 - app.api.v1.helper.auth - INFO - Accessing path: /health
+2025-08-04 16:38:12,105 - app.api.v1.helper.auth - INFO - Path /health is excluded from API key check
+2025-08-04 16:38:42,145 - app.api.v1.helper.auth - INFO - Accessing path: /health
+2025-08-04 16:38:42,145 - app.api.v1.helper.auth - INFO - Path /health is excluded from API key check
+2025-08-04 16:39:12,184 - app.api.v1.helper.auth - INFO - Accessing path: /health
+2025-08-04 16:39:12,184 - app.api.v1.helper.auth - INFO - Path /health is excluded from API key check
+2025-08-04 16:39:42,229 - app.api.v1.helper.auth - INFO - Accessing path: /health
+2025-08-04 16:39:42,229 - app.api.v1.helper.auth - INFO - Path /health is excluded from API key check
+2025-08-04 16:40:12,277 - app.api.v1.helper.auth - INFO - Accessing path: /health
+2025-08-04 16:40:12,277 - app.api.v1.helper.auth - INFO - Path /health is excluded from API key check
+2025-08-04 16:40:42,314 - app.api.v1.helper.auth - INFO - Accessing path: /health
+2025-08-04 16:40:42,314 - app.api.v1.helper.auth - INFO - Path /health is excluded from API key check
