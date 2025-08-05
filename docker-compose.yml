@@ -1,0 +1,23 @@
+version: '3.8'
+
+services:
+  # FastAPI Backend
+  backend:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - DEBUG=${DEBUG:-true}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    volumes:
+      - ./server/app:/app/app
+      - ./server/logs:/app/logs
+    networks:
+      - vibebuilder-network
+    restart: unless-stopped
+
+networks:
+  vibebuilder-network:
+    driver: bridge
