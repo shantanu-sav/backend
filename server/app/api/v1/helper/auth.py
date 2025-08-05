@@ -2,31 +2,27 @@ from fastapi import Request, HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 import logging
-from app.core.security import validate_api_key, get_api_key_error
 from app.core.config import settings
 from jose import JWTError, jwt
 
 logger = logging.getLogger(__name__)
 
 
-class APIKeyMiddleware(BaseHTTPMiddleware):
+class JWTMiddleware(BaseHTTPMiddleware):
     """
-    Middleware to enforce API key authentication only on specific endpoints.
-    JWT endpoints are completely separate and handled by their own dependencies.
+    Middleware to enforce JWT token authentication on protected endpoints.
     """
     
     def __init__(self, app, excluded_paths: list = None):
         super().__init__(app)
-        # Exclude health, docs, and all auth endpoints from API key checks
+        # Exclude health, docs, and auth endpoints from JWT checks
         self.excluded_paths = excluded_paths or [
             "/health", 
             "/docs", 
             "/redoc", 
             "/openapi.json",
-            "/auth/login",
-            "/auth/refresh", 
-            "/auth/me",
-            "/auth/verify"
+            "/auth/create_token",
+            "/auth/refresh"
         ]
     
     async def dispatch(self, request: Request, call_next):
@@ -34,28 +30,14 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         if request.url.path in self.excluded_paths:
             return await call_next(request)
         
-        # For /api/* endpoints, require both API key AND JWT token
+        # For /api/* endpoints, require JWT token
         if request.url.path.startswith("/api/"):
-            return await self._validate_dual_auth(request, call_next)
+            return await self._validate_jwt_auth(request, call_next)
         
         return await call_next(request)
     
-    async def _validate_dual_auth(self, request: Request, call_next):
-        """Validate both API key and JWT token"""
-        
-        # Check API key
-        api_key = request.headers.get("x-api-key")
-        if not api_key:
-            return JSONResponse(
-                status_code=401,
-                content={"detail": "Missing API Key"}
-            )
-        
-        if not validate_api_key(api_key):
-            return JSONResponse(
-                status_code=401,
-                content={"detail": "Invalid API Key"}
-            )
+    async def _validate_jwt_auth(self, request: Request, call_next):
+        """Validate JWT token"""
         
         # Check JWT token
         auth_header = request.headers.get("authorization")
@@ -83,14 +65,3 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
             return username is not None and token_type == "access"
         except JWTError:
             return False
-
-
-def require_api_key(api_key: str = None):
-    """
-    Dependency function to require API key for specific endpoints.
-    Can be used as an alternative to middleware for fine-grained control.
-    """
-    if not api_key or not validate_api_key(api_key):
-        logger.warning("Invalid API key in dependency check")
-        raise get_api_key_error()
-    return True

@@ -1,41 +1,72 @@
 import pytest
+import os
 from fastapi.testclient import TestClient
 from ..main import app
-from ..core.config import settings
 
 client = TestClient(app)
 
 
-def test_health_endpoint_no_api_key():
-    """Test that health endpoint works without API key."""
+def test_health_endpoint_no_token():
+    """Test that health endpoint works without token (excluded from JWT)."""
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "healthy"
 
 
-def test_protected_endpoint_without_api_key():
-    """Test that protected endpoints require API key."""
-    response = client.get("/api/generate")  # Updated endpoint
+def test_protected_endpoint_without_token():
+    """Test that protected endpoints require JWT token."""
+    response = client.get("/api/generate")
     assert response.status_code == 401
-    assert response.json()["detail"] == "Invalid API Key"
+    assert response.json()["detail"] == "Missing Bearer Token"
 
 
-def test_protected_endpoint_with_invalid_api_key():
-    """Test that invalid API key is rejected."""
-    headers = {"x-api-key": "invalid-key"}
-    response = client.get("/api/generate", headers=headers)  # Updated endpoint
+def test_protected_endpoint_with_invalid_token():
+    """Test that invalid JWT token is rejected."""
+    headers = {"Authorization": "Bearer invalid-token"}
+    response = client.get("/api/generate", headers=headers)
     assert response.status_code == 401
-    assert response.json()["detail"] == "Invalid API Key"
+    assert response.json()["detail"] == "Invalid Bearer Token"
 
 
-def test_protected_endpoint_with_valid_api_key():
-    """Test that valid API key allows access."""
-    headers = {"x-api-key": settings.api_key}
-    response = client.get("/api/generate", headers=headers)  # Updated endpoint
+def test_protected_endpoint_with_valid_token():
+    """Test that valid JWT token allows access."""
+    # First get a token
+    login_response = client.post(
+        "/auth/create_token", json={"username": os.getenv("ADMIN_USERNAME"), "password": os.getenv("ADMIN_PASSWORD")}
+    )
+    assert login_response.status_code == 200
+    token = login_response.json()["access_token"]
+
+    # Test protected endpoint with token
+    headers = {"Authorization": f"Bearer {token}"}
+    response = client.get("/api/generate", headers=headers)
     assert response.status_code == 200
 
 
-def test_docs_endpoint_no_api_key():
-    """Test that docs endpoint is excluded from API key requirement."""
+def test_docs_endpoint_no_token():
+    """Test that docs endpoint is excluded from token requirement."""
     response = client.get("/docs")
     assert response.status_code == 200
+
+
+def test_create_token_endpoint():
+    """Test create token endpoint returns valid token."""
+    response = client.post(
+        "/auth/create_token", json={"username": os.getenv("ADMIN_USERNAME"), "password": os.getenv("ADMIN_PASSWORD")}
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert "access_token" in data
+    assert data["token_type"] == "bearer"
+def test_create_token_endpoint():
+    """Test create token endpoint returns valid token."""
+    response = client.post(
+        "/auth/create_token", json={"username": os.getenv("ADMIN_USERNAME"), "password": os.getenv("ADMIN_PASSWORD")}
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert "access_token" in data
+    assert data["token_type"] == "bearer"
+    data = response.json()
+    assert "access_token" in data
+    assert data["token_type"] == "bearer"

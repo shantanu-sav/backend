@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, status, Depends
 from datetime import timedelta
-from ..schemas.auth import LoginRequest, LoginResponse, UserInfo, RefreshTokenRequest
+from ..schemas.auth import CreateTokenRequest, LoginResponse, UserInfo, RefreshTokenRequest
 from app.core.security import (
     verify_credentials, 
     create_access_token, 
@@ -12,10 +12,10 @@ from app.core.config import settings
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
-@router.post("/login", response_model=LoginResponse)
-async def login(credentials: LoginRequest):
+@router.post("/create_token", response_model=LoginResponse)
+async def create_token(credentials: CreateTokenRequest):
     """
-    Login endpoint - returns only access token.
+    Create token endpoint - returns only access token.
     Use this for authentication.
     """
     if not verify_credentials(credentials.username, credentials.password):
@@ -55,18 +55,6 @@ async def refresh_access_token(refresh_request: RefreshTokenRequest):
         "access_token": new_access_token,
         "token_type": "bearer",
         "expires_in": settings.access_token_expire_minutes * 60
-    }
-
-
-@router.get("/me", response_model=UserInfo)
-async def get_current_user(current_user: dict = Depends(verify_token)):
-    """
-    Get current user information from JWT token.
-    Requires Bearer token in Authorization header.
-    """
-    return {
-        "username": current_user["username"],
-        "message": f"Hello, {current_user['username']}! You are authenticated."
     }
 
 

@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from .api.v1.helper.auth import APIKeyMiddleware
+from .api.v1.helper.auth import JWTMiddleware
 from .api.v1.router.health_router import router as health_router
 from .api.v1.router.generate_router import router as generate_router
 from .api.v1.router.auth_router import router as auth_router
@@ -30,10 +30,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Add API Key authentication middleware
+# Add JWT authentication middleware
 app.add_middleware(
-    APIKeyMiddleware,
-    excluded_paths=["/health", "/docs", "/redoc", "/openapi.json", "/auth/login", "/auth/refresh"]
+    JWTMiddleware,
+    excluded_paths=["/health", "/docs", "/redoc", "/openapi.json", "/auth/create_token", "/auth/refresh"]
 )
 
 # Include routers

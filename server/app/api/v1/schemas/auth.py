@@ -1,7 +1,7 @@
 from pydantic import BaseModel
 
 
-class LoginRequest(BaseModel):
+class CreateTokenRequest(BaseModel):
     username: str
     password: str
 
