@@ -69,4 +69,4 @@ def test_create_token_endpoint():
     assert data["token_type"] == "bearer"
     data = response.json()
     assert "access_token" in data
-    assert data["token_type"] == "bearer"
+

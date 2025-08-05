@@ -9,7 +9,6 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - API_KEY=${API_KEY:-your-default-api-key}
       - DEBUG=${DEBUG:-true}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
     volumes:
