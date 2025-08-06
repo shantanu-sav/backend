@@ -1,0 +1,266 @@
+import time
+import logging
+from typing import Dict, List, Tuple, Optional
+from abc import ABC, abstractmethod
+
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_openai import ChatOpenAI
+from langchain_anthropic import ChatAnthropic
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.prompts import ChatPromptTemplate, SystemMessagePromptTemplate, HumanMessagePromptTemplate
+
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+
+class BaseProvider(ABC):
+    """Abstract base class for AI model providers."""
+    
+    @abstractmethod
+    def is_available(self) -> bool:
+        """Check if the provider is available and configured."""
+        pass
+
+    @abstractmethod
+    def generate(self, prompt: str) -> str:
+        """Generate content using the provider."""
+        pass
+
+
+class GeminiProvider(BaseProvider):
+    """Google Gemini AI provider."""
+    
+    def __init__(self, api_key: Optional[str]):
+        self.api_key = api_key
+        self.model = None
+        if self.is_available():
+            try:
+                self.model = ChatGoogleGenerativeAI(
+                    model="gemini-1.5-flash",
+                    google_api_key=api_key,
+                    temperature=0.7,
+                    max_output_tokens=4000,
+                    convert_system_message_to_human=True
+                )
+            except Exception as e:
+                logger.error(f"Failed to initialize Gemini: {e}")
+
+    def is_available(self) -> bool:
+        return bool(self.api_key and self.model)
+
+    def generate(self, prompt: str) -> str:
+        if not self.model:
+            raise Exception("Gemini model not initialized")
+        
+        start_time = time.time()
+        messages = [
+            SystemMessage(content="You are an expert web developer. Generate only valid HTML code."),
+            HumanMessage(content=prompt)
+        ]
+        
+        response = self.model.invoke(messages)
+        end_time = time.time()
+        
+        logger.info(f"Gemini - Time taken: {end_time - start_time:.2f}s")
+        return response.content
+
+
+class OpenAIProvider(BaseProvider):
+    """OpenAI GPT provider."""
+    
+    def __init__(self, api_key: Optional[str]):
+        self.api_key = api_key
+        self.model = None
+        if self.is_available():
+            try:
+                self.model = ChatOpenAI(
+                    model="gpt-4o-mini",
+                    openai_api_key=api_key,
+                    temperature=0.7,
+                    max_tokens=4000
+                )
+            except Exception as e:
+                logger.error(f"Failed to initialize OpenAI: {e}")
+
+    def is_available(self) -> bool:
+        return bool(self.api_key and self.api_key != 'your_openai_api_key_here' and self.model)
+
+    def generate(self, prompt: str) -> str:
+        if not self.model:
+            raise Exception("OpenAI model not initialized")
+        
+        start_time = time.time()
+        messages = [
+            SystemMessage(content="You are an expert web developer. Generate only valid HTML code."),
+            HumanMessage(content=prompt)
+        ]
+        
+        response = self.model.invoke(messages)
+        end_time = time.time()
+        
+        usage = getattr(response, 'usage_metadata', {})
+        logger.info(f"OpenAI - Time taken: {end_time - start_time:.2f}s, "
+                   f"Input tokens: {usage.get('input_tokens', 'N/A')}, "
+                   f"Output tokens: {usage.get('output_tokens', 'N/A')}")
+        
+        return response.content
+
+
+class ClaudeProvider(BaseProvider):
+    """Anthropic Claude provider."""
+    
+    def __init__(self, api_key: Optional[str]):
+        self.api_key = api_key
+        self.model = None
+        if self.is_available():
+            try:
+                self.model = ChatAnthropic(
+                    model="claude-3-5-sonnet-20241022",
+                    anthropic_api_key=api_key,
+                    temperature=0.7,
+                    max_tokens=4000
+                )
+            except Exception as e:
+                logger.error(f"Failed to initialize Claude: {e}")
+
+    def is_available(self) -> bool:
+        return bool(self.api_key and self.api_key != 'your_anthropic_api_key_here' and self.model)
+
+    def generate(self, prompt: str) -> str:
+        if not self.model:
+            raise Exception("Claude model not initialized")
+        
+        start_time = time.time()
+        messages = [
+            SystemMessage(content="You are an expert web developer. Generate only valid HTML code."),
+            HumanMessage(content=prompt)
+        ]
+        
+        response = self.model.invoke(messages)
+        end_time = time.time()
+        
+        usage = getattr(response, 'usage_metadata', {})
+        logger.info(f"Claude - Time taken: {end_time - start_time:.2f}s, "
+                   f"Input tokens: {usage.get('input_tokens', 'N/A')}, "
+                   f"Output tokens: {usage.get('output_tokens', 'N/A')}")
+        
+        return response.content
+
+
+class ModelManager:
+    """Manages multiple AI model providers using LangChain."""
+    
+    _instance = None
+    
+    def __new__(cls):
+        if cls._instance is None:
+            cls._instance = super(ModelManager, cls).__new__(cls)
+        return cls._instance
+
+    def __init__(self):
+        if hasattr(self, '_initialized'):
+            return
+        
+        self.providers: Dict[str, BaseProvider] = {
+            'gemini': GeminiProvider(api_key=settings.google_api_key),
+            'openai': OpenAIProvider(api_key=settings.openai_api_key),
+            'claude': ClaudeProvider(api_key=settings.anthropic_api_key),
+        }
+        
+        self.website_prompt_template = ChatPromptTemplate.from_messages([
+            SystemMessagePromptTemplate.from_template("""
+Expert web developer: Create a visually stunning, production-ready website.
+
+MUST:
+- Output ONLY valid HTML5 with CSS in <style> tags
+- Use semantic HTML, CSS Grid/Flexbox, and accessibility standards
+- Design vibrant, creative UI with animations and hover effects
+- Include real, engaging content (no placeholders)
+- Ensure mobile-first, fast-loading, SEO-optimized design
+
+INCLUDE:
+- Header, nav, content, footer with vivid copy and CTAs
+- CSS variables, modern typography, bold color palette
+- Descriptive alt text for images
+"""),
+            HumanMessagePromptTemplate.from_template("""
+Build a creative, professional website for:
+
+{user_prompt}
+
+- Match the prompt's intent with a unique, engaging structure
+- Generate all sections with vibrant, relevant content
+- Ensure user-friendly, visually striking design
+- Return ONLY complete HTML with embedded CSS
+""")
+        ])
+        
+        self._initialized = True
+
+    def get_available_models(self) -> List[str]:
+        """Get list of available model providers."""
+        return [name for name, provider in self.providers.items() if provider.is_available()]
+
+    def generate_content(self, prompt: str, model_type: str = "gemini") -> str:
+        """Generate content using specified model."""
+        if model_type not in self.providers:
+            raise ValueError(f"Unknown model type: {model_type}")
+
+        provider = self.providers[model_type]
+
+        if not provider.is_available():
+            raise ValueError(f"{model_type.capitalize()} model is not configured or available")
+
+        try:
+            logger.info(f"Starting generation with {model_type} model")
+            
+            formatted_prompt = self.website_prompt_template.format_messages(
+                user_prompt=prompt
+            )
+            
+            full_prompt = "\n".join([msg.content for msg in formatted_prompt])
+            
+            content = provider.generate(full_prompt)
+            logger.info(f"Successfully generated content with {model_type}")
+            return self._clean_response(content)
+        except Exception as e:
+            logger.error(f"Error generating content with {model_type}: {str(e)}")
+            raise Exception(f"Error generating content with {model_type}: {str(e)}")
+
+    def generate_with_fallback(self, prompt: str, preferred_model: str = "gemini") -> Tuple[str, str]:
+        """Generate content with fallback to other available models."""
+        available_models = self.get_available_models()
+        
+        if not available_models:
+            raise Exception("No AI models are configured or available")
+        
+        # Try preferred model first
+        if preferred_model in available_models:
+            try:
+                content = self.generate_content(prompt, preferred_model)
+                return content, preferred_model
+            except Exception as e:
+                logger.warning(f"Preferred model {preferred_model} failed: {e}")
+
+        # Try other available models
+        for model in available_models:
+            if model != preferred_model:
+                try:
+                    content = self.generate_content(prompt, model)
+                    return content, model
+                except Exception as e:
+                    logger.warning(f"Model {model} failed: {e}")
+                    continue
+
+        raise Exception("All available models failed to generate content")
+
+    def _clean_response(self, content: str) -> str:
+        """Clean up markdown code blocks if present."""
+        if not content:
+            return ""
+        if "```html" in content:
+            return content.split("```html")[1].split("```")[0].strip()
+        elif "```" in content:
+            return content.split("```")[1].split("```")[0].strip()
+        return content.strip()

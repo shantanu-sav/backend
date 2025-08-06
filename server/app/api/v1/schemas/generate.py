@@ -1,0 +1,31 @@
+from pydantic import BaseModel, Field
+from typing import Optional, List
+from enum import Enum
+
+
+class ModelType(str, Enum):
+    """Available AI model types."""
+    GEMINI = "gemini"
+    OPENAI = "openai"
+    CLAUDE = "claude"
+
+
+class GenerateRequest(BaseModel):
+    """Request schema for website generation."""
+    prompt: str = Field(..., min_length=1, max_length=2000, description="Description of the website to generate")
+    model: Optional[ModelType] = Field(ModelType.GEMINI, description="AI model to use for generation")
+    use_fallback: bool = Field(True, description="Whether to use fallback models if primary fails")
+
+
+class GenerateResponse(BaseModel):
+    """Response schema for website generation."""
+    success: bool
+    content: str = Field(..., description="Generated HTML content")
+    model_used: str = Field(..., description="AI model that was used")
+    message: str = Field(..., description="Status message")
+
+
+class AvailableModelsResponse(BaseModel):
+    """Response schema for available models."""
+    available_models: List[str]
+    total_count: int
