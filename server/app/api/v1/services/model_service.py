@@ -10,15 +10,44 @@ class ModelService:
     """Service layer for AI model operations."""
     
     def __init__(self):
-        self.model_manager = ModelManager()
+        try:
+            self.model_manager = ModelManager()
+            available_models = self.model_manager.get_available_models()
+            logger.info(f"ModelService initialized with models: {available_models}")
+            if not available_models:
+                logger.warning("No AI models are available for content generation")
+        except Exception as e:
+            logger.error(f"Failed to initialize ModelManager: {e}")
+            self.model_manager = None
     
     async def generate_website(self, request: GenerateRequest) -> GenerateResponse:
         """Generate website content based on user prompt."""
+        if not self.model_manager:
+            return GenerateResponse(
+                success=False,
+                content="",
+                model_used="",
+                message="AI model manager not initialized",
+                code=500
+            )
+        
         try:
+            # Check if any models are available
+            available_models = self.model_manager.get_available_models()
+            if not available_models:
+                return GenerateResponse(
+                    success=False,
+                    content="",
+                    model_used="",
+                    message="No AI models are configured or available",
+                    code=503
+                )
+            
             if request.use_fallback:
+                # Use hardcoded preferred model for fallback
                 content, model_used = self.model_manager.generate_with_fallback(
                     prompt=request.prompt,
-                    preferred_model=request.model.value
+                    preferred_model="claude"  # Hardcoded preferred model
                 )
             else:
                 content = self.model_manager.generate_content(
@@ -31,7 +60,8 @@ class ModelService:
                 success=True,
                 content=content,
                 model_used=model_used,
-                message="Website generated successfully"
+                message="Website generated successfully",
+                code=200
             )
         
         except ValueError as e:
@@ -40,7 +70,8 @@ class ModelService:
                 success=False,
                 content="",
                 model_used="",
-                message=f"Invalid request: {str(e)}"
+                message=f"Invalid request: {str(e)}",
+                code=400
             )
         
         except Exception as e:
@@ -49,7 +80,8 @@ class ModelService:
                 success=False,
                 content="",
                 model_used="",
-                message=f"Generation failed: {str(e)}"
+                message=f"Generation failed: {str(e)}",
+                code=500
             )
     
     async def get_available_models(self) -> AvailableModelsResponse:

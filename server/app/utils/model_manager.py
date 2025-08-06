@@ -34,7 +34,7 @@ class GeminiProvider(BaseProvider):
     def __init__(self, api_key: Optional[str]):
         self.api_key = api_key
         self.model = None
-        if self.is_available():
+        if self.api_key:
             try:
                 self.model = ChatGoogleGenerativeAI(
                     model="gemini-1.5-flash",
@@ -43,6 +43,7 @@ class GeminiProvider(BaseProvider):
                     max_output_tokens=4000,
                     convert_system_message_to_human=True
                 )
+                logger.info("Gemini provider initialized successfully")
             except Exception as e:
                 logger.error(f"Failed to initialize Gemini: {e}")
 
@@ -72,14 +73,15 @@ class OpenAIProvider(BaseProvider):
     def __init__(self, api_key: Optional[str]):
         self.api_key = api_key
         self.model = None
-        if self.is_available():
+        if self.api_key and self.api_key != 'your_openai_api_key_here':
             try:
                 self.model = ChatOpenAI(
-                    model="gpt-4o-mini",
+                    model="gpt-4o",
                     openai_api_key=api_key,
                     temperature=0.7,
                     max_tokens=4000
                 )
+                logger.info("OpenAI provider initialized successfully")
             except Exception as e:
                 logger.error(f"Failed to initialize OpenAI: {e}")
 
@@ -113,14 +115,15 @@ class ClaudeProvider(BaseProvider):
     def __init__(self, api_key: Optional[str]):
         self.api_key = api_key
         self.model = None
-        if self.is_available():
+        if self.api_key and self.api_key != 'your_anthropic_api_key_here':
             try:
                 self.model = ChatAnthropic(
-                    model="claude-3-5-sonnet-20241022",
+                    model="claude-sonnet-4-20250514",
                     anthropic_api_key=api_key,
                     temperature=0.7,
-                    max_tokens=4000
+                    max_tokens=8000
                 )
+                logger.info("Claude provider initialized successfully")
             except Exception as e:
                 logger.error(f"Failed to initialize Claude: {e}")
 
@@ -162,11 +165,16 @@ class ModelManager:
         if hasattr(self, '_initialized'):
             return
         
+        logger.info("Initializing ModelManager...")
+        
         self.providers: Dict[str, BaseProvider] = {
             'gemini': GeminiProvider(api_key=settings.google_api_key),
             'openai': OpenAIProvider(api_key=settings.openai_api_key),
             'claude': ClaudeProvider(api_key=settings.anthropic_api_key),
         }
+        
+        available_models = self.get_available_models()
+        logger.info(f"ModelManager initialized with {len(available_models)} available models: {available_models}")
         
         self.website_prompt_template = ChatPromptTemplate.from_messages([
             SystemMessagePromptTemplate.from_template("""

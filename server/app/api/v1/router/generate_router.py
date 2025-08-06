@@ -61,4 +61,5 @@ async def preview_website(
             detail=response.message
         )
     
+    # Use the content field for HTML response (not code)
     return HTMLResponse(content=response.content)

@@ -13,8 +13,8 @@ class ModelType(str, Enum):
 class GenerateRequest(BaseModel):
     """Request schema for website generation."""
     prompt: str = Field(..., min_length=1, max_length=2000, description="Description of the website to generate")
-    model: Optional[ModelType] = Field(ModelType.GEMINI, description="AI model to use for generation")
-    use_fallback: bool = Field(True, description="Whether to use fallback models if primary fails")
+    model: Optional[ModelType] = Field(ModelType.CLAUDE, description="AI model to use for generation")
+    use_fallback: Optional[bool] = Field(True, description="Whether to use fallback models if primary fails")
 
 
 class GenerateResponse(BaseModel):
@@ -23,6 +23,7 @@ class GenerateResponse(BaseModel):
     content: str = Field(..., description="Generated HTML content")
     model_used: str = Field(..., description="AI model that was used")
     message: str = Field(..., description="Status message")
+    code: int = Field(..., description="HTTP status code")
 
 
 class AvailableModelsResponse(BaseModel):
