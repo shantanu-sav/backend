@@ -89,8 +89,4 @@ class TestAuthentication:
         data = response.json()
         assert data["valid"] is True
         assert data["username"] == "admin"
-        response = client.post(
-            "/auth/create_token", 
-            json={"username": os.getenv("ADMIN_USERNAME"), "password": os.getenv("ADMIN_PASSWORD")}
-        )
-        return response.json()["access_token"]
+#
