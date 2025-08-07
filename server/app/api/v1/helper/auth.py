@@ -34,6 +34,11 @@ class JWTMiddleware(BaseHTTPMiddleware):
         # Log request path for debugging
         logger.debug(f"JWTMiddleware processing request path: {path}")
         
+        # Always allow OPTIONS requests (for CORS preflight)
+        if request.method == "OPTIONS":
+            logger.debug(f"Allowing OPTIONS request to {path}")
+            return await call_next(request)
+        
         # Skip authentication for excluded paths
         if any(path.startswith(excluded) for excluded in self.excluded_paths):
             logger.debug(f"Path {path} is excluded from authentication")
@@ -46,7 +51,7 @@ class JWTMiddleware(BaseHTTPMiddleware):
             logger.warning(f"No Authorization header in request to {path}")
             return JSONResponse(
                 status_code=HTTP_401_UNAUTHORIZED,
-                content={"detail": "Missing Authorization header"}
+                content={"detail": "Missing Bearer Token"}
             )
         
         # Log the received auth header (don't log full token in production)
@@ -58,7 +63,7 @@ class JWTMiddleware(BaseHTTPMiddleware):
             logger.warning(f"Invalid Authorization header format: {auth_header[:15]}...")
             return JSONResponse(
                 status_code=HTTP_401_UNAUTHORIZED,
-                content={"detail": "Invalid Authorization header format"}
+                content={"detail": "Invalid Bearer Token"}
             )
         
         try:

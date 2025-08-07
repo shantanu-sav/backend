@@ -120,8 +120,8 @@ class ClaudeProvider(BaseProvider):
                 self.model = ChatAnthropic(
                     model="claude-sonnet-4-20250514",
                     anthropic_api_key=api_key,
-                    temperature=0.7,
-                    max_tokens=8000
+                    temperature=0.4,
+                    max_tokens=15000
                 )
                 logger.info("Claude provider initialized successfully")
             except Exception as e:
@@ -178,7 +178,7 @@ class ModelManager:
         
         self.website_prompt_template = ChatPromptTemplate.from_messages([
             SystemMessagePromptTemplate.from_template("""
-Expert web developer: Create a visually stunning, production-ready website.
+Expert web developer and great designer: Create a visually stunning, production-ready website.
 
 MUST:
 - Output ONLY valid HTML5 with CSS in <style> tags
@@ -186,11 +186,20 @@ MUST:
 - Design vibrant, creative UI with animations and hover effects
 - Include real, engaging content (no placeholders)
 - Ensure mobile-first, fast-loading, SEO-optimized design
+- Use real image URLs for all images (no placeholder images)
+- Create a professional, business-oriented design that inspires trust
+- Ensure cross-browser compatibility especially with Microsoft Edge
+- Generate a COMPLETE website with all necessary code
 
 INCLUDE:
 - Header, nav, content, footer with vivid copy and CTAs
 - CSS variables, modern typography, bold color palette
 - Descriptive alt text for images
+- Business-focused sections (services, testimonials, about us, etc.)
+- Professional color schemes that reflect industry standards
+- Strategic placement of conversion elements
+- Cross-browser compatible features (avoid experimental CSS)
+- Return ONLY complete HTML with embedded CSS
 """),
             HumanMessagePromptTemplate.from_template("""
 Build a creative, professional website for:
@@ -200,6 +209,10 @@ Build a creative, professional website for:
 - Match the prompt's intent with a unique, engaging structure
 - Generate all sections with vibrant, relevant content
 - Ensure user-friendly, visually striking design
+- Include real images with appropriate URLs (no placeholder images)
+- Create a business-oriented layout that drives conversions
+- Design with brand consistency and professional aesthetics
+- Ensure cross-browser compatibility, especially with Microsoft Edge
 - Return ONLY complete HTML with embedded CSS
 """)
         ])

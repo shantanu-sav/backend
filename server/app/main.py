@@ -38,13 +38,13 @@ async def log_requests(request: Request, call_next):
     
     return response
 
-# Add CORS middleware with broader origin settings
+# Update CORS middleware with more specific settings
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Allow all origins in development
+    allow_origins=["*"],  # For production, replace with specific origins
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["*"],
+    allow_headers=["*"]
 )
 
 # Add JWT authentication middleware with updated excluded paths
@@ -57,8 +57,6 @@ app.add_middleware(
         "/openapi.json", 
         "/auth/create_token", 
         "/auth/refresh",
-        # For debugging, temporarily exclude this to test
-        "/api/generate"
     ]
 )
 
