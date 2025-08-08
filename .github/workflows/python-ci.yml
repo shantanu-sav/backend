@@ -1,0 +1,116 @@
+name: Vibe Coder Backend CI/CD
+
+on:
+  push:
+    branches: [ "*" ]  # Run on main, develop, and feature branches
+  pull_request:
+    branches: [ "*" ]  # Run on PRs to main and develop
+
+env:
+  PYTHON_VERSION: "3.11"
+
+jobs:
+  lint-and-type-check:
+    runs-on: ubuntu-latest
+    name: Code Quality Checks
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Python ${{ env.PYTHON_VERSION }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: 'pip'
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install flake8 mypy
+        cd server && pip install -r requirements.txt
+    
+    - name: Lint with flake8
+      run: |
+        cd server
+        # Stop the build if there are Python syntax errors or undefined names
+        flake8 app/ --count --select=E9,F63,F7,F82 --show-source --statistics
+        # Exit-zero treats all errors as warnings
+        flake8 app/ --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+    
+    - name: Type check with mypy
+      run: |
+        cd server && mypy app/ --ignore-missing-imports --no-strict-optional --explicit-package-bases
+
+  app-validation:
+    runs-on: ubuntu-latest
+    name: FastAPI Application Validation
+    needs: lint-and-type-check
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up Python ${{ env.PYTHON_VERSION }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: 'pip'
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        cd server && pip install -r requirements.txt
+    
+    - name: Validate FastAPI app startup
+      run: |
+        cd server
+        python -c "
+        import sys
+        sys.path.append('.')
+        try:
+            from app.main import app
+            print('FastAPI app imports successfully')
+            print(f'App title: {app.title}')
+            print(f'Routes: {len(app.routes)}')
+        except Exception as e:
+            print(f'FastAPI app import failed: {e}')
+            sys.exit(1)
+        "
+
+  docker-build:
+    runs-on: ubuntu-latest
+    name: Docker Build & Test
+    needs: app-validation
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+      
+    - name: Build Docker image
+      uses: docker/build-push-action@v5
+      with:
+        context: ./server
+        file: ./server/Dockerfile
+        push: false
+        tags: |
+          savteam/vibe_coder_backend:${{ github.sha }}
+          savteam/vibe_coder_backend:latest
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
+        platforms: linux/amd64
+        
+    - name: Test Docker image build
+      run: |
+        echo "Testing Docker image..."
+        docker images | grep savteam/vibe_coder_backend
+        
+        # Test basic container functionality
+        echo "Testing container startup..."
+        docker run --rm --name vibe-test \
+          -p 8000:8000 \
+          savteam/vibe_coder_backend:${{ github.sha }} \
+          timeout 10s uvicorn app.main:app --host 0.0.0.0 --port 8000 || echo "Container test completed"

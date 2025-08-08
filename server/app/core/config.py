@@ -12,26 +12,26 @@ logger = logging.getLogger(__name__)
 
 class Settings(BaseSettings):
     # App Configuration
-    app_name: str = Field("Vibe Coder Backend", env="APP_NAME")
-    debug: bool = Field(False, env="DEBUG")
+    app_name: str = Field(default="Vibe Coder Backend")
+    debug: bool = Field(default=False)
     
     # Security
-    secret_key: str = Field(..., env="SECRET_KEY")
-    algorithm: str = Field("HS256", env="ALGORITHM")
-    access_token_expire_minutes: int = Field(30, env="ACCESS_TOKEN_EXPIRE_MINUTES")
-    refresh_token_expire_days: int = Field(7, env="REFRESH_TOKEN_EXPIRE_DAYS")
+    secret_key: str = Field(...)
+    algorithm: str = Field(default="HS256")
+    access_token_expire_minutes: int = Field(default=30)
+    refresh_token_expire_days: int = Field(default=7)
     
     # Admin Credentials
-    admin_username: str = Field(..., env="ADMIN_USERNAME")
-    admin_password: str = Field(..., env="ADMIN_PASSWORD")
+    admin_username: str = Field(...)
+    admin_password: str = Field(...)
     
     # Logging
-    log_level: str = Field("INFO", env="LOG_LEVEL")
+    log_level: str = Field(default="INFO")
     
     # AI Model API Keys
-    google_api_key: Optional[str] = Field(None, env="GOOGLE_API_KEY")
-    openai_api_key: Optional[str] = Field(None, env="OPENAI_API_KEY")
-    anthropic_api_key: Optional[str] = Field(None, env="ANTHROPIC_API_KEY")
+    google_api_key: Optional[str] = Field(default=None)
+    openai_api_key: Optional[str] = Field(default=None)
+    anthropic_api_key: Optional[str] = Field(default=None)
     
     @model_validator(mode='after')
     def validate_and_log_services(self):
@@ -51,9 +51,10 @@ class Settings(BaseSettings):
         
         return self
     
-    class Config:
-        env_file = ".env"
-        extra = "ignore"  # Ignore extra fields to prevent validation errors
+    model_config = {
+        "env_file": ".env",
+        "extra": "ignore"
+    }
 
 
 settings = Settings()
