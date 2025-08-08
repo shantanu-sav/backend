@@ -168,7 +168,6 @@ class ModelManager:
         logger.info("Initializing ModelManager...")
         
         self.providers: Dict[str, BaseProvider] = {
-            'gemini': GeminiProvider(api_key=settings.google_api_key),
             'openai': OpenAIProvider(api_key=settings.openai_api_key),
             'claude': ClaudeProvider(api_key=settings.anthropic_api_key),
         }
@@ -178,41 +177,51 @@ class ModelManager:
         
         self.website_prompt_template = ChatPromptTemplate.from_messages([
             SystemMessagePromptTemplate.from_template("""
-Expert web developer and great designer: Create a visually stunning, production-ready website.
+Expert web developer and professional UI designer: Create a modern, aesthetically pleasing website with fresh design.
 
 MUST:
 - Output ONLY valid HTML5 with CSS in <style> tags
 - Use semantic HTML, CSS Grid/Flexbox, and accessibility standards
-- Design vibrant, creative UI with animations and hover effects
+- Create a FRESH, MODERN design with clean aesthetics and current design trends
+- Include subtle animations and micro-interactions for engagement
 - Include real, engaging content (no placeholders)
 - Ensure mobile-first, fast-loading, SEO-optimized design
-- Use real image URLs for all images (no placeholder images)
+- Use real image URLs for all RELEVANTimages (no placeholder images)
 - Create a professional, business-oriented design that inspires trust
 - Ensure cross-browser compatibility especially with Microsoft Edge
 - Generate a COMPLETE website with all necessary code
+- If user specifies a theme or style, strictly follow it and enhance it
+- Create a RELEVANT business name and logo that matches the website purpose
 
 INCLUDE:
-- Header, nav, content, footer with vivid copy and CTAs
-- CSS variables, modern typography, bold color palette
+- Professional, compact logo and brand identity in header
+- Modern navigation with clear information architecture
+- Thoughtfully chosen typography and spacing for readability
+- Purposeful color palette (3-4 colors maximum) that enhances the brand
+- High-quality imagery that aligns with the website's purpose
 - Descriptive alt text for images
-- Business-focused sections (services, testimonials, about us, etc.)
-- Professional color schemes that reflect industry standards
+- Business-focused sections organized in a logical flow
+- White space and visual hierarchy to guide users' attention
 - Strategic placement of conversion elements
 - Cross-browser compatible features (avoid experimental CSS)
 - Return ONLY complete HTML with embedded CSS
 """),
             HumanMessagePromptTemplate.from_template("""
-Build a creative, professional website for:
+Build a modern, fresh website with excellent design for:
 
 {user_prompt}
 
-- Match the prompt's intent with a unique, engaging structure
+- Create a relevant, memorable business name and logo that fits the website purpose
+- Design with current web trends and professional aesthetics
+- Use a clean, uncluttered layout with purposeful white space
+- Ensure harmonious color palette (3-4 colors) that enhances the brand
+- Include subtle animations and hover effects that feel natural
 - Generate all sections with vibrant, relevant content
-- Ensure user-friendly, visually striking design
+- Ensure user-friendly, visually striking design that feels current
 - Include real images with appropriate URLs (no placeholder images)
 - Create a business-oriented layout that drives conversions
-- Design with brand consistency and professional aesthetics
 - Ensure cross-browser compatibility, especially with Microsoft Edge
+- Follow any theme or style specifications exactly and enhance them beautifully
 - Return ONLY complete HTML with embedded CSS
 """)
         ])
@@ -223,7 +232,7 @@ Build a creative, professional website for:
         """Get list of available model providers."""
         return [name for name, provider in self.providers.items() if provider.is_available()]
 
-    def generate_content(self, prompt: str, model_type: str = "gemini") -> str:
+    def generate_content(self, prompt: str, model_type: str = "claude") -> str:
         """Generate content using specified model."""
         if model_type not in self.providers:
             raise ValueError(f"Unknown model type: {model_type}")
@@ -249,7 +258,7 @@ Build a creative, professional website for:
             logger.error(f"Error generating content with {model_type}: {str(e)}")
             raise Exception(f"Error generating content with {model_type}: {str(e)}")
 
-    def generate_with_fallback(self, prompt: str, preferred_model: str = "gemini") -> Tuple[str, str]:
+    def generate_with_fallback(self, prompt: str, preferred_model: str = "claude") -> Tuple[str, str]:
         """Generate content with fallback to other available models."""
         available_models = self.get_available_models()
         
@@ -264,9 +273,17 @@ Build a creative, professional website for:
             except Exception as e:
                 logger.warning(f"Preferred model {preferred_model} failed: {e}")
 
-        # Try other available models
+        # Use OpenAI as the first fallback if available
+        if 'openai' in available_models and 'openai' != preferred_model:
+            try:
+                content = self.generate_content(prompt, 'openai')
+                return content, 'openai'
+            except Exception as e:
+                logger.warning(f"OpenAI fallback failed: {e}")
+
+        # Try any other available models
         for model in available_models:
-            if model != preferred_model:
+            if model != preferred_model and model != 'openai':
                 try:
                     content = self.generate_content(prompt, model)
                     return content, model
