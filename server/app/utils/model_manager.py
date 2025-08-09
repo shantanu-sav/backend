@@ -3,7 +3,6 @@ import logging
 from typing import Dict, List, Tuple, Optional
 from abc import ABC, abstractmethod
 
-from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -26,45 +25,6 @@ class BaseProvider(ABC):
     def generate(self, prompt: str) -> str:
         """Generate content using the provider."""
         pass
-
-
-class GeminiProvider(BaseProvider):
-    """Google Gemini AI provider."""
-    
-    def __init__(self, api_key: Optional[str]):
-        self.api_key = api_key
-        self.model = None
-        if self.api_key:
-            try:
-                self.model = ChatGoogleGenerativeAI(
-                    model="gemini-1.5-flash",
-                    google_api_key=api_key,
-                    temperature=0.7,
-                    max_output_tokens=4000,
-                    convert_system_message_to_human=True
-                )
-                logger.info("Gemini provider initialized successfully")
-            except Exception as e:
-                logger.error(f"Failed to initialize Gemini: {e}")
-
-    def is_available(self) -> bool:
-        return bool(self.api_key and self.model)
-
-    def generate(self, prompt: str) -> str:
-        if not self.model:
-            raise Exception("Gemini model not initialized")
-        
-        start_time = time.time()
-        messages = [
-            SystemMessage(content="You are an expert web developer. Generate only valid HTML code."),
-            HumanMessage(content=prompt)
-        ]
-        
-        response = self.model.invoke(messages)
-        end_time = time.time()
-        
-        logger.info(f"Gemini - Time taken: {end_time - start_time:.2f}s")
-        return response.content
 
 
 class OpenAIProvider(BaseProvider):
@@ -262,6 +222,46 @@ Build a modern, fresh website with excellent design for:
         """Generate content with fallback to other available models."""
         available_models = self.get_available_models()
         
+        if not available_models:
+            raise Exception("No AI models are configured or available")
+        
+        # Try preferred model first
+        if preferred_model in available_models:
+            try:
+                content = self.generate_content(prompt, preferred_model)
+                return content, preferred_model
+            except Exception as e:
+                logger.warning(f"Preferred model {preferred_model} failed: {e}")
+
+        # Use OpenAI as the first fallback if available
+        if 'openai' in available_models and 'openai' != preferred_model:
+            try:
+                content = self.generate_content(prompt, 'openai')
+                return content, 'openai'
+            except Exception as e:
+                logger.warning(f"OpenAI fallback failed: {e}")
+
+        # Try any other available models
+        for model in available_models:
+            if model != preferred_model and model != 'openai':
+                try:
+                    content = self.generate_content(prompt, model)
+                    return content, model
+                except Exception as e:
+                    logger.warning(f"Model {model} failed: {e}")
+                    continue
+
+        raise Exception("All available models failed to generate content")
+
+    def _clean_response(self, content: str) -> str:
+        """Clean up markdown code blocks if present."""
+        if not content:
+            return ""
+        if "```html" in content:
+            return content.split("```html")[1].split("```")[0].strip()
+        elif "```" in content:
+            return content.split("```")[1].split("```")[0].strip()
+        return content.strip()
         if not available_models:
             raise Exception("No AI models are configured or available")
         

@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles  # Add this import
 from .api.v1.helper.auth import JWTMiddleware
 from .api.v1.router.health_router import router as health_router
 from .api.v1.router.generate_router import router as generate_router
@@ -43,6 +44,12 @@ app = FastAPI(
     debug=settings.debug
 )
 
+# Ensure generated_sites directory exists before mounting
+os.makedirs("generated_sites", exist_ok=True)
+
+# Mount static files for preview (add this before middleware)
+app.mount("/preview", StaticFiles(directory="generated_sites", html=True), name="preview")
+
 # Add middleware
 app.add_middleware(RequestIDMiddleware)
 
@@ -63,6 +70,8 @@ app.add_middleware(
         "/openapi.json", 
         "/auth/create_token", 
         "/auth/refresh",
+        "/preview",                # Exclude static preview root
+        "/preview/",               # Exclude /preview/ (all subpaths)
     ]
 )
 
