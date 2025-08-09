@@ -70,10 +70,9 @@ app.add_middleware(
 app.add_exception_handler(AppException, app_exception_handler)
 app.add_exception_handler(Exception, global_exception_handler)
 
-# Include routers
 app.include_router(health_router)
-app.include_router(auth_router, prefix="/auth")
-app.include_router(generate_router, prefix="/api")
+app.include_router(auth_router)  
+app.include_router(generate_router)
 
 # Startup and shutdown events
 @app.on_event("startup")

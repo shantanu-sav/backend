@@ -6,7 +6,7 @@ from ..schemas.generate import GenerateRequest, GenerateResponse, AvailableModel
 import logging
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api", tags=["Website Generation"])
+router = APIRouter(prefix="/api", tags=["Generation"])
 
 
 @router.post("/generate", response_model=GenerateResponse)
