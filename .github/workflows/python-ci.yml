@@ -136,21 +136,3 @@ jobs:
             console.log('This may be due to insufficient permissions. The workflow will continue.');
             // Don't fail the workflow - continue-on-error handles this
           }
-
-  # Deployment job (ready for when hosting is set up)
-  deploy-production:
-    runs-on: ubuntu-latest
-    name: Deploy to Production  
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: [app-validation]
-    
-    steps:
-    - name: Deploy to Production (Placeholder)
-      run: |
-        echo "Deploying to production environment..."
-        echo "Branch: ${{ github.ref }}"
-        echo "Commit: ${{ github.sha }}"
-        echo "This job is ready for Fly.io deployment configuration"
-        # Add Fly.io deployment commands here when ready
-
-  
