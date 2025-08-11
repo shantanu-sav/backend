@@ -7,6 +7,8 @@ from typing import AsyncGenerator
 import json
 import asyncio
 import logging
+import os
+from pathlib import Path
 
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage
@@ -94,23 +96,24 @@ class StreamCallbackHandler(AsyncCallbackHandler):
         await self.queue.put({"type": "done"})
 
 class StreamingContentParser:
-    """Ultra-efficient parser inspired by bolt.diy's approach"""
+    """Ultra-efficient parser for streaming thought and reasoning only"""
     
     def __init__(self):
         self.accumulated = ""
         self.sections_found = set()
+        self.last_thought_sent = 0
+        self.last_reasoning_sent = 0
         self.section_boundaries = {
             "THOUGHT:": "thought",
-            "REASONING:": "reasoning", 
-            "```html": "code"
+            "REASONING:": "reasoning"
         }
     
     def process_token(self, token: str):
-        """Process single token with minimal overhead"""
+        """Process single token and extract incremental content"""
         self.accumulated += token
         events = []
         
-        # Check for new section markers (only once per section)
+        # Check for new section markers
         for marker, section_type in self.section_boundaries.items():
             if marker in self.accumulated and section_type not in self.sections_found:
                 self.sections_found.add(section_type)
@@ -120,46 +123,95 @@ class StreamingContentParser:
                     "marker": marker
                 })
         
+        # Extract and stream incremental thought content (stop before savArtifact)
+        if "THOUGHT:" in self.accumulated:
+            thought_start = self.accumulated.find("THOUGHT:") + 8
+            reasoning_pos = self.accumulated.find("REASONING:")
+            artifact_pos = self.accumulated.find("<savArtifact")
+            
+            # Stop at reasoning or artifact, whichever comes first
+            thought_end = min(filter(lambda x: x > -1, [
+                reasoning_pos if reasoning_pos > -1 else len(self.accumulated),
+                artifact_pos if artifact_pos > -1 else len(self.accumulated)
+            ]))
+            
+            current_thought = self.accumulated[thought_start:thought_end].strip()
+            if len(current_thought) > self.last_thought_sent:
+                new_content = current_thought[self.last_thought_sent:]
+                if new_content.strip():
+                    events.append({
+                        "type": "thought_chunk",
+                        "content": new_content,
+                        "full_content": current_thought
+                    })
+                    self.last_thought_sent = len(current_thought)
+        
+        # Extract and stream incremental reasoning content (stop before savArtifact)
+        if "REASONING:" in self.accumulated:
+            reasoning_start = self.accumulated.find("REASONING:") + 10
+            artifact_pos = self.accumulated.find("<savArtifact", reasoning_start)
+            reasoning_end = artifact_pos if artifact_pos > -1 else len(self.accumulated)
+            
+            current_reasoning = self.accumulated[reasoning_start:reasoning_end].strip()
+            if len(current_reasoning) > self.last_reasoning_sent:
+                new_content = current_reasoning[self.last_reasoning_sent:]
+                if new_content.strip() and not new_content.startswith("<"):  # Skip HTML artifacts
+                    events.append({
+                        "type": "reasoning_chunk", 
+                        "content": new_content,
+                        "full_content": current_reasoning
+                    })
+                    self.last_reasoning_sent = len(current_reasoning)
+        
         return events
     
     def extract_final_sections(self):
-        """Extract all sections at once when complete"""
+        """Extract final thought, reasoning and code from savArtifact"""
         content = self.accumulated
         
         # Extract thought
         thought = ""
         if "THOUGHT:" in content:
             start = content.find("THOUGHT:") + 8
-            end = content.find("REASONING:", start) if "REASONING:" in content else content.find("```", start)
+            reasoning_pos = content.find("REASONING:", start)
+            artifact_pos = content.find("<savArtifact", start)
+            end = min(filter(lambda x: x > -1, [
+                reasoning_pos if reasoning_pos > -1 else len(content),
+                artifact_pos if artifact_pos > -1 else len(content)
+            ]))
             thought = content[start:end].strip() if end > start else content[start:].strip()
         
         # Extract reasoning  
         reasoning = ""
         if "REASONING:" in content:
             start = content.find("REASONING:") + 10
-            end = content.find("```", start)
+            artifact_pos = content.find("<savArtifact", start)
+            end = artifact_pos if artifact_pos > -1 else len(content)
             reasoning = content[start:end].strip() if end > start else content[start:].strip()
         
-        # Extract and clean code
+        # Extract code from savArtifact tags
         code = ""
-        if "```html" in content:
-            start = content.find("```html") + 7
-            end = content.rfind("```")
-            code = content[start:end].strip() if end > start else content[start:].strip()
-        elif "```" in content:
-            start = content.find("```") + 3
-            end = content.rfind("```") 
-            code = content[start:end].strip() if end > start else content[start:].strip()
+        if "<savArtifact" in content and "</savArtifact>" in content:
+            artifact_start = content.find("<savArtifact")
+            artifact_end = content.find("</savArtifact>") + len("</savArtifact>")
+            artifact_content = content[artifact_start:artifact_end]
+            
+            # Extract HTML from savAction with filePath="/static/index.html"
+            if 'filePath="/static/index.html"' in artifact_content:
+                action_start = artifact_content.find('filePath="/static/index.html"')
+                action_start = artifact_content.find('>', action_start) + 1
+                action_end = artifact_content.find('</savAction>', action_start)
+                if action_end > action_start:
+                    code = artifact_content[action_start:action_end].strip()
         
         return {
             "thought": thought,
             "reasoning": reasoning,
-            "code": code,
-            "sections_detected": list(self.sections_found)
+            "code": code  # Only for internal saving
         }
 
-async def generate_sse_events(prompt: str, user_id: str, model: str = "claude") -> AsyncGenerator[str, None]:
-    """Bolt.diy inspired efficient streaming with minimal parsing overhead"""
+async def generate_sse_events(prompt: str, user_id: str, model: str = "claude", project_id: str = None) -> AsyncGenerator[str, None]:
+    """Stream thought and reasoning incrementally, save code separately"""
     
     queue = asyncio.Queue()
     parser = StreamingContentParser()
@@ -190,25 +242,41 @@ async def generate_sse_events(prompt: str, user_id: str, model: str = "claude") 
                 event = await asyncio.wait_for(queue.get(), timeout=0.8)
                 
                 if event["type"] == "token":
-                    # Process token with minimal overhead
+                    # Process token and get incremental updates
                     section_events = parser.process_token(event["content"])
                     
-                    # Stream token immediately
-                    yield f"data: {json.dumps(event)}\n\n"
-                    
-                    # Stream section detection events
+                    # Stream all events (section detection + incremental content)
                     for section_event in section_events:
                         yield f"data: {json.dumps(section_event)}\n\n"
                 
                 elif event["type"] == "done":
-                    # Extract all sections efficiently at the end
+                    # Extract final content
                     final_content = parser.extract_final_sections()
                     
-                    # Send complete content
-                    yield f"data: {json.dumps({'type': 'content_complete', 'data': final_content})}\n\n"
+                    # Send final complete thought and reasoning (no code)
+                    stream_data = {
+                        "thought": final_content["thought"],
+                        "reasoning": final_content["reasoning"]
+                    }
+                    yield f"data: {json.dumps({'type': 'content_complete', 'data': stream_data})}\n\n"
+                    
+                    # Save HTML code to static directory (backend only)
+                    if final_content["code"] and project_id:
+                        try:
+                            static_dir = Path("app/static") / project_id
+                            static_dir.mkdir(parents=True, exist_ok=True)
+                            
+                            html_file = static_dir / "index.html"
+                            html_file.write_text(final_content["code"], encoding="utf-8")
+                            
+                            logger.info(f"HTML saved: {html_file}")
+                            yield f"data: {json.dumps({'type': 'file_saved', 'path': str(html_file)})}\n\n"
+                        except Exception as e:
+                            logger.error(f"Failed to save HTML: {e}")
+                            yield f"data: {json.dumps({'type': 'save_error', 'message': str(e)})}\n\n"
                     
                     # Send generation summary
-                    yield f"data: {json.dumps({'type': 'generation_complete', 'model': model, 'sections': final_content['sections_detected']})}\n\n"
+                    yield f"data: {json.dumps({'type': 'generation_complete', 'model': model})}\n\n"
                     break
                 
                 elif event["type"] == "error":
@@ -240,11 +308,20 @@ async def generate_website_stream(
         if not request.prompt.strip():
             raise AppException(400, "Prompt required", "MISSING_PROMPT")
         
+        # Generate project ID for this generation
+        import uuid
+        project_id = str(uuid.uuid4())[:8]
+        
         # Log generation start
-        logger.info(f"Stream started: {current_user.get('username')} | {request.model} | {len(request.prompt)} chars")
+        logger.info(f"Stream started: {current_user.get('username')} | {request.model} | Project: {project_id}")
         
         return StreamingResponse(
-            generate_sse_events(request.prompt.strip(), current_user.get("user_id"), request.model.lower()),
+            generate_sse_events(
+                request.prompt.strip(), 
+                current_user.get("user_id"), 
+                request.model.lower(),
+                project_id
+            ),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",

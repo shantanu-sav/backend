@@ -88,7 +88,8 @@ async def startup():
 
 @app.on_event("shutdown")
 async def shutdown():
-    logger.info("👋 Vibe Coder API stopped")
+    """Cleanup resources on shutdown"""
+    logger.info("👋 Vibe Coder API shutting down")
 
 # Run with uvicorn if executed directly
 if __name__ == "__main__":
@@ -99,7 +100,6 @@ if __name__ == "__main__":
         reload=settings.debug,
         log_config=None
     )
-async def shutdown():
     """Cleanup resources on shutdown"""
     logger.info("👋 Vibe Coder API shutting down")
 
