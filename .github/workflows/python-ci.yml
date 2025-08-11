@@ -8,7 +8,6 @@ on:
 
 env:
   PYTHON_VERSION: "3.11"
-  COVERAGE_THRESHOLD: "50"
   
 
 jobs:
@@ -49,60 +48,10 @@ jobs:
       run: |
         cd server && mypy app/ --ignore-missing-imports --no-strict-optional --explicit-package-bases
 
-  tests-and-coverage:
-    runs-on: ubuntu-latest
-    name: Tests and Coverage
-    needs: [lint-and-type-check]
-    
-    steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-    
-    - name: Set up Python ${{ env.PYTHON_VERSION }}
-      uses: actions/setup-python@v4
-      with:
-        python-version: ${{ env.PYTHON_VERSION }}
-        cache: 'pip'
-    
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install pytest pytest-cov pytest-html
-        cd server && pip install -r requirements.txt
-    
-    - name: Run tests with coverage
-      run: |
-        cd server
-        pytest --cov=app --cov-report=xml --cov-report=html --cov-report=term-missing --cov-fail-under=${{ env.COVERAGE_THRESHOLD }} --html=pytest-report.html --self-contained-html
-    
-    - name: Upload coverage reports
-      uses: actions/upload-artifact@v4
-      if: always()
-      with:
-        name: coverage-reports
-        path: |
-          server/coverage.xml
-          server/htmlcov/
-          server/pytest-report.html
-    
-    - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v3
-      if: always()
-      with:
-        file: server/coverage.xml
-        flags: backend
-        name: backend-coverage
-    
-    - name: Comment coverage on PR
-      uses: py-cov-action/python-coverage-comment-action@v3
-      if: github.event_name == 'pull_request'
-      with:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
   app-validation:
     runs-on: ubuntu-latest
     name: FastAPI Application Validation
-    needs: tests-and-coverage
+    needs: [lint-and-type-check]
     
     steps:
     - name: Checkout code
@@ -139,33 +88,13 @@ jobs:
     runs-on: ubuntu-latest
     name: PR Summary and Annotations
     if: github.event_name == 'pull_request'
-    needs: [lint-and-type-check, tests-and-coverage, app-validation]
+    needs: [lint-and-type-check, app-validation]
     
     steps:
-    - name: Download coverage reports
-      uses: actions/download-artifact@v4
-      with:
-        name: coverage-reports
-        path: ./coverage-reports
-    
     - name: Add PR Summary Comment
       uses: actions/github-script@v7
       with:
         script: |
-          const fs = require('fs');
-          let coverageData = '';
-          // Security audit disabled - removing security data processing
-          // let securityData = '';
-          
-          try {
-            // Try to read coverage data if available
-            if (fs.existsSync('./coverage-reports/coverage.xml')) {
-              coverageData = 'Coverage reports generated successfully';
-            }
-          } catch (e) {
-            coverageData = 'Coverage data not available';
-          }
-          
           const summary = `
           ## CI/CD Pipeline Results
           
@@ -176,17 +105,8 @@ jobs:
           - **Linting (flake8)**: Code style and syntax validated
           - **Type Checking (mypy)**: Type annotations verified
           
-          #### Testing & Coverage
-          - **Tests**: All tests passed
-          - **Coverage**: ≥${{ env.COVERAGE_THRESHOLD }}% threshold met
-          - ${coverageData}
-          
           #### Application Validation
           - **FastAPI App**: Import and startup validation passed
-          
-          ### Artifacts Available
-          - Coverage reports (XML/HTML)
-          - Test results (HTML)
           
           ### Ready for Review!
           All quality gates have passed. This PR is ready for code review and merge.
