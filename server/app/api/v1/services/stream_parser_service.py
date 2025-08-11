@@ -158,6 +158,7 @@ class StreamParser:
     
     def get_artifacts(self) -> List[Dict]:
         """Get all parsed artifacts"""
+        # Should return a list of artifacts, each with actions containing filePath and content
         return self.content.artifacts
     
     def get_summary(self) -> Dict:

@@ -141,8 +141,10 @@ async def generate_sse_events(prompt: str, user_id: str, model: str = "claude") 
                 if event.get("type") == "end":
                     # Save files when generation is complete
                     artifacts = parser.get_artifacts()
+                    logger.info(f"Artifacts to save: {artifacts}")  # Debug log
                     if artifacts:
                         save_result = file_manager.save_artifacts(artifacts, f"user_{user_id}_project")
+                        logger.info(f"Save result: {save_result}")  # Debug log
                         yield f"data: {json.dumps({'type': 'files_saved', 'data': save_result})}\n\n"
                         
                         # Log where files were saved

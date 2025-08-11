@@ -46,8 +46,6 @@ app = FastAPI(
 
 # Ensure generated_sites directory exists before mounting
 os.makedirs("generated_sites", exist_ok=True)
-
-# Mount static files for preview (add this before middleware)
 app.mount("/preview", StaticFiles(directory="generated_sites", html=True), name="preview")
 
 # Add middleware

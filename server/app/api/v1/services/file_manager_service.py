@@ -89,17 +89,15 @@ class FileManager:
         """Save all artifacts from parsed content"""
         project_path = self.create_project(project_name)
         saved_files = []
-        
         for artifact in artifacts:
             for action in artifact.get("actions", []):
-                if action["type"] == "file":
+                if action.get("type") == "file" and action.get("filePath") and action.get("content") is not None:
                     result = self.save_file(
                         project_path,
                         action["filePath"],
                         action["content"]
                     )
                     saved_files.append(result)
-        
         return {
             "project_path": project_path,
             "project_url": f"/preview/{Path(project_path).name}",
