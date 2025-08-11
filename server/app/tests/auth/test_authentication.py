@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 def test_client():
     """Get TestClient for testing."""
     from app.main import app
+
     return TestClient(app)
 
 
