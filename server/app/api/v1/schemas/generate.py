@@ -12,7 +12,7 @@ class ModelType(str, Enum):
 
 class GenerateRequest(BaseModel):
     """Request schema for website generation."""
-    prompt: str = Field(..., min_length=1, max_length=2000, description="Description of the website to generate")
+    prompt: str = Field(..., min_length=1, max_length=9000, description="Description of the website to generate")
     model: Optional[ModelType] = Field(ModelType.CLAUDE, description="AI model to use for generation")
     use_fallback: Optional[bool] = Field(True, description="Whether to use fallback models if primary fails")
 

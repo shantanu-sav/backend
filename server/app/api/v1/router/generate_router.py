@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse, StreamingResponse
 from app.core.security import verify_token
 from ..services.model_service import model_service
@@ -7,14 +7,11 @@ from typing import AsyncGenerator
 import json
 import asyncio
 import logging
-from pathlib import Path
 
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage
-from langchain_core.callbacks import AsyncCallbackHandler  # Fixed import - use langchain_core
+from langchain_core.callbacks import AsyncCallbackHandler
 
-from ..services.stream_parser_service import StreamParser
-from ..services.file_manager_service import FileManager
 from app.utils.prompt import SystemPrompts 
 from app.core.exceptions import AppException
 
@@ -79,209 +76,184 @@ async def preview_website(
 
 
 class StreamCallbackHandler(AsyncCallbackHandler):
-    """Async callback handler for streaming LLM responses"""
+    """Efficient streaming handler inspired by bolt.diy"""
     
-    def __init__(self, queue: asyncio.Queue, parser: StreamParser):
+    def __init__(self, queue: asyncio.Queue):
         self.queue = queue
-        self.parser = parser
     
     async def on_llm_new_token(self, token: str, **kwargs) -> None:
-        """Handle new token from LLM"""
-        section, parsed_output = self.parser.parse_chunk(token)
-        await self.queue.put(parsed_output)
+        """Stream token immediately"""
+        await self.queue.put({"type": "token", "content": token})
     
     async def on_llm_error(self, error: Exception, **kwargs) -> None:
-        """Handle LLM errors"""
+        """Handle errors"""
         await self.queue.put({"type": "error", "content": str(error)})
     
     async def on_llm_end(self, response, **kwargs) -> None:
-        """Handle end of LLM response"""
-        await self.queue.put({"type": "end", "content": "Generation complete"})
+        """Signal completion"""
+        await self.queue.put({"type": "done"})
+
+class StreamingContentParser:
+    """Ultra-efficient parser inspired by bolt.diy's approach"""
+    
+    def __init__(self):
+        self.accumulated = ""
+        self.sections_found = set()
+        self.section_boundaries = {
+            "THOUGHT:": "thought",
+            "REASONING:": "reasoning", 
+            "```html": "code"
+        }
+    
+    def process_token(self, token: str):
+        """Process single token with minimal overhead"""
+        self.accumulated += token
+        events = []
+        
+        # Check for new section markers (only once per section)
+        for marker, section_type in self.section_boundaries.items():
+            if marker in self.accumulated and section_type not in self.sections_found:
+                self.sections_found.add(section_type)
+                events.append({
+                    "type": "section_detected",
+                    "section": section_type,
+                    "marker": marker
+                })
+        
+        return events
+    
+    def extract_final_sections(self):
+        """Extract all sections at once when complete"""
+        content = self.accumulated
+        
+        # Extract thought
+        thought = ""
+        if "THOUGHT:" in content:
+            start = content.find("THOUGHT:") + 8
+            end = content.find("REASONING:", start) if "REASONING:" in content else content.find("```", start)
+            thought = content[start:end].strip() if end > start else content[start:].strip()
+        
+        # Extract reasoning  
+        reasoning = ""
+        if "REASONING:" in content:
+            start = content.find("REASONING:") + 10
+            end = content.find("```", start)
+            reasoning = content[start:end].strip() if end > start else content[start:].strip()
+        
+        # Extract and clean code
+        code = ""
+        if "```html" in content:
+            start = content.find("```html") + 7
+            end = content.rfind("```")
+            code = content[start:end].strip() if end > start else content[start:].strip()
+        elif "```" in content:
+            start = content.find("```") + 3
+            end = content.rfind("```") 
+            code = content[start:end].strip() if end > start else content[start:].strip()
+        
+        return {
+            "thought": thought,
+            "reasoning": reasoning,
+            "code": code,
+            "sections_detected": list(self.sections_found)
+        }
 
 async def generate_sse_events(prompt: str, user_id: str, model: str = "claude") -> AsyncGenerator[str, None]:
-    """Generate Server-Sent Events for streaming response"""
+    """Bolt.diy inspired efficient streaming with minimal parsing overhead"""
     
-    # Initialize components
-    parser = StreamParser()
-    file_manager = FileManager()
     queue = asyncio.Queue()
+    parser = StreamingContentParser()
     
     try:
-        # Prepare the full prompt with system instructions
         full_prompt = SystemPrompts.get_frontend_prompt(prompt)
         
-        # Initialize LLM with streaming based on model choice
+        # Initialize LLM
         if model.lower() == "claude":
             llm = ChatAnthropic(
                 model="claude-sonnet-4-20250514",
                 temperature=0.3,
                 streaming=True,
                 max_tokens=30000,
-                callbacks=[StreamCallbackHandler(queue, parser)]
+                callbacks=[StreamCallbackHandler(queue)]
             )
         else:
-            # Add other model configurations as needed
-            raise ValueError(f"Unsupported model: {model}")
+            raise ValueError(f"Model {model} not supported")
         
-        # Start LLM generation in background with full prompt
-        task = asyncio.create_task(
+        # Start generation task
+        generation_task = asyncio.create_task(
             llm.ainvoke([HumanMessage(content=full_prompt)])
         )
         
-        # Stream events to client
+        # Efficient streaming loop
         while True:
             try:
-                # Wait for next event with timeout
-                event = await asyncio.wait_for(queue.get(), timeout=0.5)
+                event = await asyncio.wait_for(queue.get(), timeout=0.8)
                 
-                # Send parsed content first
-                yield f"data: {json.dumps(event)}\n\n"
-                
-                # Check for specific event types
-                if event.get("type") == "end":
-                    # Save files when generation is complete
-                    artifacts = parser.get_artifacts()
-                    logger.info(f"Artifacts to save: {artifacts}")  # Debug log
-                    if artifacts:
-                        save_result = file_manager.save_artifacts(artifacts, f"user_{user_id}_project")
-                        logger.info(f"Save result: {save_result}")  # Debug log
-                        yield f"data: {json.dumps({'type': 'files_saved', 'data': save_result})}\n\n"
-                        
-                        # Log where files were saved
-                        logger.info(f"Files saved to: {save_result['project_path']}", extra={
-                            "user_id": user_id,
-                            "project_path": save_result['project_path'],
-                            "files_count": save_result['files_saved']
-                        })
+                if event["type"] == "token":
+                    # Process token with minimal overhead
+                    section_events = parser.process_token(event["content"])
                     
-                    # Send summary
-                    summary = parser.get_summary()
-                    yield f"data: {json.dumps({'type': 'summary', 'data': summary})}\n\n"
+                    # Stream token immediately
+                    yield f"data: {json.dumps(event)}\n\n"
+                    
+                    # Stream section detection events
+                    for section_event in section_events:
+                        yield f"data: {json.dumps(section_event)}\n\n"
+                
+                elif event["type"] == "done":
+                    # Extract all sections efficiently at the end
+                    final_content = parser.extract_final_sections()
+                    
+                    # Send complete content
+                    yield f"data: {json.dumps({'type': 'content_complete', 'data': final_content})}\n\n"
+                    
+                    # Send generation summary
+                    yield f"data: {json.dumps({'type': 'generation_complete', 'model': model, 'sections': final_content['sections_detected']})}\n\n"
                     break
                 
-                elif event.get("type") == "error":
+                elif event["type"] == "error":
+                    yield f"data: {json.dumps(event)}\n\n"
                     break
-                
+                    
             except asyncio.TimeoutError:
-                # Check if task is done
-                if task.done():
-                    # Final check for any remaining artifacts
-                    artifacts = parser.get_artifacts()
-                    if artifacts:
-                        save_result = file_manager.save_artifacts(artifacts, f"user_{user_id}_project")
-                        yield f"data: {json.dumps({'type': 'files_saved', 'data': save_result})}\n\n"
-                        logger.info(f"Files saved to: {save_result['project_path']}")
+                if generation_task.done():
                     break
                 continue
         
-        # Ensure task completes
-        await task
+        await generation_task
         
     except Exception as e:
-        logger.error(f"Streaming generation error: {str(e)}", exc_info=True)
-        yield f"data: {json.dumps({'type': 'error', 'content': str(e)})}\n\n"
+        logger.error(f"Stream generation failed: {e}")
+        yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
     
     finally:
         yield "data: [DONE]\n\n"
 
 @router.post("/generate/stream")
 async def generate_website_stream(
-    request: Request,
-    current_user: dict = Depends(verify_token)  # Changed to use verify_token
-):
-    """Stream website generation with real-time updates"""
-    
-    # Parse request body
-    try:
-        body = await request.json()
-        prompt = body.get("prompt", "")
-        model = body.get("model", "claude")
-    except:
-        raise AppException(
-            status_code=400,
-            detail="Invalid request body",
-            error_code="INVALID_INPUT"
-        )
-    
-    if not prompt:
-        raise AppException(
-            status_code=400,
-            detail="Prompt is required",
-            error_code="INVALID_INPUT"
-        )
-    
-    # Log request
-    logger.info(
-        f"User {current_user.get('username')} starting streaming generation with {model}",
-        extra={
-            "user_id": current_user.get("user_id"), 
-            "prompt_length": len(prompt),
-            "model": model
-        }
-    )
-    
-    # Create SSE response
-    return StreamingResponse(
-        generate_sse_events(prompt, current_user.get("user_id"), model),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",  # Disable Nginx buffering
-        }
-    )
-
-@router.get("/projects/{project_id}/files")
-async def get_project_files(
-    project_id: str,
-    current_user: dict = Depends(verify_token)  # Changed to use verify_token
-):
-    """Get files for a specific project"""
-    
-    file_manager = FileManager()
-    files = file_manager.get_project_files(project_id)
-    
-    if not files:
-        raise AppException(
-            status_code=404,
-            detail="Project not found",
-            error_code="PROJECT_NOT_FOUND"
-        )
-    
-    return {"project_id": project_id, "files": files}
-
-@router.get("/preview/{project_id}")
-async def get_project_preview(
-    project_id: str,
+    request: GenerateRequest,
     current_user: dict = Depends(verify_token)
 ):
-    """
-    Get preview URL for a generated project.
-    """
-    base_path = Path("generated_sites")
-    project_dir = None
-
-    for path in base_path.iterdir():
-        if project_id in path.name:
-            project_dir = path
-            break
-
-    if not project_dir or not project_dir.exists():
-        raise AppException(
-            status_code=404,
-            detail="Project not found",
-            error_code="PROJECT_NOT_FOUND"
+    """Bolt.diy style efficient streaming endpoint"""
+    
+    try:
+        if not request.prompt.strip():
+            raise AppException(400, "Prompt required", "MISSING_PROMPT")
+        
+        # Log generation start
+        logger.info(f"Stream started: {current_user.get('username')} | {request.model} | {len(request.prompt)} chars")
+        
+        return StreamingResponse(
+            generate_sse_events(request.prompt.strip(), current_user.get("user_id"), request.model.lower()),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+                "Access-Control-Allow-Origin": "*"
+            }
         )
-
-    preview_url = f"/preview/{project_dir.name}/static/index.html"
-    direct_link = f"http://localhost:8000{preview_url}"
-
-    file_manager = FileManager()
-    files = file_manager.get_project_files(project_id)
-
-    return {
-        "project_id": project_id,
-        "preview_url": preview_url,
-        "direct_link": direct_link,
-        "files": files
-    }
+        
+    except Exception as e:
+        logger.error(f"Stream request error: {e}")
+        raise AppException(400, "Invalid request", "BAD_REQUEST")
