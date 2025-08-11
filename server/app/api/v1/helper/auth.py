@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 class JWTMiddleware(BaseHTTPMiddleware):
     """JWT auth enforcement middleware (excludes health/docs/auth paths)."""
 
-    def __init__(self, app, excluded_paths: list = None):
+    def __init__(self, app, excluded_paths: list | None = None):
         super().__init__(app)
         self.excluded_paths = excluded_paths or [
             "/health",
