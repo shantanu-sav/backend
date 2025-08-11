@@ -45,5 +45,7 @@ class Settings(BaseSettings):
 
 
 settings = Settings(
-    secret_key="dev-secret-key-change", admin_username="admin", admin_password="password123"
+    secret_key="dev-secret-key-change",
+    admin_username="admin",
+    admin_password="password123",
 )
