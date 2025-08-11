@@ -53,6 +53,14 @@ class ModelService:
                     preferred_model="claude",  # Hardcoded preferred model
                 )
             else:
+                if request.model is None:
+                    return GenerateResponse(
+                        success=False,
+                        content="",
+                        model_used="",
+                        message="Model type is required when not using fallback",
+                        code=400,
+                    )
                 content = self.model_manager.generate_content(
                     prompt=request.prompt, model_type=request.model.value
                 )

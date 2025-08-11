@@ -25,8 +25,9 @@ async def log_requests(request: Request, call_next):
     start_time = time.time()
 
     # Log incoming request
+    client_host = request.client.host if request.client else "unknown"
     logger.info(
-        f"Incoming request: {request.method} {request.url.path} from {request.client.host}"
+        f"Incoming request: {request.method} {request.url.path} from {client_host}"
     )
 
     response = await call_next(request)
