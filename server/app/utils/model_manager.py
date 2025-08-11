@@ -2,6 +2,7 @@ import time
 import logging
 from typing import Dict, List, Tuple, Optional
 from abc import ABC, abstractmethod
+from pydantic.v1 import SecretStr
 
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
@@ -42,7 +43,7 @@ class GeminiProvider(BaseProvider):
             try:
                 self.model = ChatGoogleGenerativeAI(
                     model="gemini-1.5-flash",
-                    google_api_key=api_key,
+                    api_key=SecretStr(api_key) if api_key else None,
                     temperature=0.7,
                     max_output_tokens=4000,
                     convert_system_message_to_human=True,
@@ -70,7 +71,7 @@ class GeminiProvider(BaseProvider):
         end_time = time.time()
 
         logger.info(f"Gemini - Time taken: {end_time - start_time:.2f}s")
-        return response.content
+        return str(response.content)
 
 
 class OpenAIProvider(BaseProvider):
@@ -83,7 +84,7 @@ class OpenAIProvider(BaseProvider):
             try:
                 self.model = ChatOpenAI(
                     model="gpt-4o",
-                    openai_api_key=api_key,
+                    api_key=SecretStr(api_key) if api_key else None,
                     temperature=0.7,
                     max_tokens=4000,
                 )
@@ -118,7 +119,7 @@ class OpenAIProvider(BaseProvider):
             f"Output tokens: {usage.get('output_tokens', 'N/A')}"
         )
 
-        return response.content
+        return str(response.content)
 
 
 class ClaudeProvider(BaseProvider):
@@ -130,10 +131,13 @@ class ClaudeProvider(BaseProvider):
         if self.api_key and self.api_key != "your_anthropic_api_key_here":
             try:
                 self.model = ChatAnthropic(
-                    model="claude-sonnet-4-20250514",
-                    anthropic_api_key=api_key,
+                    model_name="claude-3-sonnet-20240229",
+                    api_key=SecretStr(api_key) if api_key else None,
                     temperature=0.7,
-                    max_tokens=8000,
+                    max_tokens_to_sample=8000,
+                    timeout=None,
+                    stop=None,
+                    base_url=None,
                 )
                 logger.info("Claude provider initialized successfully")
             except Exception as e:
@@ -168,7 +172,7 @@ class ClaudeProvider(BaseProvider):
             f"Output tokens: {usage.get('output_tokens', 'N/A')}"
         )
 
-        return response.content
+        return str(response.content)
 
 
 class ModelManager:
