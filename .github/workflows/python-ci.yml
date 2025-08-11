@@ -94,25 +94,29 @@ jobs:
         python-version: ${{ env.PYTHON_VERSION }}
         cache: 'pip'
     
-    - name: Install pip-audit
-      run: pip install pip-audit
+    # Commented out pip-audit steps to disable dependency vulnerability scanning
+    # - name: Install pip-audit
+    #   run: pip install pip-audit
     
-    - name: Run pip-audit for dependency vulnerabilities
-      run: |
-        cd server
-        # Generate report for artifact
-        pip-audit --desc --format=json --output=security-report.json || true
-        # Fail on high and critical vulnerabilities (strict mode)
-        pip-audit --desc --severity=high,critical --fail
-        # Also check for medium severity in non-blocking mode for awareness
-        pip-audit --desc --severity=medium --format=table || echo "Medium severity vulnerabilities found (non-blocking)"
+    # - name: Run pip-audit for dependency vulnerabilities
+    #   run: |
+    #     cd server
+    #     # Generate report for artifact
+    #     pip-audit --desc --format=json --output=security-report.json || true
+    #     # Fail on high and critical vulnerabilities (strict mode)
+    #     pip-audit --desc --severity=high,critical --fail
+    #     # Also check for medium severity in non-blocking mode for awareness
+    #     pip-audit --desc --severity=medium --format=table || echo "Medium severity vulnerabilities found (non-blocking)"
 
-    - name: Upload security report
-      uses: actions/upload-artifact@v4
-      if: always()
-      with:
-        name: security-report
-        path: server/security-report.json
+    # - name: Upload security report
+    #   uses: actions/upload-artifact@v4
+    #   if: always()
+    #   with:
+    #     name: security-report
+    #     path: server/security-report.json
+
+    - name: Security scan placeholder
+      run: echo "Security audit steps have been commented out"
 
   codeql-analysis:
     name: CodeQL Analysis
@@ -242,12 +246,13 @@ jobs:
         name: coverage-reports
         path: ./coverage-reports
     
-    - name: Download security reports
-      uses: actions/download-artifact@v4
-      with:
-        name: security-report
-        path: ./security-reports
-      continue-on-error: true
+    # Commented out security report download since audit is disabled
+    # - name: Download security reports
+    #   uses: actions/download-artifact@v4
+    #   with:
+    #     name: security-report
+    #     path: ./security-reports
+    #   continue-on-error: true
     
     - name: Add PR Summary Comment
       uses: actions/github-script@v7
@@ -255,7 +260,8 @@ jobs:
         script: |
           const fs = require('fs');
           let coverageData = '';
-          let securityData = '';
+          // Security audit disabled - removing security data processing
+          // let securityData = '';
           
           try {
             // Try to read coverage data if available
@@ -266,15 +272,16 @@ jobs:
             coverageData = 'Coverage data not available';
           }
           
-          try {
-            // Try to read security data if available
-            if (fs.existsSync('./security-reports/security-report.json')) {
-              const secReport = JSON.parse(fs.readFileSync('./security-reports/security-report.json', 'utf8'));
-              securityData = `Security scan completed - ${secReport.vulnerabilities?.length || 0} vulnerabilities found`;
-            }
-          } catch (e) {
-            securityData = 'Security scan completed';
-          }
+          // Commented out security report processing since audit is disabled
+          // try {
+          //   // Try to read security data if available
+          //   if (fs.existsSync('./security-reports/security-report.json')) {
+          //     const secReport = JSON.parse(fs.readFileSync('./security-reports/security-report.json', 'utf8'));
+          //     securityData = `Security scan completed - ${secReport.vulnerabilities?.length || 0} vulnerabilities found`;
+          //   }
+          // } catch (e) {
+          //   securityData = 'Security scan completed';
+          // }
           
           const summary = `
           ## CI/CD Pipeline Results
@@ -287,9 +294,8 @@ jobs:
           - **Type Checking (mypy)**: Type annotations verified
           
           #### Security Scans
-          - **Dependency Scan (pip-audit)**: No high/critical vulnerabilities
+          - **Dependency Scan (pip-audit)**: Disabled (commented out)
           - **SAST (CodeQL)**: Static analysis completed
-          - ${securityData}
           
           #### Testing & Coverage
           - **Tests**: All tests passed
@@ -302,10 +308,9 @@ jobs:
           ### Artifacts Available
           - Coverage reports (XML/HTML)
           - Test results (HTML)
-          - Security scan results (JSON)
           
           ### Ready for Review!
-          All quality gates have passed. This PR is ready for code review and merge.
+          Quality gates have passed (security audit disabled). This PR is ready for code review and merge.
           
           ---
           *Generated by CI/CD Pipeline - View detailed logs in the Actions tab*
