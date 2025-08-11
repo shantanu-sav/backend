@@ -16,27 +16,29 @@ setup_logging()
 logger = logging.getLogger(__name__)
 
 # Create FastAPI app
-app = FastAPI(
-    title=settings.app_name,
-    debug=settings.debug,
-    version="1.0.0"
-)
+app = FastAPI(title=settings.app_name, debug=settings.debug, version="1.0.0")
+
 
 # Add request logging middleware
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
     start_time = time.time()
-    
+
     # Log incoming request
-    logger.info(f"Incoming request: {request.method} {request.url.path} from {request.client.host}")
-    
+    logger.info(
+        f"Incoming request: {request.method} {request.url.path} from {request.client.host}"
+    )
+
     response = await call_next(request)
-    
+
     # Log response
     process_time = time.time() - start_time
-    logger.info(f"Response: {request.method} {request.url.path} - Status: {response.status_code} - Time: {process_time:.3f}s")
-    
+    logger.info(
+        f"Response: {request.method} {request.url.path} - Status: {response.status_code} - Time: {process_time:.3f}s"
+    )
+
     return response
+
 
 # Add CORS middleware
 app.add_middleware(
@@ -50,7 +52,14 @@ app.add_middleware(
 # Add JWT authentication middleware
 app.add_middleware(
     JWTMiddleware,
-    excluded_paths=["/health", "/docs", "/redoc", "/openapi.json", "/auth/create_token", "/auth/refresh"]
+    excluded_paths=[
+        "/health",
+        "/docs",
+        "/redoc",
+        "/openapi.json",
+        "/auth/create_token",
+        "/auth/refresh",
+    ],
 )
 
 # Include routers

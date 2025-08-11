@@ -1,0 +1,11 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run CI Pipeline Locally",
+			"type": "shell",
+			"command": "cd server && C:/Users/Shamali/Desktop/vibe_coder_backend/vibe_coder_backend/.venv/Scripts/python.exe -m pytest",
+			"group": "test"
+		}
+	]
+}

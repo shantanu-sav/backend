@@ -11,7 +11,7 @@ def admin_credentials():
     """Provide admin credentials for testing."""
     return {
         "username": os.getenv("ADMIN_USERNAME", "admin"),
-        "password": os.getenv("ADMIN_PASSWORD", "password123")
+        "password": os.getenv("ADMIN_PASSWORD", "password123"),
     }
 
 
@@ -48,7 +48,9 @@ class TestAuthentication:
 
     def test_create_token_invalid_credentials(self):
         """Test token creation with invalid credentials."""
-        response = client.post("/auth/create_token", json={"username": "wrong", "password": "wrong"})
+        response = client.post(
+            "/auth/create_token", json={"username": "wrong", "password": "wrong"}
+        )
         assert response.status_code == 401
         assert response.json()["detail"] == "Invalid username or password"
 
@@ -61,13 +63,17 @@ class TestAuthentication:
     def test_protected_endpoint_with_invalid_token(self):
         """Test that invalid JWT token is rejected."""
         headers = {"Authorization": "Bearer invalid-token"}
-        response = client.post("/api/generate", json={"prompt": "test"}, headers=headers)
+        response = client.post(
+            "/api/generate", json={"prompt": "test"}, headers=headers
+        )
         assert response.status_code == 401
         assert response.json()["detail"] == "Invalid Bearer Token"
 
     def test_protected_endpoint_with_valid_token(self, auth_headers):
         """Test that valid JWT token allows access."""
-        response = client.post("/api/generate", json={"prompt": "test"}, headers=auth_headers)
+        response = client.post(
+            "/api/generate", json={"prompt": "test"}, headers=auth_headers
+        )
         # Note: This might return 500 if models aren't configured, but it should not be 401
         assert response.status_code != 401
 
@@ -79,7 +85,11 @@ class TestAuthentication:
     @pytest.mark.parametrize("endpoint", ["/api/generate", "/api/models"])
     def test_multiple_protected_endpoints_require_auth(self, endpoint):
         """Test multiple protected endpoints require authentication."""
-        response = client.get(endpoint) if endpoint == "/api/models" else client.post(endpoint, json={"prompt": "test"})
+        response = (
+            client.get(endpoint)
+            if endpoint == "/api/models"
+            else client.post(endpoint, json={"prompt": "test"})
+        )
         assert response.status_code == 401
 
     def test_token_verification_endpoint(self, auth_headers):
@@ -89,4 +99,6 @@ class TestAuthentication:
         data = response.json()
         assert data["valid"] is True
         assert data["username"] == "admin"
+
+
 #
