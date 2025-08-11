@@ -1,9 +1,13 @@
 import pytest
 import os
 from fastapi.testclient import TestClient
-from app.main import app
 
-client = TestClient(app)
+
+@pytest.fixture
+def test_client():
+    """Get TestClient for testing."""
+    from app.main import app
+    return TestClient(app)
 
 
 @pytest.fixture
@@ -16,9 +20,9 @@ def admin_credentials():
 
 
 @pytest.fixture
-def valid_token(admin_credentials):
+def valid_token(admin_credentials, test_client):
     """Create a valid token for testing."""
-    response = client.post("/auth/create_token", json=admin_credentials)
+    response = test_client.post("/auth/create_token", json=admin_credentials)
     return response.json()["access_token"]
 
 
@@ -31,15 +35,15 @@ def auth_headers(valid_token):
 class TestAuthentication:
     """Test suite for authentication functionality."""
 
-    def test_health_endpoint_no_token(self):
+    def test_health_endpoint_no_token(self, test_client):
         """Test that health endpoint works without token (excluded from JWT)."""
-        response = client.get("/health")
+        response = test_client.get("/health")
         assert response.status_code == 200
         assert response.json()["status"] == "healthy"
 
-    def test_create_token_success(self, admin_credentials):
+    def test_create_token_success(self, admin_credentials, test_client):
         """Test successful token creation."""
-        response = client.post("/auth/create_token", json=admin_credentials)
+        response = test_client.post("/auth/create_token", json=admin_credentials)
         assert response.status_code == 200
         data = response.json()
         assert "access_token" in data
