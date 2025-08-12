@@ -67,8 +67,7 @@ app.add_middleware(
         "/redoc", 
         "/openapi.json", 
         "/auth/create_token", 
-        "/auth/refresh",               
-        "/preview/"
+        "/auth/refresh"               
     ]
 )
 
