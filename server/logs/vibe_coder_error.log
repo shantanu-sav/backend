@@ -1,0 +1,10 @@
+{"timestamp": "2025-08-12 10:34:57", "level": "ERROR", "message": "Generation failed for user admin: No AI models are configured or available", "request_id": "fbcdd804-4270-4ad3-b6c5-cc19dd954a9b"}
+{"timestamp": "2025-08-12 10:34:57", "level": "ERROR", "message": "POST /api/generate -> 500", "request_id": "fbcdd804-4270-4ad3-b6c5-cc19dd954a9b", "path": "/api/generate", "status_code": 500, "method": "POST", "duration_ms": 3.92}
+{"timestamp": "2025-08-12 10:34:57", "level": "ERROR", "message": "Generation failed for user admin: No AI models are configured or available", "request_id": "162eff6b-e0ed-4a83-bed8-7d72556de1ff"}
+{"timestamp": "2025-08-12 10:34:57", "level": "ERROR", "message": "POST /api/generate -> 500", "request_id": "162eff6b-e0ed-4a83-bed8-7d72556de1ff", "path": "/api/generate", "status_code": 500, "method": "POST", "duration_ms": 3.75}
+{"timestamp": "2025-08-12 10:34:57", "level": "ERROR", "message": "Generation failed for user admin: No AI models are configured or available", "request_id": "95f15435-61cc-4232-8e4b-ff539dbb7eb9"}
+{"timestamp": "2025-08-12 10:34:57", "level": "ERROR", "message": "POST /api/generate -> 500", "request_id": "95f15435-61cc-4232-8e4b-ff539dbb7eb9", "path": "/api/generate", "status_code": 500, "method": "POST", "duration_ms": 2.29}
+{"timestamp": "2025-08-12 10:34:57", "level": "ERROR", "message": "Generation failed for user admin: No AI models are configured or available", "request_id": "7830e10c-1365-4c86-b1cd-9f1454081f02"}
+{"timestamp": "2025-08-12 10:34:57", "level": "ERROR", "message": "POST /api/generate -> 500", "request_id": "7830e10c-1365-4c86-b1cd-9f1454081f02", "path": "/api/generate", "status_code": 500, "method": "POST", "duration_ms": 2.61}
+{"timestamp": "2025-08-12 10:34:57", "level": "ERROR", "message": "Generation failed for user admin: No AI models are configured or available", "request_id": "3f058785-2430-4c8b-97f9-7b7c9c231604"}
+{"timestamp": "2025-08-12 10:34:57", "level": "ERROR", "message": "POST /api/generate -> 500", "request_id": "3f058785-2430-4c8b-97f9-7b7c9c231604", "path": "/api/generate", "status_code": 500, "method": "POST", "duration_ms": 2.51}
