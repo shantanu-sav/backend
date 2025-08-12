@@ -1,12 +1,16 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse
 from app.core.security import verify_token
+from app.utils.model_manager import ModelManager
 from ..services.model_service import model_service
 from ..schemas.generate import GenerateRequest, GenerateResponse, AvailableModelsResponse
 import logging
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Generation"])
+
+# Initialize model manager instead of model_service
+model_manager = ModelManager()
 
 
 @router.post("/generate", response_model=GenerateResponse)
@@ -43,10 +47,8 @@ async def get_available_models(current_user: dict = Depends(verify_token)):
         "user_id": current_user['username']
     })
     
-    response = await model_service.get_available_models()
-    
-    # Determine current fallback based on model_manager.py logic
-    available_list = response.available_models
+    # Use model_manager instead of model_service
+    available_list = model_manager.get_available_models()
     current_fallback = None
     
     # Based on your model_manager.py: OpenAI is hardcoded as first fallback
@@ -57,7 +59,7 @@ async def get_available_models(current_user: dict = Depends(verify_token)):
     
     model_response = AvailableModelsResponse(
         available_models=available_list,
-        total_count=response.total_count,
+        total_count=len(available_list),
         model_info={
             "primary": "claude",
             "current_fallback": current_fallback

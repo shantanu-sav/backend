@@ -36,10 +36,10 @@ class OpenAIProvider(BaseProvider):
         if self.api_key and self.api_key != 'your_openai_api_key_here':
             try:
                 self.model = ChatOpenAI(
-                    model="gpt-4o",
-                    openai_api_key=api_key,
-                    temperature=settings.openai_temperature,
-                    max_tokens=settings.openai_max_tokens
+                    model="gpt-5",
+                    temperature=1,
+                    max_completion_tokens=20000,
+                    openai_api_key=api_key
                 )
                 logger.info("OpenAI provider initialized successfully")
             except Exception as e:
@@ -218,7 +218,7 @@ Build a modern, fresh website with excellent design for:
             logger.error(f"Error generating content with {model_type}: {str(e)}")
             raise Exception(f"Error generating content with {model_type}: {str(e)}")
 
-    def generate_with_fallback(self, prompt: str, preferred_model: str = "claude") -> Tuple[str, str]:
+    def generate_with_fallback(self, prompt: str, preferred_model: str = "openai") -> Tuple[str, str]:
         """Generate content with fallback to other available models."""
         available_models = self.get_available_models()
         
