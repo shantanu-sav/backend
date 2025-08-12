@@ -75,7 +75,7 @@ class ClaudeProvider(BaseProvider):
     def __init__(self, api_key: Optional[str]):
         self.api_key = api_key
         self.model = None
-        if self.api_key and self.api_key != 'your_anthropic_api_key_here':
+        if self.api_key:
             try:
                 self.model = ChatAnthropic(
                     model="claude-sonnet-4-20250514",
