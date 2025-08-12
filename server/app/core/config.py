@@ -29,16 +29,22 @@ class Settings(BaseSettings):
     log_level: str = Field("INFO", env="LOG_LEVEL")
     
     # AI Model API Keys
-    google_api_key: Optional[str] = Field(None, env="GOOGLE_API_KEY")
     openai_api_key: Optional[str] = Field(None, env="OPENAI_API_KEY")
     anthropic_api_key: Optional[str] = Field(None, env="ANTHROPIC_API_KEY")
+    
+    # API limits
+    max_prompt_length: int = Field(2000, env="MAX_PROMPT_LENGTH")
+    
+    # AI Model Configuration
+    openai_temperature: float = Field(0.7, env="OPENAI_TEMPERATURE")
+    openai_max_tokens: int = Field(4000, env="OPENAI_MAX_TOKENS")
+    claude_max_tokens: int = Field(15000, env="CLAUDE_MAX_TOKENS")
+    claude_temperature: float = Field(0.4, env="CLAUDE_TEMPERATURE")
     
     @model_validator(mode='after')
     def validate_and_log_services(self):
         # Log available AI services
         available_services = []
-        if self.google_api_key:
-            available_services.append("Google Gemini")
         if self.openai_api_key:
             available_services.append("OpenAI")
         if self.anthropic_api_key:

@@ -5,8 +5,11 @@ import sys
 from pathlib import Path
 from datetime import datetime
 from typing import Any, Dict
+import threading
 
+# Thread-safe singleton implementation
 _logging_configured = False
+_logging_lock = threading.Lock()
 
 class CompactJSONFormatter(logging.Formatter):
     """Clean JSON formatter with full key names"""
@@ -83,81 +86,103 @@ def setup_logging(
     compact: bool = True,
     dev_mode: bool = False
 ) -> None:
-    """Configure structured logging with full field names"""
+    """Configure structured logging with full field names - Singleton implementation"""
     
     global _logging_configured
     
-    # Prevent duplicate configuration
-    if _logging_configured:
-        logging.getLogger(__name__).debug("Logging already configured, skipping...")
-        return
-    
-    # Create logs directory
-    log_path = Path(log_dir)
-    log_path.mkdir(exist_ok=True)
-    
-    # Get root logger
-    root_logger = logging.getLogger()
-    
-    # Clear ALL existing handlers to prevent duplicates
-    for handler in root_logger.handlers[:]:
-        handler.close()
-        root_logger.removeHandler(handler)
-    
-    # Also clear handlers from specific loggers that might have them
-    for logger_name in ['api', 'uvicorn', 'uvicorn.error', 'uvicorn.access']:
-        logger = logging.getLogger(logger_name)
-        for handler in logger.handlers[:]:
-            handler.close()
-            logger.removeHandler(handler)
-    
-    # Set log level
-    root_logger.setLevel(getattr(logging, log_level.upper()))
-    
-    # Choose formatter based on mode
-    if dev_mode:
-        formatter = HumanReadableFormatter()
-    else:
-        formatter = CompactJSONFormatter()
-    
-    # Console handler (only one)
-    console_handler = logging.StreamHandler(sys.stdout)
-    console_handler.setFormatter(formatter)
-    console_handler.set_name("console_handler")  # Name it to identify later
-    root_logger.addHandler(console_handler)
-    
-    # File handler - only for production
-    if not dev_mode:
-        file_handler = logging.handlers.RotatingFileHandler(
-            filename=log_path / f"{app_name}.log",
-            maxBytes=10 * 1024 * 1024,  # 10MB
-            backupCount=3
-        )
-        file_handler.setFormatter(CompactJSONFormatter())
-        file_handler.set_name("file_handler")
-        root_logger.addHandler(file_handler)
+    # Thread-safe singleton check
+    with _logging_lock:
+        if _logging_configured:
+            return
         
-        # Error-only file
-        error_handler = logging.handlers.RotatingFileHandler(
-            filename=log_path / f"{app_name}_error.log",
-            maxBytes=5 * 1024 * 1024,  # 5MB
-            backupCount=2
-        )
-        error_handler.setLevel(logging.ERROR)
-        error_handler.setFormatter(CompactJSONFormatter())
-        error_handler.set_name("error_handler")
-        root_logger.addHandler(error_handler)
-    
-    # Suppress noisy loggers
-    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    logging.getLogger("asyncio").setLevel(logging.WARNING)
-    
-    # Ensure no propagation issues
-    logging.getLogger("api").propagate = True
-    
-    # Mark as configured
-    _logging_configured = True
-    
-    # Log that configuration is complete
-    logging.getLogger(__name__).info(f"Logging configured successfully (level={log_level}, dev_mode={dev_mode})")
+        # Create logs directory
+        log_path = Path(log_dir)
+        log_path.mkdir(exist_ok=True)
+        
+        # Get root logger
+        root_logger = logging.getLogger()
+        
+        # Clear ALL existing handlers to prevent duplicates
+        for handler in root_logger.handlers[:]:
+            handler.close()
+            root_logger.removeHandler(handler)
+        
+        # Also clear handlers from specific loggers that might have them
+        for logger_name in ['api', 'uvicorn', 'uvicorn.error', 'uvicorn.access']:
+            logger = logging.getLogger(logger_name)
+            for handler in logger.handlers[:]:
+                handler.close()
+                logger.removeHandler(handler)
+        
+        # Set log level
+        log_level_obj = getattr(logging, log_level.upper())
+        root_logger.setLevel(log_level_obj)
+        
+        # Choose formatter based on mode
+        if dev_mode:
+            formatter = HumanReadableFormatter()
+        else:
+            formatter = CompactJSONFormatter()
+        
+        # Console handler (only one)
+        console_handler = logging.StreamHandler(sys.stdout)
+        console_handler.setFormatter(formatter)
+        console_handler.setLevel(log_level_obj)
+        console_handler.set_name("console_handler")
+        root_logger.addHandler(console_handler)
+        
+        # File handler - only for production
+        if not dev_mode:
+            file_handler = logging.handlers.RotatingFileHandler(
+                filename=log_path / f"{app_name}.log",
+                maxBytes=10 * 1024 * 1024,  # 10MB
+                backupCount=3
+            )
+            file_handler.setFormatter(CompactJSONFormatter())
+            file_handler.set_name("file_handler")
+            root_logger.addHandler(file_handler)
+            
+            # Error-only file
+            error_handler = logging.handlers.RotatingFileHandler(
+                filename=log_path / f"{app_name}_error.log",
+                maxBytes=5 * 1024 * 1024,  # 5MB
+                backupCount=2
+            )
+            error_handler.setLevel(logging.ERROR)
+            error_handler.setFormatter(CompactJSONFormatter())
+            error_handler.set_name("error_handler")
+            root_logger.addHandler(error_handler)
+        
+        # Suppress noisy loggers
+        logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+        logging.getLogger("httpx").setLevel(logging.WARNING)
+        logging.getLogger("asyncio").setLevel(logging.WARNING)
+        
+        # Ensure no propagation issues
+        logging.getLogger("api").propagate = True
+        
+        # Mark as configured AFTER successful setup
+        _logging_configured = True
+        
+        # Log successful initialization
+        logging.getLogger(__name__).info("Logging system initialized successfully")
+
+def reset_logging_configuration() -> None:
+    """Reset logging configuration for testing purposes"""
+    global _logging_configured
+    with _logging_lock:
+        _logging_configured = False
+
+def is_logging_configured() -> bool:
+    """Check if logging has been configured"""
+    return _logging_configured
+
+def reset_logging_configuration() -> None:
+    """Reset logging configuration for testing purposes"""
+    global _logging_configured
+    with _logging_lock:
+        _logging_configured = False
+
+def is_logging_configured() -> bool:
+    """Check if logging has been configured"""
+    return _logging_configured

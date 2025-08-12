@@ -4,6 +4,7 @@ AI-powered website builder backend built with FastAPI.
 
 ## Quick Start
 
+### Option 1: Docker (Recommended)
 ```bash
 cd server
 
@@ -13,6 +14,43 @@ docker-compose -f docker-compose.dev.yml up --build
 # Start with database & tools
 docker-compose --profile database --profile tools up -d
 ```
+
+### Option 2: Local Development (Without Docker)
+```bash
+cd server
+
+# Create virtual environment
+python -m venv venv
+
+# Activate virtual environment
+# Windows
+venv\Scripts\activate
+# Mac/Linux
+source venv/bin/activate
+
+# Install dependencies
+pip install -r requirements.txt
+
+# Copy environment file
+cp .env
+
+# Edit .env file with your configuration
+# Set required environment variables:
+# LOG_LEVEL=DEBUG
+# ENV=development
+# DEBUG=true
+
+# Run the server
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+# Or alternatively
+python app/main.py
+```
+
+### Prerequisites for Local Development
+- Python 3.10 or higher
+- pip package manager
+- Virtual environment (recommended)
 
 ## Features
 
@@ -46,6 +84,10 @@ PORT=8000             # Server port
 
 # Optional
 DEBUG=false           # Enable debug mode
+
+# For local development, also set:
+ANTHROPIC_API_KEY=your_claude_api_key  # For Claude model
+OPENAI_API_KEY=your_openai_api_key     # For OpenAI models
 ```
 
 ## API Documentation

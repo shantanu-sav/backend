@@ -3,7 +3,6 @@ import logging
 from typing import Dict, List, Tuple, Optional
 from abc import ABC, abstractmethod
 
-from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -28,45 +27,6 @@ class BaseProvider(ABC):
         pass
 
 
-class GeminiProvider(BaseProvider):
-    """Google Gemini AI provider."""
-    
-    def __init__(self, api_key: Optional[str]):
-        self.api_key = api_key
-        self.model = None
-        if self.api_key:
-            try:
-                self.model = ChatGoogleGenerativeAI(
-                    model="gemini-1.5-flash",
-                    google_api_key=api_key,
-                    temperature=0.7,
-                    max_output_tokens=4000,
-                    convert_system_message_to_human=True
-                )
-                logger.info("Gemini provider initialized successfully")
-            except Exception as e:
-                logger.error(f"Failed to initialize Gemini: {e}")
-
-    def is_available(self) -> bool:
-        return bool(self.api_key and self.model)
-
-    def generate(self, prompt: str) -> str:
-        if not self.model:
-            raise Exception("Gemini model not initialized")
-        
-        start_time = time.time()
-        messages = [
-            SystemMessage(content="You are an expert web developer. Generate only valid HTML code."),
-            HumanMessage(content=prompt)
-        ]
-        
-        response = self.model.invoke(messages)
-        end_time = time.time()
-        
-        logger.info(f"Gemini - Time taken: {end_time - start_time:.2f}s")
-        return response.content
-
-
 class OpenAIProvider(BaseProvider):
     """OpenAI GPT provider."""
     
@@ -78,8 +38,8 @@ class OpenAIProvider(BaseProvider):
                 self.model = ChatOpenAI(
                     model="gpt-4o",
                     openai_api_key=api_key,
-                    temperature=0.7,
-                    max_tokens=4000
+                    temperature=settings.openai_temperature,
+                    max_tokens=settings.openai_max_tokens
                 )
                 logger.info("OpenAI provider initialized successfully")
             except Exception as e:
@@ -120,8 +80,8 @@ class ClaudeProvider(BaseProvider):
                 self.model = ChatAnthropic(
                     model="claude-sonnet-4-20250514",
                     anthropic_api_key=api_key,
-                    temperature=0.4,
-                    max_tokens=15000
+                    temperature=settings.claude_temperature,
+                    max_tokens=settings.claude_max_tokens
                 )
                 logger.info("Claude provider initialized successfully")
             except Exception as e:

@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from .api.v1.helper.auth import JWTMiddleware
 from .api.v1.router.health_router import router as health_router
 from .api.v1.router.generate_router import router as generate_router
@@ -17,13 +18,13 @@ import uvicorn
 import os
 
 
-# Configure logging
+# Configure logging using settings
 setup_logging(
-    log_level=os.getenv("LOG_LEVEL", "INFO"),
+    log_level=settings.log_level,
     log_dir=os.getenv("LOG_DIR", "logs"),
     app_name="vibe_coder",
     compact=True,
-    dev_mode=os.getenv("ENV", "production") == "development"
+    dev_mode=settings.debug
 )
 
 # Setup logging context filter
@@ -42,6 +43,10 @@ app = FastAPI(
     version="1.0.0",
     debug=settings.debug
 )
+
+# Ensure app/static directory exists before mounting
+os.makedirs("app/static", exist_ok=True)
+app.mount("/preview", StaticFiles(directory="app/static", html=True), name="preview")
 
 # Add middleware
 app.add_middleware(RequestIDMiddleware)
@@ -62,7 +67,8 @@ app.add_middleware(
         "/redoc", 
         "/openapi.json", 
         "/auth/create_token", 
-        "/auth/refresh",
+        "/auth/refresh",               
+        "/preview/"
     ]
 )
 
@@ -80,18 +86,6 @@ async def startup():
     logger.info("🚀 Vibe Coder API started")
 
 @app.on_event("shutdown")
-async def shutdown():
-    logger.info("👋 Vibe Coder API stopped")
-
-# Run with uvicorn if executed directly
-if __name__ == "__main__":
-    uvicorn.run(
-        "app.main:app",
-        host="0.0.0.0",
-        port=int(os.getenv("PORT", 8000)),
-        reload=settings.debug,
-        log_config=None
-    )
 async def shutdown():
     """Cleanup resources on shutdown"""
     logger.info("👋 Vibe Coder API shutting down")
