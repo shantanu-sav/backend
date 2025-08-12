@@ -6,20 +6,26 @@ from app.core.config import settings
 
 class ModelType(str, Enum):
     """Available AI model types."""
+
     OPENAI = "openai"
     CLAUDE = "claude"
 
 
 class GenerateRequest(BaseModel):
     """Request schema for website generation."""
+
     prompt: str = Field(
-        ..., 
-        min_length=1, 
-        max_length=settings.max_prompt_length, 
-        description="Description of the website to generate"
+        ...,
+        min_length=1,
+        max_length=settings.max_prompt_length,
+        description="Description of the website to generate",
     )
-    model: Optional[ModelType] = Field(ModelType.CLAUDE, description="AI model to use for generation")
-    use_fallback: Optional[bool] = Field(True, description="Whether to use fallback models if primary fails")
+    model: Optional[ModelType] = Field(
+        ModelType.CLAUDE, description="AI model to use for generation"
+    )
+    use_fallback: Optional[bool] = Field(
+        True, description="Whether to use fallback models if primary fails"
+    )
 
 
 class GenerateResponse(BaseModel):
@@ -37,4 +43,6 @@ class AvailableModelsResponse(BaseModel):
 
     available_models: List[str]
     total_count: int
-    model_info: Optional[Dict[str, Any]] = Field(None, description="Model configuration and fallback information")
+    model_info: Optional[Dict[str, Any]] = Field(
+        None, description="Model configuration and fallback information"
+    )
