@@ -2,6 +2,7 @@ import time
 import logging
 from typing import Dict, List, Tuple, Optional
 from abc import ABC, abstractmethod
+from pydantic.v1 import SecretStr
 
 from langchain_openai import ChatOpenAI
 from langchain_anthropic import ChatAnthropic
@@ -43,7 +44,7 @@ class OpenAIProvider(BaseProvider):
                     model="gpt-5",
                     temperature=1,
                     max_completion_tokens=20000,
-                    openai_api_key=api_key,
+                    openai_api_key=api_key
                 )
                 logger.info("OpenAI provider initialized successfully")
             except Exception as e:
@@ -91,7 +92,7 @@ class ClaudeProvider(BaseProvider):
                     model="claude-sonnet-4-20250514",
                     anthropic_api_key=api_key,
                     temperature=settings.claude_temperature,
-                    max_tokens=settings.claude_max_tokens,
+                    max_tokens=settings.claude_max_tokens
                 )
                 logger.info("Claude provider initialized successfully")
             except Exception as e:
@@ -146,19 +147,15 @@ class ModelManager:
         logger.info("Initializing ModelManager...")
 
         self.providers: Dict[str, BaseProvider] = {
-            "openai": OpenAIProvider(api_key=settings.openai_api_key),
-            "claude": ClaudeProvider(api_key=settings.anthropic_api_key),
+            'openai': OpenAIProvider(api_key=settings.openai_api_key),
+            'claude': ClaudeProvider(api_key=settings.anthropic_api_key),
         }
 
         available_models = self.get_available_models()
-        logger.info(
-            f"ModelManager initialized with {len(available_models)} available models: {available_models}"
-        )
-
-        self.website_prompt_template = ChatPromptTemplate.from_messages(
-            [
-                SystemMessagePromptTemplate.from_template(
-                    """
+        logger.info(f"ModelManager initialized with {len(available_models)} available models: {available_models}")
+        
+        self.website_prompt_template = ChatPromptTemplate.from_messages([
+            SystemMessagePromptTemplate.from_template("""
 Expert web developer and professional UI designer: Create a modern, aesthetically pleasing website with fresh design.
 
 MUST:
@@ -187,10 +184,8 @@ INCLUDE:
 - Strategic placement of conversion elements
 - Cross-browser compatible features (avoid experimental CSS)
 - Return ONLY complete HTML with embedded CSS
-"""
-                ),
-                HumanMessagePromptTemplate.from_template(
-                    """
+"""),
+            HumanMessagePromptTemplate.from_template("""
 Build a modern, fresh website with excellent design for:
 
 {user_prompt}
@@ -248,9 +243,7 @@ Build a modern, fresh website with excellent design for:
             logger.error(f"Error generating content with {model_type}: {str(e)}")
             raise Exception(f"Error generating content with {model_type}: {str(e)}")
 
-    def generate_with_fallback(
-        self, prompt: str, preferred_model: str = "openai"
-    ) -> Tuple[str, str]:
+    def generate_with_fallback(self, prompt: str, preferred_model: str = "openai") -> Tuple[str, str]:
         """Generate content with fallback to other available models."""
         available_models = self.get_available_models()
 
@@ -258,63 +251,32 @@ Build a modern, fresh website with excellent design for:
             raise Exception("No AI models are configured or available")
 
         # Try preferred model first
-        result = self._try_preferred_model(prompt, preferred_model, available_models)
-        if result:
-            return result
+        if preferred_model in available_models:
+            try:
+                content = self.generate_content(prompt, preferred_model)
+                return content, preferred_model
+            except Exception as e:
+                logger.warning(f"Preferred model {preferred_model} failed: {e}")
 
-        # Try OpenAI fallback
-        result = self._try_openai_fallback(prompt, preferred_model, available_models)
-        if result:
-            return result
+        # Use OpenAI as the first fallback if available
+        if 'openai' in available_models and 'openai' != preferred_model:
+            try:
+                content = self.generate_content(prompt, 'openai')
+                return content, 'openai'
+            except Exception as e:
+                logger.warning(f"OpenAI fallback failed: {e}")
 
-        # Try remaining models
-        result = self._try_remaining_models(prompt, preferred_model, available_models)
-        if result:
-            return result
-
-        raise Exception("All available models failed to generate content")
-
-    def _try_preferred_model(
-        self, prompt: str, preferred_model: str, available_models: List[str]
-    ) -> Optional[Tuple[str, str]]:
-        """Try the preferred model first."""
-        if preferred_model not in available_models:
-            return None
-
-        try:
-            content = self.generate_content(prompt, preferred_model)
-            return content, preferred_model
-        except Exception as e:
-            logger.warning(f"Preferred model {preferred_model} failed: {e}")
-            return None
-
-    def _try_openai_fallback(
-        self, prompt: str, preferred_model: str, available_models: List[str]
-    ) -> Optional[Tuple[str, str]]:
-        """Try OpenAI as the first fallback if available."""
-        if "openai" not in available_models or "openai" == preferred_model:
-            return None
-
-        try:
-            content = self.generate_content(prompt, "openai")
-            return content, "openai"
-        except Exception as e:
-            logger.warning(f"OpenAI fallback failed: {e}")
-            return None
-
-    def _try_remaining_models(
-        self, prompt: str, preferred_model: str, available_models: List[str]
-    ) -> Optional[Tuple[str, str]]:
-        """Try any remaining available models."""
+        # Try any other available models
         for model in available_models:
-            if model != preferred_model and model != "openai":
+            if model != preferred_model and model != 'openai':
                 try:
                     content = self.generate_content(prompt, model)
                     return content, model
                 except Exception as e:
                     logger.warning(f"Model {model} failed: {e}")
                     continue
-        return None
+
+        raise Exception("All available models failed to generate content")
 
     def _clean_response(self, content: str) -> str:
         """Clean up markdown code blocks if present."""
