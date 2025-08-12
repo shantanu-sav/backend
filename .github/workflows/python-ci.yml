@@ -1,20 +1,12 @@
 name: Vibe Coder Backend CI/CD
 
 on:
-  push:
-    branches: [ "*" ]  # Run on main, develop, and feature branches
   pull_request:
-    branches: [ "main", "dev"]  # Run on PRs to main and develop
+    branches: [ "main", "dev" ]  # Run on PRs to main and develop
 
 env:
   PYTHON_VERSION: "3.12"
 
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
-  checks: write
-  
 
 jobs:
   lint-and-type-check:
