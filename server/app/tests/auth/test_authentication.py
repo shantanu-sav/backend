@@ -105,6 +105,3 @@ class TestAuthentication:
         data = response.json()
         assert data["valid"] is True
         assert data["username"] == "admin"
-
-
-#

@@ -10,9 +10,10 @@ httpx>=0.25.2
 
 # LangChain Dependencies
 langchain-core>=0.2.40
-langchain-openai==0.1.25
+langchain-openai
 langchain-anthropic==0.1.23
 langchain-google-genai==1.0.10
+PyJWT==2.8.0
 
 # Development Tools
 flake8>=6.1.0

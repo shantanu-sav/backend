@@ -4,7 +4,6 @@ from typing import Dict, List, Tuple, Optional
 from abc import ABC, abstractmethod
 from pydantic.v1 import SecretStr
 
-from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -33,47 +32,6 @@ class BaseProvider(ABC):
         pass
 
 
-class GeminiProvider(BaseProvider):
-    """Google Gemini AI provider."""
-
-    def __init__(self, api_key: Optional[str]):
-        self.api_key = api_key
-        self.model = None
-        if self.api_key:
-            try:
-                self.model = ChatGoogleGenerativeAI(
-                    model="gemini-1.5-flash",
-                    api_key=SecretStr(api_key) if api_key else None,
-                    temperature=0.7,
-                    max_output_tokens=4000,
-                    convert_system_message_to_human=True,
-                )
-                logger.info("Gemini provider initialized successfully")
-            except Exception as e:
-                logger.error(f"Failed to initialize Gemini: {e}")
-
-    def is_available(self) -> bool:
-        return bool(self.api_key and self.model)
-
-    def generate(self, prompt: str) -> str:
-        if not self.model:
-            raise Exception("Gemini model not initialized")
-
-        start_time = time.time()
-        messages = [
-            SystemMessage(
-                content="You are an expert web developer. Generate only valid HTML code."
-            ),
-            HumanMessage(content=prompt),
-        ]
-
-        response = self.model.invoke(messages)
-        end_time = time.time()
-
-        logger.info(f"Gemini - Time taken: {end_time - start_time:.2f}s")
-        return str(response.content)
-
-
 class OpenAIProvider(BaseProvider):
     """OpenAI GPT provider."""
 
@@ -83,10 +41,10 @@ class OpenAIProvider(BaseProvider):
         if self.api_key and self.api_key != "your_openai_api_key_here":
             try:
                 self.model = ChatOpenAI(
-                    model="gpt-4o",
-                    api_key=SecretStr(api_key) if api_key else None,
-                    temperature=0.7,
-                    max_tokens=4000,
+                    model="gpt-5",
+                    temperature=1,
+                    max_completion_tokens=20000,
+                    openai_api_key=api_key
                 )
                 logger.info("OpenAI provider initialized successfully")
             except Exception as e:
@@ -128,16 +86,13 @@ class ClaudeProvider(BaseProvider):
     def __init__(self, api_key: Optional[str]):
         self.api_key = api_key
         self.model = None
-        if self.api_key and self.api_key != "your_anthropic_api_key_here":
+        if self.api_key:
             try:
                 self.model = ChatAnthropic(
-                    model_name="claude-3-sonnet-20240229",
-                    api_key=SecretStr(api_key) if api_key else None,
-                    temperature=0.7,
-                    max_tokens_to_sample=8000,
-                    timeout=None,
-                    stop=None,
-                    base_url=None,
+                    model="claude-sonnet-4-20250514",
+                    anthropic_api_key=api_key,
+                    temperature=settings.claude_temperature,
+                    max_tokens=settings.claude_max_tokens
                 )
                 logger.info("Claude provider initialized successfully")
             except Exception as e:
@@ -192,44 +147,60 @@ class ModelManager:
         logger.info("Initializing ModelManager...")
 
         self.providers: Dict[str, BaseProvider] = {
-            "gemini": GeminiProvider(api_key=settings.google_api_key),
-            "openai": OpenAIProvider(api_key=settings.openai_api_key),
-            "claude": ClaudeProvider(api_key=settings.anthropic_api_key),
+            'openai': OpenAIProvider(api_key=settings.openai_api_key),
+            'claude': ClaudeProvider(api_key=settings.anthropic_api_key),
         }
 
         available_models = self.get_available_models()
-        logger.info(
-            f"ModelManager initialized with {len(available_models)} available models: {available_models}"
-        )
-
-        self.website_prompt_template = ChatPromptTemplate.from_messages(
-            [
-                SystemMessagePromptTemplate.from_template(
-                    """
-Expert web developer: Create a visually stunning, production-ready website.
+        logger.info(f"ModelManager initialized with {len(available_models)} available models: {available_models}")
+        
+        self.website_prompt_template = ChatPromptTemplate.from_messages([
+            SystemMessagePromptTemplate.from_template("""
+Expert web developer and professional UI designer: Create a modern, aesthetically pleasing website with fresh design.
 
 MUST:
 - Output ONLY valid HTML5 with CSS in <style> tags
 - Use semantic HTML, CSS Grid/Flexbox, and accessibility standards
-- Design vibrant, creative UI with animations and hover effects
+- Create a FRESH, MODERN design with clean aesthetics and current design trends
+- Include subtle animations and micro-interactions for engagement
 - Include real, engaging content (no placeholders)
 - Ensure mobile-first, fast-loading, SEO-optimized design
+- Use real image URLs for all RELEVANTimages (no placeholder images)
+- Create a professional, business-oriented design that inspires trust
+- Ensure cross-browser compatibility especially with Microsoft Edge
+- Generate a COMPLETE website with all necessary code
+- If user specifies a theme or style, strictly follow it and enhance it
+- Create a RELEVANT business name and logo that matches the website purpose
 
 INCLUDE:
-- Header, nav, content, footer with vivid copy and CTAs
-- CSS variables, modern typography, bold color palette
+- Professional, compact logo and brand identity in header
+- Modern navigation with clear information architecture
+- Thoughtfully chosen typography and spacing for readability
+- Purposeful color palette (3-4 colors maximum) that enhances the brand
+- High-quality imagery that aligns with the website's purpose
 - Descriptive alt text for images
-"""
-                ),
-                HumanMessagePromptTemplate.from_template(
-                    """
-Build a creative, professional website for:
+- Business-focused sections organized in a logical flow
+- White space and visual hierarchy to guide users' attention
+- Strategic placement of conversion elements
+- Cross-browser compatible features (avoid experimental CSS)
+- Return ONLY complete HTML with embedded CSS
+"""),
+            HumanMessagePromptTemplate.from_template("""
+Build a modern, fresh website with excellent design for:
 
 {user_prompt}
 
-- Match the prompt's intent with a unique, engaging structure
+- Create a relevant, memorable business name and logo that fits the website purpose
+- Design with current web trends and professional aesthetics
+- Use a clean, uncluttered layout with purposeful white space
+- Ensure harmonious color palette (3-4 colors) that enhances the brand
+- Include subtle animations and hover effects that feel natural
 - Generate all sections with vibrant, relevant content
-- Ensure user-friendly, visually striking design
+- Ensure user-friendly, visually striking design that feels current
+- Include real images with appropriate URLs (no placeholder images)
+- Create a business-oriented layout that drives conversions
+- Ensure cross-browser compatibility, especially with Microsoft Edge
+- Follow any theme or style specifications exactly and enhance them beautifully
 - Return ONLY complete HTML with embedded CSS
 """
                 ),
@@ -244,7 +215,7 @@ Build a creative, professional website for:
             name for name, provider in self.providers.items() if provider.is_available()
         ]
 
-    def generate_content(self, prompt: str, model_type: str = "gemini") -> str:
+    def generate_content(self, prompt: str, model_type: str = "claude") -> str:
         """Generate content using specified model."""
         if model_type not in self.providers:
             raise ValueError(f"Unknown model type: {model_type}")
@@ -272,9 +243,7 @@ Build a creative, professional website for:
             logger.error(f"Error generating content with {model_type}: {str(e)}")
             raise Exception(f"Error generating content with {model_type}: {str(e)}")
 
-    def generate_with_fallback(
-        self, prompt: str, preferred_model: str = "gemini"
-    ) -> Tuple[str, str]:
+    def generate_with_fallback(self, prompt: str, preferred_model: str = "openai") -> Tuple[str, str]:
         """Generate content with fallback to other available models."""
         available_models = self.get_available_models()
 
@@ -289,9 +258,17 @@ Build a creative, professional website for:
             except Exception as e:
                 logger.warning(f"Preferred model {preferred_model} failed: {e}")
 
-        # Try other available models
+        # Use OpenAI as the first fallback if available
+        if 'openai' in available_models and 'openai' != preferred_model:
+            try:
+                content = self.generate_content(prompt, 'openai')
+                return content, 'openai'
+            except Exception as e:
+                logger.warning(f"OpenAI fallback failed: {e}")
+
+        # Try any other available models
         for model in available_models:
-            if model != preferred_model:
+            if model != preferred_model and model != 'openai':
                 try:
                     content = self.generate_content(prompt, model)
                     return content, model
