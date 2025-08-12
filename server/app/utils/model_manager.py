@@ -258,22 +258,54 @@ Build a modern, fresh website with excellent design for:
             raise Exception("No AI models are configured or available")
 
         # Try preferred model first
-        if preferred_model in available_models:
-            try:
-                content = self.generate_content(prompt, preferred_model)
-                return content, preferred_model
-            except Exception as e:
-                logger.warning(f"Preferred model {preferred_model} failed: {e}")
+        result = self._try_preferred_model(prompt, preferred_model, available_models)
+        if result:
+            return result
 
-        # Use OpenAI as the first fallback if available
-        if "openai" in available_models and "openai" != preferred_model:
-            try:
-                content = self.generate_content(prompt, "openai")
-                return content, "openai"
-            except Exception as e:
-                logger.warning(f"OpenAI fallback failed: {e}")
+        # Try OpenAI fallback
+        result = self._try_openai_fallback(prompt, preferred_model, available_models)
+        if result:
+            return result
 
-        # Try any other available models
+        # Try remaining models
+        result = self._try_remaining_models(prompt, preferred_model, available_models)
+        if result:
+            return result
+
+        raise Exception("All available models failed to generate content")
+
+    def _try_preferred_model(
+        self, prompt: str, preferred_model: str, available_models: List[str]
+    ) -> Optional[Tuple[str, str]]:
+        """Try the preferred model first."""
+        if preferred_model not in available_models:
+            return None
+
+        try:
+            content = self.generate_content(prompt, preferred_model)
+            return content, preferred_model
+        except Exception as e:
+            logger.warning(f"Preferred model {preferred_model} failed: {e}")
+            return None
+
+    def _try_openai_fallback(
+        self, prompt: str, preferred_model: str, available_models: List[str]
+    ) -> Optional[Tuple[str, str]]:
+        """Try OpenAI as the first fallback if available."""
+        if "openai" not in available_models or "openai" == preferred_model:
+            return None
+
+        try:
+            content = self.generate_content(prompt, "openai")
+            return content, "openai"
+        except Exception as e:
+            logger.warning(f"OpenAI fallback failed: {e}")
+            return None
+
+    def _try_remaining_models(
+        self, prompt: str, preferred_model: str, available_models: List[str]
+    ) -> Optional[Tuple[str, str]]:
+        """Try any remaining available models."""
         for model in available_models:
             if model != preferred_model and model != "openai":
                 try:
@@ -282,8 +314,7 @@ Build a modern, fresh website with excellent design for:
                 except Exception as e:
                     logger.warning(f"Model {model} failed: {e}")
                     continue
-
-        raise Exception("All available models failed to generate content")
+        return None
 
     def _clean_response(self, content: str) -> str:
         """Clean up markdown code blocks if present."""
