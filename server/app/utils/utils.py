@@ -11,27 +11,24 @@ def setup_logging():
     """
     log_level = os.getenv('LOG_LEVEL', 'INFO').upper()
     
-    # Create logs directory if it doesn't exist
-    log_dir = '/app/logs' if os.path.exists('/app') else './logs'
-    os.makedirs(log_dir, exist_ok=True)
-    
-    # Configure logging
+    # Configure logging for Docker (stdout/stderr)
     logging.basicConfig(
         level=getattr(logging, log_level),
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
         handlers=[
-            logging.StreamHandler(sys.stdout),
-            logging.FileHandler(f'{log_dir}/app.log')
-        ]
+            logging.StreamHandler(sys.stdout)
+        ],
+        force=True  # Override any existing configuration
     )
     
-    # Set specific log levels
+    # Set specific log levels for better visibility
     logging.getLogger("uvicorn").setLevel(logging.INFO)
+    logging.getLogger("uvicorn.access").setLevel(logging.INFO)
     logging.getLogger("fastapi").setLevel(logging.INFO)
     
-    # Disable some noisy loggers in production
-    if log_level != 'DEBUG':
-        logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+    # Enable app-specific logging
+    logger = logging.getLogger(__name__)
+    logger.info(f"Logging configured with level: {log_level}")
 
 
 def log_request_info(method: str, path: str, client_ip: str, status_code: int):
