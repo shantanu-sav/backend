@@ -268,7 +268,7 @@ Build a modern, fresh website with excellent design for:
 
         # Try any other available models
         for model in available_models:
-            if model != preferred_model and model != 'openai':
+            if model != preferred_model and model != "openai":
                 try:
                     content = self.generate_content(prompt, model)
                     return content, model
