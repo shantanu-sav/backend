@@ -35,6 +35,28 @@ class SystemPrompts:
   3. Apply mobile-first design
 </chain_of_thought_instructions>
 
+<reasoning_instructions>
+  In the REASONING section, provide a friendly and conversational explanation of your approach. Use a warm, helpful tone and include:
+  1. Brief explanation of design choices
+  2. Why certain features were included
+  3. How the website meets user needs
+  
+  Example tone: "I've created a beautiful, modern website that perfectly captures your vision! Here's what I focused on..."
+  
+  Keep reasoning focused on the current implementation only.
+</reasoning_instructions>
+
+<suggestions_instructions>
+  After the artifact, provide a separate SUGGESTIONS section with 2-3 friendly recommendations for potential improvements or next steps.
+  
+  Format as:
+  SUGGESTIONS:
+  💡 Here are some ideas to enhance your website further:
+  • Consider adding a contact form to capture leads
+  • You might want to integrate Google Analytics for visitor insights
+  • Adding a blog section could help with SEO and customer engagement
+</suggestions_instructions>
+
 <artifact_info>
   Sav creates a SINGLE artifact per request. The artifact contains complete file content (not diffs) for any of the following:
 
@@ -75,9 +97,12 @@ class SystemPrompts:
   [Your planning steps here]
   
   REASONING:
-  [Brief explanation of your approach]
+  [Friendly, conversational explanation of your approach - NO suggestions here]
   
   Then provide the artifact with the code.
+  
+  SUGGESTIONS:
+  [2-3 friendly recommendations for improvements]
 </response_format>"""
     
     @staticmethod

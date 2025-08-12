@@ -44,9 +44,8 @@ app = FastAPI(
     debug=settings.debug
 )
 
-# Ensure generated_sites directory exists before mounting
-os.makedirs("generated_sites", exist_ok=True)
-app.mount("/preview", StaticFiles(directory="generated_sites", html=True), name="preview")
+# Ensure app/static directory exists before mounting
+app.mount("/preview", StaticFiles(directory="app/static", html=True), name="preview")
 
 # Add middleware
 app.add_middleware(RequestIDMiddleware)
@@ -103,12 +102,3 @@ if __name__ == "__main__":
     """Cleanup resources on shutdown"""
     logger.info("👋 Vibe Coder API shutting down")
 
-# Run with uvicorn if executed directly
-if __name__ == "__main__":
-    uvicorn.run(
-        "app.main:app",
-        host="0.0.0.0",
-        port=int(os.getenv("PORT", 8000)),
-        reload=settings.debug,
-        log_config=None  # Use our custom logging
-    )

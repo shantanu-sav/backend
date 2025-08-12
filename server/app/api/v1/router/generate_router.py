@@ -103,9 +103,11 @@ class StreamingContentParser:
         self.sections_found = set()
         self.last_thought_sent = 0
         self.last_reasoning_sent = 0
+        self.last_suggestions_sent = 0
         self.section_boundaries = {
             "THOUGHT:": "thought",
-            "REASONING:": "reasoning"
+            "REASONING:": "reasoning",
+            "SUGGESTIONS:": "suggestions"
         }
     
     def process_token(self, token: str):
@@ -163,6 +165,20 @@ class StreamingContentParser:
                     })
                     self.last_reasoning_sent = len(current_reasoning)
         
+        # Extract and stream incremental suggestions content (after artifacts)
+        if "SUGGESTIONS:" in self.accumulated:
+            suggestions_start = self.accumulated.find("SUGGESTIONS:") + 12
+            current_suggestions = self.accumulated[suggestions_start:].strip()
+            if len(current_suggestions) > self.last_suggestions_sent:
+                new_content = current_suggestions[self.last_suggestions_sent:]
+                if new_content.strip():
+                    events.append({
+                        "type": "suggestions_chunk",
+                        "content": new_content,
+                        "full_content": current_suggestions
+                    })
+                    self.last_suggestions_sent = len(current_suggestions)
+        
         return events
     
     def extract_final_sections(self):
@@ -204,9 +220,16 @@ class StreamingContentParser:
                 if action_end > action_start:
                     code = artifact_content[action_start:action_end].strip()
         
+        # Extract suggestions
+        suggestions = ""
+        if "SUGGESTIONS:" in content:
+            start = content.find("SUGGESTIONS:") + 12
+            suggestions = content[start:].strip()
+
         return {
             "thought": thought,
             "reasoning": reasoning,
+            "suggestions": suggestions,
             "code": code  # Only for internal saving
         }
 
