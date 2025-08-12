@@ -176,13 +176,3 @@ def reset_logging_configuration() -> None:
 def is_logging_configured() -> bool:
     """Check if logging has been configured"""
     return _logging_configured
-
-def reset_logging_configuration() -> None:
-    """Reset logging configuration for testing purposes"""
-    global _logging_configured
-    with _logging_lock:
-        _logging_configured = False
-
-def is_logging_configured() -> bool:
-    """Check if logging has been configured"""
-    return _logging_configured
