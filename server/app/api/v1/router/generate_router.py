@@ -206,11 +206,11 @@ async def generate_sse_events(prompt: str, user_id: str, model: str = "claude", 
                     # Get final result and save files
                     final_result = parser.get_final_result()
                     
-                    logger.info("🏁 Generation complete")
+                    logger.info("Generation complete")
                     
                     # Save artifact files if present
                     if final_result['artifact'] and project_id:
-                        logger.info(f"💾 Saving {len(final_result['artifact'])} files")
+                        logger.info(f"Saving {len(final_result['artifact'])} files")
                         await _save_artifact_files(final_result['artifact'], project_id)
 
                         yield f"data: {json.dumps({
