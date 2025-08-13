@@ -1,0 +1,73 @@
+# fly.toml app configuration file for staging environment
+# See https://fly.io/docs/reference/configuration/ for information about how to use this file.
+
+app = 'vibe-coder-backend-staging'
+primary_region = 'iad'
+
+[build]
+
+[env]
+  PORT = '8000'
+  PYTHONDONTWRITEBYTECODE = '1'
+  PYTHONUNBUFFERED = '1'
+  ENVIRONMENT = 'staging'
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = true
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ['app']
+
+[[http_service.checks]]
+  grace_period = '10s'
+  interval = '30s'
+  method = 'GET'
+  timeout = '10s'
+  path = '/health'
+
+[vm]
+  memory = '512mb'
+  cpu_kind = 'shared'
+  cpus = 1
+
+[[mounts]]
+  source = 'logs_data'
+  destination = '/app/logs'
+
+[[services]]
+  protocol = 'tcp'
+  internal_port = 8000
+  processes = ['app']
+
+  [[services.ports]]
+    port = 80
+    handlers = ['http']
+    force_https = true
+
+  [[services.ports]]
+    port = 443
+    handlers = ['tls', 'http']
+
+  [services.concurrency]
+    type = 'connections'
+    hard_limit = 25
+    soft_limit = 20
+
+  [[services.tcp_checks]]
+    grace_period = '10s'
+    interval = '15s'
+    restart_limit = 0
+    timeout = '2s'
+
+  [[services.http_checks]]
+    interval = '30s'
+    grace_period = '10s'
+    method = 'GET'
+    path = '/health'
+    protocol = 'http'
+    restart_limit = 0
+    timeout = '10s'
+    tls_skip_verify = false
+    headers = {}
