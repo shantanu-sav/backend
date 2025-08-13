@@ -44,6 +44,18 @@ ehthumbs.db
 Thumbs.db
 
 # Temporary files
-*.tmp
-*.temp
-validate_changes.py
+#*.tmp
+#*.temp
+#validate_changes.py
+
+#{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run CI Pipeline Locally",
+			"type": "shell",
+			"command": "cd server && C:/Users/Shamali/Desktop/vibe_coder_backend/vibe_coder_backend/.venv/Scripts/python.exe -m pytest",
+			"group": "test"
+		}
+	]
+#}

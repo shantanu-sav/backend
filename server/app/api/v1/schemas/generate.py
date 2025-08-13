@@ -37,4 +37,6 @@ class AvailableModelsResponse(BaseModel):
 
     available_models: List[str]
     total_count: int
-    model_info: Optional[Dict[str, Any]] = Field(None, description="Model configuration and fallback information")
+    model_info: Optional[Dict[str, Any]] = Field(
+        None, description="Model configuration and fallback information"
+    )

@@ -51,29 +51,26 @@ async def generate_website(
 @router.get("/models", response_model=AvailableModelsResponse)
 async def get_available_models(current_user: dict = Depends(verify_token)):
     """Get list of available AI models."""
-    logger.info("Available models requested", extra={
-        "user_id": current_user['username']
-    })
-    
+    logger.info(
+        "Available models requested", extra={"user_id": current_user["username"]}
+    )
+
     # Use model_manager instead of model_service
     available_list = model_manager.get_available_models()
     current_fallback = None
-    
+
     # Based on your model_manager.py: OpenAI is hardcoded as first fallback
     if "claude" in available_list and "openai" in available_list:
         current_fallback = "openai"
     elif "claude" not in available_list and "openai" in available_list:
         current_fallback = None  # No fallback when OpenAI is primary
-    
+
     model_response = AvailableModelsResponse(
         available_models=available_list,
         total_count=len(available_list),
-        model_info={
-            "primary": "claude",
-            "current_fallback": current_fallback
-        }
+        model_info={"primary": "claude", "current_fallback": current_fallback},
     )
-    
+
     return model_response
 
 
