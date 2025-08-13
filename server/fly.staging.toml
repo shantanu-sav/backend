@@ -33,7 +33,7 @@ primary_region = 'iad'
   cpus = 1
 
 [[mounts]]
-  source = 'logs_data'
+  source = 'logs_volume_staging'
   destination = '/app/logs'
 
 [[services]]
