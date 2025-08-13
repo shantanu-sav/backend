@@ -96,153 +96,84 @@ class StreamCallbackHandler(AsyncCallbackHandler):
         await self.queue.put({"type": "done"})
 
 class StreamingContentParser:
-    """Ultra-efficient parser for streaming thought and reasoning only"""
+    """Optimized parser for Sav's savArtifact format matching bolt.diy efficiency"""
     
     def __init__(self):
-        self.accumulated = ""
-        self.sections_found = set()
-        self.last_thought_sent = 0
-        self.last_reasoning_sent = 0
-        self.last_suggestions_sent = 0
-        self.section_boundaries = {
-            "THOUGHT:": "thought",
-            "REASONING:": "reasoning",
-            "SUGGESTIONS:": "suggestions"
-        }
+        self.buffer = ""
+        self.artifact_detected = False
+        self.artifact_complete = False
     
     def process_token(self, token: str):
-        """Process single token and extract incremental content"""
-        self.accumulated += token
+        """Process tokens with minimal overhead"""
+        self.buffer += token
         events = []
         
-        # Check for new section markers
-        for marker, section_type in self.section_boundaries.items():
-            if marker in self.accumulated and section_type not in self.sections_found:
-                self.sections_found.add(section_type)
-                events.append({
-                    "type": "section_detected",
-                    "section": section_type,
-                    "marker": marker
-                })
+        # Efficient artifact detection
+        if not self.artifact_detected and "<savArtifact" in self.buffer:
+            self.artifact_detected = True
+            events.append({"type": "artifact_start"})
+            logger.info("🔍 Artifact detected")
         
-        # Extract and stream incremental thought content (stop before savArtifact)
-        if "THOUGHT:" in self.accumulated:
-            thought_start = self.accumulated.find("THOUGHT:") + 8
-            reasoning_pos = self.accumulated.find("REASONING:")
-            artifact_pos = self.accumulated.find("<savArtifact")
-            
-            # Stop at reasoning or artifact, whichever comes first
-            thought_end = min(filter(lambda x: x > -1, [
-                reasoning_pos if reasoning_pos > -1 else len(self.accumulated),
-                artifact_pos if artifact_pos > -1 else len(self.accumulated)
-            ]))
-            
-            current_thought = self.accumulated[thought_start:thought_end].strip()
-            if len(current_thought) > self.last_thought_sent:
-                new_content = current_thought[self.last_thought_sent:]
-                if new_content.strip():
-                    events.append({
-                        "type": "thought_chunk",
-                        "content": new_content,
-                        "full_content": current_thought
-                    })
-                    self.last_thought_sent = len(current_thought)
-        
-        # Extract and stream incremental reasoning content (stop before savArtifact)
-        if "REASONING:" in self.accumulated:
-            reasoning_start = self.accumulated.find("REASONING:") + 10
-            artifact_pos = self.accumulated.find("<savArtifact", reasoning_start)
-            reasoning_end = artifact_pos if artifact_pos > -1 else len(self.accumulated)
-            
-            current_reasoning = self.accumulated[reasoning_start:reasoning_end].strip()
-            if len(current_reasoning) > self.last_reasoning_sent:
-                new_content = current_reasoning[self.last_reasoning_sent:]
-                if new_content.strip() and not new_content.startswith("<"):  # Skip HTML artifacts
-                    events.append({
-                        "type": "reasoning_chunk", 
-                        "content": new_content,
-                        "full_content": current_reasoning
-                    })
-                    self.last_reasoning_sent = len(current_reasoning)
-        
-        # Extract and stream incremental suggestions content (after artifacts)
-        if "SUGGESTIONS:" in self.accumulated:
-            suggestions_start = self.accumulated.find("SUGGESTIONS:") + 12
-            current_suggestions = self.accumulated[suggestions_start:].strip()
-            if len(current_suggestions) > self.last_suggestions_sent:
-                new_content = current_suggestions[self.last_suggestions_sent:]
-                if new_content.strip():
-                    events.append({
-                        "type": "suggestions_chunk",
-                        "content": new_content,
-                        "full_content": current_suggestions
-                    })
-                    self.last_suggestions_sent = len(current_suggestions)
+        # Efficient completion detection
+        if self.artifact_detected and not self.artifact_complete and "</savArtifact>" in self.buffer:
+            self.artifact_complete = True
+            events.append({"type": "artifact_complete"})
+            logger.info("✅ Artifact complete")
         
         return events
     
-    def extract_final_sections(self):
-        """Extract final thought, reasoning and code from savArtifact"""
-        content = self.accumulated
+    def extract_artifact_files(self):
+        """Extract files using optimized regex matching bolt.diy approach"""
+        if not self.artifact_complete:
+            return None
         
-        # Extract thought
-        thought = ""
-        if "THOUGHT:" in content:
-            start = content.find("THOUGHT:") + 8
-            reasoning_pos = content.find("REASONING:", start)
-            artifact_pos = content.find("<savArtifact", start)
-            end = min(filter(lambda x: x > -1, [
-                reasoning_pos if reasoning_pos > -1 else len(content),
-                artifact_pos if artifact_pos > -1 else len(content)
-            ]))
-            thought = content[start:end].strip() if end > start else content[start:].strip()
+        # Find artifact boundaries efficiently
+        start_pos = self.buffer.find("<savArtifact")
+        end_pos = self.buffer.find("</savArtifact>") + len("</savArtifact>")
         
-        # Extract reasoning  
-        reasoning = ""
-        if "REASONING:" in content:
-            start = content.find("REASONING:") + 10
-            artifact_pos = content.find("<savArtifact", start)
-            end = artifact_pos if artifact_pos > -1 else len(content)
-            reasoning = content[start:end].strip() if end > start else content[start:].strip()
+        if start_pos == -1 or end_pos <= start_pos:
+            return None
         
-        # Extract code from savArtifact tags
-        code = ""
-        if "<savArtifact" in content and "</savArtifact>" in content:
-            artifact_start = content.find("<savArtifact")
-            artifact_end = content.find("</savArtifact>") + len("</savArtifact>")
-            artifact_content = content[artifact_start:artifact_end]
+        artifact_xml = self.buffer[start_pos:end_pos]
+        files = {}
+        
+        # Optimized regex extraction
+        import re
+        
+        # Single regex for all file extractions
+        pattern = r'<savAction\s+type="file"\s+filePath="([^"]+)"[^>]*>(.*?)</savAction>'
+        matches = re.finditer(pattern, artifact_xml, re.DOTALL)
+        
+        for match in matches:
+            file_path = match.group(1).strip()
+            content = match.group(2).strip()
             
-            # Extract HTML from savAction with filePath="/static/index.html"
-            if 'filePath="/static/index.html"' in artifact_content:
-                action_start = artifact_content.find('filePath="/static/index.html"')
-                action_start = artifact_content.find('>', action_start) + 1
-                action_end = artifact_content.find('</savAction>', action_start)
-                if action_end > action_start:
-                    code = artifact_content[action_start:action_end].strip()
+            if file_path and content:
+                clean_path = file_path.lstrip('/')
+                files[clean_path] = content
+                logger.info(f"📁 {clean_path} ({len(content)} chars)")
         
-        # Extract suggestions
-        suggestions = ""
-        if "SUGGESTIONS:" in content:
-            start = content.find("SUGGESTIONS:") + 12
-            suggestions = content[start:].strip()
-
+        logger.info(f"🎉 Extracted {len(files)} files")
+        return files if files else None
+    
+    def get_final_result(self):
+        """Get final result efficiently"""
         return {
-            "thought": thought,
-            "reasoning": reasoning,
-            "suggestions": suggestions,
-            "code": code  # Only for internal saving
+            "artifact": self.extract_artifact_files() if self.artifact_complete else None,
+            "complete": self.artifact_complete
         }
 
 async def generate_sse_events(prompt: str, user_id: str, model: str = "claude", project_id: str = None) -> AsyncGenerator[str, None]:
-    """Stream thought and reasoning incrementally, save code separately"""
+    """Efficient streaming matching bolt.diy approach"""
     
     queue = asyncio.Queue()
     parser = StreamingContentParser()
     
     try:
         full_prompt = SystemPrompts.get_frontend_prompt(prompt)
+        logger.info(f"🚀 Starting generation for project {project_id}")
         
-        # Initialize LLM
+        # Initialize LLM with streaming
         if model.lower() == "claude":
             llm = ChatAnthropic(
                 model="claude-sonnet-4-20250514",
@@ -254,55 +185,54 @@ async def generate_sse_events(prompt: str, user_id: str, model: str = "claude", 
         else:
             raise ValueError(f"Model {model} not supported")
         
-        # Start generation task
+        # Start generation
         generation_task = asyncio.create_task(
             llm.ainvoke([HumanMessage(content=full_prompt)])
         )
         
-        # Efficient streaming loop
+        # Stream processing loop
         while True:
             try:
-                event = await asyncio.wait_for(queue.get(), timeout=0.8)
+                event = await asyncio.wait_for(queue.get(), timeout=1.0)
                 
                 if event["type"] == "token":
-                    # Process token and get incremental updates
-                    section_events = parser.process_token(event["content"])
+                    # Process token and send any parser events
+                    parser_events = parser.process_token(event["content"])
                     
-                    # Stream all events (section detection + incremental content)
-                    for section_event in section_events:
-                        yield f"data: {json.dumps(section_event)}\n\n"
+                    for parser_event in parser_events:
+                        yield f"data: {json.dumps(parser_event)}\n\n"
                 
                 elif event["type"] == "done":
-                    # Extract final content
-                    final_content = parser.extract_final_sections()
+                    # Get final result and save files
+                    final_result = parser.get_final_result()
                     
-                    # Send final complete thought and reasoning (no code)
-                    stream_data = {
-                        "thought": final_content["thought"],
-                        "reasoning": final_content["reasoning"]
-                    }
-                    yield f"data: {json.dumps({'type': 'content_complete', 'data': stream_data})}\n\n"
+                    logger.info("🏁 Generation complete")
                     
-                    # Save HTML code to static directory (backend only)
-                    if final_content["code"] and project_id:
-                        try:
-                            static_dir = Path("app/static") / project_id
-                            static_dir.mkdir(parents=True, exist_ok=True)
-                            
-                            html_file = static_dir / "index.html"
-                            html_file.write_text(final_content["code"], encoding="utf-8")
-                            
-                            logger.info(f"HTML saved: {html_file}")
-                            yield f"data: {json.dumps({'type': 'file_saved', 'path': str(html_file)})}\n\n"
-                        except Exception as e:
-                            logger.error(f"Failed to save HTML: {e}")
-                            yield f"data: {json.dumps({'type': 'save_error', 'message': str(e)})}\n\n"
+                    # Save artifact files if present
+                    if final_result['artifact'] and project_id:
+                        logger.info(f"💾 Saving {len(final_result['artifact'])} files")
+                        await _save_artifact_files(final_result['artifact'], project_id)
+
+                        yield f"data: {json.dumps({
+                            'type': 'files_saved',
+                            'project_id': project_id,
+                            'files': list(final_result['artifact'].keys()),
+                            'file_count': len(final_result['artifact'])
+                        })}\n\n"
+                    else:
+                        logger.warning("⚠️ No artifacts found for saving")
                     
-                    # Send generation summary
-                    yield f"data: {json.dumps({'type': 'generation_complete', 'model': model})}\n\n"
+                    # Send completion event
+                    yield f"data: {json.dumps({
+                        'type': 'generation_complete',
+                        'project_id': project_id,
+                        'complete': final_result['complete']
+                    })}\n\n"
+
                     break
                 
                 elif event["type"] == "error":
+                    logger.error(f"❌ Generation error: {event}")
                     yield f"data: {json.dumps(event)}\n\n"
                     break
                     
@@ -314,11 +244,62 @@ async def generate_sse_events(prompt: str, user_id: str, model: str = "claude", 
         await generation_task
         
     except Exception as e:
-        logger.error(f"Stream generation failed: {e}")
+        logger.error(f"💥 Stream generation failed: {e}")
         yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
     
     finally:
         yield "data: [DONE]\n\n"
+
+async def _save_artifact_files(files: dict, project_id: str):
+    """Save fullstack application files with proper directory structure"""
+    try:
+        base_dir = Path("app/static") / project_id
+        base_dir.mkdir(parents=True, exist_ok=True)
+        
+        saved_files = []
+        
+        logger.info(f"💾 Saving {len(files)} files for project {project_id}")
+        
+        for relative_path, content in files.items():
+            if not content or not relative_path:
+                logger.warning(f"Skipping empty file: {relative_path}")
+                continue
+                
+            # Create full file path
+            file_path = base_dir / relative_path
+            
+            # Create parent directories
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            
+            # Write file content
+            file_path.write_text(content, encoding="utf-8")
+            saved_files.append(relative_path)
+            logger.info(f"✅ Saved: {relative_path}")
+        
+        if saved_files:
+            # Create a simple manifest
+            manifest = {
+                "project_id": project_id,
+                "type": "fullstack",
+                "files": saved_files,
+                "structure": {
+                    "client": [f for f in saved_files if f.startswith('client/')],
+                    "server": [f for f in saved_files if f.startswith('server/')],
+                    "root": [f for f in saved_files if '/' not in f]
+                },
+                "file_count": len(saved_files)
+            }
+            
+            manifest_path = base_dir / "project.json"
+            manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            
+            logger.info(f"🎉 Project created: {base_dir}")
+        else:
+            logger.error(f"❌ No files saved for project {project_id}")
+            
+    except Exception as e:
+        logger.error(f"Failed to save files: {e}")
+        raise
 
 @router.post("/generate/stream")
 async def generate_website_stream(

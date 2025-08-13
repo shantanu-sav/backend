@@ -45,6 +45,7 @@ app = FastAPI(
 )
 
 # Ensure app/static directory exists before mounting
+os.makedirs("app/static", exist_ok=True)  # Fix: use makedirs instead of mkdir
 app.mount("/preview", StaticFiles(directory="app/static", html=True), name="preview")
 
 # Add middleware

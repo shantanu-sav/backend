@@ -81,7 +81,7 @@ class ClaudeProvider(BaseProvider):
                     model="claude-sonnet-4-20250514",
                     anthropic_api_key=api_key,
                     temperature=0.4,
-                    max_tokens=15000
+                    max_tokens=30000
                 )
                 logger.info("Claude provider initialized successfully")
             except Exception as e:
