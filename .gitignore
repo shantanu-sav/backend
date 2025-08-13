@@ -1,0 +1,61 @@
+# Environment variables
+server/.env
+.env
+
+# Python cache and compiled files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Testing artifacts
+.coverage
+.pytest_cache/
+htmlcov/
+pytest-report.html
+.tox/
+.nox/
+
+# MyPy type checker cache
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Temporary files
+#*.tmp
+#*.temp
+#validate_changes.py
+
+#{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Run CI Pipeline Locally",
+			"type": "shell",
+			"command": "cd server && C:/Users/Shamali/Desktop/vibe_coder_backend/vibe_coder_backend/.venv/Scripts/python.exe -m pytest",
+			"group": "test"
+		}
+	]
+#}

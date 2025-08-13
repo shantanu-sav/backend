@@ -1,0 +1,157 @@
+# Vibe Coder Backend
+
+AI-powered website builder backend built with FastAPI.
+
+## 🚀 Quick Start
+
+### Option 1: Docker (Recommended)
+```bash
+cd server
+
+# Start minimal setup for dev
+docker-compose -f docker-compose.dev.yml up --build
+
+# Start with database & tools
+docker-compose --profile database --profile tools up -d
+```
+
+## 🔧 Development Setup
+
+### First Time Setup
+```bash
+# Linux/Mac
+chmod +x setup-dev.sh && ./setup-dev.sh
+
+# Windows
+setup-dev.bat
+```
+
+This will install:
+- Pre-commit hooks for code quality
+- All development dependencies
+- Linting and formatting tools
+
+### Quality Gates
+All code must pass these checks before merging:
+
+#### ✅ Required (Blocking):
+- **Coverage**: ≥95% test coverage
+- **Formatting**: Black code formatting
+- **Linting**: Flake8 (no errors allowed)
+- **Type Checking**: MyPy validation
+- **Security**: No high/critical vulnerabilities
+- **Tests**: All tests must pass
+
+#### ⚠️ Pre-commit Hooks:
+- Code formatting (black, isort)
+- Linting (flake8)
+- Type checking (mypy)
+- Security scanning (bandit)
+- File validation (trailing whitespace, large files, etc.)
+
+### Running Quality Checks Manually
+```bash
+# Run all pre-commit hooks
+pre-commit run --all-files
+
+# Run tests with coverage
+cd server
+pytest --cov=app --cov-fail-under=95
+
+# Format code
+black app/
+
+# Check types
+mypy app/
+```
+
+### Option 2: Local Development (Without Docker)
+```bash
+cd server
+
+# Create virtual environment
+python -m venv venv
+
+# Activate virtual environment
+# Windows
+venv\Scripts\activate
+# Mac/Linux
+source venv/bin/activate
+
+# Install dependencies
+pip install -r requirements.txt
+
+# Copy environment file
+cp .env
+
+# Edit .env file with your configuration
+# Set required environment variables:
+# LOG_LEVEL=DEBUG
+# ENV=development
+# DEBUG=true
+
+# Run the server
+python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+# Or alternatively
+python app/main.py
+```
+
+### Prerequisites for Local Development
+- Python 3.10 or higher
+- pip package manager
+- Virtual environment (recommended)
+
+## Features
+
+### Error Handling
+- Standardized error responses with request IDs
+- Custom exception classes for common scenarios
+- Global exception handler for unexpected errors
+- Clean error format: `{"error": {"code": "...", "message": "...", "request_id": "..."}}`
+
+### Logging
+- Structured JSON logging for production
+- Human-readable format for development
+- Request tracking with unique IDs
+- Automatic log rotation (10MB per file, 3 backups)
+- Separate error log file
+
+### Middleware Stack
+1. **Request ID**: Generates unique ID for each request
+2. **CORS**: Handles cross-origin requests
+3. **JWT Auth**: Validates authentication tokens
+
+## Configuration
+
+### Environment Variables
+```bash
+# Required
+LOG_LEVEL=INFO          # DEBUG, INFO, WARNING, ERROR
+LOG_DIR=logs           # Directory for log files
+ENV=production         # production or development
+PORT=8000             # Server port
+
+# Optional
+DEBUG=false           # Enable debug mode
+
+# For local development, also set:
+ANTHROPIC_API_KEY=your_claude_api_key  # For Claude model
+OPENAI_API_KEY=your_openai_api_key     # For OpenAI models
+```
+
+## API Documentation
+
+When running in debug mode, API docs are available at:
+- Swagger UI: `http://localhost:8000/docs`
+- ReDoc: `http://localhost:8000/redoc`
+
+## API Endpoints
+
+### Public Endpoints (No Auth Required)
+- `GET /health` - Health check
+- `POST /auth/create_token` - Generate JWT token
+- `POST /auth/refresh` - Refresh JWT token
+
+### Protected Endpoints
+- `POST /api/generate` - Generate website code (requires valid JWT)
