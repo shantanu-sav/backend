@@ -10,8 +10,7 @@ client = TestClient(app)
 def auth_headers():
     """Get authentication headers for testing."""
     response = client.post(
-        "/auth/create_token",
-        json={"username": "admin", "password": "password123"}
+        "/auth/create_token", json={"username": "admin", "password": "password123"}
     )
     token = response.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
@@ -22,11 +21,13 @@ class TestGenerateAPI:
 
     def test_generate_api_requires_authentication(self):
         """Test that generate API requires valid authentication."""
-        response = client.post("/api/generate", json={"prompt": "Create a simple website"})
+        response = client.post(
+            "/api/generate", json={"prompt": "Create a simple website"}
+        )
         assert response.status_code == 401
         assert response.json()["detail"] == "Missing Bearer Token"
 
-    @patch('app.api.v1.services.model_service.model_service.generate_website')
+    @patch("app.api.v1.services.model_service.model_service.generate_website")
     def test_generate_api_success_response(self, mock_generate, auth_headers):
         """Test successful website generation with valid prompt."""
         # Mock successful response
@@ -35,15 +36,15 @@ class TestGenerateAPI:
             content="<html><body><h1>Test Website</h1></body></html>",
             model_used="claude",
             message="Website generated successfully",
-            code=200
+            code=200,
         )
-        
+
         response = client.post(
             "/api/generate",
             json={"prompt": "Create a simple website for a restaurant"},
-            headers=auth_headers
+            headers=auth_headers,
         )
-        
+
         assert response.status_code == 200
         data = response.json()
         assert data["success"] is True
@@ -52,7 +53,7 @@ class TestGenerateAPI:
         assert data["message"] == "Website generated successfully"
         assert data["code"] == 200
 
-    @patch('app.api.v1.services.model_service.model_service.generate_website')
+    @patch("app.api.v1.services.model_service.model_service.generate_website")
     def test_generate_api_failure_response(self, mock_generate, auth_headers):
         """Test API response when generation fails."""
         # Mock failure response
@@ -61,14 +62,12 @@ class TestGenerateAPI:
             content="",
             model_used="",
             message="No AI models are configured or available",
-            code=503
+            code=503,
         )
-        
+
         response = client.post(
-            "/api/generate",
-            json={"prompt": "Create a website"},
-            headers=auth_headers
+            "/api/generate", json={"prompt": "Create a website"}, headers=auth_headers
         )
-        
+
         assert response.status_code == 500
         assert "No AI models are configured" in response.json()["detail"]

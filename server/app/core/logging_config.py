@@ -11,9 +11,10 @@ import threading
 _logging_configured = False
 _logging_lock = threading.Lock()
 
+
 class CompactJSONFormatter(logging.Formatter):
     """Clean JSON formatter with full key names"""
-    
+
     def format(self, record: logging.LogRecord) -> str:
         # Essential fields with full names
         log_obj: Dict[str, Any] = {
@@ -21,11 +22,11 @@ class CompactJSONFormatter(logging.Formatter):
             "level": record.levelname,
             "message": record.getMessage(),
         }
-        
+
         # Add correlation ID if present
         if hasattr(record, "correlation_id") and record.correlation_id:
             log_obj["request_id"] = record.correlation_id
-        
+
         # Add important context fields
         if hasattr(record, "path"):
             log_obj["path"] = record.path
@@ -37,29 +38,30 @@ class CompactJSONFormatter(logging.Formatter):
             log_obj["duration_ms"] = round(record.duration_ms, 2)
         if hasattr(record, "user_id"):
             log_obj["user_id"] = record.user_id
-            
+
         # Add error info if present
         if record.exc_info:
             log_obj["error"] = str(record.exc_info[1])
             log_obj["error_type"] = record.exc_info[0].__name__
-            
+
         return json.dumps(log_obj)
+
 
 class HumanReadableFormatter(logging.Formatter):
     """Human-readable format for development"""
-    
+
     def format(self, record: logging.LogRecord) -> str:
         # Build readable format with full information
         parts = [
             datetime.utcnow().strftime("%H:%M:%S"),
             f"[{record.levelname}]",
         ]
-        
+
         if hasattr(record, "correlation_id") and record.correlation_id:
             parts.append(f"[{record.correlation_id}]")
-            
+
         parts.append(record.getMessage())
-        
+
         # Add context with full names
         context = []
         if hasattr(record, "path"):
@@ -70,108 +72,113 @@ class HumanReadableFormatter(logging.Formatter):
             context.append(f"duration={round(record.duration_ms, 2)}ms")
         if hasattr(record, "user_id"):
             context.append(f"user={record.user_id}")
-            
+
         if context:
             parts.append(f"| {' | '.join(context)}")
-            
+
         if record.exc_info:
-            parts.append(f"\n  ERROR: {record.exc_info[0].__name__}: {record.exc_info[1]}")
-            
+            parts.append(
+                f"\n  ERROR: {record.exc_info[0].__name__}: {record.exc_info[1]}"
+            )
+
         return " ".join(parts)
+
 
 def setup_logging(
     log_level: str = "INFO",
     log_dir: str = "logs",
     app_name: str = "vibe_coder",
     compact: bool = True,
-    dev_mode: bool = False
+    dev_mode: bool = False,
 ) -> None:
     """Configure structured logging with full field names - Singleton implementation"""
-    
+
     global _logging_configured
-    
+
     # Thread-safe singleton check
     with _logging_lock:
         if _logging_configured:
             return
-        
+
         # Create logs directory
         log_path = Path(log_dir)
         log_path.mkdir(exist_ok=True)
-        
+
         # Get root logger
         root_logger = logging.getLogger()
-        
+
         # Clear ALL existing handlers to prevent duplicates
         for handler in root_logger.handlers[:]:
             handler.close()
             root_logger.removeHandler(handler)
-        
+
         # Also clear handlers from specific loggers that might have them
-        for logger_name in ['api', 'uvicorn', 'uvicorn.error', 'uvicorn.access']:
+        for logger_name in ["api", "uvicorn", "uvicorn.error", "uvicorn.access"]:
             logger = logging.getLogger(logger_name)
             for handler in logger.handlers[:]:
                 handler.close()
                 logger.removeHandler(handler)
-        
+
         # Set log level
         log_level_obj = getattr(logging, log_level.upper())
         root_logger.setLevel(log_level_obj)
-        
+
         # Choose formatter based on mode
         if dev_mode:
             formatter = HumanReadableFormatter()
         else:
             formatter = CompactJSONFormatter()
-        
+
         # Console handler (only one)
         console_handler = logging.StreamHandler(sys.stdout)
         console_handler.setFormatter(formatter)
         console_handler.setLevel(log_level_obj)
         console_handler.set_name("console_handler")
         root_logger.addHandler(console_handler)
-        
+
         # File handler - only for production
         if not dev_mode:
             file_handler = logging.handlers.RotatingFileHandler(
                 filename=log_path / f"{app_name}.log",
                 maxBytes=10 * 1024 * 1024,  # 10MB
-                backupCount=3
+                backupCount=3,
             )
             file_handler.setFormatter(CompactJSONFormatter())
             file_handler.set_name("file_handler")
             root_logger.addHandler(file_handler)
-            
+
             # Error-only file
             error_handler = logging.handlers.RotatingFileHandler(
                 filename=log_path / f"{app_name}_error.log",
                 maxBytes=5 * 1024 * 1024,  # 5MB
-                backupCount=2
+                backupCount=2,
             )
             error_handler.setLevel(logging.ERROR)
             error_handler.setFormatter(CompactJSONFormatter())
             error_handler.set_name("error_handler")
             root_logger.addHandler(error_handler)
-        
+
         # Suppress noisy loggers
         logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
         logging.getLogger("httpx").setLevel(logging.WARNING)
         logging.getLogger("asyncio").setLevel(logging.WARNING)
-        
+
         # Ensure no propagation issues
         logging.getLogger("api").propagate = True
-        
+
         # Mark as configured AFTER successful setup
         _logging_configured = True
-        
+
         # Log successful initialization
         logging.getLogger(__name__).info("Logging system initialized successfully")
+
 
 def reset_logging_configuration() -> None:
     """Reset logging configuration for testing purposes"""
     global _logging_configured
     with _logging_lock:
         _logging_configured = False
+
 
 def is_logging_configured() -> bool:
     """Check if logging has been configured"""

@@ -24,6 +24,7 @@ class GenerateRequest(BaseModel):
 
 class GenerateResponse(BaseModel):
     """Response schema for website generation."""
+
     success: bool
     content: str = Field(..., description="Generated HTML content")
     model_used: str = Field(..., description="AI model that was used")
@@ -33,6 +34,9 @@ class GenerateResponse(BaseModel):
 
 class AvailableModelsResponse(BaseModel):
     """Response schema for available models."""
+
     available_models: List[str]
     total_count: int
-    model_info: Optional[Dict[str, Any]] = Field(None, description="Model configuration and fallback information")
+    model_info: Optional[Dict[str, Any]] = Field(
+        None, description="Model configuration and fallback information"
+    )
