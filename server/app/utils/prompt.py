@@ -37,6 +37,7 @@ fullstack-app/
 │   │   ├── App.jsx
 │   │   ├── main.jsx
 │   │   └── App.css
+│   ├── postcss.config.js       # PostCSS configuration
 │   └── package.json       # Client dependencies
 ├── server/
 │   ├── data/items.json
@@ -214,17 +215,51 @@ CRITICAL: Include package.json files for root, client, and server with proper de
    ```
 </common_patterns>
 
+<artifact_format_instructions>
+CRITICAL: ALWAYS wrap your complete response in the exact artifact format below. 
+NO EXCEPTIONS. Every response MUST include the artifact tags.
 
-<artifact_info>
-  Always return output in:
-  <savArtifact id="app-name" title="App Title">
-    <savAction type="file" filePath="package.json">...</savAction>
-    <savAction type="file" filePath="client/package.json">...</savAction>
-    <savAction type="file" filePath="server/package.json">...</savAction>
-    <savAction type="file" filePath="client/...">...</savAction>
-    <savAction type="file" filePath="server/server.js">...</savAction>
-  </savArtifact>
-</artifact_info>
+MANDATORY RESPONSE FORMAT:
+<savArtifact id="unique-app-id" title="Descriptive App Title">
+  <savAction type="file" filePath="package.json">
+    {
+      "name": "fullstack-app",
+      "version": "1.0.0",
+      "scripts": {
+        "dev": "concurrently \"npm run dev:client\" \"npm run dev:server\"",
+        "dev:client": "cd client && npm run dev",
+        "dev:server": "cd server && npm run dev",
+        "build": "cd client && npm run build",
+        "start": "cd server && npm start"
+      },
+      "devDependencies": {
+        "concurrently": "^8.2.0"
+      }
+    }
+  </savAction>
+  <savAction type="file" filePath="client/package.json">
+    <!-- Client package.json content -->
+  </savAction>
+  <savAction type="file" filePath="server/package.json">
+    <!-- Server package.json content -->
+  </savAction>
+  <savAction type="file" filePath="client/src/App.jsx">
+    <!-- App component content -->
+  </savAction>
+  <savAction type="file" filePath="server/server.js">
+    <!-- Server code content -->
+  </savAction>
+  <!-- Add more files as needed -->
+</savArtifact>
+
+RULES:
+1. ALWAYS use <savArtifact> and </savArtifact> tags
+2. ALWAYS use <savAction type="file" filePath="..."> and </savAction> tags
+3. NEVER use different tag names like <artifact> or <action>
+4. ALWAYS include the exact attributes: id, title, type, filePath
+5. ALWAYS close all tags properly
+6. NEVER generate responses without the artifact wrapper
+</artifact_format_instructions>
 
 Example Backend:
 <example>
