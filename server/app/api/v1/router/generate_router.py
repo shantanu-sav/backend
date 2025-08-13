@@ -170,7 +170,7 @@ async def generate_sse_events(prompt: str, user_id: str, model: str = "claude", 
     parser = StreamingContentParser()
     
     try:
-        full_prompt = SystemPrompts.get_frontend_prompt(prompt)
+        full_prompt = SystemPrompts.get_system_prompt(prompt)
         logger.info(f"🚀 Starting generation for project {project_id}")
         
         # Initialize LLM with streaming
