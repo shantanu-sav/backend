@@ -2,11 +2,16 @@ import time
 import logging
 from typing import Dict, List, Tuple, Optional
 from abc import ABC, abstractmethod
+from pydantic.v1 import SecretStr
 
 from langchain_openai import ChatOpenAI
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_core.prompts import ChatPromptTemplate, SystemMessagePromptTemplate, HumanMessagePromptTemplate
+from langchain_core.prompts import (
+    ChatPromptTemplate,
+    SystemMessagePromptTemplate,
+    HumanMessagePromptTemplate,
+)
 
 from app.core.config import settings
 
@@ -15,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 class BaseProvider(ABC):
     """Abstract base class for AI model providers."""
-    
+
     @abstractmethod
     def is_available(self) -> bool:
         """Check if the provider is available and configured."""
@@ -29,57 +34,65 @@ class BaseProvider(ABC):
 
 class OpenAIProvider(BaseProvider):
     """OpenAI GPT provider."""
-    
+
     def __init__(self, api_key: Optional[str]):
         self.api_key = api_key
         self.model = None
-        if self.api_key and self.api_key != 'your_openai_api_key_here':
+        if self.api_key and self.api_key != "your_openai_api_key_here":
             try:
                 self.model = ChatOpenAI(
-                    model="gpt-4o",
-                    openai_api_key=api_key,
-                    temperature=0.7,
-                    max_tokens=4000
+                    model="gpt-5",
+                    temperature=1,
+                    max_completion_tokens=20000,
+                    openai_api_key=api_key
                 )
                 logger.info("OpenAI provider initialized successfully")
             except Exception as e:
                 logger.error(f"Failed to initialize OpenAI: {e}")
 
     def is_available(self) -> bool:
-        return bool(self.api_key and self.api_key != 'your_openai_api_key_here' and self.model)
+        return bool(
+            self.api_key and self.api_key != "your_openai_api_key_here" and self.model
+        )
 
     def generate(self, prompt: str) -> str:
         if not self.model:
             raise Exception("OpenAI model not initialized")
-        
+
         start_time = time.time()
         messages = [
-            SystemMessage(content="You are an expert web developer. Generate only valid HTML code."),
-            HumanMessage(content=prompt)
+            SystemMessage(
+                content="You are an expert web developer. Generate only valid HTML code."
+            ),
+            HumanMessage(content=prompt),
         ]
-        
+
         response = self.model.invoke(messages)
         end_time = time.time()
-        
-        usage = getattr(response, 'usage_metadata', {})
-        logger.info(f"OpenAI - Time taken: {end_time - start_time:.2f}s, "
-                   f"Input tokens: {usage.get('input_tokens', 'N/A')}, "
-                   f"Output tokens: {usage.get('output_tokens', 'N/A')}")
-        
-        return response.content
+
+        usage = getattr(response, "usage_metadata", {})
+        logger.info(
+            f"OpenAI - Time taken: {end_time - start_time:.2f}s, "
+            f"Input tokens: {usage.get('input_tokens', 'N/A')}, "
+            f"Output tokens: {usage.get('output_tokens', 'N/A')}"
+        )
+
+        return str(response.content)
 
 
 class ClaudeProvider(BaseProvider):
     """Anthropic Claude provider."""
-    
+
     def __init__(self, api_key: Optional[str]):
         self.api_key = api_key
         self.model = None
-        if self.api_key and self.api_key != 'your_anthropic_api_key_here':
+        if self.api_key:
             try:
                 self.model = ChatAnthropic(
                     model="claude-sonnet-4-20250514",
                     anthropic_api_key=api_key,
+                    temperature=settings.claude_temperature,
+                    max_tokens=settings.claude_max_tokens
                     temperature=0.4,
                     max_tokens=64000
                 )
@@ -88,50 +101,58 @@ class ClaudeProvider(BaseProvider):
                 logger.error(f"Failed to initialize Claude: {e}")
 
     def is_available(self) -> bool:
-        return bool(self.api_key and self.api_key != 'your_anthropic_api_key_here' and self.model)
+        return bool(
+            self.api_key
+            and self.api_key != "your_anthropic_api_key_here"
+            and self.model
+        )
 
     def generate(self, prompt: str) -> str:
         if not self.model:
             raise Exception("Claude model not initialized")
-        
+
         start_time = time.time()
         messages = [
-            SystemMessage(content="You are an expert web developer. Generate only valid HTML code."),
-            HumanMessage(content=prompt)
+            SystemMessage(
+                content="You are an expert web developer. Generate only valid HTML code."
+            ),
+            HumanMessage(content=prompt),
         ]
-        
+
         response = self.model.invoke(messages)
         end_time = time.time()
-        
-        usage = getattr(response, 'usage_metadata', {})
-        logger.info(f"Claude - Time taken: {end_time - start_time:.2f}s, "
-                   f"Input tokens: {usage.get('input_tokens', 'N/A')}, "
-                   f"Output tokens: {usage.get('output_tokens', 'N/A')}")
-        
-        return response.content
+
+        usage = getattr(response, "usage_metadata", {})
+        logger.info(
+            f"Claude - Time taken: {end_time - start_time:.2f}s, "
+            f"Input tokens: {usage.get('input_tokens', 'N/A')}, "
+            f"Output tokens: {usage.get('output_tokens', 'N/A')}"
+        )
+
+        return str(response.content)
 
 
 class ModelManager:
     """Manages multiple AI model providers using LangChain."""
-    
+
     _instance = None
-    
+
     def __new__(cls):
         if cls._instance is None:
             cls._instance = super(ModelManager, cls).__new__(cls)
         return cls._instance
 
     def __init__(self):
-        if hasattr(self, '_initialized'):
+        if hasattr(self, "_initialized"):
             return
-        
+
         logger.info("Initializing ModelManager...")
-        
+
         self.providers: Dict[str, BaseProvider] = {
             'openai': OpenAIProvider(api_key=settings.openai_api_key),
             'claude': ClaudeProvider(api_key=settings.anthropic_api_key),
         }
-        
+
         available_models = self.get_available_models()
         logger.info(f"ModelManager initialized with {len(available_models)} available models: {available_models}")
         
@@ -183,14 +204,18 @@ Build a modern, fresh website with excellent design for:
 - Ensure cross-browser compatibility, especially with Microsoft Edge
 - Follow any theme or style specifications exactly and enhance them beautifully
 - Return ONLY complete HTML with embedded CSS
-""")
-        ])
-        
+"""
+                ),
+            ]
+        )
+
         self._initialized = True
 
     def get_available_models(self) -> List[str]:
         """Get list of available model providers."""
-        return [name for name, provider in self.providers.items() if provider.is_available()]
+        return [
+            name for name, provider in self.providers.items() if provider.is_available()
+        ]
 
     def generate_content(self, prompt: str, model_type: str = "claude") -> str:
         """Generate content using specified model."""
@@ -200,17 +225,19 @@ Build a modern, fresh website with excellent design for:
         provider = self.providers[model_type]
 
         if not provider.is_available():
-            raise ValueError(f"{model_type.capitalize()} model is not configured or available")
+            raise ValueError(
+                f"{model_type.capitalize()} model is not configured or available"
+            )
 
         try:
             logger.info(f"Starting generation with {model_type} model")
-            
+
             formatted_prompt = self.website_prompt_template.format_messages(
                 user_prompt=prompt
             )
-            
+
             full_prompt = "\n".join([msg.content for msg in formatted_prompt])
-            
+
             content = provider.generate(full_prompt)
             logger.info(f"Successfully generated content with {model_type}")
             return self._clean_response(content)
@@ -218,7 +245,7 @@ Build a modern, fresh website with excellent design for:
             logger.error(f"Error generating content with {model_type}: {str(e)}")
             raise Exception(f"Error generating content with {model_type}: {str(e)}")
 
-    def generate_with_fallback(self, prompt: str, preferred_model: str = "claude") -> Tuple[str, str]:
+    def generate_with_fallback(self, prompt: str, preferred_model: str = "openai") -> Tuple[str, str]:
         """Generate content with fallback to other available models."""
         available_models = self.get_available_models()
         

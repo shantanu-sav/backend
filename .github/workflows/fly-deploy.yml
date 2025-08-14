@@ -1,0 +1,166 @@
+name: 🚀 Deploy to Fly.io
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [ main, dev, test ]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Deployment environment'
+        required: true
+        default: 'production'
+        type: choice
+        options:
+        - production
+        - staging
+
+env:
+  FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+jobs:
+  deploy-staging:
+    name: 🧪 Deploy to Staging
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'dev'
+    environment: staging
+    
+    steps:
+    - name: 📦 Checkout code
+      uses: actions/checkout@v4
+
+    - name: 🛠️ Set up Fly CLI
+      uses: superfly/flyctl-actions/setup-flyctl@master
+
+    - name: 🚀 Deploy to Staging
+      run: |
+        cd server
+        STAGING_APP="vibe-coder-backend-staging"
+        
+        echo "🔍 Checking if staging app exists..."
+        if ! flyctl apps list | grep -q "$STAGING_APP"; then
+          echo "📱 Creating staging app: $STAGING_APP"
+          flyctl apps create "$STAGING_APP" --org personal
+          
+          echo "🔐 Setting up staging secrets..."
+          flyctl secrets set --app "$STAGING_APP" \
+            SECRET_KEY="${{ secrets.STAGING_SECRET_KEY || secrets.SECRET_KEY }}" \
+            ADMIN_USERNAME="${{ secrets.STAGING_ADMIN_USERNAME || secrets.ADMIN_USERNAME }}" \
+            ADMIN_PASSWORD="${{ secrets.STAGING_ADMIN_PASSWORD || secrets.ADMIN_PASSWORD }}" \
+            OPENAI_API_KEY="${{ secrets.STAGING_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}" \
+            ANTHROPIC_API_KEY="${{ secrets.STAGING_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
+            GOOGLE_API_KEY="${{ secrets.STAGING_GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}"
+        else
+          echo "✅ Staging app already exists"
+        fi
+        
+        echo "🚀 Deploying to staging..."
+        flyctl deploy --app "$STAGING_APP" --config fly.staging.toml --remote-only
+      env:
+        FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+    - name: 🏥 Staging Health Check
+      run: |
+        echo "⏳ Waiting for deployment to be ready..."
+        sleep 30
+        
+        echo "🏥 Running health check..."
+        if curl -f https://vibe-coder-backend-staging.fly.dev/health; then
+          echo "✅ Staging deployment successful!"
+        else
+          echo "❌ Staging health check failed"
+          echo "📋 Checking logs..."
+          flyctl logs --app vibe-coder-backend-staging
+          exit 1
+        fi
+
+    - name: 💬 Staging Deployment Notification
+      uses: actions/github-script@v7
+      if: success()
+      with:
+        script: |
+          const stagingUrl = 'https://vibe-coder-backend-staging.fly.dev';
+          console.log(`🎉 Staging deployment successful!`);
+          console.log(`📱 App URL: ${stagingUrl}`);
+          console.log(`🏥 Health: ${stagingUrl}/health`);
+          console.log(`📚 Docs: ${stagingUrl}/docs`);
+
+  deploy-production:
+    name: 🚀 Deploy to Production
+    runs-on: ubuntu-latest
+    if: |
+      (github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'main') ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'production')
+    environment: production
+    
+    steps:
+    - name: 📦 Checkout code
+      uses: actions/checkout@v4
+
+    - name: 🛠️ Set up Fly CLI
+      uses: superfly/flyctl-actions/setup-flyctl@master
+
+    - name: 🔍 Verify Production App
+      run: |
+        if ! flyctl apps list | grep -q "vibe-coder-backend"; then
+          echo "❌ Production app 'vibe-coder-backend' not found!"
+          echo "🔧 Please create the app first:"
+          echo "   flyctl apps create vibe-coder-backend --org personal"
+          exit 1
+        fi
+        echo "✅ Production app verified"
+
+    - name: 🚀 Deploy to Production
+      run: |
+        cd server
+        echo "🚀 Deploying to production..."
+        flyctl deploy --app vibe-coder-backend --config fly.toml --remote-only
+      env:
+        FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+    - name: 🏥 Production Health Check
+      run: |
+        echo "⏳ Waiting for deployment to be ready..."
+        sleep 30
+        
+        echo "🏥 Running health check..."
+        if curl -f https://vibe-coder-backend.fly.dev/health; then
+          echo "✅ Production deployment successful!"
+        else
+          echo "❌ Production health check failed"
+          echo "📋 Checking logs..."
+          flyctl logs --app vibe-coder-backend
+          exit 1
+        fi
+
+    - name: 🎉 Production Deployment Success
+      uses: actions/github-script@v7
+      if: success()
+      with:
+        script: |
+          const productionUrl = 'https://vibe-coder-backend.fly.dev';
+          console.log(`🎉 Production deployment successful!`);
+          console.log(`🌐 Live URL: ${productionUrl}`);
+          console.log(`🏥 Health: ${productionUrl}/health`);
+          console.log(`📚 Docs: ${productionUrl}/docs`);
+
+  deploy-manual:
+    name: 🎯 Manual Deployment
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'staging'
+    environment: staging
+    
+    steps:
+    - name: 📦 Checkout code
+      uses: actions/checkout@v4
+
+    - name: 🛠️ Set up Fly CLI
+      uses: superfly/flyctl-actions/setup-flyctl@master
+
+    - name: 🚀 Manual Deploy to Staging
+      run: |
+        cd server
+        echo "🎯 Manual deployment to staging..."
+        flyctl deploy --app vibe-coder-backend-staging --config fly.staging.toml --remote-only
+      env:
+        FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

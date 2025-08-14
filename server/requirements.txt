@@ -1,15 +1,22 @@
-fastapi==0.104.1
-uvicorn[standard]==0.24.0
-pydantic==2.5.0
-pydantic-settings==2.1.0
-python-jose[cryptography]==3.3.0
-python-multipart==0.0.6
-pytest==7.4.3
-pytest-asyncio==0.21.1
-pytest-cov==4.1.0
-httpx==0.25.2
-python-dotenv==1.0.0
+# Core FastAPI Dependencies
+fastapi>=0.104.1
+uvicorn[standard]>=0.24.0
+pydantic>=2.5.0
+pydantic-settings>=2.1.0
+python-jose[cryptography]>=3.3.0
+python-multipart>=0.0.6
+python-dotenv>=1.0.0
+httpx>=0.25.2
+
+# LangChain Dependencies
 langchain-core>=0.2.40
-langchain-openai==0.1.25
+langchain-openai
 langchain-anthropic==0.1.23
 PyJWT==2.8.0
+
+# Development Tools
+flake8>=6.1.0
+mypy>=1.12.0
+mypy-extensions>=1.0.0
+black>=23.7.0
+isort>=5.12.0
