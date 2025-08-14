@@ -1,5 +1,6 @@
 import re
 import json
+import uuid
 from typing import Dict, Tuple, Optional, List
 from dataclasses import dataclass, field
 from enum import Enum
@@ -7,11 +8,7 @@ from enum import Enum
 class SectionType(Enum):
     THOUGHT = "thought"
     REASONING = "reasoning"
-    HTML = "html"
-    CSS = "css"
-    JS = "js"
     ARTIFACT = "artifact"
-    ACTION = "action"
 
 @dataclass
 class ParsedContent:
@@ -21,131 +18,174 @@ class ParsedContent:
     current_artifact: Optional[Dict] = None
     current_action: Optional[Dict] = None
 
-class StreamParser:
-    """Efficient streaming content parser with state management"""
+class StreamingContentParser:
+    """Generic streaming parser with message_id and is_done format"""
     
     def __init__(self):
         self.buffer = ""
-        self.current_section = SectionType.THOUGHT
+        self.current_section = None
         self.content = ParsedContent()
-        self.in_code_block = False
-        self.code_block_lang = ""
-        self.code_buffer = ""
+        self.artifact_detected = False
+        self.artifact_complete = False
+        self.last_streamed_thought = ""
+        self.last_streamed_reasoning = ""
+        self.message_id = f"aimsg_{str(uuid.uuid4()).replace('-', '')[:20]}"
+        self.detected_files = set()  # Track already detected files
         
-        # Regex patterns for efficient parsing
+        # Regex patterns for section detection
         self.patterns = {
+            'thought_marker': re.compile(r'<savthought>', re.IGNORECASE),
+            'thought_end': re.compile(r'</savthought>', re.IGNORECASE),
+            'reasoning_marker': re.compile(r'<savreasoning>', re.IGNORECASE),
+            'reasoning_end': re.compile(r'</savreasoning>', re.IGNORECASE),
             'artifact_start': re.compile(r'<savArtifact\s+id="([^"]+)"\s+title="([^"]+)">', re.IGNORECASE),
             'artifact_end': re.compile(r'</savArtifact>', re.IGNORECASE),
-            'action_start': re.compile(r'<savAction\s+type="([^"]+)"\s+filePath="([^"]+)">', re.IGNORECASE),
-            'action_end': re.compile(r'</savAction>', re.IGNORECASE),
-            'code_block_start': re.compile(r'```(\w+)?'),
-            'code_block_end': re.compile(r'```'),
-            'section_marker': re.compile(r'^(THOUGHT|REASONING):\s*', re.MULTILINE | re.IGNORECASE)
+            'action_pattern': re.compile(r'<savAction\s+type="file"\s+filePath="([^"]+)"[^>]*>(.*?)</savAction>', re.DOTALL),
+            'action_start': re.compile(r'<savAction\s+type="file"\s+filePath="([^"]+)"[^>]*>', re.IGNORECASE)
         }
     
-    def parse_chunk(self, chunk: str) -> Tuple[str, Dict]:
-        """Parse incoming chunk and return structured output"""
-        self.buffer += chunk
-        output = {"type": "text", "content": "", "section": self.current_section.value}
+    def process_token(self, token: str):
+        """Process tokens with generic streaming format"""
+        self.buffer += token
+        events = []
         
-        # Check for section markers first (THOUGHT: or REASONING:)
-        if marker_match := self.patterns['section_marker'].search(self.buffer):
-            section_name = marker_match.group(1).upper()
-            self.current_section = SectionType[section_name]
+        # Check for <savthought> section marker
+        if self.patterns['thought_marker'].search(self.buffer) and self.current_section != SectionType.THOUGHT:
+            self.current_section = SectionType.THOUGHT
+        
+        # Check for <savreasoning> section marker  
+        elif self.patterns['reasoning_marker'].search(self.buffer) and self.current_section != SectionType.REASONING:
+            self.current_section = SectionType.REASONING
+        
+        # Stream incremental THOUGHT content
+        if self.current_section == SectionType.THOUGHT:
+            thought_content = self._extract_section_content("thought")
+            if thought_content and thought_content != self.last_streamed_thought:
+                # Stream only the new content (delta)
+                new_content = thought_content[len(self.last_streamed_thought):]
+                if new_content.strip():
+                    events.append({
+                        "message_id": self.message_id,
+                        "content": new_content,
+                        "is_done": False,
+                        "event": "thought" 
+                    })
+                    self.last_streamed_thought = thought_content
+        
+        # Stream incremental REASONING content
+        elif self.current_section == SectionType.REASONING:
+            reasoning_content = self._extract_section_content("reasoning")
+            if reasoning_content and reasoning_content != self.last_streamed_reasoning:
+                # Stream only the new content (delta)
+                new_content = reasoning_content[len(self.last_streamed_reasoning):]
+                if new_content.strip():
+                    events.append({
+                        "message_id": self.message_id,
+                        "content": new_content,
+                        "is_done": False,
+                        "event": "reasoning"  
+                    })
+                    self.last_streamed_reasoning = reasoning_content
+        
+        # Detect artifact silently (no streaming)
+        if not self.artifact_detected and self.patterns['artifact_start'].search(self.buffer):
+            self.artifact_detected = True
+            self.current_section = SectionType.ARTIFACT
+        
+        # Detect and stream new files
+        if self.artifact_detected:
+            file_events = self._detect_new_files()
+            events.extend(file_events)
+        
+        # Detect artifact completion silently
+        if self.artifact_detected and not self.artifact_complete and self.patterns['artifact_end'].search(self.buffer):
+            self.artifact_complete = True
+        
+        return events
+    
+    def _detect_new_files(self):
+        """Detect and stream new file events"""
+        events = []
+        
+        # Find all file actions in the current buffer
+        matches = self.patterns['action_start'].finditer(self.buffer)
+        
+        for match in matches:
+            file_path = match.group(1).strip()
+            if file_path and file_path not in self.detected_files:
+                # Clean the file path
+                clean_path = file_path.lstrip('/')
+                self.detected_files.add(file_path)
+                
+                # Stream file event
+                events.append({
+                    "message_id": self.message_id,
+                    "content": clean_path,
+                    "is_done": False,
+                    "event": "file"
+                })
+        
+        return events
+    
+    def _extract_section_content(self, section_name: str) -> str:
+        """Extract content from XML-style tags"""
+        start_pattern = self.patterns[f'{section_name}_marker']
+        end_pattern = self.patterns[f'{section_name}_end']
+        
+        start_match = start_pattern.search(self.buffer)
+        if not start_match:
+            return ""
+        
+        # Get content after the opening tag
+        after_start = self.buffer[start_match.end():]
+        
+        # Find the closing tag
+        end_match = end_pattern.search(after_start)
+        if end_match:
+            return after_start[:end_match.start()].strip()
+        else:
+            # If closing tag not found yet, return content up to artifact start
+            artifact_match = self.patterns['artifact_start'].search(after_start)
+            if artifact_match:
+                return after_start[:artifact_match.start()].strip()
+            else:
+                return after_start.strip()
+    
+    def extract_artifact_files(self):
+        """Extract files from completed artifacts"""
+        if not self.artifact_complete:
+            return None
+        
+        # Find artifact boundaries
+        start_pos = self.buffer.find("<savArtifact")
+        end_pos = self.buffer.find("</savArtifact>") + len("</savArtifact>")
+        
+        if start_pos == -1 or end_pos <= start_pos:
+            return None
+        
+        artifact_xml = self.buffer[start_pos:end_pos]
+        files = {}
+        
+        # Extract files using regex
+        matches = self.patterns['action_pattern'].finditer(artifact_xml)
+        
+        for match in matches:
+            file_path = match.group(1).strip()
+            content = match.group(2).strip()
             
-            # Split buffer at marker
-            before_marker = self.buffer[:marker_match.start()]
-            after_marker = self.buffer[marker_match.end():]
-            
-            # Process any content before marker
-            if before_marker.strip():
-                # This belongs to previous section
-                pass
-            
-            # Update buffer with content after marker
-            self.buffer = after_marker
-            
-            # Store content based on section
-            if section_name == "THOUGHT":
-                self.content.thought = self.buffer
-            elif section_name == "REASONING":
-                self.content.reasoning = self.buffer
-            
-            output = {
-                "type": section_name.lower(),
-                "content": self.buffer,
-                "section": self.current_section.value
-            }
-            self.buffer = ""  # Clear buffer after processing section marker
+            if file_path and content:
+                clean_path = file_path.lstrip('/')
+                files[clean_path] = content
         
-        # Check for artifact tags
-        elif artifact_match := self.patterns['artifact_start'].search(self.buffer):
-            artifact_id = artifact_match.group(1)
-            title = artifact_match.group(2)
-            self.content.current_artifact = {
-                "id": artifact_id,
-                "title": title,
-                "actions": []
-            }
-            self.buffer = self.buffer[artifact_match.end():]
-            output = {"type": "artifact_start", "id": artifact_id, "title": title}
-        
-        elif self.patterns['artifact_end'].search(self.buffer):
-            if self.content.current_artifact:
-                self.content.artifacts.append(self.content.current_artifact)
-                output = {"type": "artifact_end", "artifact": self.content.current_artifact}
-                self.content.current_artifact = None
-            self.buffer = ""
-        
-        # Check for action tags
-        elif action_match := self.patterns['action_start'].search(self.buffer):
-            action_type = action_match.group(1)
-            file_path = action_match.group(2)
-            self.content.current_action = {
-                "type": action_type,
-                "filePath": file_path,
-                "content": ""
-            }
-            self.buffer = self.buffer[action_match.end():]
-            output = {"type": "action_start", "action_type": action_type, "file_path": file_path}
-        
-        elif self.patterns['action_end'].search(self.buffer):
-            if self.content.current_action and self.content.current_artifact:
-                # Clean up the content
-                self.content.current_action["content"] = self._clean_code_content(
-                    self.content.current_action["content"]
-                )
-                self.content.current_artifact["actions"].append(self.content.current_action)
-                output = {"type": "action_end", "action": self.content.current_action}
-                self.content.current_action = None
-            self.buffer = ""
-        
-        # Handle code blocks
-        elif self.patterns['code_block_start'].search(self.buffer) and not self.in_code_block:
-            match = self.patterns['code_block_start'].search(self.buffer)
-            self.in_code_block = True
-            self.code_block_lang = match.group(1) or ""
-            self.buffer = self.buffer[match.end():]
-            self.code_buffer = ""
-        
-        elif self.patterns['code_block_end'].search(self.buffer) and self.in_code_block:
-            self.in_code_block = False
-            if self.content.current_action:
-                self.content.current_action["content"] += self.code_buffer
-            output = {"type": "code", "language": self.code_block_lang, "content": self.code_buffer}
-            self.code_buffer = ""
-            self.buffer = ""
-        
-        elif self.in_code_block:
-            self.code_buffer += self.buffer
-            self.buffer = ""
-        
-        # Accumulate content for current action
-        elif self.content.current_action:
-            self.content.current_action["content"] += self.buffer
-            self.buffer = ""
-        
-        return self.current_section.value, output
+        return files if files else None
+    
+    def get_final_result(self):
+        """Get final result with artifacts for file saving"""
+        return {
+            "artifact": self.extract_artifact_files() if self.artifact_complete else None,
+            "thought": self._extract_section_content("thought"),
+            "reasoning": self._extract_section_content("reasoning")
+        }
     
     def _clean_code_content(self, content: str) -> str:
         """Clean and normalize code content"""
@@ -168,4 +208,14 @@ class StreamParser:
             "reasoning": self.content.reasoning.strip(),
             "artifacts_count": len(self.content.artifacts),
             "total_files": sum(len(a.get("actions", [])) for a in self.content.artifacts)
+        }
+    
+    def get_completion_event(self, project_id: str = None, files_saved: int = 0):
+        """Generate final completion event"""
+        return {
+            "message_id": self.message_id,
+            "content": "Generation completed successfully!",
+            "is_done": True,
+            "project_id": project_id,
+            "files_saved": files_saved
         }

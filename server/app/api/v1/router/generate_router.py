@@ -21,6 +21,7 @@ from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.prompt import SystemPrompts 
 from app.core.exceptions import AppException
+from ..services.stream_parser_service import StreamingContentParser
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Generation"])
@@ -124,76 +125,8 @@ class SSECallbackHandler(AsyncCallbackHandler):
         """Signal completion"""
         await self.queue.put({"type": "done"})
 
-class StreamingContentParser:
-    """Optimized parser for Sav's savArtifact format matching bolt.diy efficiency"""
-    
-    def __init__(self):
-        self.buffer = ""
-        self.artifact_detected = False
-        self.artifact_complete = False
-    
-    def process_token(self, token: str):
-        """Process tokens with minimal overhead"""
-        self.buffer += token
-        events = []
-        
-        # Efficient artifact detection
-        if not self.artifact_detected and "<savArtifact" in self.buffer:
-            self.artifact_detected = True
-            events.append({"type": "artifact_start"})
-            logger.info("🔍 Artifact detected")
-        
-        # Efficient completion detection
-        if self.artifact_detected and not self.artifact_complete and "</savArtifact>" in self.buffer:
-            self.artifact_complete = True
-            events.append({"type": "artifact_complete"})
-            logger.info("✅ Artifact complete")
-        
-        return events
-    
-    def extract_artifact_files(self):
-        """Extract files using optimized regex matching bolt.diy approach"""
-        if not self.artifact_complete:
-            return None
-        
-        # Find artifact boundaries efficiently
-        start_pos = self.buffer.find("<savArtifact")
-        end_pos = self.buffer.find("</savArtifact>") + len("</savArtifact>")
-        
-        if start_pos == -1 or end_pos <= start_pos:
-            return None
-        
-        artifact_xml = self.buffer[start_pos:end_pos]
-        files = {}
-        
-        # Optimized regex extraction
-        import re
-        
-        # Single regex for all file extractions
-        pattern = r'<savAction\s+type="file"\s+filePath="([^"]+)"[^>]*>(.*?)</savAction>'
-        matches = re.finditer(pattern, artifact_xml, re.DOTALL)
-        
-        for match in matches:
-            file_path = match.group(1).strip()
-            content = match.group(2).strip()
-            
-            if file_path and content:
-                clean_path = file_path.lstrip('/')
-                files[clean_path] = content
-                logger.info(f"📁 {clean_path} ({len(content)} chars)")
-        
-        logger.info(f"🎉 Extracted {len(files)} files")
-        return files if files else None
-    
-    def get_final_result(self):
-        """Get final result efficiently"""
-        return {
-            "artifact": self.extract_artifact_files() if self.artifact_complete else None,
-            "complete": self.artifact_complete
-        }
-
 async def generate_sse_events(prompt: str, user_id: str, model: str = "claude", project_id: str = None) -> AsyncGenerator[str, None]:
-    """Efficient streaming matching bolt.diy approach"""
+    """Generic streaming with message_id and is_done format"""
     
     queue = asyncio.Queue()
     parser = StreamingContentParser()
@@ -219,50 +152,46 @@ async def generate_sse_events(prompt: str, user_id: str, model: str = "claude", 
             llm.ainvoke([HumanMessage(content=full_prompt)])
         )
         
-        # Stream processing loop
+        # Generic streaming loop
         while True:
             try:
                 event = await asyncio.wait_for(queue.get(), timeout=1.0)
                 
                 if event["type"] == "token":
-                    # Process token and send any parser events
+                    # Process each token and stream updates
                     parser_events = parser.process_token(event["content"])
                     
+                    # Stream all events in generic format
                     for parser_event in parser_events:
                         yield f"data: {json.dumps(parser_event)}\n\n"
                 
                 elif event["type"] == "done":
-                    # Get final result and save files
+                    # Generation complete - save files silently
                     final_result = parser.get_final_result()
                     
-                    logger.info("Generation complete")
+                    logger.info("✅ Generation complete - processing artifacts")
                     
-                    # Save artifact files if present
+                    # Save artifact files to project folder (not streamed)
+                    files_saved = 0
                     if final_result['artifact'] and project_id:
-                        logger.info(f"Saving {len(final_result['artifact'])} files")
+                        logger.info(f"💾 Saving {len(final_result['artifact'])} files")
                         await _save_artifact_files(final_result['artifact'], project_id)
-
-                        yield f"data: {json.dumps({
-                            'type': 'files_saved',
-                            'project_id': project_id,
-                            'files': list(final_result['artifact'].keys()),
-                            'file_count': len(final_result['artifact'])
-                        })}\n\n"
-                    else:
-                        logger.warning("⚠️ No artifacts found for saving")
+                        files_saved = len(final_result['artifact'])
                     
-                    # Send completion event
-                    yield f"data: {json.dumps({
-                        'type': 'generation_complete',
-                        'project_id': project_id,
-                        'complete': final_result['complete']
-                    })}\n\n"
-
+                    # Send final completion event
+                    completion_event = parser.get_completion_event(project_id, files_saved)
+                    yield f"data: {json.dumps(completion_event)}\n\n"
                     break
                 
                 elif event["type"] == "error":
                     logger.error(f"❌ Generation error: {event}")
-                    yield f"data: {json.dumps(event)}\n\n"
+                    error_event = {
+                        "message_id": parser.message_id,
+                        "content": f"Error: {event['content']}",
+                        "is_done": True,
+                        "error": True
+                    }
+                    yield f"data: {json.dumps(error_event)}\n\n"
                     break
                     
             except asyncio.TimeoutError:
@@ -274,7 +203,13 @@ async def generate_sse_events(prompt: str, user_id: str, model: str = "claude", 
         
     except Exception as e:
         logger.error(f"💥 Stream generation failed: {e}")
-        yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+        error_event = {
+            "message_id": getattr(parser, 'message_id', 'unknown'),
+            "content": f"Generation failed: {str(e)}",
+            "is_done": True,
+            "error": True
+        }
+        yield f"data: {json.dumps(error_event)}\n\n"
     
     finally:
         yield "data: [DONE]\n\n"
