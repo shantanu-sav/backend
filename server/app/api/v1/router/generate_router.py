@@ -106,7 +106,7 @@ async def preview_website(
     return HTMLResponse(content=response.content)
 
 
-class StreamCallbackHandler(AsyncCallbackHandler):
+class SSECallbackHandler(AsyncCallbackHandler):
     """Efficient streaming handler inspired by bolt.diy"""
     
     def __init__(self, queue: asyncio.Queue):
@@ -206,10 +206,10 @@ async def generate_sse_events(prompt: str, user_id: str, model: str = "claude", 
         if model.lower() == "claude":
             llm = ChatAnthropic(
                 model="claude-sonnet-4-20250514",
-                temperature=0.3,
+                temperature=0.4,
                 streaming=True,
-                max_tokens=30000,
-                callbacks=[StreamCallbackHandler(queue)]
+                max_tokens=60000,
+                callbacks=[SSECallbackHandler(queue)]
             )
         else:
             raise ValueError(f"Model {model} not supported")

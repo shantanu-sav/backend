@@ -92,9 +92,7 @@ class ClaudeProvider(BaseProvider):
                     model="claude-sonnet-4-20250514",
                     anthropic_api_key=api_key,
                     temperature=settings.claude_temperature,
-                    max_tokens=settings.claude_max_tokens
-                    temperature=0.4,
-                    max_tokens=64000
+                    max_tokens=settings.claude_max_tokens,
                 )
                 logger.info("Claude provider initialized successfully")
             except Exception as e:
@@ -249,46 +247,6 @@ Build a modern, fresh website with excellent design for:
         """Generate content with fallback to other available models."""
         available_models = self.get_available_models()
         
-        if not available_models:
-            raise Exception("No AI models are configured or available")
-        
-        # Try preferred model first
-        if preferred_model in available_models:
-            try:
-                content = self.generate_content(prompt, preferred_model)
-                return content, preferred_model
-            except Exception as e:
-                logger.warning(f"Preferred model {preferred_model} failed: {e}")
-
-        # Use OpenAI as the first fallback if available
-        if 'openai' in available_models and 'openai' != preferred_model:
-            try:
-                content = self.generate_content(prompt, 'openai')
-                return content, 'openai'
-            except Exception as e:
-                logger.warning(f"OpenAI fallback failed: {e}")
-
-        # Try any other available models
-        for model in available_models:
-            if model != preferred_model and model != 'openai':
-                try:
-                    content = self.generate_content(prompt, model)
-                    return content, model
-                except Exception as e:
-                    logger.warning(f"Model {model} failed: {e}")
-                    continue
-
-        raise Exception("All available models failed to generate content")
-
-    def _clean_response(self, content: str) -> str:
-        """Clean up markdown code blocks if present."""
-        if not content:
-            return ""
-        if "```html" in content:
-            return content.split("```html")[1].split("```")[0].strip()
-        elif "```" in content:
-            return content.split("```")[1].split("```")[0].strip()
-        return content.strip()
         if not available_models:
             raise Exception("No AI models are configured or available")
         
