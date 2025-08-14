@@ -65,10 +65,12 @@ class StreamingContentParser:
                 new_content = thought_content[len(self.last_streamed_thought):]
                 if new_content.strip():
                     events.append({
-                        "message_id": self.message_id,
-                        "content": new_content,
-                        "is_done": False,
-                        "event": "thought" 
+                        "event": "thought",
+                        "data": {
+                            "message_id": self.message_id,
+                            "content": new_content,
+                            "is_done": False,
+                        }
                     })
                     self.last_streamed_thought = thought_content
         
@@ -80,10 +82,12 @@ class StreamingContentParser:
                 new_content = reasoning_content[len(self.last_streamed_reasoning):]
                 if new_content.strip():
                     events.append({
-                        "message_id": self.message_id,
-                        "content": new_content,
-                        "is_done": False,
-                        "event": "reasoning"  
+                        "event": "reasoning",
+                        "data": {
+                            "message_id": self.message_id,
+                            "content": new_content,
+                            "is_done": False,
+                        }
                     })
                     self.last_streamed_reasoning = reasoning_content
         
@@ -119,10 +123,12 @@ class StreamingContentParser:
                 
                 # Stream file event
                 events.append({
-                    "message_id": self.message_id,
-                    "content": clean_path,
-                    "is_done": False,
-                    "event": "file"
+                    "event": "file",
+                    "data": {
+                        "message_id": self.message_id,
+                        "content": clean_path,
+                        "is_done": False,
+                    }
                 })
         
         return events
@@ -213,9 +219,12 @@ class StreamingContentParser:
     def get_completion_event(self, project_id: str = None, files_saved: int = 0):
         """Generate final completion event"""
         return {
-            "message_id": self.message_id,
-            "content": "Generation completed successfully!",
-            "is_done": True,
-            "project_id": project_id,
-            "files_saved": files_saved
+            "event": "completion",
+            "data": {
+                "message_id": self.message_id,
+                "content": "Generation completed successfully!",
+                "is_done": True,
+                "project_id": project_id,
+                "files_saved": files_saved
+            }
         }

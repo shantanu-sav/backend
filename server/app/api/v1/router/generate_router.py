@@ -12,7 +12,6 @@ from typing import AsyncGenerator
 import json
 import asyncio
 import logging
-import os
 from pathlib import Path
 
 from langchain_anthropic import ChatAnthropic
@@ -161,7 +160,7 @@ async def generate_sse_events(prompt: str, user_id: str, model: str = "claude", 
                     # Process each token and stream updates
                     parser_events = parser.process_token(event["content"])
                     
-                    # Stream all events in generic format
+                    # Stream all events in SSE format
                     for parser_event in parser_events:
                         yield f"data: {json.dumps(parser_event)}\n\n"
                 
@@ -186,10 +185,13 @@ async def generate_sse_events(prompt: str, user_id: str, model: str = "claude", 
                 elif event["type"] == "error":
                     logger.error(f"❌ Generation error: {event}")
                     error_event = {
-                        "message_id": parser.message_id,
-                        "content": f"Error: {event['content']}",
-                        "is_done": True,
-                        "error": True
+                        "event": "error",
+                        "data": {
+                            "message_id": parser.message_id,
+                            "content": f"Error: {event['content']}",
+                            "is_done": True,
+                            "error": True
+                        }
                     }
                     yield f"data: {json.dumps(error_event)}\n\n"
                     break
@@ -204,15 +206,24 @@ async def generate_sse_events(prompt: str, user_id: str, model: str = "claude", 
     except Exception as e:
         logger.error(f"💥 Stream generation failed: {e}")
         error_event = {
-            "message_id": getattr(parser, 'message_id', 'unknown'),
-            "content": f"Generation failed: {str(e)}",
-            "is_done": True,
-            "error": True
+            "event": "error",
+            "data": {
+                "message_id": getattr(parser, 'message_id', 'unknown'),
+                "content": f"Generation failed: {str(e)}",
+                "is_done": True,
+                "error": True
+            }
         }
         yield f"data: {json.dumps(error_event)}\n\n"
     
     finally:
-        yield "data: [DONE]\n\n"
+        final_done_event = {
+            "event": "done",
+            "data": {
+                "message": "Stream completed"
+            }
+        }
+        yield f"data: {json.dumps(final_done_event)}\n\n"
 
 async def _save_artifact_files(files: dict, project_id: str):
     """Save fullstack application files with proper directory structure"""
