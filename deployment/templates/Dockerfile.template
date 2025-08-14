@@ -29,7 +29,6 @@ ENV NODE_ENV=production
 
 # Try different build commands that are common in React projects
 RUN echo "Attempting to build React app..." && \
-    echo "Available scripts:" && npm run && \
     echo "Trying npm run build..." && \
     (npm run build || \
      echo "Standard build failed, trying alternatives...") && \

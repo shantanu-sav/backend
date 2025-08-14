@@ -33,7 +33,7 @@ kill_timeout = "30s"
     hard_limit = 1000
     soft_limit = 800
 
-[[vm]]
+[vm]
   cpu_kind = "shared"
   cpus = {cpus}
   memory_mb = {memory_mb}
@@ -48,16 +48,6 @@ kill_timeout = "30s"
   destination = "/app/server/data"
   initial_size = "1gb"
 
-[[restart]]
+[restart]
   policy = "on-failure"
   max_retries = 5
-
-# Scaling configuration for production
-[scaling]
-  min_machines = {min_machines}
-  max_machines = {max_machines}
-
-# Resource limits
-[resource_limits]
-  memory = "{memory_mb}MB"
-  cpu = "{cpus}x"
