@@ -408,13 +408,15 @@ def deploy_mummy_kitchen(environment="production", app_name=None):
         app_name = f"mummy-kitchen-{environment}" if environment != "production" else "mummy-kitchen"
     
     try:
-        deployer = MummyKitchenDeployer()
+        deployer = ReactNodeDeployer()
         
         print(f"🚀 Deploying Mummy Kitchen to {environment}")
         print(f"📱 App name: {app_name}")
         print(f"🔧 No code modifications - using existing structure")
         
-        result = deployer.deploy(app_name=app_name, environment=environment)
+        # Use the universal deployment method with mummy_kichan path
+        project_path = "/root/projects/mummy_kichan"
+        result = deployer.deploy(project_path=project_path, app_name=app_name, environment=environment)
         
         if result['success']:
             print("\n🎉 Deployment successful!")
