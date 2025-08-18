@@ -20,7 +20,11 @@ class GenerateRequest(BaseModel):
     )
     model: Optional[ModelType] = Field(ModelType.CLAUDE, description="AI model to use for generation")
     use_fallback: Optional[bool] = Field(True, description="Whether to use fallback models if primary fails")
-
+    ischat: Optional[bool] = Field(False, description="Enable chat mode with conversation memory")
+    project_id: Optional[str] = Field(
+        None, 
+        description="Project ID for continuity in chat mode"
+    )
 
 class GenerateResponse(BaseModel):
     """Response schema for website generation."""
