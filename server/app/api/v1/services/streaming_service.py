@@ -112,12 +112,6 @@ class StreamingService:
                         # Send final completion event
                         final_completion_event = parser.get_completion_event(project_id, files_saved)
                         yield f"data: {json.dumps(final_completion_event)}\n\n"
-
-                        #Start deployment Process to fly.io
-                        yield f"data: {json.dumps(parser.get_preview_event(project_id, files_saved))}\n\n"
-
-                        logger.info(f"🎉 Started preview for project {project_id} with {files_saved} files")
-
                         break
                     
                     elif event["type"] == "error":
@@ -160,6 +154,9 @@ class StreamingService:
 
             
             if project_path:
+                # Show preview event before deployment starts
+                yield f"data: {json.dumps(parser.get_preview_event(project_id, files_saved))}\n\n"
+
                 # Save final done event with project path
                 result = deployer.deploy(
                         project_path=project_path,
@@ -175,7 +172,8 @@ class StreamingService:
             final_done_event = {
                 "event": "done",
                 "data": {
-                    "message": "Stream completed"
+                    "message": "Stream completed",
+                    "is_done": True
                 }
             }
             yield f"data: {json.dumps(final_done_event)}\n\n"
