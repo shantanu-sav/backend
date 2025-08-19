@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, validator
 from typing import Optional, List, Dict, Any
 from enum import Enum
 from app.core.config import settings
@@ -25,6 +25,12 @@ class GenerateRequest(BaseModel):
         None, 
         description="Project ID for continuity in chat mode"
     )
+    @validator('prompt')
+    def validate_prompt(cls, v):
+        if not v.strip():
+            raise ValueError('Prompt cannot be empty or contain only whitespace')
+        return v.strip()
+
 
 class GenerateResponse(BaseModel):
     """Response schema for website generation."""

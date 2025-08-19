@@ -10,6 +10,7 @@ from langchain_core.messages import HumanMessage
 from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.prompt import SystemPrompts
+from app.utils.model_manager import ModelManager
 from app.utils.discussion_prompt import DiscussionPrompts
 from .stream_parser_service import StreamingContentParser
 from .memory_service import memory_service
@@ -108,15 +109,18 @@ class StreamingService:
             
             logger.info(f"🚀 Starting generation for project {project_id} | Chat: {ischat} | Session: {session_id}")
             
-            # Initialize LLM with streaming
+            # Initialize LLM with streaming using model manager
             if model.lower() == "claude":
-                llm = ChatAnthropic(
-                    model="claude-sonnet-4-20250514",
-                    temperature=0.4,
-                    streaming=True,
-                    max_tokens=60000,
-                    callbacks=[SSECallbackHandler(queue)]
-                )
+                model_manager = ModelManager()
+                claude_provider = model_manager.providers['claude']
+                
+                if not claude_provider.is_available():
+                    raise ValueError("Claude model is not available or configured")
+                
+                # Get the base model and configure for streaming
+                llm = claude_provider.model
+                llm.streaming = True
+                llm.callbacks = [SSECallbackHandler(queue)]
             else:
                 raise ValueError(f"Model {model} not supported")
             
@@ -192,10 +196,10 @@ class StreamingService:
                                 files_saved = len(final_result['artifact'])
                             
                             # Send final completion event
-                            completion_event = parser.get_completion_event(project_id, files_saved)
+                            final_completion_event = parser.get_completion_event(project_id, files_saved)
                             completion_event["data"]["ischat"] = False
                         
-                        yield f"data: {json.dumps(completion_event)}\n\n"
+                        yield f"data: {json.dumps(final_completion_event)}\n\n"
                         break
                     
                     elif event["type"] == "error":

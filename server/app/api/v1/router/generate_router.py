@@ -112,10 +112,7 @@ async def generate_website_stream(
     - Memory is automatically retrieved based on project_id
     """
     
-    try:
-        if not request.prompt.strip():
-            raise AppException(400, "Prompt required", "MISSING_PROMPT")
-        
+    try:        
         # Clean approach: Use project_id as primary key for memory
         final_project_id = (
             project_id or 
