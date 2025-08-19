@@ -173,7 +173,7 @@ class StreamingService:
                         if ischat:
                             # Chat mode - no file generation, just send completion
                             logger.info("✅ Chat consultation complete - no files generated")
-                            completion_event = {
+                            final_completion_event = {
                                 "event": "completion",
                                 "data": {
                                     "message": "Chat consultation completed",
@@ -197,7 +197,7 @@ class StreamingService:
                             
                             # Send final completion event
                             final_completion_event = parser.get_completion_event(project_id, files_saved)
-                            completion_event["data"]["ischat"] = False
+                            final_completion_event["data"]["ischat"] = False
                         
                         yield f"data: {json.dumps(final_completion_event)}\n\n"
                         break

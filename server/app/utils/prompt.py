@@ -305,6 +305,8 @@ app.listen(5000);
 """
 
     @staticmethod
-    def get_system_prompt(user_prompt: str) -> str:
+    def get_system_prompt(user_prompt: str, context: str = None) -> str:
         """Combine system prompt with user prompt"""
+        if context:
+            return f"{SystemPrompts.SAV_SYSTEM_PROMPT}\n\nUser Request: {user_prompt}\n\nContext: {context}"
         return f"{SystemPrompts.SAV_SYSTEM_PROMPT}\n\nUser Request: {user_prompt}"
