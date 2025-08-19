@@ -18,6 +18,11 @@ on:
 env:
   FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
+# Note: FLY_API_TOKEN is stored in both:
+# 1. GitHub Secrets (for CI/CD authentication)
+# 2. Fly.io Secrets (for runtime application access)
+# This ensures the token is available in both deployment and runtime contexts
+
 jobs:
   deploy-staging:
     name: 🧪 Deploy to Staging
@@ -49,7 +54,8 @@ jobs:
             ADMIN_PASSWORD="${{ secrets.STAGING_ADMIN_PASSWORD || secrets.ADMIN_PASSWORD }}" \
             OPENAI_API_KEY="${{ secrets.STAGING_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}" \
             ANTHROPIC_API_KEY="${{ secrets.STAGING_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
-            GOOGLE_API_KEY="${{ secrets.STAGING_GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}"
+            GOOGLE_API_KEY="${{ secrets.STAGING_GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}" \
+            FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}"
         else
           echo "✅ Staging app already exists"
         fi
@@ -110,6 +116,13 @@ jobs:
         fi
         echo "✅ Production app verified"
 
+    - name: 🔐 Ensure FLY_API_TOKEN in Production Secrets
+      run: |
+        echo "🔐 Setting FLY_API_TOKEN as Fly secret for runtime access..."
+        flyctl secrets set FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" --app vibe-coder-backend
+      env:
+        FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
     - name: 🚀 Deploy to Production
       run: |
         cd server
@@ -157,7 +170,14 @@ jobs:
     - name: 🛠️ Set up Fly CLI
       uses: superfly/flyctl-actions/setup-flyctl@master
 
-    - name: 🚀 Manual Deploy to Staging
+    - name: � Ensure FLY_API_TOKEN in Staging Secrets
+      run: |
+        echo "🔐 Setting FLY_API_TOKEN as Fly secret for runtime access..."
+        flyctl secrets set FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" --app vibe-coder-backend-staging
+      env:
+        FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+    - name: �🚀 Manual Deploy to Staging
       run: |
         cd server
         echo "🎯 Manual deployment to staging..."
