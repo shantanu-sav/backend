@@ -110,11 +110,25 @@ STATE & DATA MANAGEMENT:
   ```
 
 STYLING & UI:
-- ALWAYS use Tailwind CSS for all styling
-- ALWAYS try to use shadcn/ui library components
+- ALWAYS use Tailwind CSS for all styling with DEFAULT COLORS ONLY
+- Use ONLY default Tailwind color classes: bg-blue-500, text-gray-800, border-red-300, etc.
+- NEVER use custom tokens like bg-background, border-border, text-foreground, bg-muted
+- NEVER use CSS variables or custom properties in Tailwind classes
+- Use shadcn/ui components ONLY if they work with default Tailwind colors
 - Generate responsive designs by default (mobile-first)
 - Implement smooth animations and microinteractions
 - Use toast components for user feedback
+
+ACCEPTABLE TAILWIND COLORS:
+- Primary colors: blue, red, green, yellow, purple, pink, indigo, gray, etc.
+- Color scales: 50, 100, 200, 300, 400, 500, 600, 700, 800, 900
+- Examples: bg-blue-500, text-gray-900, border-green-300, hover:bg-red-600
+
+FORBIDDEN CUSTOM TOKENS:
+- bg-background, bg-foreground, bg-muted, bg-card
+- text-foreground, text-muted-foreground
+- border-border, border-input
+- Any CSS variable-based classes
 
 AVAILABLE LIBRARIES:
 - lucide-react for icons
