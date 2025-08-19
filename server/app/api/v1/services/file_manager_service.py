@@ -1,29 +1,33 @@
 import os
 import json
-import shutil
-from pathlib import Path
 from datetime import datetime
 from typing import Dict, List, Optional
-import hashlib
+import uuid
+
+# Constants
+STATIC_DIR = "static"
+METADATA_FILE = "metadata.json"
+DEFAULT_BASE_PATH = "generated_sites"
 
 class FileManager:
     """Manages local storage of generated website files"""
     
-    def __init__(self, base_path: str = "generated_sites"):
-        self.base_path = Path(base_path)
-        self.base_path.mkdir(exist_ok=True)
+    def __init__(self, base_path: str = DEFAULT_BASE_PATH):
+        self.base_path = base_path
+        os.makedirs(self.base_path, exist_ok=True)
     
     def create_project(self, project_name: Optional[str] = None) -> str:
         """Create a new project directory with unique ID"""
         # Generate unique project ID
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        project_id = hashlib.md5(f"{timestamp}_{project_name or 'project'}".encode()).hexdigest()[:8]
+        project_id = str(uuid.uuid4())[:8]
         
-        project_dir = self.base_path / f"{timestamp}_{project_id}"
-        project_dir.mkdir(exist_ok=True)
+        project_dir = os.path.join(self.base_path, f"{timestamp}_{project_id}")
+        os.makedirs(project_dir, exist_ok=True)
         
         # Create standard directories
-        (project_dir / "static").mkdir(exist_ok=True)
+        static_dir = os.path.join(project_dir, STATIC_DIR)
+        os.makedirs(static_dir, exist_ok=True)
         
         # Create metadata file
         metadata = {
@@ -33,32 +37,34 @@ class FileManager:
             "files": []
         }
         
-        with open(project_dir / "metadata.json", "w") as f:
+        metadata_path = os.path.join(project_dir, METADATA_FILE)
+        with open(metadata_path, "w") as f:
             json.dump(metadata, f, indent=2)
         
-        return str(project_dir)
+        return project_dir
     
     def save_file(self, project_path: str, file_path: str, content: str) -> Dict:
         """Save a file to the project directory"""
-        project_dir = Path(project_path)
         
         # Clean file path and ensure it starts with /static/
-        if file_path.startswith("/static/"):
-            relative_path = file_path[8:]  # Remove /static/
+        static_prefix = f"/{STATIC_DIR}/"
+        if file_path.startswith(static_prefix):
+            relative_path = file_path[len(static_prefix):]  # Remove /static/
         else:
             relative_path = file_path.lstrip("/")
         
         # Create full file path
-        full_path = project_dir / "static" / relative_path
-        full_path.parent.mkdir(parents=True, exist_ok=True)
+        full_path = os.path.join(project_path, STATIC_DIR, relative_path)
+        dir_path = os.path.dirname(full_path)
+        os.makedirs(dir_path, exist_ok=True)
         
         # Save file
         with open(full_path, "w", encoding="utf-8") as f:
             f.write(content)
         
         # Update metadata
-        metadata_path = project_dir / "metadata.json"
-        if metadata_path.exists():
+        metadata_path = os.path.join(project_path, METADATA_FILE)
+        if os.path.exists(metadata_path):
             with open(metadata_path, "r") as f:
                 metadata = json.load(f)
             
@@ -79,7 +85,7 @@ class FileManager:
                 json.dump(metadata, f, indent=2)
         
         return {
-            "path": str(full_path),
+            "path": full_path,
             "relative_path": file_path,
             "size": len(content),
             "saved": True
@@ -100,7 +106,7 @@ class FileManager:
                     saved_files.append(result)
         return {
             "project_path": project_path,
-            "project_url": f"/preview/{Path(project_path).name}",
+            "project_url": f"/preview/{os.path.basename(project_path)}",
             "files_saved": len(saved_files),
             "files": saved_files
         }
@@ -108,16 +114,17 @@ class FileManager:
     def get_project_files(self, project_id: str) -> List[Dict]:
         """Get all files in a project"""
         project_dir = None
-        for path in self.base_path.iterdir():
-            if project_id in path.name:
-                project_dir = path
+        for item in os.listdir(self.base_path):
+            item_path = os.path.join(self.base_path, item)
+            if os.path.isdir(item_path) and project_id in item:
+                project_dir = item_path
                 break
         
-        if not project_dir or not project_dir.exists():
+        if not project_dir or not os.path.exists(project_dir):
             return []
         
-        metadata_path = project_dir / "metadata.json"
-        if metadata_path.exists():
+        metadata_path = os.path.join(project_dir, METADATA_FILE)
+        if os.path.exists(metadata_path):
             with open(metadata_path, "r") as f:
                 metadata = json.load(f)
                 return metadata.get("files", [])

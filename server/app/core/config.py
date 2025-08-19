@@ -37,8 +37,8 @@ class Settings(BaseSettings):
 
     # AI Model Configuration
     openai_temperature: float = Field(0.7, env="OPENAI_TEMPERATURE")
-    openai_max_tokens: int = Field(4000, env="OPENAI_MAX_TOKENS")
-    claude_max_tokens: int = Field(15000, env="CLAUDE_MAX_TOKENS")
+    openai_max_tokens: int = Field(30000, env="OPENAI_MAX_TOKENS")
+    claude_max_tokens: int = Field(60000, env="CLAUDE_MAX_TOKENS")
     claude_temperature: float = Field(0.4, env="CLAUDE_TEMPERATURE")
 
     @model_validator(mode="after")
