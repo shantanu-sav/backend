@@ -26,7 +26,15 @@ class ReactNodeDeployer:
     """Universal deployer for React + Node.js projects - no code modifications"""
     
     def __init__(self, fly_api_token=None):
-        self.fly_api_token = fly_api_token or os.getenv('FLY_API_TOKEN')
+        # Try multiple sources for FLY_API_TOKEN:
+        # 1. Explicitly passed parameter
+        # 2. Environment variable (GitHub Actions, local development)
+        # 3. Fly.io secrets (runtime environment)
+        self.fly_api_token = (
+            fly_api_token or 
+            os.getenv('FLY_API_TOKEN') or
+            os.getenv('FLY_API_TOKEN_SECRET')  # Alternative name for Fly secrets
+        )
         
     def generate_dockerfile(self, project_path):
         """Generate Dockerfile from template"""
