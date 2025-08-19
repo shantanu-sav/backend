@@ -28,13 +28,14 @@ primary_region = 'iad'
   path = '/health'
 
 [vm]
-  memory = '512mb'
+  memory = '2gb'
   cpu_kind = 'shared'
-  cpus = 1
+  cpus = 2
 
 [[mounts]]
   source = 'logs_volume_staging'
   destination = '/app/logs'
+  initial_size = '20gb'
 
 [[services]]
   protocol = 'tcp'
