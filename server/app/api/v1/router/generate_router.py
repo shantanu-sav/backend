@@ -1,14 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from app.core.security import verify_token
 from app.utils.model_manager import ModelManager
 from ..services.model_service import model_service
+from ..services.streaming_service import StreamingService
 from ..schemas.generate import (
     GenerateRequest,
     GenerateResponse,
     AvailableModelsResponse,
 )
 import logging
+import uuid
+
+from app.core.exceptions import AppException
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Generation"])
@@ -25,7 +29,7 @@ async def generate_website(
     Generate website content using AI models.
 
     - **prompt**: Description of the website to generate
-    - **model**: AI model to use (gemini, openai, claude)
+    - **model**: AI model to use (openai, claude)
     - **use_fallback**: Whether to use fallback models if primary fails
     """
     logger.info(
@@ -92,3 +96,38 @@ async def preview_website(
 
     # Use the content field for HTML response (not code)
     return HTMLResponse(content=response.content)
+
+
+@router.post("/generate/stream")
+async def generate_website_stream(
+    request: GenerateRequest,
+    current_user: dict = Depends(verify_token)
+):
+    """Bolt.diy style efficient streaming endpoint"""
+    
+    try:        
+        # Generate project ID for this generation
+        project_id = str(uuid.uuid4())[:8]
+        
+        # Log generation start
+        logger.info(f"Stream started: {current_user.get('username')} | {request.model} | Project: {project_id}")
+        
+        return StreamingResponse(
+            StreamingService.generate_sse_events(
+                request.prompt.strip(), 
+                current_user.get("user_id"), 
+                request.model.lower(),
+                project_id
+            ),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+                "Access-Control-Allow-Origin": "*"
+            }
+        )
+        
+    except Exception as e:
+        logger.error(f"Stream request error: {e}")
+        raise AppException(400, "Invalid request", "BAD_REQUEST")

@@ -92,7 +92,7 @@ class ClaudeProvider(BaseProvider):
                     model="claude-sonnet-4-20250514",
                     anthropic_api_key=api_key,
                     temperature=settings.claude_temperature,
-                    max_tokens=settings.claude_max_tokens
+                    max_tokens=settings.claude_max_tokens,
                 )
                 logger.info("Claude provider initialized successfully")
             except Exception as e:
@@ -246,10 +246,10 @@ Build a modern, fresh website with excellent design for:
     def generate_with_fallback(self, prompt: str, preferred_model: str = "openai") -> Tuple[str, str]:
         """Generate content with fallback to other available models."""
         available_models = self.get_available_models()
-
+        
         if not available_models:
             raise Exception("No AI models are configured or available")
-
+        
         # Try preferred model first
         if preferred_model in available_models:
             try:

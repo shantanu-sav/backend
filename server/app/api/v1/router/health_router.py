@@ -8,5 +8,3 @@ router = APIRouter(tags=["Health"])
 async def health_check():
     """Health check endpoint - excluded from JWT authentication."""
     return {"status": "healthy", "service": settings.app_name}
-    """Health check endpoint with token authentication."""
-    return {"status": "healthy", "service": settings.app_name}
