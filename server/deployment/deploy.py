@@ -15,12 +15,12 @@ from pathlib import Path
 # Add the deployment module to the path
 sys.path.append(os.path.join(os.path.dirname(__file__), '..', 'vibe_coder_backend', 'deployment'))
 
-try:
-    from fly_deployer import FlyDeployer
-    from config import DeploymentConfig, FlyConfig, FlyVMConfig
-except ImportError:
-    print("Warning: Deployment modules not found. Using direct flyctl approach.")
-    FlyDeployer = None
+# try:
+#     # from fly_deployer import FlyDeployer
+#     from config import DeploymentConfig, FlyConfig, FlyVMConfig
+# except ImportError:
+#     print("Warning: Deployment modules not found. Using direct flyctl approach.")
+#     FlyDeployer = None
 
 class ReactNodeDeployer:
     """Universal deployer for React + Node.js projects - no code modifications"""

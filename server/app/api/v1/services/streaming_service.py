@@ -10,6 +10,7 @@ from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.prompt import SystemPrompts
 from app.utils.model_manager import ModelManager
+from deployment.deploy import ReactNodeDeployer
 from .stream_parser_service import StreamingContentParser
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,14 @@ class StreamingService:
         queue = asyncio.Queue()
         parser = StreamingContentParser()
         
+        # Initialize the deployer with error handling
+        try:
+            deployer = ReactNodeDeployer()
+            logger.info("Deployment manager initialized successfully")
+        except Exception as e:
+            logger.error(f"Failed to initialize deployer: {e}")
+            deployer = None
+        
         try:
             full_prompt = SystemPrompts.get_system_prompt(prompt)
             logger.info(f"🚀 Starting generation for project {project_id}")
@@ -72,7 +81,7 @@ class StreamingService:
             generation_task = asyncio.create_task(
                 llm.ainvoke([HumanMessage(content=full_prompt)])
             )
-            
+            project_path = None
             # Generic streaming loop
             while True:
                 try:
@@ -87,6 +96,7 @@ class StreamingService:
                             yield f"data: {json.dumps(parser_event)}\n\n"
                     
                     elif event["type"] == "done":
+
                         # Generation complete - save files silently
                         final_result = parser.get_final_result()
                         
@@ -96,12 +106,18 @@ class StreamingService:
                         files_saved = 0
                         if final_result['artifact'] and project_id:
                             logger.info(f"💾 Saving {len(final_result['artifact'])} files")
-                            await StreamingService._save_artifact_files(final_result['artifact'], project_id)
+                            project_path = await StreamingService._save_artifact_files(final_result['artifact'], project_id)
                             files_saved = len(final_result['artifact'])
                         
                         # Send final completion event
                         final_completion_event = parser.get_completion_event(project_id, files_saved)
                         yield f"data: {json.dumps(final_completion_event)}\n\n"
+
+                        #Start deployment Process to fly.io
+                        yield f"data: {json.dumps(parser.get_preview_event(project_id, files_saved))}\n\n"
+
+                        logger.info(f"🎉 Started preview for project {project_id} with {files_saved} files")
+
                         break
                     
                     elif event["type"] == "error":
@@ -139,6 +155,23 @@ class StreamingService:
             yield f"data: {json.dumps(error_event)}\n\n"
         
         finally:
+            logger.info("🔚 Stream generation finished")
+            logger.info(f"Preview process started for project {project_id}")
+
+            
+            if project_path:
+                # Save final done event with project path
+                result = deployer.deploy(
+                        project_path=project_path,
+                        app_name=project_id,
+                        environment='preview'
+                    )
+
+                if result['success']:
+                    logger.info(f"✅ Deployment successful for {project_id}")
+                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_id': project_id, 'content': result['urls']['app_url']}})}\n\n"
+                else:
+                    logger.error(f"❌ Deployment failed: {result['error']}")
             final_done_event = {
                 "event": "done",
                 "data": {
@@ -194,7 +227,7 @@ class StreamingService:
                 logger.info(f"🎉 Project created: {base_dir}")
             else:
                 logger.error(f"❌ No files saved for project {project_id}")
-                
+            return base_dir
         except Exception as e:
             logger.error(f"Failed to save files: {e}")
             raise
