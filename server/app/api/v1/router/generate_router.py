@@ -105,10 +105,7 @@ async def generate_website_stream(
 ):
     """Bolt.diy style efficient streaming endpoint"""
     
-    try:
-        if not request.prompt.strip():
-            raise AppException(400, "Prompt required", "MISSING_PROMPT")
-        
+    try:        
         # Generate project ID for this generation
         project_id = str(uuid.uuid4())[:8]
         

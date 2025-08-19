@@ -223,7 +223,7 @@ generated_sites/
     "project_path": "generated_sites/20240115_123456_abc12345",
     "preview_url": "/preview/20240115_123456_abc12345/static/index.html",
     "direct_link": "http://localhost:8000/preview/20240115_123456_abc12345/static/index.html",
-    "files_saved": 3,
+    "number_of_files_saved": 3,
     "files": [...]
   }
 }
