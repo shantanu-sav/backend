@@ -154,33 +154,3 @@ async def generate_website_stream(
     except Exception as e:
         logger.error(f"Stream request error: {e}")
         raise AppException(400, "Invalid request", "BAD_REQUEST")
-
-
-@router.get("/conversation/{session_id}")
-async def get_conversation_history(
-    session_id: str,
-    current_user: dict = Depends(verify_token),
-    project_id: str = None
-):
-    """Get conversation history for a session"""
-    try:
-        history = await StreamingService.get_conversation_history(session_id, project_id)
-        return history
-    except Exception as e:
-        logger.error(f"Failed to get conversation history: {e}")
-        raise AppException(500, "Failed to retrieve conversation history", "MEMORY_ERROR")
-
-
-@router.delete("/conversation/{session_id}")
-async def clear_conversation(
-    session_id: str,
-    current_user: dict = Depends(verify_token),
-    project_id: str = None
-):
-    """Clear conversation memory for a session"""
-    try:
-        result = await StreamingService.clear_session_memory(session_id, project_id)
-        return result
-    except Exception as e:
-        logger.error(f"Failed to clear conversation: {e}")
-        raise AppException(500, "Failed to clear conversation", "MEMORY_ERROR")
