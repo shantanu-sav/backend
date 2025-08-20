@@ -101,30 +101,53 @@ async def preview_website(
 @router.post("/generate/stream")
 async def generate_website_stream(
     request: GenerateRequest,
-    current_user: dict = Depends(verify_token)
+    current_user: dict = Depends(verify_token),
+    project_id: str = None  # Optional URL parameter
 ):
-    """Bolt.diy style efficient streaming endpoint"""
+    """
+    Clean streaming endpoint with project-based memory
+    
+    - **project_id**: Pass existing project_id to get cached conversation context
+    - **ischat**: Chat mode (true) vs Implementation mode (false)
+    - Memory is automatically retrieved based on project_id
+    """
     
     try:        
-        # Generate project ID for this generation
-        project_id = str(uuid.uuid4())[:8]
+        # Clean approach: Use project_id as primary key for memory
+        final_project_id = (
+            project_id or 
+            getattr(request, 'project_id', None) or 
+            str(uuid.uuid4())[:8] 
+        )
         
-        # Log generation start
-        logger.info(f"Stream started: {current_user.get('username')} | {request.model} | Project: {project_id}")
+        # Simple session_id based on project_id for consistency
+        session_id = final_project_id
+        
+        # Get chat mode
+        ischat = getattr(request, 'ischat', False)
+        
+        # Log clean info
+        cache_status = "cached" if (project_id or getattr(request, 'project_id', None)) else "new"
+        mode = "Chat" if ischat else "Implementation"
+        logger.info(f"Stream: {current_user.get('username')} | {mode} | Project: {final_project_id} ({cache_status})")
         
         return StreamingResponse(
             StreamingService.generate_sse_events(
-                request.prompt.strip(), 
-                current_user.get("user_id"), 
-                request.model.lower(),
-                project_id
+                prompt=request.prompt.strip(),
+                user_id=current_user.get("user_id"),
+                model=request.model.lower(),
+                project_id=final_project_id,
+                ischat=ischat,
+                session_id=session_id  # Same as project_id for simplicity
             ),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
                 "Connection": "keep-alive",
                 "X-Accel-Buffering": "no",
-                "Access-Control-Allow-Origin": "*"
+                "Access-Control-Allow-Origin": "*",
+                "X-Project-ID": final_project_id,
+                "X-Cache-Status": cache_status
             }
         )
         

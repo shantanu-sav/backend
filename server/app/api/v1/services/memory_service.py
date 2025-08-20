@@ -1,0 +1,358 @@
+import json
+import logging
+import threading
+import re
+from pathlib import Path
+from typing import Dict, List, Optional
+from datetime import datetime
+import time
+
+from langchain.memory import ConversationBufferWindowMemory
+from langchain_core.messages import HumanMessage, AIMessage
+from langchain_anthropic import ChatAnthropic
+
+logger = logging.getLogger(__name__)
+
+# Constants
+CONVERSATIONS_DATA_DIR = "app/data/conversations"
+MAX_MESSAGES = 16  # Keep last 16 messages (8 exchanges)
+
+
+class ConversationMemoryService:
+    """Memory service using LangChain's built-in memory functionality"""
+    
+    def __init__(self):
+        # LangChain memory instances with thread safety
+        self.langchain_memories: Dict[str, ConversationBufferWindowMemory] = {}
+        self._memory_lock = threading.Lock()  # Thread safety for memory dictionary
+        
+        # File persistence
+        self.memory_dir = Path(CONVERSATIONS_DATA_DIR)
+        self.memory_dir.mkdir(parents=True, exist_ok=True)
+        self.max_messages = MAX_MESSAGES
+    
+    def _sanitize_memory_key(self, memory_key: str) -> str:
+        """Sanitize memory key to prevent path traversal attacks"""
+        if not memory_key:
+            raise ValueError("Memory key cannot be empty")
+        
+        # Remove any path separators and dangerous characters
+        sanitized = re.sub(r'[^\w\-_]', '_', memory_key)
+        
+        # Ensure it doesn't start with dots or special characters
+        sanitized = re.sub(r'^[._]+', '', sanitized)
+        
+        # Limit length to prevent extremely long filenames
+        sanitized = sanitized[:50]
+        
+        if not sanitized:
+            raise ValueError("Invalid memory key after sanitization")
+        
+        return sanitized
+    
+    def _get_memory_key(self, session_id: str, project_id: str = None) -> str:
+        """Generate clean memory key - project_id is the primary identifier"""
+        raw_key = project_id if project_id else session_id
+        return self._sanitize_memory_key(raw_key)
+    
+    def _get_memory_file_path(self, memory_key: str) -> Path:
+        """Get file path for persisting memory (with sanitization)"""
+        sanitized_key = self._sanitize_memory_key(memory_key)
+        return self.memory_dir / f"project_{sanitized_key}.json"
+    
+    def _get_or_create_langchain_memory(self, memory_key: str) -> ConversationBufferWindowMemory:
+        """Get or create LangChain buffer window memory (thread-safe)"""
+        with self._memory_lock:
+            if memory_key not in self.langchain_memories:
+                self.langchain_memories[memory_key] = ConversationBufferWindowMemory(
+                    k=8,  # Keep last 8 exchanges (16 messages)
+                    return_messages=True,
+                    memory_key="chat_history"
+                )
+                logger.info(f"🧠 Created LangChain memory for {memory_key}")
+            
+            # Get memory reference while still holding the lock
+            memory = self.langchain_memories[memory_key]
+        
+        # Load existing conversation after lock release (outside lock to avoid deadlock)
+        if not hasattr(memory, '_loaded'):
+            self._load_existing_into_langchain(memory_key)
+            memory._loaded = True
+        
+        return memory
+    
+    def _load_existing_into_langchain(self, memory_key: str):
+        """Load existing conversation from file into LangChain memory"""
+        try:
+            existing_messages = self._load_memory_from_file(memory_key)
+            if existing_messages:
+                langchain_memory = self.langchain_memories[memory_key]
+                
+                # Add messages to LangChain memory
+                for msg in existing_messages:
+                    if msg["type"] == "human":
+                        langchain_memory.chat_memory.add_user_message(msg["content"])
+                    elif msg["type"] == "ai":
+                        langchain_memory.chat_memory.add_ai_message(msg["content"])
+                
+                logger.info(f"📁 Loaded {len(existing_messages)} messages into LangChain memory for {memory_key}")
+        except Exception as e:
+            logger.error(f"Failed to load existing conversation into LangChain: {e}")
+    
+    def get_memory(self, session_id: str, project_id: str = None) -> List[Dict]:
+        """Get memory messages (for backward compatibility)"""
+        memory_key = self._get_memory_key(session_id, project_id)
+        langchain_memory = self._get_or_create_langchain_memory(memory_key)
+        
+        # Convert LangChain messages to old format
+        messages = []
+        for msg in langchain_memory.chat_memory.messages:
+            if isinstance(msg, HumanMessage):
+                messages.append({
+                    "type": "human",
+                    "content": msg.content,
+                    "timestamp": datetime.now().isoformat()
+                })
+            elif isinstance(msg, AIMessage):
+                messages.append({
+                    "type": "ai",
+                    "content": msg.content,
+                    "timestamp": datetime.now().isoformat()
+                })
+        
+        return messages
+    
+    def add_conversation_turn(self, session_id: str, user_message: str, ai_response: str, project_id: str = None):
+        """Add a complete conversation turn using LangChain memory"""
+        try:
+            memory_key = self._get_memory_key(session_id, project_id)
+            langchain_memory = self._get_or_create_langchain_memory(memory_key)
+            
+            # Add to LangChain memory (it handles window management automatically)
+            langchain_memory.chat_memory.add_user_message(user_message)
+            langchain_memory.chat_memory.add_ai_message(ai_response)
+            
+            # Also persist to file for backup
+            self._persist_to_file(memory_key, user_message, ai_response)
+            
+            logger.info(f"💾 Saved conversation turn to LangChain memory for {memory_key}")
+        except Exception as e:
+            logger.error(f"Failed to add conversation turn: {e}")
+    
+    def get_conversation_context(self, session_id: str, project_id: str = None) -> str:
+        """Get formatted conversation context - clean project-based approach"""
+        try:
+            # Use project_id as primary key for clean caching
+            memory_key = self._get_memory_key(session_id, project_id)
+            langchain_memory = self._get_or_create_langchain_memory(memory_key)
+            
+            # Get messages from LangChain memory
+            messages = langchain_memory.chat_memory.messages
+            
+            if not messages:
+                logger.info(f"🧠 No cached context found for project {memory_key}")
+                return ""
+            
+            # Format conversation context (recent messages)
+            context_lines = []
+            # Take last 6 messages for context (3 exchanges)
+            recent_messages = messages[-6:] if len(messages) > 6 else messages
+            
+            for msg in recent_messages:
+                if isinstance(msg, HumanMessage):
+                    content = msg.content[:300] + "..." if len(msg.content) > 300 else msg.content
+                    context_lines.append(f"User: {content}")
+                elif isinstance(msg, AIMessage):
+                    content = msg.content[:500] + "..." if len(msg.content) > 500 else msg.content
+                    context_lines.append(f"Assistant: {content}")
+            
+            context = "\n".join(context_lines) if context_lines else ""
+            logger.info(f"🧠 Retrieved cached context for project {memory_key} ({len(messages)} messages)")
+            return context
+            
+        except Exception as e:
+            logger.error(f"Failed to get conversation context: {e}")
+            return ""
+    
+    def get_conversation_history(self, session_id: str, project_id: str = None) -> dict:
+        """Get full conversation history from LangChain memory"""
+        try:
+            memory_key = self._get_memory_key(session_id, project_id)
+            langchain_memory = self._get_or_create_langchain_memory(memory_key)
+            
+            messages = []
+            for msg in langchain_memory.chat_memory.messages:
+                if isinstance(msg, HumanMessage):
+                    messages.append({
+                        "type": "human",
+                        "content": msg.content,
+                        "timestamp": datetime.now().isoformat()
+                    })
+                elif isinstance(msg, AIMessage):
+                    messages.append({
+                        "type": "ai",
+                        "content": msg.content,
+                        "timestamp": datetime.now().isoformat()
+                    })
+            
+            return {
+                "session_id": session_id,
+                "project_id": project_id,
+                "messages": messages,
+                "message_count": len(messages)
+            }
+        except Exception as e:
+            logger.error(f"Failed to get conversation history: {e}")
+            return {"messages": [], "message_count": 0}
+    
+    def clear_conversation(self, session_id: str, project_id: str = None):
+        """Clear conversation from LangChain memory (thread-safe)"""
+        try:
+            memory_key = self._get_memory_key(session_id, project_id)
+            
+            # Clear from LangChain memory (thread-safe)
+            with self._memory_lock:
+                if memory_key in self.langchain_memories:
+                    self.langchain_memories[memory_key].clear()
+                    del self.langchain_memories[memory_key]
+            
+            # Remove file
+            file_path = self._get_memory_file_path(memory_key)
+            if file_path.exists():
+                file_path.unlink()
+            
+            logger.info(f"🗑️ Cleared LangChain memory for {memory_key}")
+        except Exception as e:
+            logger.error(f"Failed to clear conversation: {e}")
+    
+    def cleanup_old_memories(self, max_age_hours: int = 24):
+        """Clean up old memory instances and files (thread-safe)"""
+        try:
+            current_time = time.time()
+            cleaned_count = 0
+            keys_to_remove = []
+            
+            # Clean up old files
+            for file_path in self.memory_dir.glob("project_*.json"):
+                file_age = current_time - file_path.stat().st_mtime
+                if file_age > (max_age_hours * 3600):
+                    # Extract and sanitize memory key from filename
+                    memory_key = file_path.stem.replace("project_", "")
+                    try:
+                        sanitized_key = self._sanitize_memory_key(memory_key)
+                        keys_to_remove.append(sanitized_key)
+                        
+                        # Remove file
+                        file_path.unlink()
+                        cleaned_count += 1
+                    except ValueError:
+                        # Skip invalid memory keys
+                        logger.warning(f"Skipping cleanup of invalid memory key: {memory_key}")
+                        continue
+            
+            # Remove from memory dictionary (thread-safe)
+            if keys_to_remove:
+                with self._memory_lock:
+                    for memory_key in keys_to_remove:
+                        if memory_key in self.langchain_memories:
+                            del self.langchain_memories[memory_key]
+            
+            if cleaned_count > 0:
+                logger.info(f"🧹 Cleaned up {cleaned_count} old memory files")
+                
+        except Exception as e:
+            logger.error(f"Failed to cleanup old memories: {e}")
+
+    def _load_memory_from_file(self, memory_key: str) -> List[Dict]:
+        """Load memory from file"""
+        try:
+            file_path = self._get_memory_file_path(memory_key)
+            
+            if not file_path.exists():
+                return []
+            
+            # Read and parse JSON file
+            file_content = file_path.read_text(encoding="utf-8")
+            conversation_data = json.loads(file_content)
+            
+            return conversation_data.get("messages", [])
+        except Exception as e:
+            logger.error(f"Failed to load memory from file: {e}")
+            return []
+    
+    def _persist_to_file(self, memory_key: str, user_message: str, ai_response: str):
+        """Persist conversation to file as backup"""
+        try:
+            file_path = self._get_memory_file_path(memory_key)
+            
+            # Load existing data or create new
+            if file_path.exists():
+                file_content = file_path.read_text(encoding="utf-8")
+                data = json.loads(file_content)
+            else:
+                data = {
+                    "messages": [],
+                    "last_updated": "",
+                    "message_count": 0
+                }
+            
+            # Add new messages
+            timestamp = datetime.now().isoformat()
+            data["messages"].extend([
+                {
+                    "type": "human",
+                    "content": user_message,
+                    "timestamp": timestamp
+                },
+                {
+                    "type": "ai",
+                    "content": ai_response,
+                    "timestamp": timestamp
+                }
+            ])
+            
+            # Keep only recent messages in file too
+            if len(data["messages"]) > self.max_messages:
+                data["messages"] = data["messages"][-self.max_messages:]
+            
+            data["last_updated"] = timestamp
+            data["message_count"] = len(data["messages"])
+            
+            # Save to file
+            file_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        except Exception as e:
+            logger.error(f"Failed to persist conversation: {e}")
+    
+    def _save_memory_to_file(self, memory_key: str, messages: List[Dict]):
+        """Save memory to file (for backward compatibility)"""
+        try:
+            file_path = self._get_memory_file_path(memory_key)
+            
+            # Prepare conversation data
+            conversation_data = {
+                "messages": messages,
+                "last_updated": datetime.now().isoformat(),
+                "message_count": len(messages)
+            }
+            
+            # Write to JSON file
+            file_path.write_text(json.dumps(conversation_data, indent=2), encoding="utf-8")
+        except Exception as e:
+            logger.error(f"Failed to save memory to file: {e}")
+    
+    def get_memory_stats(self) -> dict:
+        """Get LangChain memory statistics (thread-safe)"""
+        with self._memory_lock:
+            active_memories = len(self.langchain_memories)
+        
+        return {
+            "active_langchain_memories": active_memories,
+            "memory_type": "ConversationBufferWindowMemory",
+            "window_size": 8,
+            "max_messages": self.max_messages
+        }
+
+
+# Global service instance using LangChain
+memory_service = ConversationMemoryService()
+

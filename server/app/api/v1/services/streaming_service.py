@@ -1,8 +1,10 @@
 import asyncio
 import json
 import logging
+import threading
 from pathlib import Path
 from typing import AsyncGenerator
+import time
 
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage
@@ -11,7 +13,9 @@ from langchain_core.callbacks import AsyncCallbackHandler
 from app.utils.prompt import SystemPrompts
 from app.utils.model_manager import ModelManager
 from deployment.deploy import ReactNodeDeployer
+from app.utils.discussion_prompt import DiscussionPrompts
 from .stream_parser_service import StreamingContentParser
+from .memory_service import memory_service
 
 logger = logging.getLogger(__name__)
 
@@ -36,20 +40,58 @@ class SSECallbackHandler(AsyncCallbackHandler):
 
 
 class StreamingService:
-    """Service for handling streaming generation"""
+    """Service for handling streaming generation with LangChain memory"""
+    
+    # Thread-safe session tracking for cleanup
+    _session_access = {}  # session_key -> last_access_time
+    _session_lock = threading.Lock()  # Thread safety for session tracking
+    
+    # Simple session tracking for cleanup
+    @classmethod
+    def _track_session(cls, session_id: str, project_id: str = None):
+        """Track session access for simple cleanup (thread-safe)"""
+        session_key = f"{session_id}_{project_id}" if project_id else session_id
+        with cls._session_lock:
+            cls._session_access[session_key] = time.time()
+    
+    @classmethod
+    def _simple_cleanup(cls):
+        """Simple cleanup of old session tracking (1 hour) - thread-safe"""
+        current_time = time.time()
+        
+        with cls._session_lock:
+            old_sessions = [
+                key for key, last_access in cls._session_access.items()
+                if current_time - last_access > 3600  # 1 hour
+            ]
+            
+            for session_key in old_sessions:
+                cls._session_access.pop(session_key, None)
+        
+        if old_sessions:
+            logger.info(f"🧹 Cleaned up {len(old_sessions)} old session tracking entries")
     
     @staticmethod
     async def generate_sse_events(
         prompt: str, 
         user_id: str, 
         model: str = "claude", 
-        project_id: str = None
+        project_id: str = None,
+        ischat: bool = False,
+        session_id: str = None
+
     ) -> AsyncGenerator[str, None]:
-        """Generic streaming with message_id and is_done format"""
+        """Generic streaming with LangChain memory integration"""
+        
+        # Track session and do simple cleanup
+        if session_id:
+            StreamingService._track_session(session_id, project_id)
+            StreamingService._simple_cleanup()
         
         queue = asyncio.Queue()
         parser = StreamingContentParser()
-        
+        ai_response_content = ""  # Track full AI response for memory storage
+
         # Initialize the deployer with error handling
         try:
             deployer = ReactNodeDeployer()
@@ -59,8 +101,28 @@ class StreamingService:
             deployer = None
         
         try:
-            full_prompt = SystemPrompts.get_system_prompt(prompt)
-            logger.info(f"🚀 Starting generation for project {project_id}")
+            # Get conversation context using LangChain memory
+            context = ""
+            if session_id:
+                context = memory_service.get_conversation_context(session_id, project_id)
+                if context:
+                    logger.info(f"🧠 Retrieved LangChain conversation context for session {session_id} ({'chat' if ischat else 'implementation'} mode)")
+                else:
+                    logger.info(f"🧠 No previous LangChain context found for session {session_id} ({'chat' if ischat else 'implementation'} mode)")
+            else:
+                logger.warning(f"⚠️ No session_id provided for LangChain context retrieval ({'chat' if ischat else 'implementation'} mode)")
+            
+            # Choose prompt based on chat mode with context
+            if ischat:
+                # Use discussion prompt for chat mode - no implementation, just guidance
+                full_prompt = DiscussionPrompts.get_discussion_prompt(prompt, context=context)
+                logger.info(f"🗣️ Using discussion mode for session {session_id} - no file generation")
+            else:
+                # Use implementation prompt with context from previous conversations
+                full_prompt = SystemPrompts.get_system_prompt(prompt, context=context)
+                logger.info(f"🚀 Using implementation mode for project {project_id} with context")
+            
+            logger.info(f"🚀 Starting generation for project {project_id} | Chat: {ischat} | Session: {session_id}")
             
             # Initialize LLM with streaming using model manager
             if model.lower() == "claude":
@@ -88,29 +150,70 @@ class StreamingService:
                     event = await asyncio.wait_for(queue.get(), timeout=1.0)
                     
                     if event["type"] == "token":
-                        # Process each token and stream updates
-                        parser_events = parser.process_token(event["content"])
+                        # Accumulate AI response content for memory (for both chat and implementation modes)
+                        ai_response_content += event["content"]
                         
-                        # Stream all events in SSE format
-                        for parser_event in parser_events:
-                            yield f"data: {json.dumps(parser_event)}\n\n"
+                        # In chat mode, skip artifact parsing since we don't want file generation
+                        if ischat:
+                            # Simple text streaming for chat mode - no artifact processing
+                            yield f"data: {json.dumps({'event': 'text', 'data': {'content': event['content']}})}\n\n"
+                        else:
+                            # Process each token and stream updates for implementation mode
+                            parser_events = parser.process_token(event["content"])
+                            
+                            # Stream all events in SSE format
+                            for parser_event in parser_events:
+                                yield f"data: {json.dumps(parser_event)}\n\n"
                     
                     elif event["type"] == "done":
-
-                        # Generation complete - save files silently
-                        final_result = parser.get_final_result()
+                        # Save conversation to LangChain memory for both chat and implementation modes
+                        if session_id and ai_response_content.strip():
+                            try:
+                                memory_service.add_conversation_turn(
+                                    session_id=session_id,
+                                    user_message=prompt,
+                                    ai_response=ai_response_content,
+                                    project_id=project_id
+                                )
+                                logger.info(f"💾 Saved conversation to LangChain memory for session {session_id} (chat: {ischat})")
+                                
+                                # Update session tracking after successful save
+                                StreamingService._track_session(session_id, project_id)
+                                
+                            except Exception as e:
+                                logger.error(f"Failed to save conversation to LangChain memory: {e}")
+                        elif not session_id:
+                            logger.warning(f"⚠️ No session_id provided for LangChain memory save (chat: {ischat})")
                         
-                        logger.info("✅ Generation complete - processing artifacts")
+                        if ischat:
+                            # Chat mode - no file generation, just send completion
+                            logger.info("✅ Chat consultation complete - no files generated")
+                            final_completion_event = {
+                                "event": "completion",
+                                "data": {
+                                    "message": "Chat consultation completed",
+                                    "ischat": True,
+                                    "session_id": session_id,
+                                    "files_saved": 0
+                                }
+                            }
+                        else:
+                            # Implementation mode - generate and save files
+                            final_result = parser.get_final_result()
+                            
+                            logger.info("✅ Generation complete - processing artifacts")
+                            
+                            # Save artifact files to project folder (not streamed)
+                            files_saved = 0
+                            if final_result['artifact'] and project_id:
+                                logger.info(f"💾 Saving {len(final_result['artifact'])} files")
+                                await StreamingService._save_artifact_files(final_result['artifact'], project_id)
+                                files_saved = len(final_result['artifact'])
+                            
+                            # Send final completion event
+                            final_completion_event = parser.get_completion_event(project_id, files_saved)
+                            final_completion_event["data"]["ischat"] = False
                         
-                        # Save artifact files to project folder (not streamed)
-                        files_saved = 0
-                        if final_result['artifact'] and project_id:
-                            logger.info(f"💾 Saving {len(final_result['artifact'])} files")
-                            project_path = await StreamingService._save_artifact_files(final_result['artifact'], project_id)
-                            files_saved = len(final_result['artifact'])
-                        
-                        # Send final completion event
-                        final_completion_event = parser.get_completion_event(project_id, files_saved)
                         yield f"data: {json.dumps(final_completion_event)}\n\n"
                         break
                     
@@ -119,10 +222,12 @@ class StreamingService:
                         error_event = {
                             "event": "error",
                             "data": {
-                                "message_id": parser.message_id,
+                                "message_id": getattr(parser, 'message_id', 'unknown'),
                                 "content": f"Error: {event['content']}",
                                 "is_done": True,
-                                "error": True
+                                "error": True,
+                                "ischat": ischat,
+                                "session_id": session_id
                             }
                         }
                         yield f"data: {json.dumps(error_event)}\n\n"
@@ -143,7 +248,9 @@ class StreamingService:
                     "message_id": getattr(parser, 'message_id', 'unknown'),
                     "content": f"Generation failed: {str(e)}",
                     "is_done": True,
-                    "error": True
+                    "error": True,
+                    "ischat": ischat,
+                    "session_id": session_id
                 }
             }
             yield f"data: {json.dumps(error_event)}\n\n"
@@ -173,7 +280,9 @@ class StreamingService:
                 "event": "done",
                 "data": {
                     "message": "Stream completed",
-                    "is_done": True
+                    "is_done": True,
+                    "ischat": ischat,
+                    "session_id": session_id
                 }
             }
             yield f"data: {json.dumps(final_done_event)}\n\n"
@@ -229,3 +338,34 @@ class StreamingService:
         except Exception as e:
             logger.error(f"Failed to save files: {e}")
             raise
+    
+    @staticmethod
+    async def get_conversation_history(session_id: str, project_id: str = None) -> dict:
+        """Get conversation history from LangChain memory"""
+        if session_id:
+            StreamingService._track_session(session_id, project_id)
+        return memory_service.get_conversation_history(session_id, project_id)
+    
+    @staticmethod
+    async def clear_session_memory(session_id: str, project_id: str = None) -> dict:
+        """Clear LangChain conversation memory for a session"""
+        try:
+            memory_service.clear_conversation(session_id, project_id)
+            
+            # Remove from session tracking (thread-safe)
+            session_key = f"{session_id}_{project_id}" if project_id else session_id
+            with StreamingService._session_lock:
+                StreamingService._session_access.pop(session_key, None)
+            
+            return {"success": True, "message": "LangChain session memory cleared successfully"}
+        except Exception as e:
+            logger.error(f"Failed to clear LangChain session memory: {e}")
+            return {"error": str(e)}
+    
+    @staticmethod
+    async def get_memory_stats() -> dict:
+        """Get LangChain memory statistics"""
+        basic_stats = memory_service.get_memory_stats()
+        with StreamingService._session_lock:
+            basic_stats["active_session_tracking"] = len(StreamingService._session_access)
+        return basic_stats
