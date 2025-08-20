@@ -207,7 +207,7 @@ class StreamingService:
                             files_saved = 0
                             if final_result['artifact'] and project_id:
                                 logger.info(f"💾 Saving {len(final_result['artifact'])} files")
-                                await StreamingService._save_artifact_files(final_result['artifact'], project_id)
+                                project_path = await StreamingService._save_artifact_files(final_result['artifact'], project_id)
                                 files_saved = len(final_result['artifact'])
                             
                             # Send final completion event
@@ -257,9 +257,10 @@ class StreamingService:
         
         finally:
             logger.info("🔚 Stream generation finished")
-            logger.info(f"Preview process started for project {project_id}")
+            logger.info(f"Preview process started for project {project_id} {project_path}")
 
             
+
             if project_path:
                 # Show preview event before deployment starts
                 yield f"data: {json.dumps(parser.get_preview_event(project_id, files_saved))}\n\n"
