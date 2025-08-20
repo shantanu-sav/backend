@@ -1,5 +1,7 @@
 import json
 import logging
+import threading
+import re
 from pathlib import Path
 from typing import Dict, List, Optional
 from datetime import datetime
@@ -16,37 +18,64 @@ class ConversationMemoryService:
     """Memory service using LangChain's built-in memory functionality"""
     
     def __init__(self):
-        # LangChain memory instances
+        # LangChain memory instances with thread safety
         self.langchain_memories: Dict[str, ConversationBufferWindowMemory] = {}
+        self._memory_lock = threading.Lock()  # Thread safety for memory dictionary
         
         # File persistence
         self.memory_dir = Path("app/data/conversations")
         self.memory_dir.mkdir(parents=True, exist_ok=True)
         self.max_messages = 16  # Keep last 16 messages (8 exchanges)
     
+    def _sanitize_memory_key(self, memory_key: str) -> str:
+        """Sanitize memory key to prevent path traversal attacks"""
+        if not memory_key:
+            raise ValueError("Memory key cannot be empty")
+        
+        # Remove any path separators and dangerous characters
+        sanitized = re.sub(r'[^\w\-_]', '_', memory_key)
+        
+        # Ensure it doesn't start with dots or special characters
+        sanitized = re.sub(r'^[._]+', '', sanitized)
+        
+        # Limit length to prevent extremely long filenames
+        sanitized = sanitized[:50]
+        
+        if not sanitized:
+            raise ValueError("Invalid memory key after sanitization")
+        
+        return sanitized
+    
     def _get_memory_key(self, session_id: str, project_id: str = None) -> str:
         """Generate clean memory key - project_id is the primary identifier"""
-        if project_id:
-            return project_id  # Use project_id directly as memory key
-        return session_id  # Fallback to session_id for backward compatibility
+        raw_key = project_id if project_id else session_id
+        return self._sanitize_memory_key(raw_key)
     
     def _get_memory_file_path(self, memory_key: str) -> Path:
-        """Get file path for persisting memory"""
-        return self.memory_dir / f"project_{memory_key}.json"  # Consistent file naming
+        """Get file path for persisting memory (with sanitization)"""
+        sanitized_key = self._sanitize_memory_key(memory_key)
+        return self.memory_dir / f"project_{sanitized_key}.json"
     
     def _get_or_create_langchain_memory(self, memory_key: str) -> ConversationBufferWindowMemory:
-        """Get or create LangChain buffer window memory"""
-        if memory_key not in self.langchain_memories:
-            self.langchain_memories[memory_key] = ConversationBufferWindowMemory(
-                k=8,  # Keep last 8 exchanges (16 messages)
-                return_messages=True,
-                memory_key="chat_history"
-            )
-            # Load existing conversation into LangChain memory
-            self._load_existing_into_langchain(memory_key)
-            logger.info(f"🧠 Created LangChain memory for {memory_key}")
+        """Get or create LangChain buffer window memory (thread-safe)"""
+        with self._memory_lock:
+            if memory_key not in self.langchain_memories:
+                self.langchain_memories[memory_key] = ConversationBufferWindowMemory(
+                    k=8,  # Keep last 8 exchanges (16 messages)
+                    return_messages=True,
+                    memory_key="chat_history"
+                )
+                logger.info(f"🧠 Created LangChain memory for {memory_key}")
+            
+            # Get memory reference while still holding the lock
+            memory = self.langchain_memories[memory_key]
         
-        return self.langchain_memories[memory_key]
+        # Load existing conversation after lock release (outside lock to avoid deadlock)
+        if not hasattr(memory, '_loaded'):
+            self._load_existing_into_langchain(memory_key)
+            memory._loaded = True
+        
+        return memory
     
     def _load_existing_into_langchain(self, memory_key: str):
         """Load existing conversation from file into LangChain memory"""
@@ -173,14 +202,15 @@ class ConversationMemoryService:
             return {"messages": [], "message_count": 0}
     
     def clear_conversation(self, session_id: str, project_id: str = None):
-        """Clear conversation from LangChain memory"""
+        """Clear conversation from LangChain memory (thread-safe)"""
         try:
             memory_key = self._get_memory_key(session_id, project_id)
             
-            # Clear from LangChain memory
-            if memory_key in self.langchain_memories:
-                self.langchain_memories[memory_key].clear()
-                del self.langchain_memories[memory_key]
+            # Clear from LangChain memory (thread-safe)
+            with self._memory_lock:
+                if memory_key in self.langchain_memories:
+                    self.langchain_memories[memory_key].clear()
+                    del self.langchain_memories[memory_key]
             
             # Remove file
             file_path = self._get_memory_file_path(memory_key)
@@ -192,24 +222,36 @@ class ConversationMemoryService:
             logger.error(f"Failed to clear conversation: {e}")
     
     def cleanup_old_memories(self, max_age_hours: int = 24):
-        """Clean up old memory instances and files"""
+        """Clean up old memory instances and files (thread-safe)"""
         try:
             current_time = time.time()
             cleaned_count = 0
+            keys_to_remove = []
             
             # Clean up old files
-            for file_path in self.memory_dir.glob("*.json"):
+            for file_path in self.memory_dir.glob("project_*.json"):
                 file_age = current_time - file_path.stat().st_mtime
                 if file_age > (max_age_hours * 3600):
-                    memory_key = file_path.stem
-                    
-                    # Remove from memory if loaded
-                    if memory_key in self.langchain_memories:
-                        del self.langchain_memories[memory_key]
-                    
-                    # Remove file
-                    file_path.unlink()
-                    cleaned_count += 1
+                    # Extract and sanitize memory key from filename
+                    memory_key = file_path.stem.replace("project_", "")
+                    try:
+                        sanitized_key = self._sanitize_memory_key(memory_key)
+                        keys_to_remove.append(sanitized_key)
+                        
+                        # Remove file
+                        file_path.unlink()
+                        cleaned_count += 1
+                    except ValueError:
+                        # Skip invalid memory keys
+                        logger.warning(f"Skipping cleanup of invalid memory key: {memory_key}")
+                        continue
+            
+            # Remove from memory dictionary (thread-safe)
+            if keys_to_remove:
+                with self._memory_lock:
+                    for memory_key in keys_to_remove:
+                        if memory_key in self.langchain_memories:
+                            del self.langchain_memories[memory_key]
             
             if cleaned_count > 0:
                 logger.info(f"🧹 Cleaned up {cleaned_count} old memory files")
@@ -295,9 +337,12 @@ class ConversationMemoryService:
             logger.error(f"Failed to save memory to file: {e}")
     
     def get_memory_stats(self) -> dict:
-        """Get LangChain memory statistics"""
+        """Get LangChain memory statistics (thread-safe)"""
+        with self._memory_lock:
+            active_memories = len(self.langchain_memories)
+        
         return {
-            "active_langchain_memories": len(self.langchain_memories),
+            "active_langchain_memories": active_memories,
             "memory_type": "ConversationBufferWindowMemory",
             "window_size": 8,
             "max_messages": self.max_messages

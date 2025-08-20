@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import threading
 from pathlib import Path
 from typing import AsyncGenerator
 import time
@@ -40,26 +41,31 @@ class SSECallbackHandler(AsyncCallbackHandler):
 class StreamingService:
     """Service for handling streaming generation with LangChain memory"""
     
-    # Simple session tracking for cleanup
+    # Thread-safe session tracking for cleanup
     _session_access = {}  # session_key -> last_access_time
+    _session_lock = threading.Lock()  # Thread safety for session tracking
     
+    # Simple session tracking for cleanup
     @classmethod
     def _track_session(cls, session_id: str, project_id: str = None):
-        """Track session access for simple cleanup"""
+        """Track session access for simple cleanup (thread-safe)"""
         session_key = f"{session_id}_{project_id}" if project_id else session_id
-        cls._session_access[session_key] = time.time()
+        with cls._session_lock:
+            cls._session_access[session_key] = time.time()
     
     @classmethod
     def _simple_cleanup(cls):
-        """Simple cleanup of old session tracking (1 hour)"""
+        """Simple cleanup of old session tracking (1 hour) - thread-safe"""
         current_time = time.time()
-        old_sessions = [
-            key for key, last_access in cls._session_access.items()
-            if current_time - last_access > 3600  # 1 hour
-        ]
         
-        for session_key in old_sessions:
-            cls._session_access.pop(session_key, None)
+        with cls._session_lock:
+            old_sessions = [
+                key for key, last_access in cls._session_access.items()
+                if current_time - last_access > 3600  # 1 hour
+            ]
+            
+            for session_key in old_sessions:
+                cls._session_access.pop(session_key, None)
         
         if old_sessions:
             logger.info(f"🧹 Cleaned up {len(old_sessions)} old session tracking entries")
@@ -316,9 +322,10 @@ class StreamingService:
         try:
             memory_service.clear_conversation(session_id, project_id)
             
-            # Remove from session tracking
+            # Remove from session tracking (thread-safe)
             session_key = f"{session_id}_{project_id}" if project_id else session_id
-            StreamingService._session_access.pop(session_key, None)
+            with StreamingService._session_lock:
+                StreamingService._session_access.pop(session_key, None)
             
             return {"success": True, "message": "LangChain session memory cleared successfully"}
         except Exception as e:
@@ -329,5 +336,6 @@ class StreamingService:
     async def get_memory_stats() -> dict:
         """Get LangChain memory statistics"""
         basic_stats = memory_service.get_memory_stats()
-        basic_stats["active_session_tracking"] = len(StreamingService._session_access)
+        with StreamingService._session_lock:
+            basic_stats["active_session_tracking"] = len(StreamingService._session_access)
         return basic_stats
