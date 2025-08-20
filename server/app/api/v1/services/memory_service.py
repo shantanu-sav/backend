@@ -13,6 +13,10 @@ from langchain_anthropic import ChatAnthropic
 
 logger = logging.getLogger(__name__)
 
+# Constants
+CONVERSATIONS_DATA_DIR = "app/data/conversations"
+MAX_MESSAGES = 16  # Keep last 16 messages (8 exchanges)
+
 
 class ConversationMemoryService:
     """Memory service using LangChain's built-in memory functionality"""
@@ -23,9 +27,9 @@ class ConversationMemoryService:
         self._memory_lock = threading.Lock()  # Thread safety for memory dictionary
         
         # File persistence
-        self.memory_dir = Path("app/data/conversations")
+        self.memory_dir = Path(CONVERSATIONS_DATA_DIR)
         self.memory_dir.mkdir(parents=True, exist_ok=True)
-        self.max_messages = 16  # Keep last 16 messages (8 exchanges)
+        self.max_messages = MAX_MESSAGES
     
     def _sanitize_memory_key(self, memory_key: str) -> str:
         """Sanitize memory key to prevent path traversal attacks"""
