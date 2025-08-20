@@ -23,12 +23,15 @@ Example: "I've created a beautiful, modern website that perfectly captures your 
 Keep reasoning focused on current implementation only.
 </savreasoning>
 
-After the artifact, provide:
-SUGGESTIONS: (2-3 friendly recommendations)
-💡 Here are some ideas to enhance your website further:
-• Consider adding a contact form to capture leads
-• You might want to integrate Google Analytics for visitor insights
-• Adding a blog section could help with SEO and customer engagement
+<savsuggestions>
+Example:
+• Add a contact form  
+• Set up Google Analytics  
+• Add a blog section  
+• Plan for login feature  
+• Link social media accounts  
+</savsuggestions>
+
 </response_format_instructions>
 
 <system_constraints>
@@ -217,6 +220,15 @@ MANDATORY RESPONSE FORMAT:
 [Your friendly, conversational explanation here]
 </savreasoning>
 
+SUGGESTIONS:
+<savsuggestions>
+• [Suggestion 1]
+• [Suggestion 2]
+• [Suggestion 3]
+• [Suggestion 4]
+• [Suggestion 5]
+</savsuggestions>
+
 <savArtifact id="unique-app-id" title="Descriptive App Title">
   <savAction type="file" filePath="package.json">
     {
@@ -249,11 +261,6 @@ MANDATORY RESPONSE FORMAT:
   <!-- Add more files as needed -->
 </savArtifact>
 
-SUGGESTIONS:
-💡 Here are some ideas to enhance your website further:
-• [Suggestion 1]
-• [Suggestion 2]
-• [Suggestion 3]
 
 COMPLETION REQUIREMENTS:
 1. ALWAYS provide complete, working code (never partial/incomplete code)
