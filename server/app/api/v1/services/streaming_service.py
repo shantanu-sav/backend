@@ -12,6 +12,7 @@ from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.prompt import SystemPrompts
 from app.utils.model_manager import ModelManager
+from deployment.deploy import ReactNodeDeployer
 from app.utils.discussion_prompt import DiscussionPrompts
 from .stream_parser_service import StreamingContentParser
 from .memory_service import memory_service
@@ -90,6 +91,14 @@ class StreamingService:
         queue = asyncio.Queue()
         parser = StreamingContentParser()
         ai_response_content = ""  # Track full AI response for memory storage
+
+        # Initialize the deployer with error handling
+        try:
+            deployer = ReactNodeDeployer()
+            logger.info("Deployment manager initialized successfully")
+        except Exception as e:
+            logger.error(f"Failed to initialize deployer: {e}")
+            deployer = None
         
         try:
             # Get conversation context using LangChain memory
@@ -134,7 +143,7 @@ class StreamingService:
             generation_task = asyncio.create_task(
                 llm.ainvoke([HumanMessage(content=full_prompt)])
             )
-            
+            project_path = None
             # Generic streaming loop
             while True:
                 try:
@@ -247,10 +256,31 @@ class StreamingService:
             yield f"data: {json.dumps(error_event)}\n\n"
         
         finally:
+            logger.info("🔚 Stream generation finished")
+            logger.info(f"Preview process started for project {project_id}")
+
+            
+            if project_path:
+                # Show preview event before deployment starts
+                yield f"data: {json.dumps(parser.get_preview_event(project_id, files_saved))}\n\n"
+
+                # Save final done event with project path
+                result = deployer.deploy(
+                        project_path=project_path,
+                        app_name=project_id,
+                        environment='preview'
+                    )
+
+                if result['success']:
+                    logger.info(f"✅ Deployment successful for {project_id}")
+                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_id': project_id, 'content': result['urls']['app_url']}})}\n\n"
+                else:
+                    logger.error(f"❌ Deployment failed: {result['error']}")
             final_done_event = {
                 "event": "done",
                 "data": {
                     "message": "Stream completed",
+                    "is_done": True,
                     "ischat": ischat,
                     "session_id": session_id
                 }
@@ -304,7 +334,7 @@ class StreamingService:
                 logger.info(f"🎉 Project created: {base_dir}")
             else:
                 logger.error(f"❌ No files saved for project {project_id}")
-                
+            return base_dir
         except Exception as e:
             logger.error(f"Failed to save files: {e}")
             raise

@@ -223,7 +223,20 @@ class StreamingContentParser:
             "data": {
                 "message_id": self.message_id,
                 "content": "Generation completed successfully!",
-                "is_done": True,
+                "is_done": False,
+                "project_id": project_id,
+                "files_saved": files_saved
+            }
+        }
+
+    def get_preview_event(self, project_id: str = None, files_saved: int = 0):
+        """Generate preview event started"""
+        return {
+            "event": "preview",
+            "data": {
+                "message_id": self.message_id,
+                "content": "Preview generation started!",
+                "is_done": False,
                 "project_id": project_id,
                 "files_saved": files_saved
             }
