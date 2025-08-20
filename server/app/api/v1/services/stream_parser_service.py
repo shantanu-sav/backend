@@ -9,11 +9,13 @@ class SectionType(Enum):
     THOUGHT = "thought"
     REASONING = "reasoning"
     ARTIFACT = "artifact"
+    SUGGESTIONS = "suggestions"
 
 @dataclass
 class ParsedContent:
     thought: str = ""
     reasoning: str = ""
+    suggestions: str = ""
     artifacts: List[Dict] = field(default_factory=list)
     current_artifact: Optional[Dict] = None
     current_action: Optional[Dict] = None
@@ -29,8 +31,10 @@ class StreamingContentParser:
         self.artifact_complete = False
         self.last_streamed_thought = ""
         self.last_streamed_reasoning = ""
+        self.last_streamed_suggestions = ""
         self.message_id = f"aimsg_{str(uuid.uuid4()).replace('-', '')[:20]}"
         self.detected_files = set()  # Track already detected files
+        self.suggestions_detected = False  # Track if suggestions section started
         
         # Regex patterns for section detection
         self.patterns = {
@@ -41,7 +45,9 @@ class StreamingContentParser:
             'artifact_start': re.compile(r'<savArtifact\s+id="([^"]+)"\s+title="([^"]+)">', re.IGNORECASE),
             'artifact_end': re.compile(r'</savArtifact>', re.IGNORECASE),
             'action_pattern': re.compile(r'<savAction\s+type="file"\s+filePath="([^"]+)"[^>]*>(.*?)</savAction>', re.DOTALL),
-            'action_start': re.compile(r'<savAction\s+type="file"\s+filePath="([^"]+)"[^>]*>', re.IGNORECASE)
+            'action_start': re.compile(r'<savAction\s+type="file"\s+filePath="([^"]+)"[^>]*>', re.IGNORECASE),
+            'suggestions_marker': re.compile(r'<savsuggestions>', re.IGNORECASE),
+            'suggestions_end': re.compile(r'</savsuggestions>', re.IGNORECASE),
         }
     
     def process_token(self, token: str):
@@ -91,6 +97,27 @@ class StreamingContentParser:
                     })
                     self.last_streamed_reasoning = reasoning_content
         
+        # Independent suggestions detection (doesn't interfere with artifact flow)
+        if not self.suggestions_detected and self.patterns['suggestions_marker'].search(self.buffer):
+            self.suggestions_detected = True
+        
+        # Stream suggestions independently if detected
+        if self.suggestions_detected:
+            suggestions_content = self._extract_suggestions_content()
+            if suggestions_content and suggestions_content != self.last_streamed_suggestions:
+                # Stream only the new content (delta)
+                new_content = suggestions_content[len(self.last_streamed_suggestions):]
+                if new_content.strip():
+                    events.append({
+                        "event": "suggestions",
+                        "data": {
+                            "message_id": self.message_id,
+                            "content": new_content,
+                            "is_done": False,
+                        }
+                    })
+                    self.last_streamed_suggestions = suggestions_content
+        
         # Detect artifact silently (no streaming)
         if not self.artifact_detected and self.patterns['artifact_start'].search(self.buffer):
             self.artifact_detected = True
@@ -133,8 +160,31 @@ class StreamingContentParser:
         
         return events
     
+    def _extract_suggestions_content(self) -> str:
+        """Extract suggestions content separately from main section flow"""
+        start_pattern = self.patterns['suggestions_marker']
+        end_pattern = self.patterns['suggestions_end']
+        
+        start_match = start_pattern.search(self.buffer)
+        if not start_match:
+            return ""
+        
+        # Get content after the opening tag
+        after_start = self.buffer[start_match.end():]
+        
+        # Find the closing tag
+        end_match = end_pattern.search(after_start)
+        if end_match:
+            return after_start[:end_match.start()].strip()
+        else:
+            # Return all content after suggestions start (streaming case)
+            return after_start.strip()
+    
     def _extract_section_content(self, section_name: str) -> str:
-        """Extract content from XML-style tags"""
+        """Extract content from XML-style tags (excluding suggestions)"""
+        if section_name == "suggestions":
+            return self._extract_suggestions_content()
+        
         start_pattern = self.patterns[f'{section_name}_marker']
         end_pattern = self.patterns[f'{section_name}_end']
         
@@ -190,7 +240,8 @@ class StreamingContentParser:
         return {
             "artifact": self.extract_artifact_files() if self.artifact_complete else None,
             "thought": self._extract_section_content("thought"),
-            "reasoning": self._extract_section_content("reasoning")
+            "reasoning": self._extract_section_content("reasoning"),
+            "suggestions": self._extract_section_content("suggestions")
         }
     
     def _clean_code_content(self, content: str) -> str:
@@ -212,6 +263,7 @@ class StreamingContentParser:
         return {
             "thought": self.content.thought.strip(),
             "reasoning": self.content.reasoning.strip(),
+            "suggestions": self.content.suggestions.strip(),
             "artifacts_count": len(self.content.artifacts),
             "total_files": sum(len(a.get("actions", [])) for a in self.content.artifacts)
         }
