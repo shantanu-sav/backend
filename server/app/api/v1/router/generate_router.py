@@ -116,7 +116,7 @@ async def generate_website_stream(
         # Clean approach: Use project_id as primary key for memory
         final_project_id = (
             project_id or 
-            getattr(request, 'project_id', None) or 
+            request.project_id or 
             str(uuid.uuid4())[:8] 
         )
         
@@ -124,11 +124,11 @@ async def generate_website_stream(
         session_id = final_project_id
         
         # Get chat mode
-        ischat = getattr(request, 'ischat', False)
+        isChat = request.isChat
         
         # Log clean info
-        cache_status = "cached" if (project_id or getattr(request, 'project_id', None)) else "new"
-        mode = "Chat" if ischat else "Implementation"
+        cache_status = "cached" if (project_id or request.project_id) else "new"
+        mode = "Chat" if isChat else "Implementation"
         logger.info(f"Stream: {current_user.get('username')} | {mode} | Project: {final_project_id} ({cache_status})")
         
         return StreamingResponse(
@@ -137,7 +137,7 @@ async def generate_website_stream(
                 user_id=current_user.get("user_id"),
                 model=request.model.lower(),
                 project_id=final_project_id,
-                ischat=ischat,
+                ischat=isChat,
                 session_id=session_id  # Same as project_id for simplicity
             ),
             media_type="text/event-stream",
