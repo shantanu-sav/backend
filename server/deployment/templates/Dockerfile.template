@@ -130,8 +130,8 @@ RUN echo 'events { worker_connections 1024; }' > /etc/nginx/nginx.conf && \
 
 # Create startup script
 RUN echo '#!/bin/sh' > /app/start.sh && \
-    echo 'echo "🍽️ Starting services..."' >> /app/start.sh && \
-    echo 'echo "🚀 Starting Node.js backend on port 5000..."' >> /app/start.sh && \
+    echo 'echo "Starting services..."' >> /app/start.sh && \
+    echo 'echo "Starting Node.js backend on port 5000..."' >> /app/start.sh && \
     echo 'cd /app/server' >> /app/start.sh && \
     echo '# Try different common server files' >> /app/start.sh && \
     echo 'if [ -f "server.js" ]; then' >> /app/start.sh && \
@@ -148,12 +148,12 @@ RUN echo '#!/bin/sh' > /app/start.sh && \
     echo 'sleep 3' >> /app/start.sh && \
     echo '# Check if backend is running' >> /app/start.sh && \
     echo 'if ! pgrep -f "node.*\.js" > /dev/null; then' >> /app/start.sh && \
-    echo '  echo "⚠️ Backend process not found, checking for errors..."' >> /app/start.sh && \
+    echo '  echo "Backend process not found, checking for errors..."' >> /app/start.sh && \
     echo '  ps aux' >> /app/start.sh && \
     echo 'else' >> /app/start.sh && \
-    echo '  echo "✅ Backend is running"' >> /app/start.sh && \
+    echo '  echo "Backend is running"' >> /app/start.sh && \
     echo 'fi' >> /app/start.sh && \
-    echo 'echo "🌐 Starting nginx proxy on port 3000..."' >> /app/start.sh && \
+    echo 'echo "Starting nginx proxy on port 3000..."' >> /app/start.sh && \
     echo 'nginx -g "daemon off;"' >> /app/start.sh && \
     chmod +x /app/start.sh
 
