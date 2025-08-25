@@ -59,8 +59,4 @@ class Settings(BaseSettings):
     model_config = {"env_file": ".env", "extra": "ignore"}
 
 
-settings = Settings(
-    secret_key="dev-secret-key-change",
-    admin_username="admin",
-    admin_password="password123",
-)
+settings = Settings()
