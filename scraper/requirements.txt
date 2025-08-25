@@ -1,0 +1,35 @@
+# Web Scraping Dependencies for Vibe Coder Backend
+# Core scraping libraries
+aiohttp==3.9.1
+beautifulsoup4==4.12.2
+selenium==4.15.2
+lxml==4.9.3
+requests==2.31.0
+
+# WebDriver management
+webdriver-manager==4.0.2
+
+# Data processing
+urllib3>=1.26.0
+
+# File I/O for persistent storage
+aiofiles==23.2.1
+
+# Image processing and metadata
+Pillow>=9.0.0
+
+# Testing dependencies
+pytest==7.4.3
+pytest-asyncio==0.21.1
+
+# Async support
+asyncio-throttle>=1.0.0
+
+# Optional dependencies for enhanced functionality
+# Uncomment if needed:
+# playwright==1.40.0  # Alternative to Selenium
+# httpx==0.25.2        # Alternative to aiohttp
+# scrapy==2.11.0       # Full scraping framework
+# fake-useragent==1.4.0  # Random user agents
+# pandas>=1.5.0        # Data analysis
+# numpy>=1.24.0        # Numerical processing
