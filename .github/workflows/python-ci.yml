@@ -2,7 +2,7 @@ name: Vibe Coder Backend CI/CD
 
 on:
   pull_request:
-    branches: [ "main", "dev" ]  # Run on PRs to main and develop
+    branches: [ "main", "develop" ]  # Run on PRs to main and develop
 
 env:
   PYTHON_VERSION: "3.12"
