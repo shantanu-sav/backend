@@ -54,6 +54,13 @@ jobs:
     name: FastAPI Application Validation
     needs: [lint-and-type-check]
     
+    env:
+      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+      ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
+      ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -91,9 +98,11 @@ jobs:
     needs: [lint-and-type-check, app-validation]
     
     env:
-      OPENAI_API_KEY: "test_key"
-      ANTHROPIC_API_KEY: "test_key"
-      SECRET_KEY: "test_secret_key_very_long_string_for_testing_purposes"
+      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+      ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
+      ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
     
     steps:
     - name: Checkout code
