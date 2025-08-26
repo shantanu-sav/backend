@@ -3,7 +3,7 @@ name: 🚀 Deploy to Fly.io
 on:
   pull_request:
     types: [closed]
-    branches: [ main, dev, test ]
+    branches: [ main, develop, test ]
   workflow_dispatch:
     inputs:
       environment:
