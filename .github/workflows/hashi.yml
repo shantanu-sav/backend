@@ -17,7 +17,7 @@ jobs:
             yamllint .github/workflows/testvault.yaml
           else
             echo "⚠️ yamllint not available, using basic validation"
-            python -c "import yaml; yaml.safe_load(open('.github/workflows/testvault.yaml'))"
+            python -c "import yaml; yaml.safe_load(open('.github/workflows/hashi.yml'))"
           fi
           echo "✅ YAML syntax is valid"
           
