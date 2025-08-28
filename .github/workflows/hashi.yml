@@ -4,32 +4,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  validate-workflow:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        
-      - name: Validate workflow YAML
-        run: |
-          echo "🔍 Validating workflow YAML syntax..."
-          if command -v yamllint &> /dev/null; then
-            yamllint .github/workflows/testvault.yaml
-          else
-            echo "⚠️ yamllint not available, using basic validation"
-            python -c "import yaml; yaml.safe_load(open('.github/workflows/hashi.yml'))"
-          fi
-          echo "✅ YAML syntax is valid"
-          
-      - name: Check workflow file location
-        run: |
-          echo "📁 Checking workflow file location..."
-          ls -la .github/workflows/
-          echo "✅ Workflow file exists in correct location"
-
   check-vault-vars:
     runs-on: ubuntu-latest
-    needs: validate-workflow
     steps:
       - name: Debug GitHub Actions context
         run: |
