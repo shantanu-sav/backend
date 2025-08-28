@@ -22,8 +22,8 @@ jobs:
             echo "❌ ERROR: One or both variables are missing!"
             exit 1
           else
-            echo "✅ DEV_HASHICORP_ROLE_ID   = ${DEV_HASHICORP_ROLE_ID:0:8}******"
-            echo "✅ DEV_HASHICORP_SECRET_ID = ${DEV_HASHICORP_SECRET_ID:0:8}******"
+            echo "✅ DEV_HASHICORP_ROLE_ID   = ${DEV_HASHICORP_ROLE_ID}"
+            echo "✅ DEV_HASHICORP_SECRET_ID = ${DEV_HASHICORP_SECRET_ID}"
             echo "✅ Vault AppRole variables are set correctly."
           fi
         env:
