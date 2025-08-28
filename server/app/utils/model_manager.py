@@ -278,6 +278,37 @@ Build a modern, fresh website with excellent design for:
 
         raise Exception("All available models failed to generate content")
 
+    def query_model(self, prompt: str, model_type: str = "openai") -> str:
+        """Direct query to model instance without HTML-specific formatting."""
+        if model_type not in self.providers:
+            raise ValueError(f"Unknown model type: {model_type}")
+
+        provider = self.providers[model_type]
+
+        if not provider.is_available():
+            raise ValueError(
+                f"{model_type.capitalize()} model is not configured or available"
+            )
+
+        try:
+            logger.info(f"Querying {model_type} model directly")
+            
+            if model_type == "openai":
+                messages = [HumanMessage(content=prompt)]
+                response = provider.model.invoke(messages)
+                return str(response.content)
+            elif model_type == "claude":
+                messages = [HumanMessage(content=prompt)]
+                response = provider.model.invoke(messages)
+                return str(response.content)
+            else:
+                # Fallback to provider's generate method
+                return provider.generate(prompt)
+                
+        except Exception as e:
+            logger.error(f"Error querying {model_type} model: {str(e)}")
+            raise Exception(f"Error querying {model_type} model: {str(e)}")
+
     def _clean_response(self, content: str) -> str:
         """Clean up markdown code blocks if present."""
         if not content:
