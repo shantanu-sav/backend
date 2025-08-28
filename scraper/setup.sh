@@ -33,6 +33,14 @@ else
 fi
 
 echo ""
+echo "🧪 Testing ChromeDriver availability..."
+if python -c "from selenium import webdriver; from selenium.webdriver.chrome.options import Options; opts = Options(); opts.add_argument('--headless'); opts.binary_location = '/usr/bin/chromium-browser'; from selenium.webdriver.chrome.service import Service; service = Service('/usr/bin/chromedriver'); driver = webdriver.Chrome(service=service, options=opts); driver.quit(); print('✅ ChromeDriver working!')" 2>/dev/null; then
+    echo "✅ ChromeDriver is properly configured!"
+else
+    echo "⚠️  ChromeDriver may need configuration (install: sudo apt install chromium-browser chromium-chromedriver)"
+fi
+
+echo ""
 echo "🎉 Setup completed!"
 echo ""
 echo "📋 Quick usage:"
