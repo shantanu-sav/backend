@@ -5,7 +5,7 @@ from .api.v1.helper.auth import JWTMiddleware
 from .api.v1.router.health_router import router as health_router
 from .api.v1.router.generate_router import router as generate_router
 from .api.v1.router.auth_router import router as auth_router
-from .api.v1.router.poc_routes import router as poc_router
+from .api.v1.router.context_router import router as poc_router
 from .core.config import settings
 from app.core.logging_config import setup_logging
 from app.core.exceptions import (

@@ -3,10 +3,9 @@ from app.core.security import verify_token
 from app.utils.model_manager import ModelManager
 from ..services.model_service import model_service
 from ..services.streaming_service import StreamingService
+from ..services.context_service import context_service
 from ..schemas.generate import (
-    GenerateRequest,
-    GenerateResponse,
-    AvailableModelsResponse,
+    GenerateRequest
 )
 import logging
 import uuid
@@ -19,40 +18,6 @@ router = APIRouter(prefix="/api", tags=["Generation"])
 
 # Initialize model manager instead of model_service
 model_manager = ModelManager()
-
-
-# @router.post("/getcontext", response_model=GenerateResponse)
-# async def generate_cone(
-#     request: GenerateRequest, current_user: dict = Depends(verify_token)
-# ):
-#     """
-#     Generate website content using AI models.
-
-#     - **prompt**: Description of the website to generate
-#     - **model**: AI model to use (openai, claude)
-#     - **use_fallback**: Whether to use fallback models if primary fails
-#     """
-#     logger.info(
-#         f"User {current_user['username']} requesting website generation with {request.model}"
-#     )
-
-#     response = await model_service.generate_website(request)
-
-#     if not response.success:
-#         logger.error(
-#             f"Generation failed for user {current_user['username']}: {response.message}"
-#         )
-#         raise HTTPException(
-#             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=response.message
-#         )
-
-#     logger.info(
-#         f"Successfully generated website for user {current_user['username']} using {response.model_used}"
-#     )
-#     return response
-
-
-
 
 @router.post("/gencontext")
 async def generate_website_context(
@@ -75,9 +40,6 @@ async def generate_website_context(
             str(uuid.uuid4())[:8] 
         )
         
-        # Simple session_id based on project_id for consistency
-        session_id = final_project_id
-        
         # Get chat mode
         isChat = request.isChat
         
@@ -86,7 +48,28 @@ async def generate_website_context(
         mode = "Chat" if isChat else "Implementation"
         logger.info(f"Stream: {current_user.get('username')} | {mode} | Project: {final_project_id} ({cache_status})")
         
-        return QUESTIONS  # Temporary return for testing
+        # Use context service to generate business context
+        try:
+            response = await context_service.generate_business_context(
+                user_prompt=request.prompt,
+                project_id=final_project_id,
+                user_id=current_user.get('user_id'),
+                is_chat=isChat
+            )
+            
+            return response
+            
+        except Exception as model_error:
+            logger.error(f"Context service error: {model_error}")
+            # Return fallback response with proper structure
+            return {
+                "success": False,
+                "project_id": final_project_id,
+                "response": "Unable to generate context at this time.",
+                "questions": QUESTIONS,
+                "message": "Fallback questions provided due to service error",
+                "type": "fallback"
+            }
         
     except Exception as e:
         logger.error(f"Context request error: {e}")
