@@ -18,7 +18,7 @@ class ContextService:
         user_prompt: str, 
         project_id: str = None, 
         user_id: str = None,
-        is_chat: bool = False
+        isqa: bool = False
     ) -> dict:
         """Generate business context and follow-up questions"""
         try:

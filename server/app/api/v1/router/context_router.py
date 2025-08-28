@@ -4,8 +4,8 @@ from app.utils.model_manager import ModelManager
 from ..services.model_service import model_service
 from ..services.streaming_service import StreamingService
 from ..services.context_service import context_service
-from ..schemas.generate import (
-    GenerateRequest
+from ..schemas.context_schemas import (
+    ContextGenerationRequest
 )
 import logging
 import uuid
@@ -21,7 +21,7 @@ model_manager = ModelManager()
 
 @router.post("/gencontext")
 async def generate_website_context(
-    request: GenerateRequest,
+    request: ContextGenerationRequest,
     current_user: dict = Depends(verify_token),
     project_id: str = None  # Optional URL parameter
 ):
@@ -39,13 +39,12 @@ async def generate_website_context(
             request.project_id or 
             str(uuid.uuid4())[:8] 
         )
-        
-        # Get chat mode
-        isChat = request.isChat
-        
+        # Get question answering mode
+        isqa = request.isqa
+
         # Log clean info
         cache_status = "cached" if (project_id or request.project_id) else "new"
-        mode = "Chat" if isChat else "Implementation"
+        mode = "isqa" if isqa else "context_generating"
         logger.info(f"Stream: {current_user.get('username')} | {mode} | Project: {final_project_id} ({cache_status})")
         
         # Use context service to generate business context
@@ -54,7 +53,7 @@ async def generate_website_context(
                 user_prompt=request.prompt,
                 project_id=final_project_id,
                 user_id=current_user.get('user_id'),
-                is_chat=isChat
+                isqa=isqa
             )
             
             return response
