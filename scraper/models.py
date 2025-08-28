@@ -32,6 +32,7 @@ class ScrapedContent:
     char_count: int = 0
     images: List[str] = field(default_factory=list)  # URLs only for backward compatibility
     images_metadata: List[Dict[str, str]] = field(default_factory=list)  # URLs with alt text
+    links: List[Dict[str, str]] = field(default_factory=list)  # Links with text and URLs
     metadata: Dict[str, Any] = field(default_factory=dict)
     social_data: Optional[SocialMediaData] = None
     scraped_at: datetime = field(default_factory=datetime.now)

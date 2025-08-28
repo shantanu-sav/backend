@@ -7,8 +7,9 @@ import asyncio
 import sys
 import os
 
-# Add current directory to Python path
+# Add current directory and parent directory to Python path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 async def test_batch_crawler():
     """Simple test of batch crawler"""
@@ -18,15 +19,15 @@ async def test_batch_crawler():
     
     try:
         # Import batch crawler components
-        from batch_crawler import BatchCrawlerService, BatchCrawlerOptions
-        from models import ScraperOptions
+        from scraper.batch_crawler import BatchCrawlerService, BatchCrawlerOptions
+        from scraper.models import ScraperOptions
         
         print("✅ Imports successful")
         
         # Configure batch options
         batch_options = BatchCrawlerOptions(
-            max_concurrent=2,
-            website_max_pages=2,
+            max_concurrent=4,
+            website_max_pages=10,
             storage_base_dir="test_batch_results",
             download_images=False  # Skip images for quick test
         )
@@ -38,8 +39,10 @@ async def test_batch_crawler():
         
         # Test URLs
         test_urls = [
-            "https://example.com",
-            "https://httpbin.org/html"
+            "https://www.weathermarktavern.com/",
+            "https://www.instagram.com/weathermarktavern/",
+            "https://www.facebook.com/WeatherMarkTavern/"
+
         ]
         
         print(f"📋 Testing with URLs:")
