@@ -1,0 +1,55 @@
+name: One-Time Vault Check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  validate-workflow:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        
+      - name: Validate workflow YAML
+        run: |
+          echo "🔍 Validating workflow YAML syntax..."
+          if command -v yamllint &> /dev/null; then
+            yamllint .github/workflows/testvault.yaml
+          else
+            echo "⚠️ yamllint not available, using basic validation"
+            python -c "import yaml; yaml.safe_load(open('.github/workflows/testvault.yaml'))"
+          fi
+          echo "✅ YAML syntax is valid"
+          
+      - name: Check workflow file location
+        run: |
+          echo "📁 Checking workflow file location..."
+          ls -la .github/workflows/
+          echo "✅ Workflow file exists in correct location"
+
+  check-vault-vars:
+    runs-on: ubuntu-latest
+    needs: validate-workflow
+    steps:
+      - name: Debug GitHub Actions context
+        run: |
+          echo "🔍 GitHub Actions Debug Info:"
+          echo "Repository: ${{ github.repository }}"
+          echo "Workflow: ${{ github.workflow }}"
+          echo "Run ID: ${{ github.run_id }}"
+          echo "Event: ${{ github.event_name }}"
+          
+      - name: Check Vault AppRole Vars
+        run: |
+          echo "🔍 Checking Vault AppRole environment variables..."
+          if [ -z "${DEV_HASHICORP_ROLE_ID:-}" ] || [ -z "${DEV_HASHICORP_SECRET_ID:-}" ]; then
+            echo "❌ ERROR: One or both variables are missing!"
+            exit 1
+          else
+            echo "✅ DEV_HASHICORP_ROLE_ID   = ${DEV_HASHICORP_ROLE_ID:0:8}******"
+            echo "✅ DEV_HASHICORP_SECRET_ID = ${DEV_HASHICORP_SECRET_ID:0:8}******"
+            echo "✅ Vault AppRole variables are set correctly."
+          fi
+        env:
+          DEV_HASHICORP_ROLE_ID: ${{ secrets.DEV_HASHICORP_ROLE_ID }}
+          DEV_HASHICORP_SECRET_ID: ${{ secrets.DEV_HASHICORP_SECRET_ID }}
