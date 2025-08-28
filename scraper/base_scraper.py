@@ -2,6 +2,7 @@ import asyncio
 import aiohttp
 import time
 import re
+import os
 from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
 from selenium import webdriver
@@ -46,10 +47,16 @@ class BaseScraper:
             chrome_options.add_argument('--disable-web-security')
             chrome_options.add_argument('--allow-running-insecure-content')
             chrome_options.add_argument('--ignore-certificate-errors')
+            chrome_options.add_argument('--remote-debugging-port=9222')
+            chrome_options.add_argument('--disable-features=VizDisplayCompositor')
+            chrome_options.add_argument('--disable-background-timer-throttling')
+            chrome_options.add_argument('--disable-renderer-backgrounding')
+            chrome_options.add_argument('--disable-backgrounding-occluded-windows')
             chrome_options.add_argument(f'--user-agent={self.options.user_agent}')
             
             # Set Chromium binary path
-            chrome_options.binary_location = '/usr/bin/chromium-browser'
+            chromium_binary = os.environ.get('CHROMIUM_BINARY', '/usr/bin/chromium-browser')
+            chrome_options.binary_location = chromium_binary
             
             if self.options.use_proxy and self.options.proxy_url:
                 chrome_options.add_argument(f'--proxy-server={self.options.proxy_url}')
