@@ -35,6 +35,8 @@ async def test_weather_mark_tavern():
         print(f'📄 Title: {result.title}')
         print(f'📝 Description: {result.description[:200] if result.description else "None"}{"..." if result.description and len(result.description) > 200 else ""}')
         print(f'📊 Content length: {len(result.content) if result.content else 0} characters')
+        print(f'📊 Text length: {len(result.text) if result.text else 0} characters')
+        print(f'📊 Word count: {result.word_count}')
         print(f'🖼️  Images found: {len(result.images)}')
         print(f'⏰ Scraped at: {result.scraped_at}')
         
@@ -43,6 +45,16 @@ async def test_weather_mark_tavern():
             print(f'\n🖼️  First few images:')
             for i, img in enumerate(result.images[:5]):
                 print(f'  {i+1}. {img}')
+        
+        # Show enhanced image metadata if available
+        if hasattr(result, 'images_metadata') and result.images_metadata:
+            print(f'\n🏷️  Image metadata sample:')
+            for i, img_meta in enumerate(result.images_metadata[:3]):
+                print(f'  {i+1}. URL: {img_meta["url"]}')
+                if img_meta.get('alt_text'):
+                    print(f'      Alt: {img_meta["alt_text"]}')
+                if img_meta.get('title'):
+                    print(f'      Title: {img_meta["title"]}')
         
         # Show metadata keys
         if result.metadata:
@@ -61,6 +73,11 @@ async def test_weather_mark_tavern():
             print(f'   Username: {result.social_data.username}')
         else:
             print(f'\n📱 No social media data detected (this is normal for regular websites)')
+        
+        # Test validation
+        assert result.url is not None, "URL should be present"
+        assert result.scraped_at is not None, "Scraped timestamp should be present"
+        print(f'\n✅ All basic validations passed!')
             
     except Exception as e:
         print(f'❌ Scraping failed: {e}')
@@ -74,9 +91,18 @@ async def test_weather_mark_tavern():
         elif 'ssl' in str(e).lower():
             print('💡 Suggestion: SSL/certificate issue. Website might have security issues.')
         
+        return False
+        
     finally:
         await scraper.close()
         print('\n🔄 Scraper closed')
+    
+    return True
 
 if __name__ == "__main__":
-    asyncio.run(test_weather_mark_tavern())
+    success = asyncio.run(test_weather_mark_tavern())
+    if success:
+        print("\n🎉 Test completed successfully!")
+    else:
+        print("\n💥 Test failed!")
+        sys.exit(1)

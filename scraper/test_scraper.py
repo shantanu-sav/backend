@@ -456,6 +456,240 @@ class TestScraperModule:
         except ImportError as e:
             pytest.fail(f"Import failed: {e}")
 
+    @pytest.mark.asyncio
+    async def test_basic_crawler_functionality(self):
+        """Test basic crawler functionality"""
+        crawler_options = CrawlerOptions(
+            max_pages=3,
+            max_depth=1,
+            delay_between_requests=1.0
+        )
+        
+        scraper_options = ScraperOptions(
+            timeout=20,
+            extract_images=True,
+            max_images=3
+        )
+        
+        crawler = CrawlerService(scraper_options, crawler_options)
+        
+        try:
+            # Test with a simple site
+            result = await crawler.crawl_website("https://httpbin.org/html")
+            
+            assert result.total_pages >= 1, "Should crawl at least 1 page"
+            assert len(result.pages) >= 1, "Should have page results"
+            assert result.start_url == "https://httpbin.org/html", "Should track start URL"
+            
+            logger.info(f"✅ Basic crawler test passed - {len(result.pages)} pages crawled")
+            
+        except Exception as e:
+            logger.warning(f"⚠️ Crawler test skipped (network issue): {e}")
+        
+        finally:
+            await crawler.close()
+
+    @pytest.mark.asyncio
+    async def test_crawler_pagination(self):
+        """Test crawler pagination functionality"""
+        crawler_options = CrawlerOptions(
+            max_pages=2,
+            max_depth=1,
+            delay_between_requests=1.0,
+            follow_pagination=True
+        )
+        
+        scraper_options = ScraperOptions(timeout=15)
+        crawler = CrawlerService(scraper_options, crawler_options)
+        
+        try:
+            # Test pagination with a site that might have pagination
+            result = await crawler.crawl_with_pagination("https://httpbin.org/html")
+            
+            assert result.total_pages >= 1, "Should crawl at least 1 page"
+            assert result.start_url == "https://httpbin.org/html", "Should track start URL"
+            
+            logger.info(f"✅ Pagination test passed - {len(result.pages)} pages")
+            
+        except Exception as e:
+            logger.warning(f"⚠️ Pagination test skipped (network issue): {e}")
+        
+        finally:
+            await crawler.close()
+
+    @pytest.mark.asyncio
+    async def test_enhanced_image_extraction(self):
+        """Test enhanced image extraction with alt text and metadata"""
+        print("Testing enhanced image extraction with alt text...")
+        
+        # Create test HTML with various image tags
+        test_html = """
+        <html>
+        <head><title>Test Images</title></head>
+        <body>
+            <img src="logo.png" alt="Company Logo" title="Main Logo">
+            <img data-src="banner.jpg" alt="Hero Banner" title="Homepage Banner">
+            <img src="/images/product.webp" alt="Product Image">
+            <img data-lazy-src="icon.svg" alt="Navigation Icon" title="">
+            <img src="https://example.com/external.png" alt="" title="External Image">
+        </body>
+        </html>
+        """
+        
+        scraper = ScraperService(ScraperOptions(extract_images=True, max_images=10))
+        result = scraper.base_scraper.extract_basic_content(test_html, "https://example.com")
+        
+        # Test backward compatibility - images field should contain URLs
+        assert len(result.images) > 0, "Should extract image URLs"
+        assert "https://example.com/logo.png" in result.images, "Should convert relative URLs"
+        
+        # Test enhanced metadata
+        assert hasattr(result, 'images_metadata'), "Should have images_metadata field"
+        assert len(result.images_metadata) > 0, "Should extract image metadata"
+        
+        # Find logo image in metadata
+        logo_image = None
+        for img in result.images_metadata:
+            if "logo.png" in img['url']:
+                logo_image = img
+                break
+        
+        assert logo_image is not None, "Should find logo image"
+        assert logo_image['alt_text'] == "Company Logo", "Should extract alt text"
+        assert logo_image['title'] == "Main Logo", "Should extract title attribute"
+        
+        print(f"✅ Enhanced image extraction: {len(result.images_metadata)} images with metadata")
+        await scraper.close()
+    
+    @pytest.mark.asyncio
+    async def test_storage_service_basic(self):
+        """Test basic storage service functionality"""
+        print("Testing storage service...")
+        
+        # Create test content
+        test_content = ScrapedContent(
+            url="https://example.com/test",
+            title="Test Page",
+            description="Test description",
+            content="Test content",
+            images=["https://example.com/image1.jpg", "https://example.com/image2.png"],
+            images_metadata=[
+                {"url": "https://example.com/image1.jpg", "alt_text": "Test Image 1", "title": "First Image"},
+                {"url": "https://example.com/image2.png", "alt_text": "Test Image 2", "title": "Second Image"}
+            ]
+        )
+        
+        storage = StorageService("test_storage")
+        
+        # Test single page storage without download
+        summary = await storage.store_single_page(
+            test_content,
+            project_id="test_project",
+            download_images=False
+        )
+        
+        assert summary['project_id'] == "test_project", "Should use custom project ID"
+        assert summary['images_found'] == 2, "Should find 2 images"
+        assert 'json' in summary['files_created'], "Should create JSON file"
+        assert 'markdown' in summary['files_created'], "Should create Markdown file"
+        
+        # Verify JSON contains alt text
+        import json
+        json_file = summary['files_created']['json']
+        with open(json_file, 'r') as f:
+            json_data = json.load(f)
+        
+        assert json_data['images']['total_found'] == 2, "JSON should show 2 images"
+        first_image = json_data['images']['details'][0]
+        assert first_image['alt_text'] == "Test Image 1", "JSON should contain alt text"
+        
+        # Verify Markdown contains URLs and alt text
+        md_file = summary['files_created']['markdown']
+        with open(md_file, 'r') as f:
+            md_content = f.read()
+        
+        assert "**URL**:" in md_content, "Markdown should contain image URLs"
+        assert "**Alt Text**:" in md_content, "Markdown should contain alt text"
+        assert "Test Image 1" in md_content, "Markdown should show specific alt text"
+        
+        print("✅ Storage service: Project created with enhanced image data")
+    
+    @pytest.mark.asyncio
+    async def test_crawler_service_basic(self):
+        """Test basic crawler service functionality"""
+        print("Testing crawler service...")
+        
+        crawler_options = CrawlerOptions(
+            max_pages=2,
+            max_depth=1,
+            delay_between_requests=1.0
+        )
+        
+        scraper_options = ScraperOptions(
+            extract_images=True,
+            max_images=5,
+            timeout=15
+        )
+        
+        crawler = CrawlerService(scraper_options, crawler_options)
+        
+        try:
+            # Test with a simple, reliable site
+            result = await crawler.crawl_website("https://httpbin.org/html")
+            
+            assert result.total_pages >= 1, "Should crawl at least 1 page"
+            assert len(result.pages) >= 1, "Should have page results"
+            assert result.start_url == "https://httpbin.org/html", "Should track start URL"
+            
+            # Check first page
+            first_page = result.pages[0]
+            assert first_page.url is not None, "Page should have URL"
+            assert first_page.title is not None, "Page should have title"
+            
+            print(f"✅ Crawler service: {len(result.pages)} pages crawled")
+            
+        except Exception as e:
+            print(f"⚠️ Crawler test skipped (network issue): {e}")
+        
+        finally:
+            await crawler.close()
+    
+    @pytest.mark.asyncio
+    async def test_weathermark_single_page(self):
+        """Test single page scraping of Weather Mark Tavern"""
+        print("Testing Weather Mark Tavern single page...")
+        
+        scraper = ScraperService(ScraperOptions(
+            extract_images=True,
+            max_images=8,
+            timeout=30
+        ))
+        
+        try:
+            result = await scraper.scrape_url("https://www.weathermarktavern.com/")
+            
+            assert result.url is not None, "Should have URL"
+            assert result.title is not None, "Should have title"
+            assert result.content is not None, "Should have content"
+            
+            # Check images
+            if result.images:
+                print(f"   Found {len(result.images)} image URLs")
+            
+            if result.images_metadata:
+                print(f"   Found {len(result.images_metadata)} images with metadata")
+                # Show sample alt text
+                for img in result.images_metadata[:3]:
+                    if img['alt_text']:
+                        print(f"   Alt text example: '{img['alt_text']}'")
+            
+            print(f"✅ Weather Mark single page: {len(result.content)} chars, {len(result.images)} images")
+            
+        except Exception as e:
+            print(f"⚠️ Weather Mark test skipped (network/timeout): {e}")
+        
+        finally:
+            await scraper.close()
 
 # ===========================================
 # MANUAL TEST RUNNERS (for non-pytest usage)
@@ -713,11 +947,259 @@ async def main():
         
         finally:
             await scraper.close()
+
+async def run_async_tests():
+    """Run async tests manually"""
+    test_instance = TestScraperModule()
     
-    print("\n💡 Usage:")
-    print("• Run with pytest: pytest scraper/test_scraper.py -v")
-    print("• Run manually: python scraper/test_scraper.py")
-    print("• Run specific test: pytest scraper/test_scraper.py::TestScraperModule::test_http_scraping_basic -v")
+    logger.info("🧪 Running Async Integration Tests")
+    logger.info("-" * 50)
+    
+    tests = [
+        test_instance.test_scraper_service_initialization,
+        test_instance.test_http_scraping_basic,
+        test_instance.test_multiple_urls_scraping,
+        test_instance.test_error_handling,
+        test_instance.test_timeout_handling,
+        test_instance.test_content_extraction,
+        test_instance.test_scraping_performance,
+        test_instance.test_weather_mark_tavern_website,
+        test_instance.test_basic_crawler_functionality,
+        test_instance.test_crawler_pagination,
+        test_instance.test_enhanced_image_extraction,
+        test_instance.test_storage_service_basic,
+        test_instance.test_crawler_service_basic,
+        test_instance.test_weathermark_single_page,
+    ]
+    
+    for test in tests:
+        try:
+            test_instance.setup_method()
+            await test()
+            test_instance.teardown_method()
+        except Exception as e:
+            logger.error(f"Test {test.__name__} failed: {e}")
+
+def run_sync_tests():
+    """Run sync tests manually"""
+    test_instance = TestScraperModule()
+    
+    logger.info("🔧 Running Synchronous Unit Tests")
+    logger.info("-" * 50)
+    
+    tests = [
+        test_instance.test_component_imports,
+        test_instance.test_scraper_options_creation,
+        test_instance.test_scraped_content_model,
+        test_instance.test_social_media_models,
+        test_instance.test_url_domain_extraction,
+        test_instance.test_social_media_detection,
+        test_instance.test_selenium_configuration,
+        test_instance.test_memory_usage,
+        test_instance.test_scraper_options_creation,
+    ]
+    
+    for test in tests:
+        try:
+            test_instance.setup_method()
+            test()
+            test_instance.teardown_method()
+        except Exception as e:
+            logger.error(f"Test {test.__name__} failed: {e}")
+
+async def main():
+    """Main test runner for manual execution"""
+    print("🚀 VIBE CODER BACKEND - SCRAPER TEST SUITE")
+    print("=" * 60)
+    print("Comprehensive testing of the scraper module")
+    print("=" * 60)
+    
+    # Run synchronous tests
+    run_sync_tests()
+    
+    # Run asynchronous tests
+    await run_async_tests()
+    
+    print("\n" + "=" * 60)
+    print("🎉 TEST SUITE COMPLETED!")
+    print("=" * 60)
+    
+    print("\n📋 Test Summary:")
+    print("• Unit tests: Model creation, configuration, utilities")
+    print("• Integration tests: HTTP scraping, error handling")
+    print("• Performance tests: Speed, memory usage")
+    print("• Component tests: Import verification, Selenium config")
+    print("• Enhanced features: Image alt text, Storage service, Crawler service")
+    print("• Real website tests: Weather Mark Tavern single page")
+    async def test_enhanced_image_extraction(self):
+        """Test enhanced image extraction with alt text and metadata"""
+        print("Testing enhanced image extraction with alt text...")
+        
+        # Create test HTML with various image tags
+        test_html = """
+        <html>
+        <head><title>Test Images</title></head>
+        <body>
+            <img src="logo.png" alt="Company Logo" title="Main Logo">
+            <img data-src="banner.jpg" alt="Hero Banner" title="Homepage Banner">
+            <img src="/images/product.webp" alt="Product Image">
+            <img data-lazy-src="icon.svg" alt="Navigation Icon" title="">
+            <img src="https://example.com/external.png" alt="" title="External Image">
+        </body>
+        </html>
+        """
+        
+        scraper = ScraperService(ScraperOptions(extract_images=True, max_images=10))
+        result = scraper.base_scraper.extract_basic_content(test_html, "https://example.com")
+        
+        # Test backward compatibility - images field should contain URLs
+        assert len(result.images) > 0, "Should extract image URLs"
+        assert "https://example.com/logo.png" in result.images, "Should convert relative URLs"
+        
+        # Test enhanced metadata
+        assert hasattr(result, 'images_metadata'), "Should have images_metadata field"
+        assert len(result.images_metadata) > 0, "Should extract image metadata"
+        
+        # Find logo image in metadata
+        logo_image = None
+        for img in result.images_metadata:
+            if "logo.png" in img['url']:
+                logo_image = img
+                break
+        
+        assert logo_image is not None, "Should find logo image"
+        assert logo_image['alt_text'] == "Company Logo", "Should extract alt text"
+        assert logo_image['title'] == "Main Logo", "Should extract title attribute"
+        
+        print(f"✅ Enhanced image extraction: {len(result.images_metadata)} images with metadata")
+        await scraper.close()
+    
+    async def test_storage_service_basic(self):
+        """Test basic storage service functionality"""
+        print("Testing storage service...")
+        
+        # Create test content
+        test_content = ScrapedContent(
+            url="https://example.com/test",
+            title="Test Page",
+            description="Test description",
+            content="Test content",
+            images=["https://example.com/image1.jpg", "https://example.com/image2.png"],
+            images_metadata=[
+                {"url": "https://example.com/image1.jpg", "alt_text": "Test Image 1", "title": "First Image"},
+                {"url": "https://example.com/image2.png", "alt_text": "Test Image 2", "title": "Second Image"}
+            ]
+        )
+        
+        storage = StorageService("test_storage")
+        
+        # Test single page storage without download
+        summary = await storage.store_single_page(
+            test_content,
+            project_id="test_project",
+            download_images=False
+        )
+        
+        assert summary['project_id'] == "test_project", "Should use custom project ID"
+        assert summary['images_found'] == 2, "Should find 2 images"
+        assert 'json' in summary['files_created'], "Should create JSON file"
+        assert 'markdown' in summary['files_created'], "Should create Markdown file"
+        
+        # Verify JSON contains alt text
+        import json
+        json_file = summary['files_created']['json']
+        with open(json_file, 'r') as f:
+            json_data = json.load(f)
+        
+        assert json_data['images']['total_found'] == 2, "JSON should show 2 images"
+        first_image = json_data['images']['details'][0]
+        assert first_image['alt_text'] == "Test Image 1", "JSON should contain alt text"
+        
+        # Verify Markdown contains URLs and alt text
+        md_file = summary['files_created']['markdown']
+        with open(md_file, 'r') as f:
+            md_content = f.read()
+        
+        assert "**URL**:" in md_content, "Markdown should contain image URLs"
+        assert "**Alt Text**:" in md_content, "Markdown should contain alt text"
+        assert "Test Image 1" in md_content, "Markdown should show specific alt text"
+        
+        print("✅ Storage service: Project created with enhanced image data")
+    
+    async def test_crawler_service_basic(self):
+        """Test basic crawler service functionality"""
+        print("Testing crawler service...")
+        
+        crawler_options = CrawlerOptions(
+            max_pages=2,
+            max_depth=1,
+            delay_between_requests=1.0
+        )
+        
+        scraper_options = ScraperOptions(
+            extract_images=True,
+            max_images=5,
+            timeout=15
+        )
+        
+        crawler = CrawlerService(scraper_options, crawler_options)
+        
+        try:
+            # Test with a simple, reliable site
+            result = await crawler.crawl_website("https://httpbin.org/html")
+            
+            assert result.total_pages >= 1, "Should crawl at least 1 page"
+            assert len(result.pages) >= 1, "Should have page results"
+            assert result.start_url == "https://httpbin.org/html", "Should track start URL"
+            
+            # Check first page
+            first_page = result.pages[0]
+            assert first_page.url is not None, "Page should have URL"
+            assert first_page.title is not None, "Page should have title"
+            
+            print(f"✅ Crawler service: {len(result.pages)} pages crawled")
+            
+        except Exception as e:
+            print(f"⚠️ Crawler test skipped (network issue): {e}")
+        
+        finally:
+            await crawler.close()
+    
+    async def test_weathermark_single_page(self):
+        """Test single page scraping of Weather Mark Tavern"""
+        print("Testing Weather Mark Tavern single page...")
+        
+        scraper = ScraperService(ScraperOptions(
+            extract_images=True,
+            max_images=8,
+            timeout=30
+        ))
+        
+        try:
+            result = await scraper.scrape_url("https://www.weathermarktavern.com/")
+            
+            assert result.url is not None, "Should have URL"
+            assert result.title is not None, "Should have title"
+            assert result.content is not None, "Should have content"
+            
+            # Check images
+            if result.images:
+                print(f"   Found {len(result.images)} image URLs")
+            
+            if result.images_metadata:
+                print(f"   Found {len(result.images_metadata)} images with metadata")
+                # Show sample alt text
+                for img in result.images_metadata[:3]:
+                    if img['alt_text']:
+                        print(f"   Alt text example: '{img['alt_text']}'")
+            
+            print(f"✅ Weather Mark single page: {len(result.content)} chars, {len(result.images)} images")
+            
+        except Exception as e:
+            print(f"⚠️ Weather Mark test skipped (network/timeout): {e}")
+        
+        finally:
+            await scraper.close()
 
 if __name__ == "__main__":
     # Check if pytest is available

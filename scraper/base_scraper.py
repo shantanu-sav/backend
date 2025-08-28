@@ -11,7 +11,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from webdriver_manager.chrome import ChromeDriverManager
 from selenium.webdriver.chrome.service import Service
-from typing import Optional, List
+from typing import Optional, List, Dict
 import logging
 
 from .models import ScrapedContent, ScraperOptions, SocialMediaData
@@ -139,6 +139,9 @@ class BaseScraper:
             images = []
             images_metadata = []
 
+        # Extract links
+        links = self._extract_links(soup, url)
+
         # Extract metadata
         metadata = self._extract_metadata(soup)
         
@@ -157,6 +160,7 @@ class BaseScraper:
             char_count=char_count,
             images=images,
             images_metadata=images_metadata,
+            links=links,
             metadata=metadata
         )
 
@@ -236,6 +240,39 @@ class BaseScraper:
                 unique_images.append(img)
         
         return unique_images
+
+                
+    def _extract_links(self, soup: BeautifulSoup, base_url: str) -> List[Dict[str, str]]:
+        """Extract links with their text and URLs"""
+        links = []
+        
+        for link in soup.find_all('a', href=True):
+            href = link.get('href')
+            text = link.get_text().strip()
+            
+            # Skip empty links or just whitespace
+            if not href or not text:
+                continue
+                
+            # Convert relative URLs to absolute
+            full_url = urljoin(base_url, href)
+            
+            # Skip non-HTTP(S) links
+            parsed = urlparse(full_url)
+            if parsed.scheme not in ['http', 'https']:
+                continue
+                
+            # Skip anchor links on the same page
+            if href.startswith('#'):
+                continue
+                
+            links.append({
+                'url': full_url,
+                'text': text,
+                'original_href': href
+            })
+        
+        return links
 
     def _extract_metadata(self, soup: BeautifulSoup) -> dict:
         """Extract metadata from HTML"""

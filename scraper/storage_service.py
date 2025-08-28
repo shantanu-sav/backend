@@ -439,13 +439,20 @@ class StorageService:
         
         # Generate consolidated markdown for single page
         project_metadata = {
-            'project_id': project_id,
-            'start_url': content.url,
-            'total_pages': 1,
-            'total_images': len(images),
-            'total_downloads': downloaded_count,
-            'created_at': content.scraped_at.isoformat() if hasattr(content.scraped_at, 'isoformat') else str(content.scraped_at),
-            'project_type': 'single_page'
+            'project_info': {
+                'project_id': project_id,
+                'start_url': content.url,
+                'total_pages': 1,
+                'created_at': content.scraped_at.isoformat() if hasattr(content.scraped_at, 'isoformat') else str(content.scraped_at),
+                'total_time': 0.0,  # Single page doesn't have timing info
+                'project_type': 'single_page'
+            },
+            'statistics': {
+                'total_images_found': len(images),
+                'total_images_downloaded': downloaded_count,
+                'total_pages': 1,
+                'success_rate': 100.0
+            }
         }
         
         # Create consolidated content for single page
@@ -625,93 +632,89 @@ class StorageService:
         return "\n".join(readme_lines)
     
     def _generate_consolidated_markdown(self, project_metadata: dict, pages_data: List[dict]) -> str:
-        """Generate a consolidated markdown file with all page content and images"""
+        """Generate a consolidated markdown file with only website content (no scraping metadata)"""
         
         project_info = project_metadata['project_info']
-        stats = project_metadata['statistics']
         
-        # Start building the consolidated markdown
+        # Start building the consolidated markdown with clean content only
         md_lines = []
         
-        # Add header
-        md_lines.extend([
-            f"# {project_info['project_id'].replace('_', ' ').title()}",
-            "",
-            f"**Source Website**: {project_info['start_url']}",
-            f"**Generated**: {datetime.fromisoformat(project_info['created_at']).strftime('%Y-%m-%d %H:%M:%S')}",
-            f"**Pages**: {project_info['total_pages']}",
-            f"**Images**: {stats['total_images_found']} found, {stats['total_images_downloaded']} downloaded",
-            f"**Crawl Time**: {project_info['total_time']:.2f} seconds",
-            "",
-            "---",
-            ""
-        ])
-        
-        # Add table of contents
-        md_lines.append("## Table of Contents")
-        md_lines.append("")
-        
-        # Create TOC entries
-        for i, page_data in enumerate(pages_data, 1):
-            title = page_data.get('title', f'Page {i}')
-            # Create anchor from title
-            anchor = title.lower().replace(' ', '-').replace('|', '').replace('&', 'and').replace('/', '-')
-            anchor = ''.join(c for c in anchor if c.isalnum() or c == '-')
-            
-            md_lines.append(f"{i}. [{title}](#{anchor})")
-        
-        md_lines.extend(["", "---", ""])
-        
-        # Add full content for each page
-        for i, page_data in enumerate(pages_data, 1):
-            title = page_data.get('title', f'Page {i}')
-            url = page_data.get('url', '')
-            
-            # Create anchor from title
-            anchor = title.lower().replace(' ', '-').replace('|', '').replace('&', 'and').replace('/', '-')
-            anchor = ''.join(c for c in anchor if c.isalnum() or c == '-')
-            
-            print(f"📝 Adding page {i}/{len(pages_data)} to consolidated markdown: {title}")
-            
-            # Add page header
-            md_lines.extend([
-                f"## {title}",
-                "",
-                f"**URL**: {url}",
-                f"**Scraped**: {page_data.get('scraped_at', 'Unknown')}",
-                ""
-            ])
-            
-            # Add page description if available
-            if page_data.get('description'):
+        # Add simple header with just the site title (derived from first page or URL)
+        if pages_data:
+            first_page_title = pages_data[0].get('title', '')
+            if first_page_title:
+                # Clean up the title - remove technical suffixes
+                clean_title = first_page_title.split('|')[0].strip()
+                if not clean_title:
+                    clean_title = first_page_title.strip()
                 md_lines.extend([
-                    f"**Description**: {page_data['description']}",
+                    f"# {clean_title}",
+                    ""
+                ])
+            else:
+                # Fallback to site name from URL
+                from urllib.parse import urlparse
+                parsed_url = urlparse(project_info['start_url'])
+                site_name = parsed_url.netloc.replace('www.', '').replace('.com', '').replace('.org', '').replace('.net', '').title()
+                md_lines.extend([
+                    f"# {site_name}",
+                    ""
+                ])
+        
+        # Add table of contents only if multiple pages
+        if len(pages_data) > 1:
+            md_lines.append("## Table of Contents")
+            md_lines.append("")
+            
+            # Create TOC entries with clean titles
+            for i, page_data in enumerate(pages_data, 1):
+                title = page_data.get('title', f'Page {i}')
+                # Clean up title for TOC
+                clean_title = title.split('|')[0].strip()
+                if not clean_title:
+                    clean_title = title.strip()
+                
+                # Create anchor from title
+                anchor = clean_title.lower().replace(' ', '-').replace('&', 'and').replace('/', '-')
+                anchor = ''.join(c for c in anchor if c.isalnum() or c == '-')
+                
+                md_lines.append(f"{i}. [{clean_title}](#{anchor})")
+            
+            md_lines.extend(["", "---", ""])
+        
+        # Add content for each page (clean, no metadata)
+        for i, page_data in enumerate(pages_data, 1):
+            title = page_data.get('title', f'Page {i}')
+            
+            # Clean up title
+            clean_title = title.split('|')[0].strip()
+            if not clean_title:
+                clean_title = title.strip()
+            
+            # Create anchor from title
+            anchor = clean_title.lower().replace(' ', '-').replace('&', 'and').replace('/', '-')
+            anchor = ''.join(c for c in anchor if c.isalnum() or c == '-')
+            
+            print(f"📝 Adding page {i}/{len(pages_data)} to consolidated markdown: {clean_title}")
+            
+            # Add page header (only if multiple pages)
+            if len(pages_data) > 1:
+                md_lines.extend([
+                    f"## {clean_title}",
                     ""
                 ])
             
-            # Add content statistics
-            word_count = page_data.get('word_count', 0)
-            char_count = page_data.get('char_count', 0)
-            image_count = page_data.get('images_found', 0)
-            
-            md_lines.extend([
-                f"**Content**: {word_count:,} words, {char_count:,} characters, {image_count} images",
-                ""
-            ])
-            
-            # Add main content with preserved structure
+            # Add main content with preserved structure (no metadata)
             raw_content = page_data.get('content', '')
             text_content = page_data.get('text', '')
             
             if raw_content:
                 # Convert HTML to structured Markdown preserving website layout
-                print(f"🏗️ Converting HTML to structured markdown for: {title}")
+                print(f"🏗️ Converting HTML to structured markdown for: {clean_title}")
                 structured_content = self._html_to_structured_markdown(raw_content, page_data.get('url', ''))
                 
                 if structured_content:
                     md_lines.extend([
-                        "### Content",
-                        "",
                         structured_content,
                         ""
                     ])
@@ -719,86 +722,95 @@ class StorageService:
                     # Fallback to plain text if structured conversion fails
                     if text_content:
                         md_lines.extend([
-                            "### Content",
-                            "",
                             text_content,
                             ""
                         ])
             elif text_content:
                 # Use plain text if no HTML content available
                 md_lines.extend([
-                    "### Content",
-                    "",
                     text_content,
                     ""
                 ])
             
-            # Add images with alt text and URLs
+            # Add images section if images found
             if page_data.get('images_metadata'):
-                md_lines.extend([
-                    "### Images",
-                    ""
-                ])
-                
-                for j, img_meta in enumerate(page_data['images_metadata'], 1):
-                    img_url = img_meta['url']
-                    alt_text = img_meta.get('alt_text', '')
-                    title_attr = img_meta.get('title', '')
-                    local_path = img_meta.get('local_path', '')
-                    
-                    # Create image markdown with alt text
-                    if alt_text:
-                        md_lines.append(f"{j}. ![{alt_text}]({img_url})")
-                        if title_attr and title_attr != alt_text:
-                            md_lines.append(f"   - **Title**: {title_attr}")
-                    else:
-                        md_lines.append(f"{j}. ![Image {j}]({img_url})")
-                    
-                    # Add local path if available
-                    if local_path:
-                        md_lines.append(f"   - **Local**: {local_path}")
-                    
-                    md_lines.append("")
-            
-            # Add metadata if interesting
-            metadata = page_data.get('metadata', {})
-            if metadata:
-                # Filter interesting metadata
-                interesting_meta = {}
-                for key, value in metadata.items():
-                    if key in ['og:title', 'og:description', 'keywords', 'author'] and value:
-                        interesting_meta[key] = value
-                
-                if interesting_meta:
+                images_meta = page_data['images_metadata']
+                if images_meta:
                     md_lines.extend([
-                        "### Page Metadata",
+                        "### Images Found on This Page",
                         ""
                     ])
-                    for key, value in interesting_meta.items():
-                        md_lines.append(f"- **{key}**: {value}")
+                    
+                    for j, img_meta in enumerate(images_meta, 1):
+                        img_url = img_meta.get('url', '')
+                        alt_text = img_meta.get('alt_text', '')
+                        title_attr = img_meta.get('title', '')
+                        
+                        if img_url:
+                            # Create clean image markdown
+                            if alt_text:
+                                md_lines.append(f"{j}. ![{alt_text}]({img_url})")
+                            else:
+                                md_lines.append(f"{j}. ![Image {j}]({img_url})")
+                            
+                            # Add title if different from alt text
+                            if title_attr and title_attr != alt_text and title_attr.strip():
+                                md_lines.append(f"   *{title_attr}*")
+                            
                     md_lines.append("")
             
-            # Add separator between pages (except last)
-            if i < len(pages_data):
+            # Add links section if links found
+            links = page_data.get('links', [])
+            if links and len(links) > 0:
+                # Filter out common navigation/utility links
+                content_links = []
+                for link in links:
+                    if isinstance(link, str):
+                        link_url = link
+                        link_text = link
+                    elif isinstance(link, dict):
+                        link_url = link.get('url', link.get('href', ''))
+                        link_text = link.get('text', link.get('title', link_url))
+                    else:
+                        continue
+                    
+                    # Skip common navigation patterns
+                    if any(skip in link_url.lower() for skip in ['#', 'javascript:', 'mailto:', 'tel:']):
+                        continue
+                    if any(skip in link_text.lower() for skip in ['home', 'contact', 'about', 'menu', 'login', 'signup']):
+                        continue
+                    
+                    content_links.append({'url': link_url, 'text': link_text})
+                
+                if content_links:
+                    md_lines.extend([
+                        "### Links Referenced",
+                        ""
+                    ])
+                    
+                    # Remove duplicates while preserving order
+                    seen_urls = set()
+                    unique_links = []
+                    for link in content_links:
+                        if link['url'] not in seen_urls:
+                            unique_links.append(link)
+                            seen_urls.add(link['url'])
+                    
+                    # Show max 10 most relevant links
+                    for link in unique_links[:10]:
+                        link_text = link['text'].strip()
+                        if not link_text or link_text == link['url']:
+                            link_text = f"Link to {link['url']}"
+                        md_lines.append(f"- [{link_text}]({link['url']})")
+                    
+                    if len(unique_links) > 10:
+                        md_lines.append(f"- *...and {len(unique_links) - 10} more links*")
+                    
+                    md_lines.append("")
+            
+            # Add separator between pages (except last) only if multiple pages
+            if len(pages_data) > 1 and i < len(pages_data):
                 md_lines.extend(["---", ""])
-        
-        # Add footer
-        md_lines.extend([
-            "---",
-            "",
-            f"*Generated from {len(pages_data)} pages on {datetime.fromisoformat(project_info['created_at']).strftime('%Y-%m-%d %H:%M:%S')}*",
-            f"*Source: {project_info['start_url']}*",
-            "",
-            "## File Structure",
-            "",
-            "- `README.md` - This overview file",
-            "- `consolidated.md` - All content in single file",
-            "- `json/` - Individual page data in JSON format",
-            "- `markdown/` - Individual page content in Markdown format", 
-            "- `images/` - Downloaded images organized by page",
-            "- `metadata/` - Project metadata and statistics",
-            ""
-        ])
         
         return '\n'.join(md_lines)
 
@@ -845,62 +857,48 @@ class StorageService:
                         result.append('')
                 
                 elif tag_name == 'p':
-                    # Paragraphs
+                    # Paragraphs - process content and preserve links
                     para_content = []
                     for child in element.children:
-                        para_content.extend(process_element(child, depth))
+                        child_result = process_element(child, depth + 1)
+                        para_content.extend(child_result)
                     
                     if para_content:
-                        result.extend(para_content)
-                        result.append('')
-                
-                elif tag_name in ['ul', 'ol']:
-                    # Lists
-                    for i, li in enumerate(element.find_all('li', recursive=False)):
-                        li_text = li.get_text().strip()
-                        if li_text:
-                            if tag_name == 'ul':
-                                result.append(f"- {li_text}")
-                            else:
-                                result.append(f"{i+1}. {li_text}")
-                    result.append('')
-                
-                elif tag_name == 'blockquote':
-                    # Blockquotes
-                    quote_text = element.get_text().strip()
-                    if quote_text:
-                        for line in quote_text.split('\n'):
-                            if line.strip():
-                                result.append(f"> {line.strip()}")
+                        result.append(' '.join(para_content))
                         result.append('')
                 
                 elif tag_name == 'a':
-                    # Links
-                    link_text = element.get_text().strip()
+                    # Links - preserve as markdown links
                     href = element.get('href', '')
+                    link_text = element.get_text().strip()
                     
                     if href and link_text:
-                        # Convert relative URLs to absolute if base_url provided
-                        if href.startswith('/') and base_url:
-                            href = urljoin(base_url, href)
-                        
-                        result.append(f"[{link_text}]({href})")
+                        # Create markdown link
+                        if href.startswith('http') or href.startswith('/'):
+                            result.append(f"[{link_text}]({href})")
+                        else:
+                            result.append(link_text)
                     elif link_text:
                         result.append(link_text)
                 
-                elif tag_name == 'img':
-                    # Images (handled separately in main content)
-                    alt_text = element.get('alt', '')
-                    src = element.get('src', '')
-                    
-                    if src:
-                        if src.startswith('/') and base_url:
-                            src = urljoin(base_url, src)
+                elif tag_name in ['ul', 'ol']:
+                    # Lists
+                    list_items = []
+                    for li in element.find_all('li', recursive=False):
+                        li_content = []
+                        for child in li.children:
+                            child_result = process_element(child, depth + 1)
+                            li_content.extend(child_result)
                         
-                        if alt_text:
-                            result.append(f"![{alt_text}]({src})")
-                        else:
-                            result.append(f"![Image]({src})")
+                        if li_content:
+                            if tag_name == 'ul':
+                                list_items.append(f"- {' '.join(li_content)}")
+                            else:
+                                list_items.append(f"1. {' '.join(li_content)}")
+                    
+                    if list_items:
+                        result.extend(list_items)
+                        result.append('')
                 
                 elif tag_name in ['strong', 'b']:
                     # Bold text
@@ -914,87 +912,54 @@ class StorageService:
                     if text:
                         result.append(f"*{text}*")
                 
-                elif tag_name == 'code':
-                    # Inline code
-                    text = element.get_text().strip()
-                    if text:
-                        result.append(f"`{text}`")
-                
-                elif tag_name == 'pre':
-                    # Code blocks
-                    code_text = element.get_text()
-                    if code_text:
-                        result.append('```')
-                        result.append(code_text)
-                        result.append('```')
-                        result.append('')
-                
-                elif tag_name in ['div', 'section', 'article', 'main']:
-                    # Block containers - process children
-                    for child in element.children:
-                        result.extend(process_element(child, depth + 1))
-                
                 elif tag_name == 'br':
                     # Line breaks
                     result.append('')
                 
-                elif tag_name == 'hr':
-                    # Horizontal rules
-                    result.append('---')
-                    result.append('')
-                
-                elif tag_name in ['table']:
-                    # Tables (simplified)
-                    table_text = element.get_text().strip()
-                    if table_text:
-                        result.append('**Table Content:**')
-                        result.append(table_text)
+                elif tag_name in ['div', 'section', 'article']:
+                    # Block elements - process children
+                    for child in element.children:
+                        child_result = process_element(child, depth + 1)
+                        result.extend(child_result)
+                    
+                    # Add spacing if not empty
+                    if result and result[-1] != '':
                         result.append('')
                 
                 else:
-                    # For other elements, just get the text content and process children
+                    # Default: extract text content for other elements
                     for child in element.children:
-                        result.extend(process_element(child, depth))
+                        child_result = process_element(child, depth + 1)
+                        result.extend(child_result)
                 
                 return result
             
             # Process the entire soup
             for element in soup.children:
-                md_lines.extend(process_element(element))
+                if hasattr(element, 'name'):  # Skip NavigableString elements at root level
+                    content_lines = process_element(element)
+                    md_lines.extend(content_lines)
             
             # Clean up the result
             cleaned_lines = []
-            prev_empty = False
-            
             for line in md_lines:
-                line = line.strip()
-                
-                # Avoid consecutive empty lines
-                if not line:
-                    if not prev_empty:
-                        cleaned_lines.append('')
-                    prev_empty = True
-                else:
-                    cleaned_lines.append(line)
-                    prev_empty = False
-            
-            # Remove trailing empty lines
-            while cleaned_lines and cleaned_lines[-1] == '':
-                cleaned_lines.pop()
+                if line.strip():  # Keep non-empty lines
+                    cleaned_lines.append(line.strip())
+                elif cleaned_lines and cleaned_lines[-1] != '':  # Add single empty line for spacing
+                    cleaned_lines.append('')
             
             return '\n'.join(cleaned_lines)
             
         except Exception as e:
-            print(f"⚠️ Error converting HTML to structured markdown: {e}")
-            # Fallback to plain text extraction
-            soup = BeautifulSoup(html_content, 'html.parser')
-            return soup.get_text().strip()
+            print(f"⚠️ Error in HTML to markdown conversion: {e}")
+            # Fallback to simple text extraction
+            from bs4 import BeautifulSoup
+            try:
+                soup = BeautifulSoup(html_content, 'html.parser')
+                return soup.get_text('\n', strip=True)
+            except:
+                return html_content
 
-    def get_projects_list(self) -> List[dict]:
-        """Get list of all stored projects"""
-        projects = []
-        
-        for project_dir in self.base_storage_dir.iterdir():
             if project_dir.is_dir():
                 metadata_file = project_dir / 'metadata' / f"{project_dir.name}_project.json"
                 
