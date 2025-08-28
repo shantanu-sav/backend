@@ -18,12 +18,31 @@ class ContextService:
         user_prompt: str, 
         project_id: str = None, 
         user_id: str = None,
-        isqa: bool = False
+        isqa: bool = False,
+        questions: str = None
     ) -> dict:
         """Generate business context and follow-up questions"""
         try:
             # Generate project ID
             final_project_id = project_id or str(uuid.uuid4())[:8]
+
+
+            if isqa:
+                memory_service.add_conversation_turn(
+                    session_id=final_project_id,
+                    user_message="Qa-answers",
+                    ai_response=questions,
+                    project_id=final_project_id
+                )
+
+                return {
+                    "success": True,
+                    "project_id": final_project_id,
+                    "questions": {"follow_up_questions": []},
+                    "message": "Context and questions generated successfully",
+                    "type": "business_context"
+                }
+
             
             # Step 1: Generate business context
             formatted_prompt = discover_prompt.format(user_prompt=user_prompt)

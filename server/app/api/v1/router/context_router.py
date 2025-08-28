@@ -41,7 +41,7 @@ async def generate_website_context(
         )
         # Get question answering mode
         isqa = request.isqa
-
+        questions = request.qa
         # Log clean info
         cache_status = "cached" if (project_id or request.project_id) else "new"
         mode = "isqa" if isqa else "context_generating"
@@ -53,7 +53,8 @@ async def generate_website_context(
                 user_prompt=request.prompt,
                 project_id=final_project_id,
                 user_id=current_user.get('user_id'),
-                isqa=isqa
+                isqa=isqa,
+                questions=questions
             )
             
             return response

@@ -7,12 +7,12 @@ class ContextGenerationRequest(BaseModel):
     prompt: str = Field(
         ...,
         description="Business description or prompt for context generation",
-        min_length=10,
+        min_length=0,
         max_length=2000,
         example="I want to build a website for a local restaurant in Chicago"
     )
-    
-    project_id: Optional[str] = Field(
+
+    project_id: str = Field(
         None,
         description="Optional project ID for session management",
         max_length=50,
