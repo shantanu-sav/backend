@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 # Constants
 STATIC_FILES_PATH = "app/static"
 MAX_FILE_SIZE_BYTES = 50000  # 50KB limit for file content loading
+ALLOWED_FILE_EXTENSIONS = ['.html', '.css', '.js', '.jsx', '.ts', '.tsx', '.json', '.md', '.txt', '.py']
 
 
 class SSECallbackHandler(AsyncCallbackHandler):
@@ -405,7 +406,7 @@ class StreamingService:
                         relative_path = file_path.relative_to(project_path)
                         
                         # Read text files only (excluding binaries and large files)
-                        if file_path.suffix in ['.html', '.css', '.js', '.jsx', '.ts', '.tsx', '.json', '.md', '.txt', '.py']:
+                        if file_path.suffix in ALLOWED_FILE_EXTENSIONS:
                             # Skip large files
                             if file_path.stat().st_size > MAX_FILE_SIZE_BYTES:
                                 files_context += f"--- {relative_path} ---\n[Large file - content skipped]\n\n"
