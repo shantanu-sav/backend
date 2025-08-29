@@ -19,6 +19,9 @@ from .memory_service import memory_service
 
 logger = logging.getLogger(__name__)
 
+# Constants
+STATIC_FILES_PATH = "app/static"
+
 
 class SSECallbackHandler(AsyncCallbackHandler):
     """Efficient streaming handler inspired by bolt.diy"""
@@ -304,7 +307,7 @@ class StreamingService:
     async def _save_artifact_files(files: dict, project_id: str):
         """Save fullstack application files with proper directory structure"""
         try:
-            base_dir = Path("app/static") / project_id
+            base_dir = Path(STATIC_FILES_PATH) / project_id
             base_dir.mkdir(parents=True, exist_ok=True)
             
             saved_files = []
@@ -387,7 +390,7 @@ class StreamingService:
     async def _get_existing_project_files(project_id: str) -> str:
         """Get existing project files to provide context for updates"""
         try:
-            project_path = Path("app/static") / project_id
+            project_path = Path(STATIC_FILES_PATH) / project_id
             
             if not project_path.exists():
                 return ""
