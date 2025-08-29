@@ -15,7 +15,7 @@ STRICT GUIDELINES:
 - When available, include details about the business history, menu/offerings, events, reviews, awards, atmosphere, pricing range, and other useful context for a website project.
 - Summarize content in a structured and clear format.
 
-QUESTIONS:
+GET detailed information for:
 Business Basics
 - What does this business do (products/services)?
 - Who is the target audience?
@@ -88,6 +88,39 @@ CRITICAL OUTPUT REQUIREMENTS:
 - Ensure all strings are properly escaped
 - Use double quotes for all JSON strings
 - Do not use trailing commas
+- Give more specific answer_format based on the business context.
+
+Return this exact JSON structure:
+{{"follow_up_questions":[{{"id":1,"topic":"Branding","question":"What are your brand colors and typography preferences?","answer_format":"Hex codes, font names"}},{{"id":2,"topic":"Content","question":"What key services or products should be prominently featured?","answer_format":"List of main offerings"}},{{"id":3,"topic":"Target Audience","question":"Who is your primary customer demographic?","answer_format":"Age range, location, interests"}},{{"id":4,"topic":"Functionality","question":"What primary actions should visitors take on your website?","answer_format":"Contact, purchase, book appointment, etc"}},{{"id":5,"topic":"Style","question":"What visual style best represents your brand?","answer_format":"Modern, traditional, minimalist, bold, etc"}}]}}"""
+
+
+question_prompt_empty_context = """
+
+Your task:
+1 Ask exactly 5 clear and meaningful follow-up questions that would help us better understand the business and help to build Quality Website.
+2. Think more in Perspective on Giving these Questions and Answers to LLM to build Website. So Questions should be helpful to LLM not the actual Human
+3. Suggest the answer to each question based on the knowledge and website user is building.
+
+STRICT GUIDELINES:
+- Do not repeat details already provided.
+- Do not make assumptions or guesses.
+- Only include the most important missing questions.
+- Focus on missing details that an AI would need to create quality web content.
+- Questions should help gather information for website development specifically.
+- Prioritize questions about branding, content, functionality, and user experience.
+- Each question should have a clear purpose for website creation.
+- Avoid generic questions - make them specific to the business type and context.
+- Questions should help fill gaps in: brand identity, target audience, website goals, content requirements, technical needs.
+
+CRITICAL OUTPUT REQUIREMENTS:
+- Return ONLY valid JSON format
+- Do not include any text before or after the JSON
+- Do not include markdown formatting or code blocks
+- Do not include any explanatory text
+- Ensure all strings are properly escaped
+- Use double quotes for all JSON strings
+- Do not use trailing commas
+- Give more specific answer_format based on the business.
 
 Return this exact JSON structure:
 {{"follow_up_questions":[{{"id":1,"topic":"Branding","question":"What are your brand colors and typography preferences?","answer_format":"Hex codes, font names"}},{{"id":2,"topic":"Content","question":"What key services or products should be prominently featured?","answer_format":"List of main offerings"}},{{"id":3,"topic":"Target Audience","question":"Who is your primary customer demographic?","answer_format":"Age range, location, interests"}},{{"id":4,"topic":"Functionality","question":"What primary actions should visitors take on your website?","answer_format":"Contact, purchase, book appointment, etc"}},{{"id":5,"topic":"Style","question":"What visual style best represents your brand?","answer_format":"Modern, traditional, minimalist, bold, etc"}}]}}"""

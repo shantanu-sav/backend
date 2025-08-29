@@ -66,7 +66,7 @@ async def generate_website_context(
                 "success": False,
                 "project_id": final_project_id,
                 "response": "Unable to generate context at this time.",
-                "questions": QUESTIONS,
+                "questions": "",
                 "message": "Fallback questions provided due to service error",
                 "type": "fallback"
             }
