@@ -82,6 +82,7 @@ jobs:
         python -c "
         import sys
         sys.path.append('.')
+        sys.path.append('..')
         try:
             from app.main import app
             print('FastAPI app imports successfully')
