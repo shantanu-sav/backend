@@ -88,7 +88,7 @@ CRITICAL OUTPUT REQUIREMENTS:
 - Ensure all strings are properly escaped
 - Use double quotes for all JSON strings
 - Do not use trailing commas
-- Give more specific answer_format based on the business context.
+- Give your suggested answer for this business in answer_format.
 
 Return this exact JSON structure:
 {{"follow_up_questions":[{{"id":1,"topic":"Branding","question":"What are your brand colors and typography preferences?","answer_format":"Hex codes, font names"}},{{"id":2,"topic":"Content","question":"What key services or products should be prominently featured?","answer_format":"List of main offerings"}},{{"id":3,"topic":"Target Audience","question":"Who is your primary customer demographic?","answer_format":"Age range, location, interests"}},{{"id":4,"topic":"Functionality","question":"What primary actions should visitors take on your website?","answer_format":"Contact, purchase, book appointment, etc"}},{{"id":5,"topic":"Style","question":"What visual style best represents your brand?","answer_format":"Modern, traditional, minimalist, bold, etc"}}]}}"""

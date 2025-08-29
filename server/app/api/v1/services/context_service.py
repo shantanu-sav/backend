@@ -7,7 +7,7 @@ from app.core.exceptions import AppException
 from app.data.dummy.poc_questions import QUESTIONS
 from app.api.v1.services.memory_service import memory_service
 import json
-from batch_crawler_simple import get_crawler_results
+from scraper.batch_crawler_simple import get_crawler_results
 
 logger = logging.getLogger(__name__)
 
