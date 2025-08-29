@@ -85,7 +85,34 @@ class ContextService:
                 model_type="openai"
             )
             
-            parsed_once_questions = json.loads(generated_questions)
+            # Parse JSON with error handling
+            try:
+                cleaned_json = self._clean_json_string(generated_questions)
+                parsed_once_questions = json.loads(cleaned_json)
+            except json.JSONDecodeError as e:
+                logger.error(f"JSON parsing error at position {e.pos}: {e.msg}")
+                logger.error(f"Generated questions content: {generated_questions[:500]}...")
+                # Try to extract just the questions if JSON parsing fails
+                try:
+                    # Look for patterns like "follow_up_questions": [...] 
+                    questions_match = re.search(r'"follow_up_questions"\s*:\s*\[(.*?)\]', generated_questions, re.DOTALL)
+                    if questions_match:
+                        questions_text = questions_match.group(1)
+                        # Extract individual questions
+                        question_matches = re.findall(r'"([^"]+)"', questions_text)
+                        parsed_once_questions = {"follow_up_questions": question_matches}
+                    else:
+                        raise ValueError("Could not extract questions")
+                except Exception as extraction_error:
+                    logger.error(f"Question extraction failed: {extraction_error}")
+                    # Fallback to a default structure
+                    parsed_once_questions = {
+                        "follow_up_questions": [
+                            "Could you provide more details about your business requirements?",
+                            "What specific challenges are you facing?",
+                            "What are your main goals for this project?"
+                        ]
+                    }
 
             # Store questions in memory (convert back to string for memory service)
             memory_service.add_conversation_turn(
@@ -106,6 +133,27 @@ class ContextService:
         except Exception as e:
             logger.error(f"Error generating business context: {e}")
             raise AppException(500, f"Failed to generate context: {str(e)}", "CONTEXT_GENERATION_ERROR")
+
+    def _clean_json_string(self, json_str: str) -> str:
+        """Clean and fix common JSON formatting issues"""
+        try:
+            # Remove any markdown code block markers
+            json_str = re.sub(r'```json\s*', '', json_str)
+            json_str = re.sub(r'```\s*$', '', json_str)
+            
+            # Remove any extra whitespace
+            json_str = json_str.strip()
+            
+            # Try to fix unterminated strings by finding unclosed quotes
+            # This is a basic fix - for more complex cases, you might need a more sophisticated parser
+            if json_str.count('"') % 2 != 0:
+                # Odd number of quotes, likely an unterminated string
+                json_str += '"'
+            
+            return json_str
+        except Exception as e:
+            logger.error(f"Error cleaning JSON string: {e}")
+            return json_str
 
     def _extract_links(self, generated_content: str) -> list:
         """Extract links from the generated content"""
