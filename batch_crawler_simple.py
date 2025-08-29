@@ -46,7 +46,8 @@ class SimpleBatchCrawler:
         Returns:
             dict: Results summary with statistics and file paths
         """
-        
+        urls = list(set(urls))
+
         # Configure crawler options
         options = BatchCrawlerOptions(
             max_concurrent=max_concurrent,
@@ -195,7 +196,7 @@ class SimpleBatchCrawler:
         return None
 
 
-async def get_crawler_results(urls, storage_dir="crawl_results", max_concurrent=4, timeout=30, max_pages=5):
+async def get_crawler_results(urls, storage_dir="crawl_results", max_concurrent=1, timeout=30, max_pages=5):
     """Main function for standalone execution"""
     
     
@@ -225,10 +226,10 @@ async def get_crawler_results(urls, storage_dir="crawl_results", max_concurrent=
         print(f"Total Time: {result['total_time']}")
         if result.get('consolidated_file'):
             print(f"Consolidated File: {result['consolidated_file']}")
+
     else:
         print(f"Error: {result.get('error', 'Unknown error')}")
-        return 1
-    
+    return open(result['consolidated_file']).read()
     return 0
 
 
@@ -240,8 +241,11 @@ if __name__ == "__main__":
         "https://www.instagram.com/weathermarktavern/" ,              # Test HTML page
         "https://www.sstoncricket.com/"
         ]
-        exit_code = asyncio.run(get_crawler_results(urls))
-        sys.exit(exit_code)
+        result = asyncio.run(get_crawler_results(urls))
+        print ("^^"*8)
+        print (result)
+        print ("^^^"*8)
+
     except KeyboardInterrupt:
         print("\n⏹️ Crawl interrupted by user")
         sys.exit(1)

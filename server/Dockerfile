@@ -10,24 +10,11 @@ ENV PYTHONPATH=/app:/app/scraper
 # Install dependencies for flyctl and scraper
 RUN apt-get update && apt-get install -y \
     curl \
-    unzip \
     ca-certificates \
-    wget \
-    gnupg \
     chromium \
     chromium-driver \
-    xvfb \
-    libnss3 \
-    libatk-bridge2.0-0 \
-    libdrm2 \
-    libxkbcommon0 \
-    libxcomposite1 \
-    libxdamage1 \
-    libxrandr2 \
-    libgbm1 \
-    libxss1 \
-    libasound2 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && apt-get clean
 
 # Set Chrome options for headless mode
 ENV CHROME_BIN=/usr/bin/chromium
@@ -49,7 +36,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Install scraper module dependencies
 COPY scraper/requirements.txt ./scraper_requirements.txt
-RUN pip install --no-cache-dir -r scraper_requirements.txt
+RUN pip install --no-cache-dir -r scraper_requirements.txt \
+    && pip cache purge
 
 # Copy application code
 COPY server/app/ ./app

@@ -1,11 +1,13 @@
 import logging
 import uuid
+import re
 from app.utils.model_manager import ModelManager
 from app.prompts.poc_prompts import discover_prompt, question_prompt
 from app.core.exceptions import AppException
 from app.data.dummy.poc_questions import QUESTIONS
 from app.api.v1.services.memory_service import memory_service
 import json
+from batch_crawler_simple import get_crawler_results
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +52,8 @@ class ContextService:
                 prompt=formatted_prompt,
                 model_type="openai"
             )
-            
+            logging.info(f"Prompt: {formatted_prompt}")
+
             # Store context in memory
             memory_service.add_conversation_turn(
                 session_id=final_project_id,
@@ -58,8 +61,14 @@ class ContextService:
                 ai_response=generated_content,
                 project_id=final_project_id
             )
-            
-            # Step 2: Generate follow-up questions
+
+            # step 2, Get the links from generated_content
+            links = self._extract_links(generated_content)
+            #step 2.1 call scraper to get the more information from links
+            more_info = await self._scrape_links(links)
+
+
+            # Step 3 Generate follow-up questions
             formatted_question_prompt = question_prompt.format(business_info=generated_content)
             generated_questions = self.model_manager.query_model(
                 prompt=formatted_question_prompt,
@@ -87,6 +96,21 @@ class ContextService:
         except Exception as e:
             logger.error(f"Error generating business context: {e}")
             raise AppException(500, f"Failed to generate context: {str(e)}", "CONTEXT_GENERATION_ERROR")
-    
+
+    def _extract_links(self, generated_content: str) -> list:
+        """Extract links from the generated content"""
+        #get al links from string called generated_content
+        links = re.findall(r'(https?://[^\s]+)', generated_content)
+        links = list(set(links))
+        logging.info(f"Extracted links: {links} {len(links)}")
+        return links
+
+    async def _scrape_links(self, links: list) -> dict:
+        """Scrape additional information from the extracted links"""
+        # Dummy implementation - replace with actual scraping logic
+        results = await get_crawler_results(links, max_concurrent=3,timeout=30, max_pages=1)
+        logging.info(f"Scraped results: {results}")
+        return results
+
 # Create singleton instance
 context_service = ContextService()

@@ -41,15 +41,15 @@ class BatchCrawlerOptions:
     """Configuration for batch crawler"""
     max_concurrent: int = 5  # Maximum concurrent crawls
     delay_between_batches: float = 1.0  # Delay between batch starts
-    timeout_per_url: float = 300.0  # Timeout per URL (5 minutes)
+    timeout_per_url: float = 30.0  # Timeout per URL (5 minutes)
     
     # Website crawling options
     website_max_pages: int = 10
     website_max_depth: int = 1
-    website_delay: float = 2.0
+    website_delay: float = 1.0
     
     # Social media options
-    social_max_posts: int = 20
+    social_max_posts: int = 0
     
     # Storage options
     download_images: bool = True
@@ -493,7 +493,9 @@ class BatchCrawlerService:
                 'youtube.com', 'youtu.be',
                 'tiktok.com',
                 'reddit.com',
-                'pinterest.com'
+                'pinterest.com',
+                'yelp.com',
+                'maps.google.com'
             ]
             
             for social_domain in social_domains:
