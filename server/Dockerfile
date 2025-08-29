@@ -43,16 +43,13 @@ RUN pip install --no-cache-dir -r scraper_requirements.txt \
 COPY server/app/ ./app
 COPY server/deployment/ ./deployment
 COPY scraper/ ./scraper
-COPY batch_crawler_simple.py ./batch_crawler_simple.py
+
 
 # Create logs directory
 RUN mkdir -p /app/logs
 
 # Create crawl results directory
 RUN mkdir -p /app/crawl_results
-
-# Make batch_crawler_simple.py executable
-RUN chmod +x /app/batch_crawler_simple.py
 
 # Expose port
 EXPOSE 8000
