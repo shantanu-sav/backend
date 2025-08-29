@@ -1,9 +1,12 @@
 import re
 import json
 import uuid
+import logging
 from typing import Dict, Tuple, Optional, List
 from dataclasses import dataclass, field
 from enum import Enum
+
+logger = logging.getLogger(__name__)
 
 class SectionType(Enum):
     THOUGHT = "thought"
@@ -208,7 +211,7 @@ class StreamingContentParser:
                 return after_start.strip()
     
     def extract_artifact_files(self):
-        """Extract files from completed artifacts"""
+        """Extract files from completed artifacts with enhanced path handling"""
         if not self.artifact_complete:
             return None
         
@@ -230,7 +233,15 @@ class StreamingContentParser:
             content = match.group(2).strip()
             
             if file_path and content:
+                # Clean the file path but preserve directory structure
                 clean_path = file_path.lstrip('/')
+                
+                # Log file operations for debugging
+                if clean_path in files:
+                    logger.info(f"🔄 Updating existing file: {clean_path}")
+                else:
+                    logger.info(f"📄 Creating new file: {clean_path}")
+                
                 files[clean_path] = content
         
         return files if files else None
@@ -269,15 +280,16 @@ class StreamingContentParser:
         }
     
     def get_completion_event(self, project_id: str = None, files_saved: int = 0):
-        """Generate final completion event"""
+        """Generate final completion event with file operation details"""
         return {
             "event": "completion",
             "data": {
                 "message_id": self.message_id,
-                "content": "Generation completed successfully!",
+                "content": f"Generation completed! {files_saved} files processed.",
                 "is_done": False,
                 "project_id": project_id,
-                "files_saved": files_saved
+                "files_saved": files_saved,
+                "operation_type": "update" if files_saved > 0 else "new"
             }
         }
 
