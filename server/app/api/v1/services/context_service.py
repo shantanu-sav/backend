@@ -2,7 +2,7 @@ import logging
 import uuid
 import re
 from app.utils.model_manager import ModelManager
-from app.prompts.poc_prompts import discover_prompt, question_prompt
+from app.prompts.poc_prompts import discover_prompt, question_prompt, question_prompt_empty_context
 from app.core.exceptions import AppException
 from app.data.dummy.poc_questions import QUESTIONS
 from app.api.v1.services.memory_service import memory_service
@@ -64,12 +64,22 @@ class ContextService:
 
             # step 2, Get the links from generated_content
             links = self._extract_links(generated_content)
-            #step 2.1 call scraper to get the more information from links
-            more_info = await self._scrape_links(links)
-
+            try:
+                #step 2.1 call scraper to get the more information from links
+                if links:
+                    more_info = await self._scrape_links(links)
+                else:
+                    more_info = ""
+            except Exception as e:
+                logging.error(f"Error extracting links or scraping: {e}")
+                more_info = ""
 
             # Step 3 Generate follow-up questions
-            formatted_question_prompt = question_prompt.format(business_info=generated_content)
+            if more_info:
+                formatted_question_prompt = question_prompt.format(business_info=more_info)
+            else:
+                formatted_question_prompt = question_prompt_empty_context
+
             generated_questions = self.model_manager.query_model(
                 prompt=formatted_question_prompt,
                 model_type="openai"
