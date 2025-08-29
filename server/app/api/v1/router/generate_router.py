@@ -102,31 +102,27 @@ async def preview_website(
 async def generate_website_stream(
     request: GenerateRequest,
     current_user: dict = Depends(verify_token),
-    project_id: str = None  # Optional URL parameter
+    project_id: str = None
 ):
     """
-    Clean streaming endpoint with project-based memory
+    Streaming endpoint with LangChain memory-based context
     
-    - **project_id**: Pass existing project_id to get cached conversation context
+    - **project_id**: Used by LangChain memory for conversation context
     - **ischat**: Chat mode (true) vs Implementation mode (false)
-    - Memory is automatically retrieved based on project_id
+    - LangChain memory automatically provides context for existing projects
     """
     
     try:        
-        # Clean approach: Use project_id as primary key for memory
         final_project_id = (
             project_id or 
             request.project_id or 
             str(uuid.uuid4())[:8] 
         )
         
-        # Simple session_id based on project_id for consistency
         session_id = final_project_id
-        
-        # Get chat mode
         isChat = request.isChat
         
-        # Log clean info
+        # Simple logging without update/new distinction
         cache_status = "cached" if (project_id or request.project_id) else "new"
         mode = "Chat" if isChat else "Implementation"
         logger.info(f"Stream: {current_user.get('username')} | {mode} | Project: {final_project_id} ({cache_status})")
@@ -138,12 +134,12 @@ async def generate_website_stream(
                 model=request.model.lower(),
                 project_id=final_project_id,
                 ischat=isChat,
-                session_id=session_id  # Same as project_id for simplicity
+                session_id=session_id
             ),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",
-                "Connection": "keep-alive",
+                "Connection": "keep-alive", 
                 "X-Accel-Buffering": "no",
                 "Access-Control-Allow-Origin": "*",
                 "X-Project-ID": final_project_id,

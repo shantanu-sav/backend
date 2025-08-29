@@ -19,6 +19,11 @@ from .memory_service import memory_service
 
 logger = logging.getLogger(__name__)
 
+# Constants
+STATIC_FILES_PATH = "app/static"
+MAX_FILE_SIZE_BYTES = 50000  # 50KB limit for file content loading
+ALLOWED_FILE_EXTENSIONS = ['.html', '.css', '.js', '.jsx', '.ts', '.tsx', '.json', '.md', '.txt', '.py']
+
 
 class SSECallbackHandler(AsyncCallbackHandler):
     """Efficient streaming handler inspired by bolt.diy"""
@@ -79,9 +84,8 @@ class StreamingService:
         project_id: str = None,
         ischat: bool = False,
         session_id: str = None
-
     ) -> AsyncGenerator[str, None]:
-        """Generic streaming with LangChain memory integration"""
+        """Generic streaming with LangChain memory integration and file context"""
         
         # Track session and do simple cleanup
         if session_id:
@@ -112,15 +116,28 @@ class StreamingService:
             else:
                 logger.warning(f"⚠️ No session_id provided for LangChain context retrieval ({'chat' if ischat else 'implementation'} mode)")
             
+            # Get existing project files if project exists (for updates)
+            existing_files_context = ""
+            if project_id and not ischat:
+                existing_files_context = await StreamingService._get_existing_project_files(project_id)
+                if existing_files_context:
+                    logger.info(f"📂 Retrieved existing project files for {project_id}")
+                else:
+                    logger.info(f"📂 No existing files found for project {project_id} (new project)")
+            
             # Choose prompt based on chat mode with context
             if ischat:
                 # Use discussion prompt for chat mode - no implementation, just guidance
                 full_prompt = DiscussionPrompts.get_discussion_prompt(prompt, context=context)
                 logger.info(f"🗣️ Using discussion mode for session {session_id} - no file generation")
             else:
-                # Use implementation prompt with context from previous conversations
-                full_prompt = SystemPrompts.get_system_prompt(prompt, context=context)
-                logger.info(f"🚀 Using implementation mode for project {project_id} with context")
+                # Use implementation prompt with context from previous conversations AND existing files
+                combined_context = context
+                if existing_files_context:
+                    combined_context = f"{context}\n\n{existing_files_context}" if context else existing_files_context
+                
+                full_prompt = SystemPrompts.get_system_prompt(prompt, context=combined_context)
+                logger.info(f"🚀 Using implementation mode for project {project_id} with context and existing files")
             
             logger.info(f"🚀 Starting generation for project {project_id} | Chat: {ischat} | Session: {session_id}")
             
@@ -292,7 +309,7 @@ class StreamingService:
     async def _save_artifact_files(files: dict, project_id: str):
         """Save fullstack application files with proper directory structure"""
         try:
-            base_dir = Path("app/static") / project_id
+            base_dir = Path(STATIC_FILES_PATH) / project_id
             base_dir.mkdir(parents=True, exist_ok=True)
             
             saved_files = []
@@ -370,3 +387,43 @@ class StreamingService:
         with StreamingService._session_lock:
             basic_stats["active_session_tracking"] = len(StreamingService._session_access)
         return basic_stats
+    
+    @staticmethod
+    async def _get_existing_project_files(project_id: str) -> str:
+        """Get existing project files to provide context for updates"""
+        try:
+            project_path = Path(STATIC_FILES_PATH) / project_id
+            
+            if not project_path.exists():
+                return ""
+            
+            files_context = "EXISTING PROJECT FILES (for reference and updates):\n\n"
+            
+            # Get all files recursively
+            for file_path in project_path.rglob("*"):
+                if file_path.is_file() and not file_path.name.startswith('.'):
+                    try:
+                        relative_path = file_path.relative_to(project_path)
+                        
+                        # Read text files only (excluding binaries and large files)
+                        if file_path.suffix in ALLOWED_FILE_EXTENSIONS:
+                            # Skip large files
+                            if file_path.stat().st_size > MAX_FILE_SIZE_BYTES:
+                                files_context += f"--- {relative_path} ---\n[Large file - content skipped]\n\n"
+                                continue
+                                
+                            with open(file_path, 'r', encoding='utf-8') as f:
+                                content = f.read()
+                            files_context += f"--- {relative_path} ---\n{content}\n\n"
+                        else:
+                            files_context += f"--- {relative_path} ---\n[Binary file]\n\n"
+                            
+                    except Exception as e:
+                        logger.warning(f"Could not read file {file_path}: {e}")
+            
+            logger.info(f"Loaded existing files context for project {project_id}")
+            return files_context
+            
+        except Exception as e:
+            logger.error(f"Error getting existing files for project {project_id}: {e}")
+            return ""
