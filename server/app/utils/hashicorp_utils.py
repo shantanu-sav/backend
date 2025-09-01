@@ -47,37 +47,36 @@ def get_hashicorp_oauth_token() -> str:
         # print(f"❌ Vault authentication error: {str(e)}")
         return None
 
-def get_environment_variables(access_token: str, service: str):
+def get_hashicorp_variables(environment='prod', services: list = []):
     """
     Retrieve all secrets for a given service. Containers will need to retrieve the secrets for common and the container being run.
 
-    :param access_token: JWT access token for Hashicorp
     :param service: container for which to retrieve secrets in the form 'common'
     :return: Dictionary of secrets retrieved
     """
     try:
+        access_token = get_hashicorp_oauth_token()
         headers = {
             "X-Vault-Token": access_token,
             "X-Vault-Namespace": "admin/sav"
         }
-        env_variables_url = f"{url}v1/sav/data/{service}"
-        
-        r = requests.get(env_variables_url, headers=headers)
 
-        if r.status_code == 200:
-            response_json = r.json()
-            secrets = response_json.get("data", {}).get("data", {})
-            if secrets:
-                # Append retrieved variables to environment variables 
-                os.environ.update(secrets)
-                logger.info(f"Successfully retrieved {len(secrets)} secrets from Vault for service: {service}")
+        secrets = {}
+        for service in services:
+            # Add environment suffix (except for service ending with '-all')
+            service = service if service.endswith('-all') else f'{service}-{environment}'
+            env_variables_url = f"{url}v1/sav/data/{service}"
+            r = requests.get(env_variables_url, headers=headers)
+
+            if r.status_code == 200:
+                response_json = r.json()
+                service_secrets = response_json.get("data", {}).get("data", {})
+                logger.info(f"Successfully retrieved {len(service_secrets)} secrets from Vault for service: {service}")
+                secrets[service] = service_secrets
             else:
                 logger.warning(f"No secrets found in Vault service: {service}")
-            return secrets
-        else:
-            logger.error(f"Failed to get secrets from Vault: {r.status_code} - {r.text}")
-            return {}
+        return secrets
             
     except Exception as e:
         logger.error(f"Error retrieving environment variables: {str(e)}")
-        return {}
+        raise e
