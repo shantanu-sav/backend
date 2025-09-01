@@ -278,8 +278,8 @@ Build a modern, fresh website with excellent design for:
 
         raise Exception("All available models failed to generate content")
 
-    def query_model(self, prompt: str, model_type: str = "openai") -> str:
-        """Direct query to model instance without HTML-specific formatting."""
+    def query_model_question(self, prompt: str, model_type: str = "openai") -> str:
+        """Direct query to model instance without web search - for question generation with fallback."""
         if model_type not in self.providers:
             raise ValueError(f"Unknown model type: {model_type}")
 
@@ -291,7 +291,7 @@ Build a modern, fresh website with excellent design for:
             )
 
         try:
-            logger.info(f"Querying {model_type} model directly")
+            logger.info(f"Querying {model_type} model directly for questions")
             
             if model_type == "openai":
                 messages = [HumanMessage(content=prompt)]
@@ -306,8 +306,66 @@ Build a modern, fresh website with excellent design for:
                 return provider.generate(prompt)
                 
         except Exception as e:
-            logger.error(f"Error querying {model_type} model: {str(e)}")
-            raise Exception(f"Error querying {model_type} model: {str(e)}")
+            logger.error(f"Error querying {model_type} model for questions: {str(e)}")
+            
+            # Fallback to Claude if OpenAI fails
+            if model_type == "openai" and "claude" in self.providers and self.providers["claude"].is_available():
+                try:
+                    logger.info("Falling back to Claude for question generation")
+                    claude_provider = self.providers["claude"]
+                    messages = [HumanMessage(content=prompt)]
+                    response = claude_provider.model.invoke(messages)
+                    return str(response.content)
+                except Exception as claude_error:
+                    logger.error(f"Claude fallback also failed: {claude_error}")
+                    raise Exception(f"Both OpenAI and Claude failed for question generation: {str(e)}")
+            
+            raise Exception(f"Error querying {model_type} model for questions: {str(e)}")
+
+    def query_model(self, prompt: str, model_type: str = "openai") -> str:
+        """Direct query to OpenAI model with web search capabilities."""
+        # Force use of OpenAI only for query_model
+        if model_type != "openai":
+            logger.warning(f"query_model only supports OpenAI, switching from {model_type} to openai")
+            model_type = "openai"
+            
+        if model_type not in self.providers:
+            raise ValueError(f"Unknown model type: {model_type}")
+
+        provider = self.providers[model_type]
+
+        if not provider.is_available():
+            raise ValueError(
+                f"{model_type.capitalize()} model is not configured or available"
+            )
+
+        try:
+            logger.info(f"Querying {model_type} model with native web search")
+            
+            # Create OpenAI model with native web search tools
+            web_search_model = ChatOpenAI(
+                model="gpt-4.1",
+                temperature=0.6,
+                max_completion_tokens=50000,
+                openai_api_key=provider.api_key,
+                tools=[{"type": "web_search"}]
+            )
+            
+            messages = [HumanMessage(content=prompt)]
+            response = web_search_model.invoke(messages)
+            return str(response.content)
+                
+        except Exception as e:
+            logger.error(f"Error querying {model_type} model with web search: {str(e)}")
+            # Fallback to regular model without web search
+            try:
+                logger.info("Falling back to regular model without web search")
+                messages = [HumanMessage(content=prompt)]
+                response = provider.model.invoke(messages)
+                return str(response.content)
+            except Exception as fallback_error:
+                logger.error(f"Fallback also failed: {fallback_error}")
+                raise Exception(f"Error querying {model_type} model: {str(e)}")
 
     def _clean_response(self, content: str) -> str:
         """Clean up markdown code blocks if present."""

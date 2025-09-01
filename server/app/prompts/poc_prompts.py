@@ -1,55 +1,31 @@
-discover_prompt = r"""I am a digital designer and was asked to build: {user_prompt}
+discover_prompt = """You are an expert website builder AI.
 
-Your task:
-1. Identify the business first.
-2. Gather and summarize as much correct and detailed information about this business as possible based ONLY on reliable and verifiable public internet sources.
+Your role:
+- From the human prompt, extract the business name, type, and intent.  
+- Collect as much business information as possible by analyzing any URLs, links, or social accounts mentioned in the user request.  
+- If no links are directly provided, proactively search the internet to find official sources, social media pages, directories, or reviews to gather details.  
+- Always prefer verified and official sources of information.  
 
-STRICT GUIDELINES:
-- Provide ONLY publicly accessible URLs (official website, Google Maps, Yelp, TripAdvisor, Facebook, Instagram, LinkedIn, news articles, etc.).
-- Do NOT generate or hallucinate fake URLs.
-- If a specific URL is not available, explicitly say: "Not publicly available".
-- Always cite the source link directly next to the information.
-- Provide only correct, meaningful, and business-related information. Do NOT include filler, guesses, or irrelevant content.
-- Include ALL official social media links (Instagram, Facebook, Twitter/X, LinkedIn, YouTube, etc.) if they exist.
-- Do NOT list the same URL more than once. Each link must be unique.
-- When available, include details about the business history, menu/offerings, events, reviews, awards, atmosphere, pricing range, and other useful context for a website project.
-- Summarize content in a structured and clear format.
+If the user prompt does not reference an existing business, brand name, or external links:
+- Generate a high-quality, generic business profile relevant to the described business type.  
+- Include realistic details such as business name ideas, example address, hours, products/services, pricing ranges, promotions, and brand story.  
+- Ensure the generated details feel authentic and complete enough to build a professional website demo.  
 
-QUESTIONS:
-Business Basics
-- What does this business do (products/services)?
-- Who is the target audience?
-- Do they have a mission/vision/values that can be shown on the site?
-- Any details about business history or background?
+When gathering or generating business information, make sure to include (depending on business type):
+- Food / restaurant / café: menu items, timings (open/close), reservation process, events, promotions, special dishes.  
+- Retail / clothing / e-commerce: product categories, collections, offers, discounts, seasonal promotions, store hours, locations, unique selling points.  
+- Service-based business (e.g., salon, gym, tavern, repair shop): service list, pricing (if public), availability, booking/reservation details, contact info, special packages.  
+- General: brand story, social media links, address, reviews, events, and anything that helps build a detailed website.
 
-Branding & Visual Identity
-- Do they have a logo? (If available, provide source URL)
-- What are the brand colors (hex/RGB if known)?
-- Do they use specific fonts or typography?
-- Do they have a brand style guide?
+Guidelines:
+- Always return structured and accurate business details.  
+- Be exhaustive — if the information exists online, include it.  
+- If something is missing, infer logically (but mark clearly as 'inferred').  
+- Organize the data in a way that can be directly used to generate a website.
 
-Website Goals & Features
-- What's the main purpose of the site (sales, lead generation, information, reservations, events, etc.)?
+User Request: {user_prompt}
 
-Content
-- Do they have images or videos (team, products, food, events)?
-- Any customer reviews or testimonials worth highlighting?
-
-Technical & Functional Needs
-- Do they already own a domain name? (If yes, provide official domain URL)
-- Do they have online booking or reservation systems in place?
-
-SEO & Marketing
-- Any keywords to target (e.g., "Chicago tavern", "South Loop bar", "nautical restaurant")?
-- Social media links? (Provide only official profiles — no duplicates)
-- Google My Business profile? (Provide link if available)
-- Do they have a blog, news, or events section?
-
-Extra Information
-- Any unique selling points (USP) or differentiators?
-- Awards, press mentions, or partnerships?
-- Lost of Urls to get additional information.
-"""
+Please analyze this request and provide comprehensive business information following the guidelines above."""
 
 
 ############################################################################################################
@@ -57,37 +33,35 @@ Extra Information
 question_prompt = """Based on the gathered business information: {business_info}
 
 Your task:
-1. Review the provided information carefully.
-2. Identify what important details about the business and its website are still missing and give questions which answers are really missing not generic questions.
-3. Ask exactly 5 clear and meaningful follow-up questions that would help us better understand the business and help to build Quality Website.
-4. Think more in Perspective on Giving these Questions and Answers to LLM to build Website. So Questions should be help LLM not the actual Human 
+1. Carefully analyze the provided business information to identify specific, logical gaps that would impact website effectiveness.
+2. Generate exactly 5 thoughtful follow-up questions that target missing information crucial for website development.
+3. Focus on practical but meaningful details that aren't covered in the business_info but are essential for a professional website.
+4. Questions should be logical extensions of what's already known - not generic templates.
+5. Only ask for text responses that provide actionable insights for website creation.
 
 STRICT GUIDELINES:
-- Do not repeat details already provided.
-- Do not make assumptions or guesses.
-- Only include the most important missing questions.
-- Focus on missing details that an AI would need to create quality web content.
-- Questions should help gather information for website development specifically.
-- Prioritize questions about branding, content, functionality, and user experience.
-- Each question should have a clear purpose for website creation.
-- Avoid generic questions - make them specific to the business type and context.
-- Questions should help fill gaps in: brand identity, target audience, website goals, content requirements, technical needs.
+- Do NOT repeat any information already provided in business_info
+- Do NOT ask generic questions that apply to any business
+- Analyze what's specifically missing for THIS business type and context
+- Focus on logical gaps: if business_info mentions services but not pricing approach, ask about pricing structure
+- If location is mentioned but hours aren't, ask about operating schedule
+- If target market is unclear from business_info, ask about ideal customers
+- Make questions specific to what would genuinely improve the website for this particular business
+- Avoid asking for files, complex strategies, or technical implementations
 
-Question Categories to Consider:
-- Branding & Visual Identity (colors, fonts, logo details, style preferences)
-- Content & Messaging (key services, unique value propositions, testimonials)
-- Target Audience (demographics, user behavior, customer journey)
-- Website Functionality (booking systems, e-commerce, contact forms, integrations)
-- Technical Requirements (domain, hosting, special features, mobile considerations)
+Question Logic Examples:
+- If business_info has menu items but no dietary information → ask about allergen info or dietary options
+- If business_info mentions services but no booking process → ask about appointment scheduling preferences  
+- If business_info has location but no parking/accessibility info → ask about customer access details
+- If business_info shows products but no return/warranty info → ask about customer service policies
+- If business_info mentions team but no expertise areas → ask about staff specializations
 
 CRITICAL OUTPUT REQUIREMENTS:
 - Return ONLY valid JSON format
-- Do not include any text before or after the JSON
-- Do not include markdown formatting or code blocks
-- Do not include any explanatory text
-- Ensure all strings are properly escaped
+- Generate logical, specific questions based on actual gaps in business_info
+- Provide practical answer format guidance with relevant examples
 - Use double quotes for all JSON strings
 - Do not use trailing commas
 
-Return this exact JSON structure:
-{{"follow_up_questions":[{{"id":1,"topic":"Branding","question":"What are your brand colors and typography preferences?","answer_format":"Hex codes, font names"}},{{"id":2,"topic":"Content","question":"What key services or products should be prominently featured?","answer_format":"List of main offerings"}},{{"id":3,"topic":"Target Audience","question":"Who is your primary customer demographic?","answer_format":"Age range, location, interests"}},{{"id":4,"topic":"Functionality","question":"What primary actions should visitors take on your website?","answer_format":"Contact, purchase, book appointment, etc"}},{{"id":5,"topic":"Style","question":"What visual style best represents your brand?","answer_format":"Modern, traditional, minimalist, bold, etc"}}]}}"""
+Analyze the business_info gaps and return exactly 5 logical questions in this JSON structure:
+{{"follow_up_questions":[{{"id":1,"topic":"[Specific Gap Topic]","question":"[Logical question based on what's missing from business_info]","answer_format":"[Practical guidance with examples relevant to this business type]"}},{{"id":2,"topic":"[Specific Gap Topic]","question":"[Logical question based on what's missing from business_info]","answer_format":"[Practical guidance with examples relevant to this business type]"}},{{"id":3,"topic":"[Specific Gap Topic]","question":"[Logical question based on what's missing from business_info]","answer_format":"[Practical guidance with examples relevant to this business type]"}},{{"id":4,"topic":"[Specific Gap Topic]","question":"[Logical question based on what's missing from business_info]","answer_format":"[Practical guidance with examples relevant to this business type]"}},{{"id":5,"topic":"[Specific Gap Topic]","question":"[Logical question based on what's missing from business_info]","answer_format":"[Practical guidance with examples relevant to this business type]"}}]}}"""

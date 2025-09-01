@@ -61,7 +61,7 @@ class ContextService:
             
             # Step 2: Generate follow-up questions
             formatted_question_prompt = question_prompt.format(business_info=generated_content)
-            generated_questions = self.model_manager.query_model(
+            generated_questions = self.model_manager.query_model_question(
                 prompt=formatted_question_prompt,
                 model_type="openai"
             )
