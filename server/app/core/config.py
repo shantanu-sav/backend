@@ -57,7 +57,7 @@ class Settings(BaseSettings):
     debug: bool = Field(False, env="DEBUG")
 
     # Security
-    secret_key: Optional[str] = Field(..., env="SECRET_KEY")
+    secret_key: str = Field(..., env="SECRET_KEY")
     algorithm: str = Field("HS256", env="ALGORITHM")
     access_token_expire_minutes: int = Field(30, env="ACCESS_TOKEN_EXPIRE_MINUTES")
     refresh_token_expire_days: int = Field(7, env="REFRESH_TOKEN_EXPIRE_DAYS")
