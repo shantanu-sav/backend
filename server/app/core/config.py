@@ -22,7 +22,7 @@ def initialize_vault_secrets(environment):
     for resource in resources:
         try:
             # Get secrets and set them as environment variables
-            secrets = get_hashicorp_variables(services=resources)
+            secrets = get_hashicorp_variables(environment, services=resources)
             if secrets:
                 jwt_secret = secrets[f'{resource}-{environment}'].get("JWT_SECRET_KEY")
                 if jwt_secret:
@@ -44,7 +44,7 @@ environment = os.environ.get("ENVIRONMENT", "local").lower()
 if environment != "local":
     # Initialize HashiCorp Vault secrets to load them into environment variables
     secrets = initialize_vault_secrets(environment)
-    print(f"Vault secrets initialized for environment: {environment}")
+    logging.info(f"Vault secrets initialized for environment: {environment}")
 else:
     logging.info("Skipping vault secrets initialization in local environment")
 

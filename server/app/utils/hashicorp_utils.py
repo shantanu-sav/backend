@@ -30,7 +30,7 @@ def get_hashicorp_oauth_token() -> str:
 
         headers = {
             "X-Vault-Namespace": "admin/sav",
-            'content-type': 'application/json',
+            "content-type": "application/json",
         }
 
         r = requests.post(access_token_url, headers=headers, data=payload)
@@ -44,10 +44,9 @@ def get_hashicorp_oauth_token() -> str:
             
     except Exception as e:
         logger.error(f"Error getting HashiCorp token: {str(e)}")
-        # print(f"❌ Vault authentication error: {str(e)}")
         return None
 
-def get_hashicorp_variables(environment='prod', services: list = []):
+def get_hashicorp_variables(environment, services: list = []):
     """
     Retrieve all secrets for a given service. Containers will need to retrieve the secrets for common and the container being run.
 
