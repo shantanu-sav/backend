@@ -2,7 +2,7 @@ import logging
 import uuid
 import re
 from app.utils.model_manager import ModelManager
-from app.prompts.poc_prompts import discover_prompt, question_prompt, question_prompt_empty_context
+from app.prompts.poc_prompts import discover_prompt, question_prompt
 from app.core.exceptions import AppException
 from app.data.dummy.poc_questions import QUESTIONS
 from app.api.v1.services.memory_service import memory_service
