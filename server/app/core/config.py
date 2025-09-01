@@ -2,10 +2,51 @@ from pydantic_settings import BaseSettings
 from pydantic import model_validator, Field
 from typing import Optional
 import logging
+import os
 from dotenv import load_dotenv
+from app.utils.hashicorp_utils import get_hashicorp_oauth_token, get_hashicorp_variables
+
+
+# Define Vault initialization function
+def initialize_vault_secrets(environment):
+    """
+    Initialize HashiCorp Vault secrets based on environment
+    This function sets environment variables with secrets from HashiCorp Vault
+    """
+
+    
+    # For non-local environments, load secrets from Vault
+    resources = ['sav']  # Define resources to load
+    
+    # Load secrets for each resource
+    for resource in resources:
+        try:
+            # Get secrets and set them as environment variables
+            secrets = get_hashicorp_variables(environment, services=resources)
+            if secrets:
+                jwt_secret = secrets[f'{resource}-{environment}'].get("JWT_SECRET_KEY")
+                if jwt_secret:
+                    os.environ["SECRET_KEY"] = jwt_secret
+                else:
+                    logging.warning("JWT_SECRET_KEY not found in Vault secrets")
+                logging.info(f"Successfully loaded secrets for {resource}")
+            else:
+                logging.warning(f"No secrets found for {resource}")
+                
+        except Exception as e:
+            logging.error(f"Error loading Vault secrets for {resource}: {str(e)}")
 
 # Load environment variables from .env file
 load_dotenv()
+
+# Only initialize HashiCorp Vault secrets in non-local environments
+environment = os.environ.get("ENVIRONMENT", "local").lower()
+if environment != "local":
+    # Initialize HashiCorp Vault secrets to load them into environment variables
+    secrets = initialize_vault_secrets(environment)
+    logging.info(f"Vault secrets initialized for environment: {environment}")
+else:
+    logging.info("Skipping vault secrets initialization in local environment")
 
 logger = logging.getLogger(__name__)
 
