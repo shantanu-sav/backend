@@ -1,12 +1,16 @@
 from fastapi import HTTPException, status, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from jose import JWTError, jwt
+from jose import jwt, JWTError
 from datetime import datetime, timedelta, timezone
 from .config import settings
 import logging
+import os
 
 logger = logging.getLogger(__name__)
 security = HTTPBearer()
+
+# Get JWT secret from environment (Vault) or fallback to settings - defined once
+jwt_secret = os.environ.get("JWT_SECRET_KEY", settings.secret_key)
 
 
 def verify_credentials(username: str, password: str) -> bool:
@@ -23,7 +27,8 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None):
         )
 
     to_encode.update({"exp": expire, "type": "access"})
-    return jwt.encode(to_encode, settings.secret_key, algorithm=settings.algorithm)
+    
+    return jwt.encode(to_encode, jwt_secret, algorithm=settings.algorithm)
 
 
 def create_refresh_token(data: dict):
@@ -32,14 +37,15 @@ def create_refresh_token(data: dict):
         days=settings.refresh_token_expire_days
     )
     to_encode.update({"exp": expire, "type": "refresh"})
-    return jwt.encode(to_encode, settings.secret_key, algorithm=settings.algorithm)
+    
+    return jwt.encode(to_encode, jwt_secret, algorithm=settings.algorithm)
 
 
 def verify_token(credentials: HTTPAuthorizationCredentials = Depends(security)):
     try:
         payload = jwt.decode(
             credentials.credentials,
-            settings.secret_key,
+            jwt_secret,
             algorithms=[settings.algorithm],
         )
         username: str = payload.get("sub")
@@ -61,7 +67,7 @@ def verify_token(credentials: HTTPAuthorizationCredentials = Depends(security)):
 def verify_refresh_token(token: str):
     try:
         payload = jwt.decode(
-            token, settings.secret_key, algorithms=[settings.algorithm]
+            token, jwt_secret, algorithms=[settings.algorithm]
         )
         username: str = payload.get("sub")
         token_type: str = payload.get("type")

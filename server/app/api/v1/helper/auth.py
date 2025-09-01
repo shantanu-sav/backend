@@ -6,6 +6,7 @@ from typing import List, Optional
 import jwt
 from app.core.config import settings
 import logging
+from app.core.security import jwt_secret 
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +73,7 @@ class JWTMiddleware(BaseHTTPMiddleware):
 
         try:
             # Verify and decode JWT token
-            payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+            payload = jwt.decode(token, jwt_secret, algorithms=["HS256"])
 
             # Store user info in request state
             request.state.user = payload.get("sub")
