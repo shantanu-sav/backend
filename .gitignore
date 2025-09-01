@@ -124,7 +124,7 @@ venv.bak/
 
 # mkdocs documentation
 /site
-
+/server/app/static
 # mypy
 .mypy_cache/
 .dmypy.json
