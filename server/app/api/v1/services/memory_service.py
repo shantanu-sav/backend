@@ -155,15 +155,15 @@ class ConversationMemoryService:
             
             # Format conversation context (recent messages)
             context_lines = []
-            # Take last 6 messages for context (3 exchanges)
-            recent_messages = messages[-6:] if len(messages) > 6 else messages
-            
+            # Take last 60 messages for context (60 exchanges)
+            recent_messages = messages[-60:] if len(messages) > 60 else messages
+
             for msg in recent_messages:
                 if isinstance(msg, HumanMessage):
-                    content = msg.content[:300] + "..." if len(msg.content) > 300 else msg.content
+                    content = msg.content[:60000] + "..." if len(msg.content) > 60000 else msg.content
                     context_lines.append(f"User: {content}")
                 elif isinstance(msg, AIMessage):
-                    content = msg.content[:500] + "..." if len(msg.content) > 500 else msg.content
+                    content = msg.content[:60000] + "..." if len(msg.content) > 60000 else msg.content
                     context_lines.append(f"Assistant: {content}")
             
             context = "\n".join(context_lines) if context_lines else ""
