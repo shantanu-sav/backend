@@ -7,7 +7,6 @@ from app.core.exceptions import AppException
 from app.data.dummy.poc_questions import QUESTIONS
 from app.api.v1.services.memory_service import memory_service
 import json
-from scraper.batch_crawler_simple import get_crawler_results
 
 logger = logging.getLogger(__name__)
 
@@ -103,21 +102,6 @@ class ContextService:
         except Exception as e:
             logger.error(f"Error cleaning JSON string: {e}")
             return json_str
-
-    def _extract_links(self, generated_content: str) -> list:
-        """Extract links from the generated content"""
-        #get al links from string called generated_content
-        links = re.findall(r'(https?://[^\s]+)', generated_content)
-        links = list(set(links))
-        logging.info(f"Extracted links: {links} {len(links)}")
-        return links
-
-    async def _scrape_links(self, links: list) -> dict:
-        """Scrape additional information from the extracted links"""
-        # Dummy implementation - replace with actual scraping logic
-        results = await get_crawler_results(links, max_concurrent=3,timeout=30, max_pages=1)
-        logging.info(f"Scraped results: {results}")
-        return results
 
 # Create singleton instance
 context_service = ContextService()
