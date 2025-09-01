@@ -68,14 +68,6 @@ class ContextService:
             
             parsed_once_questions = json.loads(generated_questions)
 
-            # Store questions in memory (convert back to string for memory service)
-            memory_service.add_conversation_turn(
-                session_id=final_project_id,
-                user_message="Follow-up Questions",
-                ai_response=generated_questions,
-                project_id=final_project_id
-            )
-
             return {
                 "success": True,
                 "project_id": final_project_id,
