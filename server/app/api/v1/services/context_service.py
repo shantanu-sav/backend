@@ -1,11 +1,13 @@
 import logging
 import uuid
+import re
 from app.utils.model_manager import ModelManager
-from app.prompts.poc_prompts import discover_prompt, question_prompt
+from app.prompts.poc_prompts import discover_prompt, question_prompt, question_prompt_empty_context
 from app.core.exceptions import AppException
 from app.data.dummy.poc_questions import QUESTIONS
 from app.api.v1.services.memory_service import memory_service
 import json
+from scraper.batch_crawler_simple import get_crawler_results
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +52,8 @@ class ContextService:
                 prompt=formatted_prompt,
                 model_type="openai"
             )
-            
+            logging.info(f"Prompt: {formatted_prompt}")
+
             # Store context in memory
             memory_service.add_conversation_turn(
                 session_id=final_project_id,
@@ -79,6 +82,42 @@ class ContextService:
         except Exception as e:
             logger.error(f"Error generating business context: {e}")
             raise AppException(500, f"Failed to generate context: {str(e)}", "CONTEXT_GENERATION_ERROR")
-    
+
+    def _clean_json_string(self, json_str: str) -> str:
+        """Clean and fix common JSON formatting issues"""
+        try:
+            # Remove any markdown code block markers
+            json_str = re.sub(r'```json\s*', '', json_str)
+            json_str = re.sub(r'```\s*$', '', json_str)
+            
+            # Remove any extra whitespace
+            json_str = json_str.strip()
+            
+            # Try to fix unterminated strings by finding unclosed quotes
+            # This is a basic fix - for more complex cases, you might need a more sophisticated parser
+            if json_str.count('"') % 2 != 0:
+                # Odd number of quotes, likely an unterminated string
+                json_str += '"'
+            
+            return json_str
+        except Exception as e:
+            logger.error(f"Error cleaning JSON string: {e}")
+            return json_str
+
+    def _extract_links(self, generated_content: str) -> list:
+        """Extract links from the generated content"""
+        #get al links from string called generated_content
+        links = re.findall(r'(https?://[^\s]+)', generated_content)
+        links = list(set(links))
+        logging.info(f"Extracted links: {links} {len(links)}")
+        return links
+
+    async def _scrape_links(self, links: list) -> dict:
+        """Scrape additional information from the extracted links"""
+        # Dummy implementation - replace with actual scraping logic
+        results = await get_crawler_results(links, max_concurrent=3,timeout=30, max_pages=1)
+        logging.info(f"Scraped results: {results}")
+        return results
+
 # Create singleton instance
 context_service = ContextService()

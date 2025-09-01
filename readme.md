@@ -89,7 +89,7 @@ cp .env
 # LOG_LEVEL=DEBUG
 # ENV=development
 # DEBUG=true
-
+export PYTHONPATH="<root/projects/vibe_coder_backend>:$PYTHONPATH
 # Run the server
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
