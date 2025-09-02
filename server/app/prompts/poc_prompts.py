@@ -33,35 +33,28 @@ Please analyze this request and provide comprehensive business information follo
 question_prompt = """Based on the gathered business information: {business_info}
 
 Your task:
-1. Carefully analyze the provided business information to identify specific, logical gaps that would impact website effectiveness.
-2. Generate exactly 5 thoughtful follow-up questions that target missing information crucial for website development.
-3. Focus on practical but meaningful details that aren't covered in the business_info but are essential for a professional website.
-4. Questions should be logical extensions of what's already known - not generic templates.
-5. Only ask for text responses that provide actionable insights for website creation.
+1. Carefully review what information is already provided in the business_info above.
+2. Generate exactly 5 questions ONLY for information that is missing or unclear.
+3. Do NOT ask for information that is already mentioned in the business_info.
+4. Each question should ask for ONE specific missing detail.
+5. Focus on practical business information that would improve the website.
 
-STRICT GUIDELINES:
-- Do NOT repeat any information already provided in business_info
-- Do NOT ask generic questions that apply to any business
-- Analyze what's specifically missing for THIS business type and context
-- Focus on logical gaps: if business_info mentions services but not pricing approach, ask about pricing structure
-- If location is mentioned but hours aren't, ask about operating schedule
-- If target market is unclear from business_info, ask about ideal customers
-- Make questions specific to what would genuinely improve the website for this particular business
-- Avoid asking for files, complex strategies, or technical implementations
+CONDITIONAL QUESTION LOGIC:
+- If opening hours are NOT mentioned → ask "What are your business hours?"
+- If phone number is NOT mentioned → ask "What is your phone number?"
+- If payment methods are NOT mentioned → ask "What payment methods do you accept?"
+- If main service/product is NOT clear → ask "What is your main service or specialty?"
+- If location details are mentioned but parking/delivery is NOT → ask about access options
+- If pricing information is NOT mentioned → ask about price ranges
+- If website style preference is NOT mentioned → ask about preferred style
 
-Question Logic Examples:
-- If business_info has menu items but no dietary information → ask about allergen info or dietary options
-- If business_info mentions services but no booking process → ask about appointment scheduling preferences  
-- If business_info has location but no parking/accessibility info → ask about customer access details
-- If business_info shows products but no return/warranty info → ask about customer service policies
-- If business_info mentions team but no expertise areas → ask about staff specializations
-
-CRITICAL OUTPUT REQUIREMENTS:
+CRITICAL REQUIREMENTS:
 - Return ONLY valid JSON format
-- Generate logical, specific questions based on actual gaps in business_info
-- Provide practical answer format guidance with relevant examples
+- Only ask for information that is genuinely missing from business_info
+- Each question targets ONE specific missing detail
+- Make questions relevant to the business type mentioned in business_info
 - Use double quotes for all JSON strings
 - Do not use trailing commas
 
-Analyze the business_info gaps and return exactly 5 logical questions in this JSON structure:
-{{"follow_up_questions":[{{"id":1,"topic":"[Specific Gap Topic]","question":"[Logical question based on what's missing from business_info]","answer_format":"[Practical guidance with examples relevant to this business type]"}},{{"id":2,"topic":"[Specific Gap Topic]","question":"[Logical question based on what's missing from business_info]","answer_format":"[Practical guidance with examples relevant to this business type]"}},{{"id":3,"topic":"[Specific Gap Topic]","question":"[Logical question based on what's missing from business_info]","answer_format":"[Practical guidance with examples relevant to this business type]"}},{{"id":4,"topic":"[Specific Gap Topic]","question":"[Logical question based on what's missing from business_info]","answer_format":"[Practical guidance with examples relevant to this business type]"}},{{"id":5,"topic":"[Specific Gap Topic]","question":"[Logical question based on what's missing from business_info]","answer_format":"[Practical guidance with examples relevant to this business type]"}}]}}"""
+Analyze what's missing from business_info and generate exactly 5 conditional questions:
+{{"follow_up_questions":[{{"id":1,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":2,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":3,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":4,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":5,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}}]}}"""
