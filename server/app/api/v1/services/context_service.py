@@ -7,8 +7,16 @@ from app.core.exceptions import AppException
 from app.data.dummy.poc_questions import QUESTIONS
 from app.api.v1.services.memory_service import memory_service
 import json
+from scraper.batch_crawler_simple import get_crawler_results
 
-logger = logging.getLogger(__name__)
+# logger = logging.getLogger(__name__)
+import logging
+
+# Configure basic logging to a file
+from .context_logging import *
+import logging
+logger = get_logger(__name__)  # Use a module-specific logger
+logger.info("ContextService module loaded.")
 
 class ContextService:
     def __init__(self):
@@ -51,7 +59,7 @@ class ContextService:
                 prompt=formatted_prompt,
                 model_type="openai"
             )
-            logging.info(f"Prompt: {formatted_prompt}")
+            logger.info(f"Prompt: {formatted_prompt}")
 
             # Store context in memory
             memory_service.add_conversation_turn(
@@ -60,14 +68,26 @@ class ContextService:
                 ai_response=generated_content,
                 project_id=final_project_id
             )
+            logger.info(f"Generated Content: {generated_content}")
+            #step 1.1 Call scraper to get extra context.
             
+            links = self._extract_links(generated_content)
+            logger.info(f"Links: {links}")
+            extra_context = await self._scrape_links(links)
+            logger.info(f"Extra Context: {extra_context}")
+
             # Step 2: Generate follow-up questions
-            formatted_question_prompt = question_prompt.format(business_info=generated_content)
+            scraped_context_generated_context = str(generated_content) + "\n"+str(extra_context[:10000])
+            logger.info(f"Scraped Context Generated Context: {len(scraped_context_generated_context)}")
+            logger.info(f"Scraped Context Generated Context: {scraped_context_generated_context}")
+            formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)
+            logger.info(f"formatted_question_prompt: {formatted_question_prompt}")
+
             generated_questions = self.model_manager.query_model_question(
                 prompt=formatted_question_prompt,
                 model_type="openai"
             )
-            
+            logger.info(f"Generated Questions (raw): {generated_questions}")
             parsed_once_questions = json.loads(generated_questions)
 
             return {
@@ -102,6 +122,20 @@ class ContextService:
         except Exception as e:
             logger.error(f"Error cleaning JSON string: {e}")
             return json_str
+        
+    def _extract_links(self, generated_content: str) -> list:
+        """Extract links from the generated content"""
+        #get al links from string called generated_content
+        links = re.findall(r'(https?://[^\s]+)', generated_content)
+        links = list(set(links))
+        logger.info(f"Extracted links: {links} {len(links)}")
+        return links
 
+    async def _scrape_links(self, links: list) -> dict:
+        """Scrape additional information from the extracted links"""
+        # Dummy implementation - replace with actual scraping logic
+        results = await get_crawler_results(links, max_concurrent=3,timeout=30, max_pages=1)
+        logger.info(f"Scraped results: {results}")
+        return results
 # Create singleton instance
 context_service = ContextService()
