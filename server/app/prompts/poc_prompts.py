@@ -41,7 +41,7 @@ Please analyze this request and provide comprehensive business information follo
 question_prompt = """Based on the gathered business information: {business_info}
 
 Your task:
-1. Carefully review what information is already provided in the business_info above.
+1. Carefully review what information is already provided in the business information above.
 2. Determine if this is an existing business with specific details OR a new/generic business concept.
 3. Generate exactly 5 questions ONLY for information that is missing or unclear.
 4. Each question should ask for ONE specific missing detail.
@@ -51,21 +51,17 @@ BUSINESS TYPE DETECTION:
 - If business_info contains specific business names, addresses, existing details → treat as EXISTING BUSINESS
 - If business_info is generic (3-4 lines, no specific details, mentions like "business name ideas") → treat as NEW BUSINESS
 
-FOR EXISTING BUSINESSES - Ask missing operational details:
-- If opening hours are NOT mentioned → ask "What are your business hours?"
-- If phone number is NOT mentioned → ask "What is your phone number?"
-- If payment methods are NOT mentioned → ask "What payment methods do you accept?"
-- If main service/specialty is NOT clear → ask "What is your most popular service or product?"
-- If pricing information is NOT mentioned → ask about price ranges
-- If delivery/booking process is NOT mentioned → ask about customer processes
+FOR EXISTING BUSINESSES - Ask missing details which can help to build a beautiful website:
 
 FOR NEW BUSINESSES - Ask website creation essentials:
-- Ask "What would you like to name your business?"
-- Ask "What are the most important features you want on your website?"
-- Ask "What are your main services or products you want to highlight?"
-- Ask "What contact information should be displayed on the website?"
-- Ask "Do you prefer a modern, traditional, or specific style for your website?"
-- Ask "What makes your business unique or different from competitors?"
+
+EXAMPLES ARE BELOW:
+- E.G. "What would you like to name your business?"
+- E.G. "What are the most important features you want on your website?"
+- E.G. "What are your main services or products you want to highlight?"
+- E.G. "What contact information should be displayed on the website?"
+- E.G. "Do you prefer a modern, traditional, or specific style for your website?"
+- E.G. "What makes your business unique or different from competitors?"
 
 CRITICAL REQUIREMENTS:
 - Return ONLY valid JSON format
