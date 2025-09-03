@@ -7,7 +7,7 @@ from app.core.exceptions import AppException
 from app.data.dummy.poc_questions import QUESTIONS
 from app.api.v1.services.memory_service import memory_service
 import json
-from scraper.batch_crawler_simple import get_crawler_results
+from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
 
 # logger = logging.getLogger(__name__)
 import logging
@@ -77,7 +77,7 @@ class ContextService:
             logger.info(f"Extra Context: {extra_context}")
 
             # Step 2: Generate follow-up questions
-            scraped_context_generated_context = str(generated_content) + "\n"+str(extra_context[:10000])
+            scraped_context_generated_context = str(generated_content) + "\n"+str(extra_context)
             logger.info(f"Scraped Context Generated Context: {len(scraped_context_generated_context)}")
             logger.info(f"Scraped Context Generated Context: {scraped_context_generated_context}")
             formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)
@@ -85,10 +85,15 @@ class ContextService:
 
             generated_questions = self.model_manager.query_model_question(
                 prompt=formatted_question_prompt,
-                model_type="openai"
+                model_type="claude"
             )
             logger.info(f"Generated Questions (raw): {generated_questions}")
-            parsed_once_questions = json.loads(generated_questions)
+            cleaned_questions = self._clean_json_string(generated_questions)
+            try:
+                parsed_once_questions = json.loads(cleaned_questions)
+            except Exception as e:
+                logger.error(f"Error parsing generated questions JSON: {e}\nRaw: {generated_questions}\nCleaned: {cleaned_questions}")
+                raise AppException(500, f"Failed to parse questions JSON: {str(e)}", "QUESTION_JSON_PARSE_ERROR")
 
             return {
                 "success": True,
@@ -99,7 +104,7 @@ class ContextService:
             }
             
         except Exception as e:
-            logger.error(f"Error generating business context: {e}")
+            logger.error(f"Error generating business context: {e}", exc_info=True)
             raise AppException(500, f"Failed to generate context: {str(e)}", "CONTEXT_GENERATION_ERROR")
 
     def _clean_json_string(self, json_str: str) -> str:

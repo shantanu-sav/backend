@@ -14,6 +14,7 @@ Features:
 import asyncio
 import os
 import sys
+import re
 from datetime import datetime
 from typing import List, Optional, Dict
 
@@ -33,7 +34,7 @@ class SimpleBatchCrawler:
     async def crawl_urls(self, urls: List[str], 
                         max_concurrent: int = 3, 
                         timeout: int = 30,
-                        max_pages: int = 5) -> Dict:
+                        max_pages: int = 5, ftype="all") -> Dict:
         """
         Crawl a list of URLs and generate consolidated results
         
@@ -67,7 +68,7 @@ class SimpleBatchCrawler:
             result = await self.crawler.crawl_batch(urls)
             
             # Generate consolidated markdown
-            consolidated_file = await self._generate_consolidated_markdown(result)
+            consolidated_file = await self._generate_consolidated_markdown(result, ftype=ftype)
             
             # Prepare summary
             summary = {
@@ -122,7 +123,7 @@ class SimpleBatchCrawler:
             if self.crawler:
                 await self.crawler.close()
     
-    async def _generate_consolidated_markdown(self, batch_result) -> Optional[str]:
+    async def _generate_consolidated_markdown(self, batch_result, ftype="all") -> Optional[str]:
         """Generate a consolidated markdown file from all crawled content"""
         
         all_content = []
@@ -183,7 +184,7 @@ class SimpleBatchCrawler:
         
         # Write consolidated file
         if all_content and successful_projects:
-            output_path = os.path.join(self.storage_dir, 'all_consolidated.md')
+            output_path = os.path.join(self.storage_dir, f'{ftype}_all_consolidated.md')
             try:
                 os.makedirs(self.storage_dir, exist_ok=True)
                 with open(output_path, 'w', encoding='utf-8') as f:
@@ -194,21 +195,77 @@ class SimpleBatchCrawler:
                 print(f"Error creating consolidated file: {e}")
         
         return None
+    
 
+
+def split_urls(urls):
+    """Split URLs into website and social URLs."""
+    social_patterns = [
+        r"facebook\.com",
+        r"instagram\.com",
+        r"twitter\.com",
+        r"linkedin\.com",
+        r"youtube\.com",
+        r"tiktok\.com",
+        r"pinterest\.com",
+        r"reddit\.com",
+        r"tumblr\.com",
+        r"flickr\.com",
+        r"medium\.com",
+        r"vimeo\.com",
+        r"discord\.gg",
+        r"twitch\.tv",
+        r"whatsapp\.com",
+        r"telegram\.me",
+        r"weibo\.com",
+        r"quora\.com",
+        r"nextdoor\.com",
+        r"clubhouse\.com",
+        r"yelp\.com",
+        r"tripadvisor\.com",
+        r"trustpilot\.com",
+        r"glassdoor\.com",
+        r"angieslist\.com",
+        r"bbb\.org",
+        r"houzz\.com",
+        r"etsy\.com",
+        r"shopify\.com",
+        r"amazon\.com",
+        r"ebay\.com",
+        r"alibaba\.com",
+        r"craigslist\.org",
+        r"gumtree\.com",
+        r"olx\.com",
+        r"mercari\.com",
+        r"depop\.com",
+        r"paxful\.com",
+        r"bitcointalk\.org"
+        r"zillow\.com",
+        r"maps\.google\.com"
+    ]
+    website_urls = []
+    social_urls = []
+    for url in urls:
+        if any(re.search(pattern, url) for pattern in social_patterns):
+            social_urls.append(url)
+        else:
+            website_urls.append(url)
+    return website_urls, social_urls
 
 async def get_crawler_results(urls, storage_dir="crawl_results", max_concurrent=1, timeout=30, max_pages=5):
     """Main function for standalone execution"""
     
     
     print("🔍 Simple Batch Crawler")
-    print("=" * 40)
-    print(f"URLs to crawl: {len(urls)}")
-    print(f"Storage directory: {storage_dir}")
-    print(f"Max concurrent: {max_concurrent}")
-    print(f"Timeout: {timeout}s")
-    print(f"Max pages per site: {max_pages}")
-    print("=" * 40)
-    
+    # print("=" * 40)
+    # print(f"URLs to crawl: {len(urls)}")
+    # print(f"Storage directory: {storage_dir}")
+    # print(f"Max concurrent: {max_concurrent}")
+    # print(f"Timeout: {timeout}s")
+    # print(f"Max pages per site: {max_pages}")
+    # print("=" * 40)
+    # website_urls, social_urls = split_urls(urls)
+
     # Initialize and run crawler
     crawler = SimpleBatchCrawler(storage_dir)
     result = await crawler.crawl_urls(
@@ -232,6 +289,52 @@ async def get_crawler_results(urls, storage_dir="crawl_results", max_concurrent=
     return open(result['consolidated_file']).read()
     return 0
 
+async def get_crawler_results_optimized(urls, storage_dir="crawl_results", max_concurrent=1, timeout=30, max_pages=10):
+    # ...existing print statements...
+
+    website_urls, social_urls = split_urls(urls)
+
+    crawler = SimpleBatchCrawler(storage_dir)
+    results = {}
+
+    # Crawl websites with max_pages
+    if website_urls:
+        print(f"Crawling {len(website_urls)} website URLs with max_pages={max_pages}")
+        results['websites'] = await crawler.crawl_urls(
+            urls=website_urls,
+            max_concurrent=max_concurrent,
+            timeout=timeout,
+            max_pages=max_pages,
+            ftype="website"
+        )
+
+    # Crawl social URLs with max_pages=1
+    if social_urls:
+        print(f"Crawling {len(social_urls)} social URLs with max_pages=1")
+        results['social'] = await crawler.crawl_urls(
+            urls=social_urls,
+            max_concurrent=max_concurrent,
+            timeout=timeout,
+            max_pages=1,
+            ftype="social"
+        )
+    total_text_string = ""
+    # Print summary for both
+    for key in results:
+        print(f"\n📊 {key.capitalize()} Summary:")
+        print(f"Status: {results[key]['status']}")
+        if results[key]['status'] == 'success':
+            print(f"Success Rate: {results[key]['success_rate']}")
+            print(f"Total Time: {results[key]['total_time']}")
+            if results[key].get('consolidated_file'):
+                print(f"Consolidated File: {results[key]['consolidated_file']}")
+                with open(results[key]['consolidated_file'], 'r', encoding='utf-8') as f:
+                    total_text_string += f.read() + "\n"
+        else:
+            print(f"Error: {results[key].get('error', 'Unknown error')}")
+
+    # Optionally, return both consolidated markdowns
+    return total_text_string
 
 if __name__ == "__main__":
     try:
@@ -241,7 +344,7 @@ if __name__ == "__main__":
         "https://www.instagram.com/weathermarktavern/" ,              # Test HTML page
         "https://www.sstoncricket.com/"
         ]
-        result = asyncio.run(get_crawler_results(urls))
+        result = asyncio.run(get_crawler_results_optimized(urls))
         print ("^^"*8)
         print (result)
         print ("^^^"*8)
