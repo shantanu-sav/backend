@@ -17,6 +17,7 @@ import sys
 import re
 from datetime import datetime
 from typing import List, Optional, Dict
+from urllib.parse import urlparse
 
 # Ensure scraper module is importable
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -289,9 +290,65 @@ async def get_crawler_results(urls, storage_dir="crawl_results", max_concurrent=
     return open(result['consolidated_file']).read()
     return 0
 
+
+def filter_main_urls(url_list):
+    """
+    Filters a list of URLs to keep only the main website URL for each domain.
+    If multiple URLs exist for a domain, it prioritizes the base URL (e.g., example.com/).
+
+    Args:
+        url_list: A list of URLs.
+
+    Returns:
+        A list of filtered URLs.
+    """
+    domain_urls = {}
+    for url in url_list:
+        parsed_url = urlparse(url)
+        domain = parsed_url.netloc
+        if domain:
+            # Prioritize the base URL if it exists
+            if domain not in domain_urls or parsed_url.path in ['', '/']:
+                domain_urls[domain] = url
+
+    return list(domain_urls.values())
+
+import re
+def clean_urls(url_list) :
+    """
+    Cleans a list of strings containing URLs, extracting only the unique,
+    valid URLs and removing surrounding junk characters.
+
+    Args:
+        url_list: A list of strings, each potentially containing one or more URLs.
+
+    Returns:
+        A sorted list of unique, clean URLs.
+    """
+    cleaned_urls = set()
+    
+    # Regular expression to find http or https URLs.
+    # It looks for the protocol and then captures all characters until it hits
+    # a whitespace, closing parenthesis, or closing square bracket.
+    url_pattern = re.compile(r'https?://[^\s)\]\\]+')
+
+    for item in url_list:
+        # Find all URLs in the current string
+        found_urls = url_pattern.findall(item)
+        
+        # Add the found URLs to the set to automatically handle duplicates
+        for url in found_urls:
+            # Strip any trailing junk characters like a comma or apostrophe
+            clean_url = url.strip("',")
+            cleaned_urls.add(clean_url)
+            
+    # Convert the set back to a list and sort it for a consistent output
+    return sorted(list(cleaned_urls))
+
+
 async def get_crawler_results_optimized(urls, storage_dir="crawl_results", max_concurrent=1, timeout=30, max_pages=10):
     # ...existing print statements...
-
+    urls = clean_urls(urls)
     website_urls, social_urls = split_urls(urls)
 
     crawler = SimpleBatchCrawler(storage_dir)
@@ -300,6 +357,9 @@ async def get_crawler_results_optimized(urls, storage_dir="crawl_results", max_c
     # Crawl websites with max_pages
     if website_urls:
         print(f"Crawling {len(website_urls)} website URLs with max_pages={max_pages}")
+
+        website_urls = filter_main_urls(website_urls)
+
         results['websites'] = await crawler.crawl_urls(
             urls=website_urls,
             max_concurrent=max_concurrent,

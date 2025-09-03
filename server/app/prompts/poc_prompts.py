@@ -76,7 +76,7 @@ You are an assistant acting as a **web scraper** that retrieves only factual, up
               - At the end of the response, provide:
                 a) The **Top 10 URLs** containing business information about this company or business.
                 b) The **Official Website URL** as a separate variable.
-                
+
 User Request: {user_prompt}
 """
 ############################################################################################################
@@ -115,4 +115,4 @@ CRITICAL REQUIREMENTS:
 - Do not use trailing commas
 
 Analyze the business_info and generate exactly 5 appropriate questions:
-{{"follow_up_questions":[{{"id":1,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":2,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":3,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":4,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":5,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}}]}}"""
+{{"follow_up_questions":[{{"id":1,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":2,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":3,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":4,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":5,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}}]}}"""
