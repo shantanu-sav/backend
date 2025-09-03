@@ -344,9 +344,9 @@ Build a modern, fresh website with excellent design for:
             
             # Create OpenAI model with native web search tools
             web_search_model = ChatOpenAI(
-                model="gpt-4.1",
+                model="gpt-5",
                 temperature=0.6,
-                max_completion_tokens=50000,
+                max_completion_tokens=60000,
                 openai_api_key=provider.api_key,
                 tools=[{"type": "web_search"}]
             )

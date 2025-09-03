@@ -404,6 +404,38 @@ if __name__ == "__main__":
         "https://www.instagram.com/weathermarktavern/" ,              # Test HTML page
         "https://www.sstoncricket.com/"
         ]
+        urls = [
+    'https://g.co/kgs/6cQ7zYm)', 'https://weathermarktavern.com/contact/)', 
+    'https://www.facebook.com/weathermarktavern/about_details)\\n\\n---\\n\\n###', 
+    'https://www.yelp.com/biz/weather-mark-tavern-chicago](https://www.yelp.com/biz/weather-mark-tavern-chicago)\\n\\n---\\n\\n**Official', 
+    'https://www.facebook.com/weathermarktavern](https://www.facebook.com/weathermarktavern)', 
+    'https://www.toasttab.com/weathermark-tavern-1503-s-michigan-ave)\\n-', 
+    'https://www.opentable.com/r/weather-mark-tavern-chicago](https://www.opentable.com/r/weather-mark-tavern-chicago)\\n4.', 
+    'https://weathermarktavern.com/about/)', 
+    'https://www.instagram.com/weathermarktavern/](https://www.instagram.com/weathermarktavern/)', 
+    'https://www.facebook.com/weathermarktavern](https://www.facebook.com/weathermarktavern)\\n5.', 
+    'https://www.toasttab.com/weathermark-tavern-1503-s-michigan-ave)', 
+    'https://weathermarktavern.com/menu/)', 
+    'https://weathermarktavern.com/events/](https://weathermarktavern.com/events/)\\n8.', 
+    'https://weathermarktavern.com/](https://weathermarktavern.com/)\\n2.', 
+    'https://weathermarktavern.com/events/))\\n\\n**Source:**', 
+    'https://www.instagram.com/weathermarktavern/)', 
+    "https://weathermarktavern.com/](https://weathermarktavern.com/)',", 
+    'https://www.instagram.com/weathermarktavern/](https://www.instagram.com/weathermarktavern/)\\n6.', 
+    'https://www.toasttab.com/weathermark-tavern-1503-s-michigan-ave](https://www.toasttab.com/weathermark-tavern-1503-s-michigan-ave)\\n3.', 
+    'https://weathermarktavern.com/)\\n\\n---\\n\\n##', 
+    'https://weathermarktavern.com/events/)\\n\\n---\\n\\n###', 
+    'https://www.opentable.com/r/weather-mark-tavern-chicago)\\n\\n**Sources:**', 
+    'https://www.toasttab.com/weathermark-tavern-1503-s-michigan-ave)\\n\\n---\\n\\n###', 
+    'https://www.opentable.com/r/weather-mark-tavern-chicago)\\n\\n**Source:**', 
+    'https://weathermarktavern.com/contact/](https://weathermarktavern.com/contact/)\\n9.', 
+    'https://weathermarktavern.com/](https://weathermarktavern.com/)', 
+    'https://g.co/kgs/6cQ7zYm](https://g.co/kgs/6cQ7zYm)\\n10.', 
+    'https://weathermarktavern.com/contact/)\\n\\n---\\n\\n###', 
+    'https://www.opentable.com/r/weather-mark-tavern-chicago)\\n\\n---\\n\\n###', 
+    'https://weathermarktavern.com/menu/](https://weathermarktavern.com/menu/)\\n7.', 
+    'https://www.facebook.com/weathermarktavern)'
+]
         result = asyncio.run(get_crawler_results_optimized(urls))
         print ("^^"*8)
         print (result)

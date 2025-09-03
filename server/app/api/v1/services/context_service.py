@@ -110,19 +110,26 @@ class ContextService:
     def _clean_json_string(self, json_str: str) -> str:
         """Clean and fix common JSON formatting issues"""
         try:
-            # Remove any markdown code block markers
+            # Remove any markdown code block markers and triple backticks
             json_str = re.sub(r'```json\s*', '', json_str)
-            json_str = re.sub(r'```\s*$', '', json_str)
-            
+            json_str = re.sub(r'```', '', json_str)
             # Remove any extra whitespace
             json_str = json_str.strip()
-            
+            # Remove any non-JSON content before/after the JSON block
+            # Find first '{' or '[' and last '}' or ']'
+            start = min(
+                [json_str.find('{') if '{' in json_str else float('inf'),
+                 json_str.find('[') if '[' in json_str else float('inf')]
+            )
+            end = max(
+                [json_str.rfind('}') if '}' in json_str else -1,
+                 json_str.rfind(']') if ']' in json_str else -1]
+            )
+            if start != float('inf') and end != -1:
+                json_str = json_str[start:end+1]
             # Try to fix unterminated strings by finding unclosed quotes
-            # This is a basic fix - for more complex cases, you might need a more sophisticated parser
             if json_str.count('"') % 2 != 0:
-                # Odd number of quotes, likely an unterminated string
                 json_str += '"'
-            
             return json_str
         except Exception as e:
             logger.error(f"Error cleaning JSON string: {e}")

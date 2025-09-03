@@ -56,7 +56,8 @@ You are an assistant acting as a **web scraper** that retrieves only factual, up
               - If the business provides **services**: scrape the *full list of service offerings* with details and prices (if available).
               - If the business hosts **events**: include the full list of scheduled events with accurate dates/times.
               - If the business's official website contains social media links (e.g., Instagram, Facebook, LinkedIn, X/Twitter, YouTube, TikTok), extract them.
-
+              - From the business’s official website, extract hero page images by retrieving their direct image source URLs (<img src>), along with alt text and the section details where they appear
+            
             3. **Source Citations**
               - Every extracted data point must include its source link.
               - Prefer primary/official sources over secondary summaries.
@@ -114,5 +115,5 @@ CRITICAL REQUIREMENTS:
 - Use double quotes for all JSON strings
 - Do not use trailing commas
 
-Analyze the business_info and generate exactly 5 appropriate questions:
+Analyze the business_info and generate exactly 5 appropriate questions and format is below Return only JSON based on the format:
 {{"follow_up_questions":[{{"id":1,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":2,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":3,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":4,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":5,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}}]}}"""
