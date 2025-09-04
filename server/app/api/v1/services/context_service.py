@@ -61,13 +61,6 @@ class ContextService:
             )
             logger.info(f"Prompt: {formatted_prompt}")
 
-            # Store context in memory
-            memory_service.add_conversation_turn(
-                session_id=final_project_id,
-                user_message=f"Business Context: {user_prompt}",
-                ai_response=generated_content,
-                project_id=final_project_id
-            )
             logger.info(f"Generated Content: {generated_content}")
             #step 1.1 Call scraper to get extra context.
             
@@ -80,9 +73,17 @@ class ContextService:
             scraped_context_generated_context = str(generated_content) + "\n"+str(extra_context)
             logger.info(f"Scraped Context Generated Context: {len(scraped_context_generated_context)}")
             logger.info(f"Scraped Context Generated Context: {scraped_context_generated_context}")
+
+            # Store context in memory
+            memory_service.add_conversation_turn(
+                session_id=final_project_id,
+                user_message=f"Business Context: {user_prompt}",
+                ai_response=scraped_context_generated_context,
+                project_id=final_project_id
+            )
             formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)
             logger.info(f"formatted_question_prompt: {formatted_question_prompt}")
-
+           
             generated_questions = self.model_manager.query_model_question(
                 prompt=formatted_question_prompt,
                 model_type="claude"

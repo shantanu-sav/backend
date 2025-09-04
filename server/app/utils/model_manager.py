@@ -41,9 +41,9 @@ class OpenAIProvider(BaseProvider):
         if self.api_key and self.api_key != "your_openai_api_key_here":
             try:
                 self.model = ChatOpenAI(
-                    model="gpt-5",
+                    model="gpt-4.1",
                     temperature=1,
-                    max_completion_tokens=20000,
+                    max_completion_tokens=30000,
                     openai_api_key=api_key
                 )
                 logger.info("OpenAI provider initialized successfully")
