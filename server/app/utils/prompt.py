@@ -158,7 +158,7 @@ AVAILABLE LIBRARIES:
 - @tanstack/react-query for data fetching
 
 IMAGE HANDLING:
-- STRICT PRIORITY: If images or CDN links are provided in user prompt or context, use those FIRST with highest priority
+- STRICT PRIORITY: If images or CDN links are provided in user prompt or context, use those FIRST with highest priority but ensure the links are valid and not broken. 
 - ALWAYS use external CDN URLs (Unsplash, Pexels, Picsum) - no local images
 - MANDATORY fallback handling with onError
 - Use lazy loading with loading="lazy" attribute

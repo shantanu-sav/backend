@@ -43,7 +43,7 @@ class OpenAIProvider(BaseProvider):
                 self.model = ChatOpenAI(
                     model="gpt-4.1",
                     temperature=1,
-                    max_completion_tokens=30000,
+                    max_completion_tokens=30000000,
                     openai_api_key=api_key
                 )
                 logger.info("OpenAI provider initialized successfully")
@@ -346,7 +346,7 @@ Build a modern, fresh website with excellent design for:
             web_search_model = ChatOpenAI(
                 model="gpt-5",
                 temperature=0.6,
-                max_completion_tokens=60000,
+                max_completion_tokens=40000000,
                 openai_api_key=provider.api_key,
                 tools=[{"type": "web_search"}]
             )
