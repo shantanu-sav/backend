@@ -158,8 +158,9 @@ AVAILABLE LIBRARIES:
 - @tanstack/react-query for data fetching
 
 IMAGE HANDLING:
-- STRICT PRIORITY: If images or CDN links are provided in user prompt or context, use those FIRST with highest priority but ensure the links are valid and not broken. 
-- ALWAYS use external CDN URLs (Unsplash, Pexels, Picsum) - no local images
+- Strict Priority: Use context-provided image/CDN links first (if valid), selecting the best fit for the hero section and placing each image in the correct context and use prompt or context given images only one time not duplicate images allowed.
+- Fallback Rule: If no links are given, use high-quality external CDN images (Unsplash, Pexels, Picsum), again selecting the best fit for the hero section and placing each image in the correct context.
+- Logo Rule: If a logo image URL (Logo URL:<URL>) or path is available , use it as the website logo. Otherwise, use a generic placeholder logo.
 - MANDATORY fallback handling with onError
 - Use lazy loading with loading="lazy" attribute
 - Include descriptive alt text for accessibility
