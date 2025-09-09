@@ -1,4 +1,3 @@
-import logging
 import uuid
 import re
 from app.utils.model_manager import ModelManager
@@ -8,7 +7,7 @@ from app.data.dummy.poc_questions import QUESTIONS
 from app.api.v1.services.memory_service import memory_service
 import json
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
-
+import requests
 # logger = logging.getLogger(__name__)
 import logging
 
@@ -62,6 +61,17 @@ class ContextService:
             logger.info(f"Prompt: {formatted_prompt}")
 
             logger.info(f"Generated Content: {generated_content}")
+
+            # fetch_official_site = self.fetch_official_site(generated_content)
+            # logger.info(f"Official Site: {fetch_official_site}")
+            # if fetch_official_site is not None:
+            #     logo_url = self.fetch_logo(fetch_official_site)
+            #     if logo_url:
+            #         logger.info(f"Logo URL: {logo_url}")
+            #         generated_content += f"\n- Logo URL: {logo_url}"
+            #     else:
+            #         logger.warning("No logo URL found")
+
             #step 1.1 Call scraper to get extra context.
             
             links = self._extract_links(generated_content)
@@ -150,5 +160,54 @@ class ContextService:
         results = await get_crawler_results(links, max_concurrent=3,timeout=30, max_pages=1)
         logger.info(f"Scraped results: {results}")
         return results
+    
+
+    def fetch_official_site(self, generated_content):
+        """Extract official website URL from generated content"""
+        try:
+            # Use the working regex pattern provided by user
+            pattern = r"Official Website URL\s*`*\s*(https?://[^\s`]+)"
+            match = re.search(pattern, generated_content, re.IGNORECASE | re.MULTILINE)
+            
+            if match:
+                official_url = match.group(1)
+                logger.info(f"Extracted official URL: {official_url}")
+                return official_url
+            else:
+                logger.warning(f"No official website URL found in content. Content preview: {generated_content[:500]}...")
+                return None
+
+        except Exception as e:
+            logger.error(f"Error extracting official site URL: {e}")
+            return None        
+    
+    def fetch_logo(self, url: str) -> str | None:
+        """Fetch logo URL using Google favicon service, fallback to Clearbit if not available"""
+        try:
+            from urllib.parse import urlparse
+            parsed = urlparse(url)
+            domain = parsed.netloc or parsed.path
+            if domain.startswith('www.'):
+                domain = domain[4:]
+            # Google favicon service
+            google_favicon_url = f"https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://{domain}/&size=128"
+            logger.info(f"Using Google favicon: {google_favicon_url}")
+            response = requests.head(google_favicon_url, timeout=5, headers={"User-Agent": "Mozilla/5.0"})
+            if response.status_code == 200:
+                logger.info(f"Found Google favicon: {google_favicon_url}")
+                return google_favicon_url
+            # Fallback to Clearbit
+            clearbit_url = f"https://logo.clearbit.com/{domain}"
+            logger.info(f"Using Clearbit logo: {clearbit_url}")
+            response = requests.head(clearbit_url, timeout=5, headers={"User-Agent": "Mozilla/5.0"})
+            if response.status_code == 200:
+                logger.info(f"Found Clearbit logo: {clearbit_url}")
+                return clearbit_url
+            else:
+                logger.warning(f"No logo found for: {domain}")
+                return None
+        except Exception as e:
+            logger.error(f"Error getting logo for {url}: {e}")
+            return None
 # Create singleton instance
 context_service = ContextService()
