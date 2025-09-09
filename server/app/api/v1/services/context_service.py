@@ -62,15 +62,15 @@ class ContextService:
 
             logger.info(f"Generated Content: {generated_content}")
 
-            # fetch_official_site = self.fetch_official_site(generated_content)
-            # logger.info(f"Official Site: {fetch_official_site}")
-            # if fetch_official_site is not None:
-            #     logo_url = self.fetch_logo(fetch_official_site)
-            #     if logo_url:
-            #         logger.info(f"Logo URL: {logo_url}")
-            #         generated_content += f"\n- Logo URL: {logo_url}"
-            #     else:
-            #         logger.warning("No logo URL found")
+            fetch_official_site = self.fetch_official_site(generated_content)
+            logger.info(f"Official Site: {fetch_official_site}")
+            if fetch_official_site is not None:
+                logo_url = self.fetch_logo(fetch_official_site)
+                if logo_url:
+                    logger.info(f"Logo URL: {logo_url}")
+                    generated_content += f"\n- Logo URL: {logo_url}"
+                else:
+                    logger.warning("No logo URL found")
 
             #step 1.1 Call scraper to get extra context.
             
