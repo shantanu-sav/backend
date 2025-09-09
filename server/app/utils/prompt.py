@@ -58,7 +58,8 @@ Example:
 Project Structure:
 fullstack-app/
 ├── client/ (React frontend - PRIMARY FOCUS)
-│   ├── public/index.html
+│   ├── public/
+│   │   ├── index.html (must include <script src="/inspector.js"></script> in the body)
 │   ├── src/
 │   │   ├── components/          # Reusable UI components
 │   │   │   ├── ui/             # shadcn/ui components
