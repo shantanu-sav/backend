@@ -57,33 +57,36 @@ Example:
 
 Project Structure:
 fullstack-app/
-├── client/ (React frontend - PRIMARY FOCUS)
-│   ├── public/
-│   │   ├── index.html (must include <script src="/inspector.js"></script> in the body)
+├── client/                 # React frontend
+│   ├── index.html          # Vite entry point (must be here, not in /public)
+│   ├── public/             
+│   │     
 │   ├── src/
-│   │   ├── components/          # Reusable UI components
-│   │   │   ├── ui/             # shadcn/ui components
+│   │   ├── components/
+│   │   │   ├── ui/
 │   │   │   └── [ComponentName].tsx
-│   │   ├── hooks/              # Custom React hooks
-│   │   ├── pages/              # Essential feature pages
-│   │   ├── utils/              # Utility functions
-│   │   ├── lib/                # Library configurations
-│   │   ├── types/              # TypeScript type definitions
-│   │   ├── styles/             # Global styles and Tailwind config
+│   │   ├── hooks/
+│   │   ├── pages/
+│   │   ├── utils/
+│   │   ├── lib/
+│   │   ├── types/
+│   │   ├── styles/
 │   │   ├── services/api.js
 │   │   ├── App.jsx
-│   │   ├── main.jsx
+│   │   ├── main.jsx        # React mount point
 │   │   └── App.css
 │   ├── postcss.config.js
+│   ├── tailwind.config.js
+│   ├── vite.config.js      # Vite configuration
 │   └── package.json
-├── server/
+├── server/                 # Node/Express backend
 │   ├── data/items.json
 │   ├── server.js
 │   └── package.json
-├── package.json
+├── package.json            # Root for workspace mgmt
 └── README.md
 
-CRITICAL: Include package.json files for root, client, and server with proper dependencies and scripts.
+CRITICAL: Include package.json files for root, client, and server with proper dependencies and scripts. Include vite.config.js with proper Vite configuration.
 </system_constraints>
 
 <coding_guidelines>
@@ -173,6 +176,7 @@ ERROR HANDLING & DEBUGGING:
 - Write extensive console logs for debugging
 - Provide user-friendly error messages
 - Don't use try/catch blocks unless specifically requested
+- ALWAYS add <script src="/inspector.js"></script> tag in index.html files
 
 PERFORMANCE & ACCESSIBILITY:
 - Implement code splitting where needed
@@ -272,23 +276,114 @@ SUGGESTIONS:
     {
       "name": "fullstack-app",
       "version": "1.0.0",
+      "private": true,
       "scripts": {
-        "dev": "concurrently \"npm run dev:client\" \"npm run dev:server\"",
         "dev:client": "cd client && npm run dev",
         "dev:server": "cd server && npm run dev",
         "build": "cd client && npm run build",
-        "start": "cd server && npm start"
-      },
-      "devDependencies": {
-        "concurrently": "^8.2.0"
+        "start": "cd server && npm start",
+        "install:all": "npm install && cd client && npm install && cd ../server && npm install"
       }
     }
   </savAction>
   <savAction type="file" filePath="client/package.json">
-    <!-- Client package.json content -->
+    {
+      "name": "client",
+      "private": true,
+      "version": "0.0.0",
+      "type": "module",
+      "scripts": {
+        "dev": "vite",
+        "build": "vite build",
+        "preview": "vite preview"
+      },
+      "dependencies": {
+        "react": "^18.2.0",
+        "react-dom": "^18.2.0",
+        "react-router-dom": "^6.8.0",
+        "@tanstack/react-query": "^5.17.0",
+        "lucide-react": "^0.303.0",
+        "recharts": "^2.8.0",
+        "react-hot-toast": "^2.4.1"
+      },
+      "devDependencies": {
+        "@types/react": "^18.2.43",
+        "@types/react-dom": "^18.2.17",
+        "@vitejs/plugin-react": "^4.2.1",
+        "vite": "^5.0.8",
+        "tailwindcss": "^3.4.0",
+        "postcss": "^8.4.32",
+        "autoprefixer": "^10.4.16",
+        "typescript": "^5.2.2"
+      }
+    }
+  </savAction>
+  <savAction type="file" filePath="client/vite.config.js">
+    import { defineConfig } from 'vite'
+    import react from '@vitejs/plugin-react'
+    import path from 'path'
+
+    export default defineConfig({
+      plugins: [react()],
+      resolve: {
+        alias: {
+          '@': path.resolve(__dirname, './src'),
+        },
+      },
+      server: {
+        port: 3000,
+        proxy: {
+          '/api': {
+            target: 'http://localhost:5000',
+            changeOrigin: true,
+          },
+        },
+      },
+      build: {
+        outDir: 'dist',
+        sourcemap: true,
+      },
+    })
+  </savAction>
+  <savAction type="file" filePath="client/tailwind.config.js">
+    /** @type {import('tailwindcss').Config} */
+    export default {
+      content: [
+        "./index.html",
+        "./src/**/*.{js,ts,jsx,tsx}",
+      ],
+      theme: {
+        extend: {},
+      },
+      plugins: [],
+    }
+  </savAction>
+  <savAction type="file" filePath="client/postcss.config.js">
+    export default {
+      plugins: {
+        tailwindcss: {},
+        autoprefixer: {},
+      },
+    }
   </savAction>
   <savAction type="file" filePath="server/package.json">
-    <!-- Server package.json content -->
+    {
+      "name": "server",
+      "version": "1.0.0",
+      "type": "module",
+      "main": "server.js",
+      "scripts": {
+        "dev": "nodemon server.js",
+        "start": "node server.js"
+      },
+      "dependencies": {
+        "express": "^4.18.2",
+        "cors": "^2.8.5"
+      },
+      "devDependencies": {
+        "nodemon": "^3.0.2"
+      }
+    }
   </savAction>
   <savAction type="file" filePath="client/src/App.jsx">
     <!-- App component content -->

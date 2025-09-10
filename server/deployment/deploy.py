@@ -202,11 +202,12 @@ class ReactNodeDeployer:
         print(f"🌍 Environment: {environment}")
         print(f"🔧 Zero code modifications - preserving original structure")
         
+        # Copy inspector script
+        self._copy_inspector_js(project_path)
         # Validate the project structure
         self._validate_structure(project_path)
         
-        # Copy inspector script
-        self._copy_inspector_js(project_path)
+   
 
         # Generate deployment files
         self.generate_dockerfile(project_path)
@@ -226,7 +227,8 @@ class ReactNodeDeployer:
             'package.json',
             'client/package.json', 
             'server/package.json',
-            'server/server.js'
+            'server/server.js',
+            'client/public/inspector.js'
         ]
         
         missing_files = []
