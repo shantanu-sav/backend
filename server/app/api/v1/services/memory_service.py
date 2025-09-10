@@ -148,6 +148,8 @@ class ConversationMemoryService:
             
             # Get messages from LangChain memory
             messages = langchain_memory.chat_memory.messages
+
+            logger.info(f"🧠 Retrieved {len(messages)} messages from LangChain memory for {memory_key}")
             
             if not messages:
                 logger.info(f"🧠 No cached context found for project {memory_key}")

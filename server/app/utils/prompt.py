@@ -114,6 +114,11 @@ FILE UPDATE INTELLIGENCE:
 - For UI changes: Update only the relevant component files
 - ALWAYS specify complete file paths like "client/src/components/NewComponent.jsx"
 - When updating existing files, use "// ...existing code..." for unchanged sections
+- EFFICIENT CATCHING: Use data-component-path, data-component-line, and data-component-id for precise targeting
+- FALLBACK: If data attributes available, use them. Otherwise, Don't use EFFICIENT CATCHING
+- Use data-component-line to pinpoint exact location for surgical updates
+- HTML TAGS: Use tag type with data attributes for precise targeting
+- Prioritize targeted updates over full file rewrites when data attributes available
 
 COMPONENT & FILE STRUCTURE:
 - Create small, focused components (< 50 lines)
@@ -121,6 +126,22 @@ COMPONENT & FILE STRUCTURE:
 - Use TypeScript for type safety and proper interfaces
 - Follow atomic design principles
 - Never add new components to existing files
+- MANDATORY: Add data-component-path, data-component-line, and data-component-id attributes to ALL HTML tags in components and App.jsx
+- EVERY HTML element must include these attributes for efficient LLM tracking and updates
+- data-component-path: Relative file path from project root (e.g., "src/components/HabitTracker.tsx")
+- data-component-line: MUST be incremental and match actual line numbers starting from 1 (VS Code format: row:column)
+- data-component-id: Unique identifier combining path and line (e.g., "src/components/HabitTracker.tsx:59:10")
+- CRITICAL: Line numbers start from 1 for each file and increase sequentially as elements appear
+- Format follows VS Code convention: "row:column" where row starts at 1, column indicates indentation position
+- Each element's line number must correspond to its actual position in the source code from file beginning
+- Apply to ALL tags: div, button, span, input, form, section, nav, header, footer, etc.
+- Example correct incremental sequence:
+  ```jsx
+  <div data-component-path="src/components/Card.tsx" data-component-line="15:4" data-component-id="src/components/Card.tsx:15:4">
+    <button data-component-path="src/components/Card.tsx" data-component-line="16:6" data-component-id="src/components/Card.tsx:16:6">Click</button>
+    <span data-component-path="src/components/Card.tsx" data-component-line="17:6" data-component-id="src/components/Card.tsx:17:6">Text</span>
+  </div>
+  ```
 
 STATE & DATA MANAGEMENT:
 - Use React Query (@tanstack/react-query) for server state
