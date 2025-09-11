@@ -83,7 +83,8 @@ class StreamingService:
         model: str = "claude", 
         project_id: str = None,
         ischat: bool = False,
-        session_id: str = None
+        session_id: str = None,
+        selected_element: dict = None
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
         
@@ -116,6 +117,16 @@ class StreamingService:
             else:
                 logger.warning(f"⚠️ No session_id provided for LangChain context retrieval ({'chat' if ischat else 'implementation'} mode)")
             
+            # Manipulate the Prompt by Apply EFFICIENT CATCHING if selected element provided
+            if selected_element is not None:
+                element_info = f"""
+                EFFICIENT CATCHING - TARGET ELEMENT:
+                - data-component-path: {selected_element.get('data-component-path', 'data attributes not available')}
+                - data-component-line: {selected_element.get('data-component-line', 'data attributes not available')}
+                - data-component-id: {selected_element.get('data-component-id', 'data attributes not available')}
+                - HTML TAG: {selected_element.get('tag', 'data attributes not available')}
+                Update this specific element only and user requested changes. Use the data attributes for precise targeting."""
+                prompt = f"{prompt}\n{element_info}"
             # Get existing project files if project exists (for updates)
             existing_files_context = ""
             if project_id and not ischat:

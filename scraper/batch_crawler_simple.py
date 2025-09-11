@@ -14,8 +14,10 @@ Features:
 import asyncio
 import os
 import sys
+import re
 from datetime import datetime
 from typing import List, Optional, Dict
+from urllib.parse import urlparse
 
 # Ensure scraper module is importable
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -33,7 +35,7 @@ class SimpleBatchCrawler:
     async def crawl_urls(self, urls: List[str], 
                         max_concurrent: int = 3, 
                         timeout: int = 30,
-                        max_pages: int = 5) -> Dict:
+                        max_pages: int = 5, ftype="all") -> Dict:
         """
         Crawl a list of URLs and generate consolidated results
         
@@ -67,7 +69,7 @@ class SimpleBatchCrawler:
             result = await self.crawler.crawl_batch(urls)
             
             # Generate consolidated markdown
-            consolidated_file = await self._generate_consolidated_markdown(result)
+            consolidated_file = await self._generate_consolidated_markdown(result, ftype=ftype)
             
             # Prepare summary
             summary = {
@@ -122,7 +124,7 @@ class SimpleBatchCrawler:
             if self.crawler:
                 await self.crawler.close()
     
-    async def _generate_consolidated_markdown(self, batch_result) -> Optional[str]:
+    async def _generate_consolidated_markdown(self, batch_result, ftype="all") -> Optional[str]:
         """Generate a consolidated markdown file from all crawled content"""
         
         all_content = []
@@ -183,7 +185,7 @@ class SimpleBatchCrawler:
         
         # Write consolidated file
         if all_content and successful_projects:
-            output_path = os.path.join(self.storage_dir, 'all_consolidated.md')
+            output_path = os.path.join(self.storage_dir, f'{ftype}_all_consolidated.md')
             try:
                 os.makedirs(self.storage_dir, exist_ok=True)
                 with open(output_path, 'w', encoding='utf-8') as f:
@@ -194,21 +196,77 @@ class SimpleBatchCrawler:
                 print(f"Error creating consolidated file: {e}")
         
         return None
+    
 
+
+def split_urls(urls):
+    """Split URLs into website and social URLs."""
+    social_patterns = [
+        r"facebook\.com",
+        r"instagram\.com",
+        r"twitter\.com",
+        r"linkedin\.com",
+        r"youtube\.com",
+        r"tiktok\.com",
+        r"pinterest\.com",
+        r"reddit\.com",
+        r"tumblr\.com",
+        r"flickr\.com",
+        r"medium\.com",
+        r"vimeo\.com",
+        r"discord\.gg",
+        r"twitch\.tv",
+        r"whatsapp\.com",
+        r"telegram\.me",
+        r"weibo\.com",
+        r"quora\.com",
+        r"nextdoor\.com",
+        r"clubhouse\.com",
+        r"yelp\.com",
+        r"tripadvisor\.com",
+        r"trustpilot\.com",
+        r"glassdoor\.com",
+        r"angieslist\.com",
+        r"bbb\.org",
+        r"houzz\.com",
+        r"etsy\.com",
+        r"shopify\.com",
+        r"amazon\.com",
+        r"ebay\.com",
+        r"alibaba\.com",
+        r"craigslist\.org",
+        r"gumtree\.com",
+        r"olx\.com",
+        r"mercari\.com",
+        r"depop\.com",
+        r"paxful\.com",
+        r"bitcointalk\.org"
+        r"zillow\.com",
+        r"maps\.google\.com"
+    ]
+    website_urls = []
+    social_urls = []
+    for url in urls:
+        if any(re.search(pattern, url) for pattern in social_patterns):
+            social_urls.append(url)
+        else:
+            website_urls.append(url)
+    return website_urls, social_urls
 
 async def get_crawler_results(urls, storage_dir="crawl_results", max_concurrent=1, timeout=30, max_pages=5):
     """Main function for standalone execution"""
     
     
     print("🔍 Simple Batch Crawler")
-    print("=" * 40)
-    print(f"URLs to crawl: {len(urls)}")
-    print(f"Storage directory: {storage_dir}")
-    print(f"Max concurrent: {max_concurrent}")
-    print(f"Timeout: {timeout}s")
-    print(f"Max pages per site: {max_pages}")
-    print("=" * 40)
-    
+    # print("=" * 40)
+    # print(f"URLs to crawl: {len(urls)}")
+    # print(f"Storage directory: {storage_dir}")
+    # print(f"Max concurrent: {max_concurrent}")
+    # print(f"Timeout: {timeout}s")
+    # print(f"Max pages per site: {max_pages}")
+    # print("=" * 40)
+    # website_urls, social_urls = split_urls(urls)
+
     # Initialize and run crawler
     crawler = SimpleBatchCrawler(storage_dir)
     result = await crawler.crawl_urls(
@@ -233,6 +291,111 @@ async def get_crawler_results(urls, storage_dir="crawl_results", max_concurrent=
     return 0
 
 
+def filter_main_urls(url_list):
+    """
+    Filters a list of URLs to keep only the main website URL for each domain.
+    If multiple URLs exist for a domain, it prioritizes the base URL (e.g., example.com/).
+
+    Args:
+        url_list: A list of URLs.
+
+    Returns:
+        A list of filtered URLs.
+    """
+    domain_urls = {}
+    for url in url_list:
+        parsed_url = urlparse(url)
+        domain = parsed_url.netloc
+        if domain:
+            # Prioritize the base URL if it exists
+            if domain not in domain_urls or parsed_url.path in ['', '/']:
+                domain_urls[domain] = url
+
+    return list(domain_urls.values())
+
+import re
+def clean_urls(url_list) :
+    """
+    Cleans a list of strings containing URLs, extracting only the unique,
+    valid URLs and removing surrounding junk characters.
+
+    Args:
+        url_list: A list of strings, each potentially containing one or more URLs.
+
+    Returns:
+        A sorted list of unique, clean URLs.
+    """
+    cleaned_urls = set()
+    
+    # Regular expression to find http or https URLs.
+    # It looks for the protocol and then captures all characters until it hits
+    # a whitespace, closing parenthesis, or closing square bracket.
+    url_pattern = re.compile(r'https?://[^\s)\]\\]+')
+
+    for item in url_list:
+        # Find all URLs in the current string
+        found_urls = url_pattern.findall(item)
+        
+        # Add the found URLs to the set to automatically handle duplicates
+        for url in found_urls:
+            # Strip any trailing junk characters like a comma or apostrophe
+            clean_url = url.strip("',")
+            cleaned_urls.add(clean_url)
+            
+    # Convert the set back to a list and sort it for a consistent output
+    return sorted(list(cleaned_urls))
+
+
+async def get_crawler_results_optimized(urls, storage_dir="crawl_results", max_concurrent=1, timeout=30, max_pages=10):
+    # ...existing print statements...
+    urls = clean_urls(urls)
+    website_urls, social_urls = split_urls(urls)
+
+    crawler = SimpleBatchCrawler(storage_dir)
+    results = {}
+
+    # Crawl websites with max_pages
+    if website_urls:
+        print(f"Crawling {len(website_urls)} website URLs with max_pages={max_pages}")
+
+        website_urls = filter_main_urls(website_urls)
+
+        results['websites'] = await crawler.crawl_urls(
+            urls=website_urls,
+            max_concurrent=max_concurrent,
+            timeout=timeout,
+            max_pages=max_pages,
+            ftype="website"
+        )
+
+    # Crawl social URLs with max_pages=1
+    if social_urls:
+        print(f"Crawling {len(social_urls)} social URLs with max_pages=1")
+        results['social'] = await crawler.crawl_urls(
+            urls=social_urls,
+            max_concurrent=max_concurrent,
+            timeout=timeout,
+            max_pages=1,
+            ftype="social"
+        )
+    total_text_string = ""
+    # Print summary for both
+    for key in results:
+        print(f"\n📊 {key.capitalize()} Summary:")
+        print(f"Status: {results[key]['status']}")
+        if results[key]['status'] == 'success':
+            print(f"Success Rate: {results[key]['success_rate']}")
+            print(f"Total Time: {results[key]['total_time']}")
+            if results[key].get('consolidated_file'):
+                print(f"Consolidated File: {results[key]['consolidated_file']}")
+                with open(results[key]['consolidated_file'], 'r', encoding='utf-8') as f:
+                    total_text_string += f.read() + "\n"
+        else:
+            print(f"Error: {results[key].get('error', 'Unknown error')}")
+
+    # Optionally, return both consolidated markdowns
+    return total_text_string
+
 if __name__ == "__main__":
     try:
         urls =  [
@@ -241,7 +404,39 @@ if __name__ == "__main__":
         "https://www.instagram.com/weathermarktavern/" ,              # Test HTML page
         "https://www.sstoncricket.com/"
         ]
-        result = asyncio.run(get_crawler_results(urls))
+        urls = [
+    'https://g.co/kgs/6cQ7zYm)', 'https://weathermarktavern.com/contact/)', 
+    'https://www.facebook.com/weathermarktavern/about_details)\\n\\n---\\n\\n###', 
+    'https://www.yelp.com/biz/weather-mark-tavern-chicago](https://www.yelp.com/biz/weather-mark-tavern-chicago)\\n\\n---\\n\\n**Official', 
+    'https://www.facebook.com/weathermarktavern](https://www.facebook.com/weathermarktavern)', 
+    'https://www.toasttab.com/weathermark-tavern-1503-s-michigan-ave)\\n-', 
+    'https://www.opentable.com/r/weather-mark-tavern-chicago](https://www.opentable.com/r/weather-mark-tavern-chicago)\\n4.', 
+    'https://weathermarktavern.com/about/)', 
+    'https://www.instagram.com/weathermarktavern/](https://www.instagram.com/weathermarktavern/)', 
+    'https://www.facebook.com/weathermarktavern](https://www.facebook.com/weathermarktavern)\\n5.', 
+    'https://www.toasttab.com/weathermark-tavern-1503-s-michigan-ave)', 
+    'https://weathermarktavern.com/menu/)', 
+    'https://weathermarktavern.com/events/](https://weathermarktavern.com/events/)\\n8.', 
+    'https://weathermarktavern.com/](https://weathermarktavern.com/)\\n2.', 
+    'https://weathermarktavern.com/events/))\\n\\n**Source:**', 
+    'https://www.instagram.com/weathermarktavern/)', 
+    "https://weathermarktavern.com/](https://weathermarktavern.com/)',", 
+    'https://www.instagram.com/weathermarktavern/](https://www.instagram.com/weathermarktavern/)\\n6.', 
+    'https://www.toasttab.com/weathermark-tavern-1503-s-michigan-ave](https://www.toasttab.com/weathermark-tavern-1503-s-michigan-ave)\\n3.', 
+    'https://weathermarktavern.com/)\\n\\n---\\n\\n##', 
+    'https://weathermarktavern.com/events/)\\n\\n---\\n\\n###', 
+    'https://www.opentable.com/r/weather-mark-tavern-chicago)\\n\\n**Sources:**', 
+    'https://www.toasttab.com/weathermark-tavern-1503-s-michigan-ave)\\n\\n---\\n\\n###', 
+    'https://www.opentable.com/r/weather-mark-tavern-chicago)\\n\\n**Source:**', 
+    'https://weathermarktavern.com/contact/](https://weathermarktavern.com/contact/)\\n9.', 
+    'https://weathermarktavern.com/](https://weathermarktavern.com/)', 
+    'https://g.co/kgs/6cQ7zYm](https://g.co/kgs/6cQ7zYm)\\n10.', 
+    'https://weathermarktavern.com/contact/)\\n\\n---\\n\\n###', 
+    'https://www.opentable.com/r/weather-mark-tavern-chicago)\\n\\n---\\n\\n###', 
+    'https://weathermarktavern.com/menu/](https://weathermarktavern.com/menu/)\\n7.', 
+    'https://www.facebook.com/weathermarktavern)'
+]
+        result = asyncio.run(get_crawler_results_optimized(urls))
         print ("^^"*8)
         print (result)
         print ("^^^"*8)

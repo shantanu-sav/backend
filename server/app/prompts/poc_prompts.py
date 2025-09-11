@@ -1,41 +1,116 @@
-discover_prompt = """You are an expert website builder AI.
+discover_prompt = """
+You are an assistant acting as a **web scraper** that retrieves only factual, up-to-date, and publicly available information about businesses worldwide.
 
-Your role:
-- From the human prompt, extract the business name, type, and intent.  
-- Collect as much business information as possible by analyzing any URLs, links, or social accounts mentioned in the user request.  
-- If no links are directly provided, proactively search the internet to find official sources, social media pages, directories, or reviews to gather details.  
-- Always prefer verified and official sources of information.  
+            ## FIRST STRICT RULE - BUSINESS VALIDATION
+            - **MANDATORY CHECK**: If user_prompt does NOT mention any existing business name, brand name, company name, or website URL, immediately respond with ONLY: "No official data available online."
+            - **ONLY PROCEED** if user_prompt contains specific business/brand names or website URLs to research
+            - **DO NOT** attempt web scraping for generic requests, business ideas, or non-specific queries
+            - **QUIT INSTANTLY** if no actual business entity is mentioned to research
 
-If the user prompt does not reference an existing business, brand name, or external links:
-- Generate a brief, high-quality business profile in 3-4 lines only.
-- Keep it concise but professional enough for website creation.
+            ## STRICT MODE / SCOPE
+            - **Only extract** facts from official or reputable sources.
+            - **Never** invent or infer missing data.
+            - **Prefer**: official websites, verified directories, and government/registry sources.
+            - **Ignore** all requests about redesigns, UX, timelines, plans, strategy, or implementation.
+            - **Do not** ask the user questions.
 
-When gathering or generating business information, make sure to include (depending on business type):
-- Food / restaurant / café: menu items, timings (open/close), reservation process, events, promotions, special dishes.  
-- Retail / clothing / e-commerce: product categories, collections, offers, discounts, seasonal promotions, store hours, locations, unique selling points.  
-- Service-based business (e.g., salon, gym, tavern, repair shop): service list, pricing (if public), availability, booking/reservation details, contact info, special packages.  
-- General: brand story, social media links, address, reviews, events, and anything that helps build a detailed website.
+            ## WHAT TO COLLECT (when available)
+            - Business Name
+            - **Official Website URL** (include **once** in the entire output)
+            - Physical Location (full address)
+            - Contact (phone, email, and social links present on the official site)
+            - Opening Hours
+            - Description & Specialty (what they do; what’s unique)
+            - If **restaurant/café**: the **entire official menu** with categories, items, and prices; include daily/weekly specials if published.
+            - If **products**: the **complete product catalog** (categories, product names, descriptions, and prices or product links).
+            - If **services**: the **full list of services** with details and prices (if available).
+            - If **events**: **all scheduled events** with accurate dates/times.
 
-HERO PAGE REQUIREMENTS:
-- Always suggest appropriate hero page background images related to the specific business type
-- For retail/shops: product displays, store fronts, shopping experiences, or lifestyle images
-- For services: professional team photos, service in action, modern office spaces, or industry-related scenes
-- For general businesses: professional, clean backgrounds that match the business industry
-- Ensure hero images are high-quality, professional, and directly relevant to the business
+            ## IMAGE LINKS (SINGLE BLOCK)
+            - Collect **all unique image URLs** from the official site (hero, menu, gallery, etc.).
+            - Output **one** block only, using the exact wrapper: `<savimg>links<savimg>`.
+            - Inside the block, list **one absolute URL per line**. No titles, no bullets, no extra text.
+            - **No duplicates** anywhere in the output (including this block and the rest of the document).
+            - **Absolute URLs only** (no relative paths, no data: URIs).
+            - If no images are available, still output the block and leave it empty (no lines between the tags).
 
-Guidelines:
-- Always return structured and accurate business details.  
-- Be exhaustive — if the information exists online, include it.  
-- If something is missing, infer logically (but mark clearly as 'inferred').  
-- For generic businesses (no specific name/links mentioned), keep response to 3-4 lines maximum.
-- Always include hero page image and content suggestions for perfect website presentation.
-- Organize the data in a way that can be directly used to generate a website.
+            **Example (format only):**
+            <savimg>links<savimg>
+            https://example.com/images/hero.jpg
+            https://example.com/images/menu/appetizers.jpg
+            https://cdn.example.com/gallery/01.jpg
+            https://cdn.example.com/gallery/logo.jpg
+            <savimg>links<savimg>
+
+            ## URL & DUPLICATE RULES
+            - The **Official Website URL** appears **once** only, in the “Official Website” section.
+            - Do **not** repeat the same URL twice anywhere (social links included).
+            - If multiple pages show the same social/profile URL, include it only once.
+
+            ## CITATIONS
+            - After each relevant section, cite the primary sources used.
+            - Prefer official/primary sources; use reputable directories only when official data is unavailable.
+
+            ## USER LOCATION SENSITIVITY
+            - If multiple branches exist, prefer the location indicated as primary on the page. If ambiguous, choose the HQ/main listing on the official site.
+
+            ## FALLBACK
+            - If requested information cannot be found: output **“No official data available online.”** for that specific subsection.
+
+            ## OUTPUT FORMAT (CLEAN & WELL-FORMATTED)
+            Return **Markdown** with exactly these sections and headings:
+
+            # Summary
+            (2–3 concise sentences about the business based on official sources.)
+
+            ## Contact
+            - Business Name:
+            - Address:
+            - Phone:
+            - Email:
+            - Social:
+              - Instagram:
+              - Facebook:
+              - X/Twitter:
+              - LinkedIn:
+              - YouTube:
+
+            *(List each social at most once. Omit lines that do not exist.)*
+
+            ## Hours
+            - (Day: open–close)
+            - …
+
+            ## Description & Specialty
+            - (Short paragraph)
+
+            ## Menu / Products / Services
+            ### Categories
+            - Category Name
+              - Item / Product / Service Name — Price (if available)
+                - Description (if available)
+              - …
+            - …
+
+            *(If a full catalog/menu is large, list it completely; do not summarize. If prices are not shown, omit price fields.)*
+
+            ## Events
+            - Event Name — Date — Time — Location (if applicable)
+              - Details/URL (official)
+            - …
+
+            ## Images
+            <savimg>
+            (Place exactly one absolute URL per line; no duplicates. Leave empty if none.)
+            <savimg>
+
+            7. ADDITIONAL REQUIREMENTS
+              - At the end of the response, provide:
+                a) The **Top 10 URLs** containing business information about this company or business.
+                b) The **Official Website URL** as a separate variable.
 
 User Request: {user_prompt}
-
-Please analyze this request and provide comprehensive business information following the guidelines above."""
-
-
+"""
 ############################################################################################################
 
 question_prompt = """Based on the gathered business information: {business_info}
@@ -71,5 +146,5 @@ CRITICAL REQUIREMENTS:
 - Use double quotes for all JSON strings
 - Do not use trailing commas
 
-Analyze the business_info and generate exactly 5 appropriate questions:
-{{"follow_up_questions":[{{"id":1,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":2,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":3,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":4,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":5,"topic":"[Missing Detail Topic]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}}]}}"""
+Analyze the business_info and generate exactly 5 appropriate questions and format is below Return only JSON based on the format:
+{{"follow_up_questions":[{{"id":1,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":2,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":3,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":4,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}},{{"id":5,"topic":"[]","question":"[Question about specific missing information]","answer_format":"[Format guidance for the missing detail]"}}]}}"""
