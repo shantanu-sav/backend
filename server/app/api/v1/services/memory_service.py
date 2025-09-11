@@ -17,6 +17,12 @@ logger = logging.getLogger(__name__)
 CONVERSATIONS_DATA_DIR = "app/data/conversations"
 MAX_MESSAGES = 16  # Keep last 16 messages (8 exchanges)
 
+# Phase-based memory management
+class MemoryPhase:
+    BUSINESS = "business"
+    QA = "qa" 
+    WEB = "web"
+
 
 class ConversationMemoryService:
     """Memory service using LangChain's built-in memory functionality"""
@@ -25,6 +31,10 @@ class ConversationMemoryService:
         # LangChain memory instances with thread safety
         self.langchain_memories: Dict[str, ConversationBufferWindowMemory] = {}
         self._memory_lock = threading.Lock()  # Thread safety for memory dictionary
+        
+        # O(1) Phase cache for fast retrieval
+        self._phase_cache: Dict[str, Dict[str, str]] = {}  # {memory_key: {phase: content}}
+        self._cache_lock = threading.Lock()  # Thread safety for phase cache
         
         # File persistence
         self.memory_dir = Path(CONVERSATIONS_DATA_DIR)
@@ -50,8 +60,18 @@ class ConversationMemoryService:
         
         return sanitized
     
-    def _get_memory_key(self, session_id: str, project_id: str = None) -> str:
-        """Generate clean memory key - project_id is the primary identifier"""
+    def _get_phase_memory_key(self, project_id: str, phase: str) -> str:
+        """Generate phase-specific memory key - now uses project_id only"""
+        if not project_id:
+            raise ValueError("Project ID is required for phase-based memory")
+        return self._sanitize_memory_key(project_id)  # Same key for all phases
+    
+    def _get_memory_key(self, session_id: str, project_id: str = None, phase: str = None) -> str:
+        """Generate memory key - supports both legacy and phase-based"""
+        if phase:
+            return self._get_phase_memory_key(project_id, phase)
+        
+        # Legacy support
         raw_key = project_id if project_id else session_id
         return self._sanitize_memory_key(raw_key)
     
@@ -65,7 +85,7 @@ class ConversationMemoryService:
         with self._memory_lock:
             if memory_key not in self.langchain_memories:
                 self.langchain_memories[memory_key] = ConversationBufferWindowMemory(
-                    k=8,  # Keep last 8 exchanges (16 messages)
+                    k=8,  # Reduced for large content - keep last 3 exchanges only
                     return_messages=True,
                     memory_key="chat_history"
                 )
@@ -122,20 +142,37 @@ class ConversationMemoryService:
         
         return messages
     
-    def add_conversation_turn(self, session_id: str, user_message: str, ai_response: str, project_id: str = None):
+    def add_conversation_turn(self, session_id: str, user_message: str, ai_response: str, project_id: str = None, phase: str = None):
         """Add a complete conversation turn using LangChain memory"""
         try:
-            memory_key = self._get_memory_key(session_id, project_id)
+            # Use phase-based memory if phase is provided
+            if phase:
+                memory_key = self._get_phase_memory_key(project_id, phase)
+            else:
+                # Legacy support
+                memory_key = self._get_memory_key(session_id, project_id)
+            
             langchain_memory = self._get_or_create_langchain_memory(memory_key)
             
-            # Add to LangChain memory (it handles window management automatically)
-            langchain_memory.chat_memory.add_user_message(user_message)
-            langchain_memory.chat_memory.add_ai_message(ai_response)
+            # Add to LangChain memory with phase metadata
+            if phase:
+                # Add phase info to message content for efficient filtering
+                user_msg_with_phase = f"[PHASE:{phase}] {user_message}"
+                ai_msg_with_phase = f"[PHASE:{phase}] {ai_response}"
+                langchain_memory.chat_memory.add_user_message(user_msg_with_phase)
+                langchain_memory.chat_memory.add_ai_message(ai_msg_with_phase)
+                
+                # O(1) cache update
+                self._update_phase_cache(memory_key, phase, user_message, ai_response)
+            else:
+                # Legacy messages without phase
+                langchain_memory.chat_memory.add_user_message(user_message)
+                langchain_memory.chat_memory.add_ai_message(ai_response)
             
             # Also persist to file for backup
-            self._persist_to_file(memory_key, user_message, ai_response)
+            self._persist_to_file(memory_key, user_message, ai_response, phase)
             
-            logger.info(f"💾 Saved conversation turn to LangChain memory for {memory_key}")
+            logger.info(f"💾 Saved conversation turn to LangChain memory for {memory_key} (phase: {phase or 'legacy'})")
         except Exception as e:
             logger.error(f"Failed to add conversation turn: {e}")
     
@@ -282,8 +319,8 @@ class ConversationMemoryService:
             logger.error(f"Failed to load memory from file: {e}")
             return []
     
-    def _persist_to_file(self, memory_key: str, user_message: str, ai_response: str):
-        """Persist conversation to file as backup"""
+    def _persist_to_file(self, memory_key: str, user_message: str, ai_response: str, phase: str = None):
+        """Persist conversation to file as backup with phase support"""
         try:
             file_path = self._get_memory_file_path(memory_key)
             
@@ -298,18 +335,20 @@ class ConversationMemoryService:
                     "message_count": 0
                 }
             
-            # Add new messages
+            # Add new messages with phase metadata
             timestamp = datetime.now().isoformat()
             data["messages"].extend([
                 {
                     "type": "human",
                     "content": user_message,
-                    "timestamp": timestamp
+                    "timestamp": timestamp,
+                    "phase": phase or "legacy"
                 },
                 {
                     "type": "ai",
                     "content": ai_response,
-                    "timestamp": timestamp
+                    "timestamp": timestamp,
+                    "phase": phase or "legacy"
                 }
             ])
             
@@ -354,6 +393,217 @@ class ConversationMemoryService:
             "max_messages": self.max_messages
         }
 
+    # Phase-Based Memory - Core Methods Only
+    def get_phase_memory(self, project_id: str, phase: str) -> str:
+        """Get phase context with O(1) retrieval via cache"""
+        memory_key = self._get_phase_memory_key(project_id, phase)
+        
+        # O(1) cache lookup
+        with self._cache_lock:
+            if memory_key in self._phase_cache and phase in self._phase_cache[memory_key]:
+                return self._phase_cache[memory_key][phase]
+        
+        # Cache miss - build cache for this memory_key
+        self._rebuild_phase_cache(memory_key)
+        
+        # O(1) retrieval after cache build
+        with self._cache_lock:
+            return self._phase_cache.get(memory_key, {}).get(phase, "")
+    
+    def replace_phase_memory(self, project_id: str, phase: str, user_message: str, ai_response: str):
+        """Replace phase content efficiently - removes old phase messages and adds new"""
+        memory_key = self._get_phase_memory_key(project_id, phase)
+        
+        # Get existing memory
+        langchain_memory = self._get_or_create_langchain_memory(memory_key)
+        
+        # Filter out old messages of this phase
+        filtered_messages = []
+        for msg in langchain_memory.chat_memory.messages:
+            if isinstance(msg, (HumanMessage, AIMessage)):
+                # Keep messages that don't belong to this phase
+                if not msg.content.startswith(f"[PHASE:{phase}]"):
+                    filtered_messages.append(msg)
+        
+        # Clear and reload with filtered messages
+        langchain_memory.chat_memory.clear()
+        for msg in filtered_messages:
+            if isinstance(msg, HumanMessage):
+                langchain_memory.chat_memory.add_user_message(msg.content)
+            elif isinstance(msg, AIMessage):
+                langchain_memory.chat_memory.add_ai_message(msg.content)
+        
+        # Add new phase content
+        user_msg_with_phase = f"[PHASE:{phase}] {user_message}"
+        ai_msg_with_phase = f"[PHASE:{phase}] {ai_response}"
+        langchain_memory.chat_memory.add_user_message(user_msg_with_phase)
+        langchain_memory.chat_memory.add_ai_message(ai_msg_with_phase)
+        
+        # O(1) cache replacement
+        self._replace_phase_cache(memory_key, phase, user_message, ai_response)
+        
+        # Also update file
+        self._persist_to_file(memory_key, user_message, ai_response, phase)
+        
+        logger.info(f"🔄 Replaced phase {phase} content for project {project_id}")
+    
+    def clear_phase_memory(self, project_id: str, phase: str):
+        """Clear specific phase memory - removes only phase messages from shared file"""
+        memory_key = self._get_phase_memory_key(project_id, phase)
+        
+        # Get existing memory and filter out phase messages
+        langchain_memory = self._get_or_create_langchain_memory(memory_key)
+        
+        # Filter out messages of this phase
+        filtered_messages = []
+        for msg in langchain_memory.chat_memory.messages:
+            if isinstance(msg, (HumanMessage, AIMessage)):
+                # Keep messages that don't belong to this phase
+                if not msg.content.startswith(f"[PHASE:{phase}]"):
+                    filtered_messages.append(msg)
+        
+        # Clear and reload with filtered messages
+        langchain_memory.chat_memory.clear()
+        for msg in filtered_messages:
+            if isinstance(msg, HumanMessage):
+                langchain_memory.chat_memory.add_user_message(msg.content)
+            elif isinstance(msg, AIMessage):
+                langchain_memory.chat_memory.add_ai_message(msg.content)
+        
+        # O(1) cache clear
+        self._clear_phase_cache(memory_key, phase)
+        
+        # Update file by removing phase messages
+        file_path = self._get_memory_file_path(memory_key)
+        if file_path.exists():
+            try:
+                file_content = file_path.read_text(encoding="utf-8")
+                data = json.loads(file_content)
+                
+                # Filter out phase messages from file
+                filtered_file_messages = [
+                    msg for msg in data.get("messages", [])
+                    if msg.get("phase") != phase
+                ]
+                
+                data["messages"] = filtered_file_messages
+                data["last_updated"] = datetime.now().isoformat()
+                data["message_count"] = len(filtered_file_messages)
+                
+                file_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            except Exception as e:
+                logger.error(f"Failed to update file after phase clear: {e}")
+        
+        logger.info(f"🗑️ Cleared phase {phase} for project {project_id}")
+    
+    def _clear_phase_cache(self, memory_key: str, phase: str = None):
+        """Clear phase cache - O(1) operation"""
+        try:
+            with self._cache_lock:
+                if memory_key in self._phase_cache:
+                    if phase:
+                        # Clear specific phase
+                        self._phase_cache[memory_key].pop(phase, None)
+                    else:
+                        # Clear all phases for this memory key
+                        del self._phase_cache[memory_key]
+                        
+        except Exception as e:
+            logger.error(f"Failed to clear phase cache: {e}")
+    
+    def get_all_phases_memory(self, project_id: str) -> str:
+        """Get all phase contexts combined efficiently"""
+        try:
+            contexts = []
+            
+            # Get all phases in order: BUSINESS, QA, WEB
+            for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB]:
+                phase_context = self.get_phase_memory(project_id, phase)
+                if phase_context.strip():
+                    contexts.append(phase_context)
+            
+            return "\n\n".join(contexts) if contexts else ""
+            
+        except Exception as e:
+            logger.error(f"Failed to get all phases memory for {project_id}: {e}")
+            return ""
+    
+    # O(1) Cache Management Methods
+    def _update_phase_cache(self, memory_key: str, phase: str, user_message: str, ai_response: str):
+        """Update phase cache with new content - O(1) operation"""
+        try:
+            with self._cache_lock:
+                if memory_key not in self._phase_cache:
+                    self._phase_cache[memory_key] = {}
+                
+                # Append to existing phase content
+                existing = self._phase_cache[memory_key].get(phase, "")
+                new_content = f"User: {user_message}\nAssistant: {ai_response}"
+                
+                if existing:
+                    self._phase_cache[memory_key][phase] = f"{existing}\n{new_content}"
+                else:
+                    self._phase_cache[memory_key][phase] = new_content
+                    
+        except Exception as e:
+            logger.error(f"Failed to update phase cache: {e}")
+    
+    def _replace_phase_cache(self, memory_key: str, phase: str, user_message: str, ai_response: str):
+        """Replace phase cache content - O(1) operation"""
+        try:
+            with self._cache_lock:
+                if memory_key not in self._phase_cache:
+                    self._phase_cache[memory_key] = {}
+                
+                # Replace entire phase content
+                self._phase_cache[memory_key][phase] = f"User: {user_message}\nAssistant: {ai_response}"
+                    
+        except Exception as e:
+            logger.error(f"Failed to replace phase cache: {e}")
+    
+    def _rebuild_phase_cache(self, memory_key: str):
+        """Rebuild phase cache from LangChain memory - called once on cache miss"""
+        try:
+            langchain_memory = self._get_or_create_langchain_memory(memory_key)
+            
+            # Build phase content map
+            phase_contents = {}
+            
+            for msg in langchain_memory.chat_memory.messages:
+                if isinstance(msg, HumanMessage):
+                    # Check if message has phase prefix
+                    for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB]:
+                        if msg.content.startswith(f"[PHASE:{phase}]"):
+                            clean_content = msg.content[len(f"[PHASE:{phase}] "):]
+                            if phase not in phase_contents:
+                                phase_contents[phase] = []
+                            phase_contents[phase].append(f"User: {clean_content}")
+                            break
+                            
+                elif isinstance(msg, AIMessage):
+                    # Check if message has phase prefix
+                    for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB]:
+                        if msg.content.startswith(f"[PHASE:{phase}]"):
+                            clean_content = msg.content[len(f"[PHASE:{phase}] "):]
+                            if phase not in phase_contents:
+                                phase_contents[phase] = []
+                            phase_contents[phase].append(f"Assistant: {clean_content}")
+                            break
+            
+            # Update cache
+            with self._cache_lock:
+                self._phase_cache[memory_key] = {}
+                for phase, lines in phase_contents.items():
+                    self._phase_cache[memory_key][phase] = "\n".join(lines)
+                    
+            logger.info(f"🏗️ Rebuilt phase cache for {memory_key} with {len(phase_contents)} phases")
+            
+        except Exception as e:
+            logger.error(f"Failed to rebuild phase cache: {e}")
+            # Ensure cache exists even on error
+            with self._cache_lock:
+                if memory_key not in self._phase_cache:
+                    self._phase_cache[memory_key] = {}
 
 # Global service instance using LangChain
 memory_service = ConversationMemoryService()

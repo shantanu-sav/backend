@@ -43,7 +43,7 @@ class OpenAIProvider(BaseProvider):
                 self.model = ChatOpenAI(
                     model="gpt-4.1",
                     temperature=1,
-                    max_completion_tokens=30000000,
+                    max_completion_tokens=10000000,
                     openai_api_key=api_key
                 )
                 logger.info("OpenAI provider initialized successfully")
