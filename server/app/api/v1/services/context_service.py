@@ -132,7 +132,7 @@ class ContextService:
            
             generated_questions = self.model_manager.query_model_question(
                 prompt=formatted_question_prompt,
-                model_type="claude"
+                model_type="openai"
             )
             logger.info(f"Generated Questions (raw): {generated_questions}")
             cleaned_questions = self._clean_json_string(generated_questions)
@@ -482,7 +482,7 @@ class ContextService:
         """Extract official website URL from generated content"""
         try:
             # Use the working regex pattern provided by user
-            pattern = r"Official Website URL\s*`*\s*(https?://[^\s`]+)"
+            pattern = r"Official Website URL:\s*(https?://[^\s\\]+)"
             match = re.search(pattern, generated_content, re.IGNORECASE | re.MULTILINE)
             
             if match:
