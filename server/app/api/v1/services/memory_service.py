@@ -85,7 +85,7 @@ class ConversationMemoryService:
         with self._memory_lock:
             if memory_key not in self.langchain_memories:
                 self.langchain_memories[memory_key] = ConversationBufferWindowMemory(
-                    k=8,  # Reduced for large content - keep last 3 exchanges only
+                    k=8,
                     return_messages=True,
                     memory_key="chat_history"
                 )
