@@ -28,6 +28,7 @@ jobs:
         python -m pip install --upgrade pip
         pip install flake8 mypy black
         cd server && pip install -r requirements.txt
+        cd ../scraper && pip install -r requirements.txt
     
     - name: Formatting check with black
       continue-on-error: true
