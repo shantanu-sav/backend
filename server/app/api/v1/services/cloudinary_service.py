@@ -4,7 +4,7 @@ import logging
 from typing import List, Optional, Dict
 import cloudinary
 import cloudinary.uploader
-from cloudinary.utils import cloudinary_url
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +63,6 @@ class CloudinaryService:
             if url.count('http://') + url.count('https://') > 1:
                 logger.warning(f"URL contains multiple protocols (likely concatenated): {url[:150]}...")
                 # Extract the first URL using regex
-                import re
                 first_url_match = re.search(r'(https?://[^\s<>"]+)', url)
                 if first_url_match:
                     url = first_url_match.group(1)

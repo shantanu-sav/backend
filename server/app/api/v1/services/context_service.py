@@ -119,10 +119,6 @@ class ContextService:
                 )
             else:
                 logger.info("ℹ️  No Cloudinary URLs available for replacement")
-            
-            # Show a preview of the context with replaced URLs
-            context_preview = context_with_replaced_urls[:500] + "..." if len(context_with_replaced_urls) > 500 else context_with_replaced_urls
-            logger.info(f"📄 Context preview (with replaced URLs): {context_preview}")
 
             # Store context with replaced URLs in memory
             memory_service.add_conversation_turn(
