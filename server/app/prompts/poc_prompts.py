@@ -22,19 +22,19 @@ You are an assistant acting as a **web scraper** that retrieves only factual, up
 
             ## IMAGE LINKS (SINGLE BLOCK)
             - Collect **all unique image URLs** from the official site (hero, menu, gallery, etc.).
-            - Output **one** block only, using the exact wrapper: `<savimg>links<savimg>`.
+            - Output **one** block only, using the exact wrapper: `<savimg>links</savimg>`.
             - Inside the block, list **one absolute URL per line**. No titles, no bullets, no extra text.
             - **No duplicates** anywhere in the output (including this block and the rest of the document).
             - **Absolute URLs only** (no relative paths, no data: URIs).
             - If no images are available, still output the block and leave it empty (no lines between the tags).
 
             **Example (format only):**
-            <savimg>links<savimg>
+            <savimg>
             https://example.com/images/hero.jpg
             https://example.com/images/menu/appetizers.jpg
             https://cdn.example.com/gallery/01.jpg
             https://cdn.example.com/gallery/logo.jpg
-            <savimg>links<savimg>
+            </savimg>
 
             ## URL & DUPLICATE RULES
             - The **Official Website URL** appears **once** only, in the “Official Website” section.
@@ -96,7 +96,7 @@ You are an assistant acting as a **web scraper** that retrieves only factual, up
             ## Images
             <savimg>
             (Place exactly one absolute URL per line; no duplicates. Leave empty if none.)
-            <savimg>
+            </savimg>
 
             7. ADDITIONAL REQUIREMENTS
               - At the end of the response, provide:
