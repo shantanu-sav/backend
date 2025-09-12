@@ -6,15 +6,12 @@ AI-powered website builder backend built with FastAPI.
 
 ### Option 1: Docker (Recommended)
 ```bash
-# Navigate to server directory
-cd server
-
-# Build and run the container
+# Build and run the container from root directory
 docker build -t vibe-coder-backend .
 docker run -p 8000:8000 vibe-coder-backend
 
-# Or if you have docker-compose in the server directory
-docker-compose up --build
+# Or use docker-compose
+docker-compose -f docker-compose.dev.yml up --build
 ```
 
 ## 🔧 Development Setup
