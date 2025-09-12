@@ -21,9 +21,17 @@ RUN apt-get update && apt-get install -y \
 ENV CHROME_BIN=/usr/bin/chromium
 ENV CHROMEDRIVER_PATH=/usr/bin/chromedriver
 
+# Intall Fly CLI
+RUN curl -L https://fly.io/install.sh | sh
+
+# Add flyctl to the PATH
+ENV PATH="/root/.fly/bin:${PATH}"
+
+# Verify the installation
+RUN flyctl version
+
 # Copy and install Python dependencies
 COPY server/requirements.txt ./requirements.txt
-COPY scraper/requirements.txt ./scraper_requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt \
     && pip cache purge
 
