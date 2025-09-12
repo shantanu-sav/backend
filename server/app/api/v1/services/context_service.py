@@ -106,13 +106,13 @@ class ContextService:
             # Step 2: Generate follow-up questions
             
             # Build context with original structure but replace URLs
-            context_with_replaced_urls = str(generated_content) + "\n" + str(extra_context)
+            scraped_context_generated_context = str(generated_content) + "\n" + str(extra_context)
             
             # 🔄 Replace old URLs with Cloudinary URLs if available
             if cloudinary_useimg_tags:
                 logger.info("🔄 Replacing old image URLs with Cloudinary URLs...")
-                context_with_replaced_urls = await self._replace_urls_with_cloudinary(
-                    context_with_replaced_urls, 
+                scraped_context_generated_context = await self._replace_urls_with_cloudinary(
+                    scraped_context_generated_context, 
                     image_urls, 
                     crawled_image_urls, 
                     cloudinary_useimg_tags
@@ -124,10 +124,10 @@ class ContextService:
             memory_service.add_conversation_turn(
                 session_id=final_project_id,
                 user_message=f"Business Context: {user_prompt}",
-                ai_response=context_with_replaced_urls,
+                ai_response=scraped_context_generated_context,
                 project_id=final_project_id
             )
-            formatted_question_prompt = question_prompt.format(business_info=context_with_replaced_urls)
+            formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)
             logger.info(f"formatted_question_prompt: {formatted_question_prompt}")
            
             generated_questions = self.model_manager.query_model_question(
