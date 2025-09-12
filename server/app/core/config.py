@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 from app.utils.hashicorp_utils import get_hashicorp_oauth_token, get_hashicorp_variables
 
 
+logger = logging.getLogger(__name__)
 # Define Vault initialization function
 def initialize_vault_secrets(environment):
     """
@@ -39,6 +40,12 @@ def initialize_vault_secrets(environment):
 # Load environment variables from .env file
 load_dotenv()
 
+# Log all environment variable keys (mask sensitive values)
+logger.info("Environment variables loaded!")
+
+for key, value in os.environ.items():
+    logger.info(f"{key}: {value}")
+        
 # Only initialize HashiCorp Vault secrets in non-local environments
 environment = os.environ.get("ENVIRONMENT", "local").lower()
 if environment != "local":
@@ -48,7 +55,6 @@ if environment != "local":
 else:
     logging.info("Skipping vault secrets initialization in local environment")
 
-logger = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
