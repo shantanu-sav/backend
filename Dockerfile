@@ -7,7 +7,8 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app:/app/scraper
-# Install dependencies for flyctl and scraper
+
+# Install system dependencies for scraper
 RUN apt-get update && apt-get install -y \
     curl \
     ca-certificates \
@@ -19,9 +20,8 @@ RUN apt-get update && apt-get install -y \
 # Set Chrome options for headless mode
 ENV CHROME_BIN=/usr/bin/chromium
 ENV CHROMEDRIVER_PATH=/usr/bin/chromedriver
-ENV CHROMIUM_BINARY=/usr/bin/chromium
 
-# Install flyctl
+# Intall Fly CLI
 RUN curl -L https://fly.io/install.sh | sh
 
 # Add flyctl to the PATH
@@ -30,13 +30,10 @@ ENV PATH="/root/.fly/bin:${PATH}"
 # Verify the installation
 RUN flyctl version
 
-# Install dependencies
-COPY server/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Copy and install Python dependencies
+COPY server/requirements.txt ./requirements.txt
 
-# Install scraper module dependencies
-COPY scraper/requirements.txt ./scraper_requirements.txt
-RUN pip install --no-cache-dir -r scraper_requirements.txt \
+RUN pip install --no-cache-dir -r requirements.txt \
     && pip cache purge
 
 # Copy application code
@@ -44,15 +41,11 @@ COPY server/app/ ./app
 COPY server/deployment/ ./deployment
 COPY scraper/ ./scraper
 
-
-# Create logs directory
-RUN mkdir -p /app/logs
-
-# Create crawl results directory
-RUN mkdir -p /app/crawl_results
+# Create necessary directories
+RUN mkdir -p /app/logs /app/crawl_results
 
 # Expose port
 EXPOSE 8000
 
 # Run the application
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
