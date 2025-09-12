@@ -3,8 +3,7 @@ import re
 from app.utils.model_manager import ModelManager
 from app.prompts.poc_prompts import discover_prompt, question_prompt
 from app.core.exceptions import AppException
-from app.data.dummy.poc_questions import QUESTIONS
-from app.api.v1.services.memory_service import memory_service
+from app.api.v1.services.memory_service import memory_service, MemoryPhase
 import json
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
 import requests
@@ -36,11 +35,13 @@ class ContextService:
 
 
             if isqa:
+                # Store QA answers in QA phase
                 memory_service.add_conversation_turn(
-                    session_id=final_project_id,
-                    user_message="Qa-answers",
+                    session_id=None,
+                    user_message="QA Session Answers",
                     ai_response=questions,
-                    project_id=final_project_id
+                    project_id=final_project_id,
+                    phase=MemoryPhase.QA
                 )
 
                 return {
@@ -78,25 +79,25 @@ class ContextService:
             logger.info(f"Links: {links}")
             extra_context = await self._scrape_links(links)
             logger.info(f"Extra Context: {extra_context}")
-
             # Step 2: Generate follow-up questions
             scraped_context_generated_context = str(generated_content) + "\n"+str(extra_context)
             logger.info(f"Scraped Context Generated Context: {len(scraped_context_generated_context)}")
             logger.info(f"Scraped Context Generated Context: {scraped_context_generated_context}")
 
-            # Store context in memory
+            # Store business context in BUSINESS phase (persistent)
             memory_service.add_conversation_turn(
-                session_id=final_project_id,
+                session_id=None,
                 user_message=f"Business Context: {user_prompt}",
                 ai_response=scraped_context_generated_context,
-                project_id=final_project_id
+                project_id=final_project_id,
+                phase=MemoryPhase.BUSINESS
             )
             formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)
             logger.info(f"formatted_question_prompt: {formatted_question_prompt}")
            
             generated_questions = self.model_manager.query_model_question(
                 prompt=formatted_question_prompt,
-                model_type="openai"
+                model_type="claude"
             )
             logger.info(f"Generated Questions (raw): {generated_questions}")
             cleaned_questions = self._clean_json_string(generated_questions)
@@ -209,5 +210,21 @@ class ContextService:
         except Exception as e:
             logger.error(f"Error getting logo for {url}: {e}")
             return None
+
+    def get_project_context(self, project_id: str, phase: str) -> str:
+        """Get context for specific phase"""
+        try:
+            return memory_service.get_phase_memory(project_id, phase)
+        except Exception as e:
+            logger.error(f"Error getting project context: {e}")
+            return ""
+    
+    def clear_web_content(self, project_id: str):
+        """Clear web content to regenerate"""
+        try:
+            memory_service.replace_phase_memory(project_id, MemoryPhase.WEB, "", "")
+            logger.info(f"Cleared web content for project {project_id}")
+        except Exception as e:
+            logger.error(f"Error clearing web content: {e}")
 # Create singleton instance
 context_service = ContextService()

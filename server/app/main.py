@@ -6,6 +6,7 @@ from .api.v1.router.health_router import router as health_router
 from .api.v1.router.generate_router import router as generate_router
 from .api.v1.router.auth_router import router as auth_router
 from .api.v1.router.context_router import router as poc_router
+from app.api.v1.router.memory_status_router import router as memory_status_router
 from .core.config import settings
 from app.core.logging_config import setup_logging
 from app.core.exceptions import (
@@ -80,6 +81,7 @@ app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(generate_router)
 app.include_router(poc_router)
+app.include_router(memory_status_router)  # Add memory status router
 
 
 # Startup and shutdown events
