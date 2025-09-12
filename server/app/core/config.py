@@ -44,7 +44,7 @@ load_dotenv()
 logger.info("Environment variables loaded!")
 
 for key, value in os.environ.items():
-    logger.info(f"{key}: {value}")
+    print(f"{key}: {value}")
         
 # Only initialize HashiCorp Vault secrets in non-local environments
 environment = os.environ.get("ENVIRONMENT", "local").lower()
