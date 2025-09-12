@@ -32,11 +32,13 @@ RUN flyctl version
 
 # Copy and install Python dependencies
 COPY server/requirements.txt ./requirements.txt
+
 RUN pip install --no-cache-dir -r requirements.txt \
     && pip cache purge
 
 # Copy application code
 COPY server/app/ ./app
+COPY server/deployment/ ./deployment
 COPY scraper/ ./scraper
 
 # Create necessary directories
