@@ -19,6 +19,7 @@ env:
   FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
 # Note: FLY_API_TOKEN is stored in both:
+# Tests and Deployments
 # 1. GitHub Secrets (for CI/CD authentication)
 # 2. Fly.io Secrets (for runtime application access)
 # This ensures the token is available in both deployment and runtime contexts
@@ -39,7 +40,6 @@ jobs:
 
     - name: 🚀 Deploy to Staging
       run: |
-        cd server
         STAGING_APP="vibe-coder-backend-staging"
         
         echo "🔍 Checking if staging app exists..."
@@ -61,7 +61,7 @@ jobs:
         fi
         
         echo "🚀 Deploying to staging..."
-        flyctl deploy --app "$STAGING_APP" --config fly.staging.toml --remote-only
+        flyctl deploy --app "$STAGING_APP" --config server/fly.staging.toml --remote-only
       env:
         FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
@@ -125,9 +125,8 @@ jobs:
 
     - name: 🚀 Deploy to Production
       run: |
-        cd server
         echo "🚀 Deploying to production..."
-        flyctl deploy --app vibe-coder-backend --config fly.toml --remote-only
+        flyctl deploy --app vibe-coder-backend --config server/fly.toml --remote-only
       env:
         FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
