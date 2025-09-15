@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, status, Depends
 from datetime import timedelta
-from ..schemas.auth import CreateTokenRequest, LoginResponse, RefreshTokenRequest
+from app.schemas.v1.auth import CreateTokenRequest, LoginResponse, RefreshTokenRequest
 from app.core.security import (
     verify_credentials,
     create_access_token,

@@ -1,9 +1,10 @@
 import uuid
 import re
 from app.utils.model_manager import ModelManager
-from app.prompts.poc_prompts import discover_prompt, question_prompt
+from app.prompts.v1.question_prompt import question_prompt
+from app.prompts.v1.web_search import web_search
 from app.core.exceptions import AppException
-from app.api.v1.services.memory_service import memory_service, MemoryPhase
+from app.services.v1.memory_service import memory_service, MemoryPhase
 import json
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
 import requests
@@ -54,7 +55,7 @@ class ContextService:
 
             
             # Step 1: Generate business context
-            formatted_prompt = discover_prompt.format(user_prompt=user_prompt)
+            formatted_prompt = web_search.format(user_prompt=user_prompt)
             generated_content = self.model_manager.query_model(
                 prompt=formatted_prompt,
                 model_type="openai"
