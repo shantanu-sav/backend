@@ -41,11 +41,27 @@ COPY server/app/ ./app
 COPY server/deployment/ ./deployment
 COPY scraper/ ./scraper
 
+# Copy Alembic configuration and migrations
+COPY server/alembic.ini ./alembic.ini
+COPY server/alembic/ ./alembic
+
 # Create necessary directories
 RUN mkdir -p /app/logs /app/crawl_results
 
 # Expose port
 EXPOSE 8000
 
-# Run the application
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Create startup script
+RUN echo '#!/bin/bash\n\
+set -e\n\
+echo "Checking for new migrations..."\n\
+alembic check || echo "Migration check complete"\n\
+echo "Running migrations..."\n\
+alembic upgrade head\n\
+echo "Starting application..."\n\
+exec uvicorn app.main:app --host 0.0.0.0 --port 8000' > /app/start.sh
+
+RUN chmod +x /app/start.sh
+
+# Run the startup script
+CMD ["/app/start.sh"]
