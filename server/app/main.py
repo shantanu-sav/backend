@@ -4,8 +4,11 @@ from fastapi.staticfiles import StaticFiles
 from .api.v1.helper.auth import JWTMiddleware
 from .api.v1.router.health_router import router as health_router
 from .api.v1.router.generate_router import router as generate_router
+from .api.v1.router.context_router import router as context_router
+
 from .api.v1.router.auth_router import router as auth_router
 from .api.v1.router.user_router import router as user_router
+
 # from .api.v1.router.project_router import router as project_router
 # from .api.v1.router.workspace_router import router as workspace_router
 # from .api.v1.router.flow_router import router as flow_router
@@ -83,6 +86,7 @@ app.add_exception_handler(Exception, global_exception_handler)
 app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(generate_router)
+app.include_router(context_router)
 # app.include_router(knowledge_router)
 app.include_router(user_router)
 # app.include_router(project_router)
