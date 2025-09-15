@@ -79,7 +79,7 @@ class StreamingService:
     @staticmethod
     async def generate_sse_events(
         prompt: str, 
-        user_id: str, 
+        user_id: int, 
         model: str = "claude", 
         project_id: str = None,
         ischat: bool = False,
