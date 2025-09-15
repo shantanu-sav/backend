@@ -13,6 +13,7 @@ from langchain_core.callbacks import AsyncCallbackHandler
 from app.utils.model_manager import ModelManager
 from deployment.deploy import ReactNodeDeployer
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
+from app.prompts.v1.website_generation import SystemPrompts
 from .stream_parser_service import StreamingContentParser
 from .memory_service import memory_service
 from .memory_service import MemoryPhase
@@ -159,7 +160,7 @@ class StreamingService:
                 if existing_files_context:
                     combined_context = f"{context}\n\n{existing_files_context}" if context else existing_files_context
                 
-                full_prompt = DiscussionPrompts.get_discussion_prompt(prompt, context=combined_context)
+                full_prompt = SystemPrompts.get_system_prompt(prompt, context=combined_context)
                 logger.info(f"🚀 Using implementation mode for project {project_id} with context and existing files")
             
             logger.info(f"🚀 Starting generation for project {project_id} | Chat: {ischat} | Session: {session_id}")
