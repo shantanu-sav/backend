@@ -16,6 +16,7 @@ from deployment.deploy import ReactNodeDeployer
 from app.utils.discussion_prompt import DiscussionPrompts
 from .stream_parser_service import StreamingContentParser
 from .memory_service import memory_service
+from .memory_service import MemoryPhase
 
 logger = logging.getLogger(__name__)
 
@@ -106,16 +107,28 @@ class StreamingService:
             deployer = None
         
         try:
-            # Get conversation context using LangChain memory
+            # Get conversation context using optimized phase-based logic
             context = ""
             if session_id:
-                context = memory_service.get_conversation_context(session_id, project_id)
-                if context:
-                    logger.info(f"🧠 Retrieved LangChain conversation context for session {session_id} ({'chat' if ischat else 'implementation'} mode)")
-                else:
-                    logger.info(f"🧠 No previous LangChain context found for session {session_id} ({'chat' if ischat else 'implementation'} mode)")
+                try:                   
+                    # Fast single check: WEB phase first
+                    web_context = memory_service.get_phase_memory(session_id, MemoryPhase.WEB)
+                    
+                    if web_context.strip():
+                        # WEB exists - use it (fastest path)
+                        context = web_context
+                        logger.info(f"🌐 Using WEB context for {session_id}")
+                    else:
+                        # WEB doesn't exist - get all phases at once
+                        context = memory_service.get_all_phases_memory(session_id)
+                        logger.info(f"🔄 Using all phases for {session_id}")
+                        
+                except Exception as e:
+                    # Fast fail - no elaborate fallbacks
+                    logger.warning(f"Phase context failed for {session_id}: {e}")
+                    context = ""
             else:
-                logger.warning(f"⚠️ No session_id provided for LangChain context retrieval ({'chat' if ischat else 'implementation'} mode)")
+                logger.warning(f"⚠️ No session_id provided")
             
             # Manipulate the Prompt by Apply EFFICIENT CATCHING if selected element provided
             if selected_element is not None:
@@ -194,24 +207,25 @@ class StreamingService:
                                 yield f"data: {json.dumps(parser_event)}\n\n"
                     
                     elif event["type"] == "done":
-                        # Save conversation to LangChain memory for both chat and implementation modes
+                        # Save conversation to WEB phase (replace if exists)
                         if session_id and ai_response_content.strip():
                             try:
-                                memory_service.add_conversation_turn(
-                                    session_id=session_id,
+                                # Always save to WEB phase with replace logic
+                                memory_service.replace_phase_memory(
+                                    project_id=session_id,
+                                    phase=MemoryPhase.WEB,
                                     user_message=prompt,
-                                    ai_response=ai_response_content,
-                                    project_id=project_id
+                                    ai_response=ai_response_content
                                 )
-                                logger.info(f"💾 Saved conversation to LangChain memory for session {session_id} (chat: {ischat})")
+                                logger.info(f"💾 Saved/Replaced WEB phase for {session_id} (chat: {ischat})")
                                 
                                 # Update session tracking after successful save
                                 StreamingService._track_session(session_id, project_id)
                                 
                             except Exception as e:
-                                logger.error(f"Failed to save conversation to LangChain memory: {e}")
+                                logger.error(f"Failed to save conversation to WEB phase: {e}")
                         elif not session_id:
-                            logger.warning(f"⚠️ No session_id provided for LangChain memory save (chat: {ischat})")
+                            logger.warning(f"⚠️ No session_id provided for WEB phase save (chat: {ischat})")
                         
                         if ischat:
                             # Chat mode - no file generation, just send completion
