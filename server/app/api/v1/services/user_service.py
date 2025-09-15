@@ -22,8 +22,6 @@ class UserService:
     
     def create_user(self, user_data: UserCreate) -> User:
         """Create a new user"""
-        print (user_data)
-        {'display_name': 'shahid1', 'avatar_url': 'string.com/shahid', 'bio': 'string', 'vibe_role': 'user', 'vibe_permissions': {'additionalProp1': {}}, 'parent_user_id': '123223', 'parent_username': 'shahid', 'email': 'shahidd2@sav.com', 'parent_role': 'string'}
         # Check if user already exists by parent_user_id or email
         existing_user = self.db.query(User).filter(
             or_(
