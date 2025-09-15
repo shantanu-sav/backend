@@ -31,7 +31,6 @@ class JWTMiddleware(BaseHTTPMiddleware):
         logger.info(
             f"JWT Middleware initialized with excluded paths: {self.excluded_paths}"
         )
-        logger.info(f"JWT Middleware initialized with excluded paths: {self.excluded_paths}")
 
     async def dispatch(self, request: Request, call_next):
         path = request.url.path

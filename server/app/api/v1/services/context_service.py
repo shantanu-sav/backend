@@ -1,0 +1,230 @@
+import uuid
+import re
+from app.utils.model_manager import ModelManager
+from app.prompts.poc_prompts import discover_prompt, question_prompt
+from app.core.exceptions import AppException
+from app.api.v1.services.memory_service import memory_service, MemoryPhase
+import json
+from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
+import requests
+# logger = logging.getLogger(__name__)
+import logging
+
+# Configure basic logging to a file
+from .context_logging import *
+import logging
+logger = get_logger(__name__)  # Use a module-specific logger
+logger.info("ContextService module loaded.")
+
+class ContextService:
+    def __init__(self):
+        self.model_manager = ModelManager()
+    
+    async def generate_business_context(
+        self, 
+        user_prompt: str, 
+        project_id: str = None, 
+        user_id: str = None,
+        isqa: bool = False,
+        questions: str = None
+    ) -> dict:
+        """Generate business context and follow-up questions"""
+        try:
+            # Generate project ID
+            final_project_id = project_id or str(uuid.uuid4())[:8]
+
+
+            if isqa:
+                # Store QA answers in QA phase
+                memory_service.add_conversation_turn(
+                    session_id=None,
+                    user_message="QA Session Answers",
+                    ai_response=questions,
+                    project_id=final_project_id,
+                    phase=MemoryPhase.QA
+                )
+
+                return {
+                    "success": True,
+                    "project_id": final_project_id,
+                    "questions": {"follow_up_questions": []},
+                    "message": "Context and questions generated successfully",
+                    "type": "business_context"
+                }
+
+            
+            # Step 1: Generate business context
+            formatted_prompt = discover_prompt.format(user_prompt=user_prompt)
+            generated_content = self.model_manager.query_model(
+                prompt=formatted_prompt,
+                model_type="openai"
+            )
+            logger.info(f"Prompt: {formatted_prompt}")
+
+            logger.info(f"Generated Content: {generated_content}")
+
+            fetch_official_site = self.fetch_official_site(generated_content)
+            logger.info(f"Official Site: {fetch_official_site}")
+            if fetch_official_site is not None:
+                logo_url = self.fetch_logo(fetch_official_site)
+                if logo_url:
+                    logger.info(f"Logo URL: {logo_url}")
+                    generated_content += f"\n- Logo URL: {logo_url}"
+                else:
+                    logger.warning("No logo URL found")
+
+            #step 1.1 Call scraper to get extra context.
+            
+            links = self._extract_links(generated_content)
+            logger.info(f"Links: {links}")
+            extra_context = await self._scrape_links(links)
+            logger.info(f"Extra Context: {extra_context}")
+            # Step 2: Generate follow-up questions
+            scraped_context_generated_context = str(generated_content) + "\n"+str(extra_context)
+            logger.info(f"Scraped Context Generated Context: {len(scraped_context_generated_context)}")
+            logger.info(f"Scraped Context Generated Context: {scraped_context_generated_context}")
+
+            # Store business context in BUSINESS phase (persistent)
+            memory_service.add_conversation_turn(
+                session_id=None,
+                user_message=f"Business Context: {user_prompt}",
+                ai_response=scraped_context_generated_context,
+                project_id=final_project_id,
+                phase=MemoryPhase.BUSINESS
+            )
+            formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)
+            logger.info(f"formatted_question_prompt: {formatted_question_prompt}")
+           
+            generated_questions = self.model_manager.query_model_question(
+                prompt=formatted_question_prompt,
+                model_type="claude"
+            )
+            logger.info(f"Generated Questions (raw): {generated_questions}")
+            cleaned_questions = self._clean_json_string(generated_questions)
+            try:
+                parsed_once_questions = json.loads(cleaned_questions)
+            except Exception as e:
+                logger.error(f"Error parsing generated questions JSON: {e}\nRaw: {generated_questions}\nCleaned: {cleaned_questions}")
+                raise AppException(500, f"Failed to parse questions JSON: {str(e)}", "QUESTION_JSON_PARSE_ERROR")
+
+            return {
+                "success": True,
+                "project_id": final_project_id,
+                "questions": parsed_once_questions,
+                "message": "Context and questions generated successfully",
+                "type": "business_context"
+            }
+            
+        except Exception as e:
+            logger.error(f"Error generating business context: {e}", exc_info=True)
+            raise AppException(500, f"Failed to generate context: {str(e)}", "CONTEXT_GENERATION_ERROR")
+
+    def _clean_json_string(self, json_str: str) -> str:
+        """Clean and fix common JSON formatting issues"""
+        try:
+            # Remove any markdown code block markers and triple backticks
+            json_str = re.sub(r'```json\s*', '', json_str)
+            json_str = re.sub(r'```', '', json_str)
+            # Remove any extra whitespace
+            json_str = json_str.strip()
+            # Remove any non-JSON content before/after the JSON block
+            # Find first '{' or '[' and last '}' or ']'
+            start = min(
+                [json_str.find('{') if '{' in json_str else float('inf'),
+                 json_str.find('[') if '[' in json_str else float('inf')]
+            )
+            end = max(
+                [json_str.rfind('}') if '}' in json_str else -1,
+                 json_str.rfind(']') if ']' in json_str else -1]
+            )
+            if start != float('inf') and end != -1:
+                json_str = json_str[start:end+1]
+            # Try to fix unterminated strings by finding unclosed quotes
+            if json_str.count('"') % 2 != 0:
+                json_str += '"'
+            return json_str
+        except Exception as e:
+            logger.error(f"Error cleaning JSON string: {e}")
+            return json_str
+        
+    def _extract_links(self, generated_content: str) -> list:
+        """Extract links from the generated content"""
+        #get al links from string called generated_content
+        links = re.findall(r'(https?://[^\s]+)', generated_content)
+        links = list(set(links))
+        logger.info(f"Extracted links: {links} {len(links)}")
+        return links
+
+    async def _scrape_links(self, links: list) -> dict:
+        """Scrape additional information from the extracted links"""
+        # Dummy implementation - replace with actual scraping logic
+        results = await get_crawler_results(links, max_concurrent=3,timeout=30, max_pages=1)
+        logger.info(f"Scraped results: {results}")
+        return results
+    
+
+    def fetch_official_site(self, generated_content):
+        """Extract official website URL from generated content"""
+        try:
+            # Use the working regex pattern provided by user
+            pattern = r"Official Website URL:\s*(https?://[^\s\\]+)"
+            match = re.search(pattern, generated_content, re.IGNORECASE | re.MULTILINE)
+            
+            if match:
+                official_url = match.group(1)
+                logger.info(f"Extracted official URL: {official_url}")
+                return official_url
+            else:
+                logger.warning(f"No official website URL found in content. Content preview: {generated_content[:500]}...")
+                return None
+
+        except Exception as e:
+            logger.error(f"Error extracting official site URL: {e}")
+            return None        
+    
+    def fetch_logo(self, url: str) -> str | None:
+        """Fetch logo URL using Google favicon service, fallback to Clearbit if not available"""
+        try:
+            from urllib.parse import urlparse
+            parsed = urlparse(url)
+            domain = parsed.netloc or parsed.path
+            if domain.startswith('www.'):
+                domain = domain[4:]
+            # Google favicon service
+            google_favicon_url = f"https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://{domain}/&size=128"
+            logger.info(f"Using Google favicon: {google_favicon_url}")
+            response = requests.head(google_favicon_url, timeout=5, headers={"User-Agent": "Mozilla/5.0"})
+            if response.status_code == 200:
+                logger.info(f"Found Google favicon: {google_favicon_url}")
+                return google_favicon_url
+            # Fallback to Clearbit
+            clearbit_url = f"https://logo.clearbit.com/{domain}"
+            logger.info(f"Using Clearbit logo: {clearbit_url}")
+            response = requests.head(clearbit_url, timeout=5, headers={"User-Agent": "Mozilla/5.0"})
+            if response.status_code == 200:
+                logger.info(f"Found Clearbit logo: {clearbit_url}")
+                return clearbit_url
+            else:
+                logger.warning(f"No logo found for: {domain}")
+                return None
+        except Exception as e:
+            logger.error(f"Error getting logo for {url}: {e}")
+            return None
+
+    def get_project_context(self, project_id: str, phase: str) -> str:
+        """Get context for specific phase"""
+        try:
+            return memory_service.get_phase_memory(project_id, phase)
+        except Exception as e:
+            logger.error(f"Error getting project context: {e}")
+            return ""
+    
+    def clear_web_content(self, project_id: str):
+        """Clear web content to regenerate"""
+        try:
+            memory_service.replace_phase_memory(project_id, MemoryPhase.WEB, "", "")
+            logger.info(f"Cleared web content for project {project_id}")
+        except Exception as e:
+            logger.error(f"Error clearing web content: {e}")
+# Create singleton instance
+context_service = ContextService()

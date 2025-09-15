@@ -6,13 +6,12 @@ AI-powered website builder backend built with FastAPI.
 
 ### Option 1: Docker (Recommended)
 ```bash
-cd server
+# Build and run the container from root directory
+docker build -t vibe-coder-backend .
+docker run -p 8000:8000 vibe-coder-backend
 
-# Start minimal setup for dev
+# Or use docker-compose
 docker-compose -f docker-compose.dev.yml up --build
-
-# Start with database & tools
-docker-compose --profile database --profile tools up -d
 ```
 
 ## 🔧 Development Setup
@@ -89,7 +88,7 @@ cp .env
 # LOG_LEVEL=DEBUG
 # ENV=development
 # DEBUG=true
-
+export PYTHONPATH="<root/projects/vibe_coder_backend>:$PYTHONPATH
 # Run the server
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 

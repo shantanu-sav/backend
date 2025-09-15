@@ -143,7 +143,8 @@ async def generate_website_stream(
                 model=request.model.lower(),
                 project_id=final_project_id,
                 ischat=isChat,
-                session_id=session_id
+                session_id=session_id,
+                selected_element=request.selected_element,
             ),
             media_type="text/event-stream",
             headers={
