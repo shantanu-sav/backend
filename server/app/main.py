@@ -6,9 +6,9 @@ from .api.v1.router.health_router import router as health_router
 from .api.v1.router.generate_router import router as generate_router
 from .api.v1.router.auth_router import router as auth_router
 from .api.v1.router.user_router import router as user_router
-from .api.v1.router.project_router import router as project_router
-from .api.v1.router.workspace_router import router as workspace_router
-from .api.v1.router.flow_router import router as flow_router
+# from .api.v1.router.project_router import router as project_router
+# from .api.v1.router.workspace_router import router as workspace_router
+# from .api.v1.router.flow_router import router as flow_router
 from .core.config import settings
 from app.core.logging_config import setup_logging
 from app.core.exceptions import (
@@ -84,9 +84,9 @@ app.include_router(auth_router)
 app.include_router(generate_router)
 # app.include_router(knowledge_router)
 app.include_router(user_router)
-app.include_router(project_router)
-app.include_router(workspace_router)
-app.include_router(flow_router)
+# app.include_router(project_router)
+# app.include_router(workspace_router)
+# app.include_router(flow_router)
 
 
 # Startup and shutdown events
