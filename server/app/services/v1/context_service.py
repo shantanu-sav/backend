@@ -6,7 +6,7 @@ from app.prompts.v1.web_search import web_search
 from app.core.exceptions import AppException
 from app.services.v1.memory_service import memory_service, MemoryPhase
 import json
-from app.scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
+from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
 import requests
 # logger = logging.getLogger(__name__)
 import logging
