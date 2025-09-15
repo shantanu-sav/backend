@@ -182,7 +182,7 @@ class ContextService:
             logger.error(f"Error extracting official site URL: {e}")
             return None        
     
-    def fetch_logo(self, url: str) -> str | None:
+    def fetch_logo(self, url: str):
         """Fetch logo URL using Google favicon service, fallback to Clearbit if not available"""
         try:
             from urllib.parse import urlparse

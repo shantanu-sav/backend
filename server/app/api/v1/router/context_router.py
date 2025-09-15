@@ -12,6 +12,9 @@ import uuid
 
 from app.core.exceptions import AppException
 from app.data.dummy.poc_questions import QUESTIONS
+from sqlalchemy.orm import Session
+from app.models.database import get_db
+from app.api.v1.services.user_service import UserService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Generation"])
@@ -22,7 +25,8 @@ model_manager = ModelManager()
 @router.post("/gencontext")
 async def generate_website_context(
     request: ContextGenerationRequest,
-    current_user: dict = Depends(verify_token),
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token),
     project_id: str = None  # Optional URL parameter
 ):
     """ Generate or retrieve website context using AI models.
@@ -45,14 +49,18 @@ async def generate_website_context(
         # Log clean info
         cache_status = "cached" if (project_id or request.project_id) else "new"
         mode = "isqa" if isqa else "context_generating"
-        logger.info(f"Stream: {current_user.get('username')} | {mode} | Project: {final_project_id} ({cache_status})")
+        logger.info(f"Stream: {user_info} | {mode} | Project: {final_project_id} ({cache_status})")
         
+        # GET current user
+        service = UserService(db)
+        user_id = service.get_user_from_user_info(user_info)
+        logger.info(f"User ID: {user_id}")
         # Use context service to generate business context
         try:
             response = await context_service.generate_business_context(
                 user_prompt=request.prompt,
                 project_id=final_project_id,
-                user_id=current_user.get('user_id'),
+                user_id=user_id,
                 isqa=isqa,
                 questions=questions
             )
