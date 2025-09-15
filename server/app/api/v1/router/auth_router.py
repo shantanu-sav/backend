@@ -25,8 +25,13 @@ async def create_token(credentials: CreateTokenRequest):
         )
 
     access_token_expires = timedelta(minutes=settings.access_token_expire_minutes)
+
+    dict_to_create_token = {'sub': f'user:{credentials.username}:d3edcea1-f411-4965-8bc4-0c60d6a15d4c:registrar:1', 'iat': 1756891499,
+                      'nbf': 1756891499, 'jti': '5fa5d5f9-5dc7-4cf7-b53d-b31fc4218cc2',
+                      'exp': 1756892099, 'type': 'access', 'fresh': False}
+    
     access_token = create_access_token(
-        data={"sub": credentials.username}, expires_delta=access_token_expires
+        data=dict_to_create_token, expires_delta=access_token_expires
     )
 
     return {
@@ -55,14 +60,3 @@ async def refresh_access_token(refresh_request: RefreshTokenRequest):
         "expires_in": settings.access_token_expire_minutes * 60,
     }
 
-
-@router.post("/verify")
-async def verify_token_endpoint(current_user: dict = Depends(verify_token)):
-    """
-    Verify if the provided token is valid.
-    """
-    return {
-        "valid": True,
-        "username": current_user["username"],
-        "message": "Token is valid",
-    }

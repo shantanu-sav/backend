@@ -13,6 +13,9 @@ import logging
 import uuid
 
 from app.core.exceptions import AppException
+from sqlalchemy.orm import Session
+from app.models.database import get_db
+from app.api.v1.services.user_service import UserService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Generation"])
@@ -23,7 +26,7 @@ model_manager = ModelManager()
 
 @router.post("/generate", response_model=GenerateResponse)
 async def generate_website(
-    request: GenerateRequest, current_user: dict = Depends(verify_token)
+    request: GenerateRequest, user_info: dict = Depends(verify_token)
 ):
     """
     Generate website content using AI models.
@@ -33,30 +36,30 @@ async def generate_website(
     - **use_fallback**: Whether to use fallback models if primary fails
     """
     logger.info(
-        f"User {current_user['username']} requesting website generation with {request.model}"
+        f"User {user_info} requesting website generation with {request.model}"
     )
 
     response = await model_service.generate_website(request)
 
     if not response.success:
         logger.error(
-            f"Generation failed for user {current_user['username']}: {response.message}"
+            f"Generation failed for user {user_info}: {response.message}"
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=response.message
         )
 
     logger.info(
-        f"Successfully generated website for user {current_user['username']} using {response.model_used}"
+        f"Successfully generated website for user {user_info} using {response.model_used}"
     )
     return response
 
 
 @router.get("/models", response_model=AvailableModelsResponse)
-async def get_available_models(current_user: dict = Depends(verify_token)):
+async def get_available_models(user_info: dict = Depends(verify_token)):
     """Get list of available AI models."""
     logger.info(
-        "Available models requested", extra={"user_id": current_user["username"]}
+        "Available models requested", extra={"user_info": user_info}
     )
 
     # Use model_manager instead of model_service
@@ -80,12 +83,12 @@ async def get_available_models(current_user: dict = Depends(verify_token)):
 
 @router.post("/preview", response_class=HTMLResponse)
 async def preview_website(
-    request: GenerateRequest, current_user: dict = Depends(verify_token)
+    request: GenerateRequest, user_info: dict = Depends(verify_token)
 ):
     """
     Generate and preview website content directly as HTML.
     """
-    logger.info(f"User {current_user['username']} requesting website preview")
+    logger.info(f"User {user_info} requesting website preview")
 
     response = await model_service.generate_website(request)
 
@@ -101,7 +104,8 @@ async def preview_website(
 @router.post("/generate/stream")
 async def generate_website_stream(
     request: GenerateRequest,
-    current_user: dict = Depends(verify_token),
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token),
     project_id: str = None
 ):
     """
@@ -125,12 +129,17 @@ async def generate_website_stream(
         # Simple logging without update/new distinction
         cache_status = "cached" if (project_id or request.project_id) else "new"
         mode = "Chat" if isChat else "Implementation"
-        logger.info(f"Stream: {current_user.get('username')} | {mode} | Project: {final_project_id} ({cache_status})")
+        logger.info(f"Stream: {user_info} | {mode} | Project: {final_project_id} ({cache_status})")
         
+        # GET current user
+        service = UserService(db)
+        user_id = service.get_user_from_user_info(user_info)
+        logger.info(f"Stream: User ID {user_id}")
+
         return StreamingResponse(
             StreamingService.generate_sse_events(
                 prompt=request.prompt.strip(),
-                user_id=current_user.get("user_id"),
+                user_id=user_id,
                 model=request.model.lower(),
                 project_id=final_project_id,
                 ischat=isChat,

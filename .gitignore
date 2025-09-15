@@ -154,3 +154,6 @@ cython_debug/
 .Trashes
 ehthumbs.db
 Thumbs.db
+server/app/static/
+scraper/crawl_results/
+server/app/data/conversations

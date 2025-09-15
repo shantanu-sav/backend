@@ -8,3 +8,82 @@ router = APIRouter(tags=["Health"])
 async def health_check():
     """Health check endpoint - excluded from JWT authentication."""
     return {"status": "healthy", "service": settings.app_name}
+
+
+@router.get("/health/database")
+async def database_health_check():
+    """Database health check endpoint with connection pool status."""
+    from app.models.database import get_db_health, get_db_stats
+    
+    try:
+        health = get_db_health()
+        stats = get_db_stats()
+        
+        return {
+            "database": health,
+            "details": stats,
+            "service": settings.app_name
+        }
+    except Exception as e:
+        return {
+            "database": {"status": "unhealthy", "error": str(e)},
+            "service": settings.app_name
+        }
+
+
+@router.get("/health/detailed")
+async def detailed_health_check():
+    """Comprehensive health check including all system components."""
+    from app.models.database import get_db_health, get_db_stats
+    
+    health_data = {
+        "service": settings.app_name,
+        "status": "healthy",
+        "checks": {}
+    }
+    
+    # Database health
+    try:
+        db_health = get_db_health()
+        db_stats = get_db_stats()
+        health_data["checks"]["database"] = {
+            "status": db_health.get("status", "unknown"),
+            "pool_info": db_health,
+            "connection_info": db_stats
+        }
+    except Exception as e:
+        health_data["checks"]["database"] = {
+            "status": "unhealthy",
+            "error": str(e)
+        }
+        health_data["status"] = "degraded"
+    
+    # AI Models availability
+    try:
+        ai_status = "available" if (settings.openai_api_key or settings.anthropic_api_key) else "unavailable"
+        health_data["checks"]["ai_models"] = {
+            "status": ai_status,
+            "openai": "configured" if settings.openai_api_key else "not_configured",
+            "anthropic": "configured" if settings.anthropic_api_key else "not_configured"
+        }
+    except Exception as e:
+        health_data["checks"]["ai_models"] = {
+            "status": "error",
+            "error": str(e)
+        }
+    
+    # Authentication system
+    try:
+        auth_method = getattr(settings, 'auth_method', 'legacy')
+        health_data["checks"]["authentication"] = {
+            "status": "operational",
+            "method": auth_method,
+            "federated_configured": bool(getattr(settings, 'parent_website_url', None))
+        }
+    except Exception as e:
+        health_data["checks"]["authentication"] = {
+            "status": "error",
+            "error": str(e)
+        }
+    
+    return health_data
