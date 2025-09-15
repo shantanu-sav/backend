@@ -88,6 +88,11 @@ class Settings(BaseSettings):
     claude_max_tokens: int = Field(60000, env="CLAUDE_MAX_TOKENS")
     claude_temperature: float = Field(0.4, env="CLAUDE_TEMPERATURE")
 
+    # Cloudinary Configuration
+    cloudinary_cloud_name: Optional[str] = Field(None, env="CLOUDINARY_CLOUD_NAME")
+    cloudinary_api_key: Optional[str] = Field(None, env="CLOUDINARY_API_KEY")
+    cloudinary_api_secret: Optional[str] = Field(None, env="CLOUDINARY_API_SECRET")
+
     @model_validator(mode="after")
     def validate_and_log_services(self):
         available_services = []
@@ -95,6 +100,8 @@ class Settings(BaseSettings):
             available_services.append("OpenAI")
         if self.anthropic_api_key:
             available_services.append("Anthropic Claude")
+        if self.cloudinary_cloud_name and self.cloudinary_api_key and self.cloudinary_api_secret:
+            available_services.append("Cloudinary")
         if available_services:
             logger.info(f"Available AI services: {', '.join(available_services)}")
         else:

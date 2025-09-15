@@ -5,6 +5,7 @@ from typing import List, Optional, Dict
 import cloudinary
 import cloudinary.uploader
 import re
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -12,12 +13,12 @@ class CloudinaryService:
     """Service for uploading images to Cloudinary and getting CDN URLs"""
     
     def __init__(self):
-        """Initialize Cloudinary configuration from environment variables"""
+        """Initialize Cloudinary configuration from settings"""
         try:
             cloudinary.config(
-                cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
-                api_key=os.getenv("CLOUDINARY_API_KEY"),
-                api_secret=os.getenv("CLOUDINARY_API_SECRET"),
+                cloud_name=settings.cloudinary_cloud_name,
+                api_key=settings.cloudinary_api_key,
+                api_secret=settings.cloudinary_api_secret,
                 secure=True
             )
             logger.info("Cloudinary service initialized successfully")
