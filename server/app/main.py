@@ -5,6 +5,11 @@ from .api.v1.helper.auth import JWTMiddleware
 from .api.v1.router.health_router import router as health_router
 from .api.v1.router.generate_router import router as generate_router
 from .api.v1.router.auth_router import router as auth_router
+from .api.v1.router.knowledge_router import router as knowledge_router
+from .api.v1.router.user_router import router as user_router
+from .api.v1.router.project_router import router as project_router
+from .api.v1.router.workspace_router import router as workspace_router
+from .api.v1.router.flow_router import router as flow_router
 from .core.config import settings
 from app.core.logging_config import setup_logging
 from app.core.exceptions import (
@@ -78,11 +83,30 @@ app.add_exception_handler(Exception, global_exception_handler)
 app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(generate_router)
+app.include_router(knowledge_router)
+app.include_router(user_router)
+app.include_router(project_router)
+app.include_router(workspace_router)
+app.include_router(flow_router)
 
 
 # Startup and shutdown events
 @app.on_event("startup")
 async def startup():
+    """Initialize application resources on startup"""
+    logger.info("🚀 Vibe Coder API starting up")
+    
+    # Initialize database
+    try:
+        from app.models.database import init_db
+        init_db()
+        logger.info("✅ Database initialized successfully")
+    except Exception as e:
+        logger.error(f"❌ Database initialization failed: {e}")
+        # Don't fail startup for database issues in development
+        if not settings.debug:
+            raise
+    
     logger.info("🚀 Vibe Coder API started")
 
 
@@ -90,6 +114,16 @@ async def startup():
 async def shutdown():
     """Cleanup resources on shutdown"""
     logger.info("👋 Vibe Coder API shutting down")
+    
+    # Clean up database connections
+    try:
+        from app.models.database import close_db
+        close_db()
+        logger.info("✅ Database connections closed")
+    except Exception as e:
+        logger.error(f"❌ Error closing database connections: {e}")
+    
+    logger.info("👋 Vibe Coder API shutdown complete")
 
 
 # Run with uvicorn if executed directly

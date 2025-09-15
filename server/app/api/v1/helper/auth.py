@@ -1,10 +1,13 @@
-from fastapi import Request
+from fastapi import Request, Depends, HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 from starlette.status import HTTP_401_UNAUTHORIZED
 from typing import List, Optional
 import jwt
 from app.core.config import settings
+from app.core.security import verify_token
+from sqlalchemy.orm import Session
+from app.models.database import get_db
 import logging
 
 logger = logging.getLogger(__name__)
@@ -97,3 +100,36 @@ class JWTMiddleware(BaseHTTPMiddleware):
                 status_code=HTTP_401_UNAUTHORIZED,
                 content={"detail": "Authentication error"},
             )
+
+
+# async def get_current_user(
+#     current_user_data: dict = Depends(verify_token),
+#     db: Session = Depends(get_db)
+# ):
+#     """Convert token verification result to User object for admin authentication"""
+#     from app.models.user import User, VibeRole, UserStatus
+    
+#     username = current_user_data["username"]
+    
+#     # For admin authentication, create a virtual admin user object
+#     if username == "admin":
+#         # Create a virtual admin user
+#         admin_user = User(
+#             id=999,  # Virtual admin ID
+#             parent_user_id=999,
+#             parent_username="admin",
+#             email="admin@vibe.com",
+#             display_name="Admin User",
+#             vibe_role=VibeRole.ADMIN,
+#             status=UserStatus.ACTIVE,
+#             api_requests_limit=999999,
+#             api_requests_count=0
+#         )
+#         admin_user.is_admin = True
+#         return admin_user
+    
+#     # For regular users, look them up in the database
+#     user = db.query(User).filter(User.parent_username == username).first()
+#     if not user:
+#         raise HTTPException(status_code=404, detail="User not found")
+#     return user
