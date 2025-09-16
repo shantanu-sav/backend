@@ -85,7 +85,8 @@ class StreamingService:
         project_id: str = None,
         ischat: bool = False,
         session_id: str = None,
-        selected_element: dict = None
+        selected_element: dict = None,
+        screenshot_callback: callable = None
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
         
@@ -316,7 +317,20 @@ class StreamingService:
 
                 if result['success']:
                     logger.info(f"✅ Deployment successful for {project_id}")
-                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_id': project_id, 'content': result['urls']['app_url']}})}\n\n"
+                    app_url = result['urls']['app_url']
+                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_id': project_id, 'content': app_url}})}\n\n"
+                    
+                    # Take screenshot silently in background
+                    if screenshot_callback:
+                        try:
+                            logger.info(f"📸 Taking screenshot of deployed website: {app_url}")
+                            screenshot_result = screenshot_callback(app_url)
+                            if screenshot_result.get('success'):
+                                logger.info(f"✅ Screenshot saved: {screenshot_result.get('thumbnail_path')}")
+                            else:
+                                logger.error(f"❌ Screenshot failed: {screenshot_result.get('error', 'Unknown error')}")
+                        except Exception as e:
+                            logger.error(f"❌ Screenshot process failed: {e}")
                 else:
                     logger.error(f"❌ Deployment failed: {result['error']}")
             final_done_event = {

@@ -4,6 +4,7 @@ from app.core.security import verify_token
 from app.utils.model_manager import ModelManager
 from ..services.model_service import model_service
 from ..services.streaming_service import StreamingService
+from ..services.screenshot_service import ScreenshotService
 from ..schemas.generate import (
     GenerateRequest,
     GenerateResponse,
@@ -20,8 +21,9 @@ from app.api.v1.services.user_service import UserService
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Generation"])
 
-# Initialize model manager instead of model_service
+# Initialize model manager and screenshot service  
 model_manager = ModelManager()
+screenshot_service = ScreenshotService()
 
 
 @router.post("/generate", response_model=GenerateResponse)
@@ -145,6 +147,7 @@ async def generate_website_stream(
                 ischat=isChat,
                 session_id=session_id,
                 selected_element=request.selected_element,
+                screenshot_callback=screenshot_service.take_website_screenshot,
             ),
             media_type="text/event-stream",
             headers={
