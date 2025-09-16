@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.models.database import get_db
 from app.core.security import verify_token
 from app.models.user import User
-from app.api.v1.schemas.workspace import (
+from app.schemas.v1.workspace import (
     WorkspaceCreate,
     WorkspaceUpdate,
     WorkspaceResponse,
@@ -24,7 +24,7 @@ from app.api.v1.schemas.workspace import (
     WorkspaceInvitationList,
     WorkspaceInvitationFilter
 )
-from app.api.v1.services.workspace_service import WorkspaceService
+from app.services.v1.workspace_service import WorkspaceService
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 

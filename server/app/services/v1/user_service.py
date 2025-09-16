@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_, func
 from fastapi import HTTPException
 from app.models.user import User, UserStatus, VibeRole
-from app.api.v1.schemas.user import (
+from app.schemas.v1.user import (
     UserCreate, 
     UserUpdate, 
     UserFilter

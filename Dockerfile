@@ -38,9 +38,8 @@ RUN pip install --no-cache-dir -r requirements.txt \
 
 # Copy application code
 COPY server/app/ ./app
-COPY server/deployment/ ./deployment
-COPY scraper/ ./scraper
-
+COPY deployment/ ./deployment
+COPY scraper/ ./scraper 
 # Copy Alembic configuration and migrations
 COPY server/alembic.ini ./alembic.ini
 COPY server/alembic/ ./alembic
