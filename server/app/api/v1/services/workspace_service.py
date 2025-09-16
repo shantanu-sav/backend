@@ -188,10 +188,7 @@ class WorkspaceService:
         # Resolve user_id from username if provided
         if username and user_id is None:
             user = self.db.query(User).filter(User.parent_username == username).first()
-            if user:
-                user_id = user.id
-
-        workspace = self.get_workspace(workspace_id, user.id)
+            workspace = self.get_workspace(workspace_id, user.id)
         if not workspace:
             return None
         
