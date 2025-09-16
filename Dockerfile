@@ -6,7 +6,7 @@ WORKDIR /app
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
-ENV PYTHONPATH=/app
+ENV PYTHONPATH=/app:/app/scraper
 
 # Install system dependencies for scraper
 RUN apt-get update && apt-get install -y \
@@ -38,8 +38,8 @@ RUN pip install --no-cache-dir -r requirements.txt \
 
 # Copy application code
 COPY server/app/ ./app
-COPY server/deployment/ ./deployment
-
+COPY deployment/ ./deployment
+COPY scraper/ ./scraper 
 # Copy Alembic configuration and migrations
 COPY server/alembic.ini ./alembic.ini
 COPY server/alembic/ ./alembic
