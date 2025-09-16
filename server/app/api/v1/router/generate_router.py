@@ -4,7 +4,7 @@ from app.core.security import verify_token
 from app.utils.model_manager import ModelManager
 from app.services.v1.model_service import model_service
 from app.services.v1.streaming_service import StreamingService
-from ..services.screenshot_service import ScreenshotService
+from app.services.v1.screenshot_service import ScreenshotService
 from app.schemas.v1.generate import (
     GenerateRequest,
     GenerateResponse,
