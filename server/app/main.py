@@ -1,3 +1,10 @@
+
+import sys
+from pathlib import Path
+#  Add the server root directory to Python path to access scraper module
+server_root = Path(__file__).parent.parent.parent
+sys.path.insert(0, str(server_root))
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -9,9 +16,9 @@ from .api.v1.router.context_router import router as context_router
 from .api.v1.router.auth_router import router as auth_router
 from .api.v1.router.user_router import router as user_router
 
-# from .api.v1.router.project_router import router as project_router
-# from .api.v1.router.workspace_router import router as workspace_router
-# from .api.v1.router.flow_router import router as flow_router
+from .api.v1.router.project_router import router as project_router
+from .api.v1.router.workspace_router import router as workspace_router
+from .api.v1.router.flow_router import router as flow_router
 from app.api.v1.router.memory_status_router import router as memory_status_router
 from .core.config import settings
 from app.core.logging_config import setup_logging
@@ -43,6 +50,8 @@ if not any(isinstance(f, LoggingContextFilter) for f in root_logger.filters):
         handler.addFilter(context_filter)
 
 logger = logging.getLogger(__name__)
+
+
 
 # Create FastAPI app
 app = FastAPI(
@@ -89,10 +98,10 @@ app.include_router(generate_router)
 app.include_router(context_router)
 # app.include_router(knowledge_router)
 app.include_router(user_router)
-# app.include_router(project_router)
-# app.include_router(workspace_router)
-# app.include_router(flow_router)
-app.include_router(memory_status_router)  # Add memory status router
+app.include_router(project_router)
+app.include_router(workspace_router)
+app.include_router(flow_router)
+# app.include_router(memory_status_router)  # Add memory status router
 
 
 # Startup and shutdown events

@@ -1,0 +1,356 @@
+"""
+Project service for CRUD operations and business logic
+"""
+import math
+import re
+from typing import Optional, List, Tuple
+from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import and_, or_, func
+from fastapi import HTTPException
+from app.models.project import Project, ProjectGeneration, ProjectStatus, GenerationStatus
+from app.models.workspace import Workspace
+from app.models.user import User
+from app.api.v1.services.user_service import UserService
+from app.api.v1.schemas.project import (
+    ProjectCreate, 
+    ProjectUpdate, 
+    ProjectFilter,
+    ProjectGenerationCreate
+)
+import logging
+
+class ProjectService:
+    """Service class for project operations"""
+    
+    def __init__(self, db: Session):
+        self.db = db
+
+    def create_project(self, project_data: ProjectCreate, user_info: dict) -> Project:
+        """Create a new project"""
+        # user current_user, to get user_id
+        creator_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
+        logging.info(f"creator_id: {creator_id}")
+        # Check if workspace exists and user has access
+        print(f"creator_id: {creator_id}")
+
+        workspace = self.db.query(Workspace).filter(Workspace.id == project_data.workspace_id).first()
+        if not workspace:
+            raise HTTPException(status_code=404, detail="Workspace not found")
+        
+        # Check if user has access to workspace (owner or member)
+        if workspace.owner_id != creator_id:
+            # TODO: Check if user is member of workspace
+            # For now, only allow workspace owner to create projects
+            raise HTTPException(status_code=403, detail="Access denied to workspace")
+        
+        # Check for duplicate project - same name within the same workspace
+        existing_project = self.db.query(Project).filter(
+            and_(
+                Project.name == project_data.name,
+                Project.workspace_id == project_data.workspace_id
+            )
+        ).first()
+        
+        if existing_project:
+            raise HTTPException(
+                status_code=409, 
+                detail=f"Project with name '{project_data.name}' already exists in this workspace"
+            )
+        
+        # Generate slug from name
+        slug = self._generate_slug(project_data.name, project_data.workspace_id)
+        
+        # Create the project
+        db_project = Project(
+            name=project_data.name,
+            slug=slug,
+            description=project_data.description,
+            project_type=project_data.project_type,
+            original_prompt=project_data.original_prompt,
+            tags=project_data.tags,
+            project_metadata=project_data.project_metadata,
+            workspace_id=project_data.workspace_id,
+            creator_id=creator_id,
+            status=ProjectStatus.DRAFT
+        )
+        
+        self.db.add(db_project)
+        self.db.commit()
+        self.db.refresh(db_project)
+        
+        return db_project
+    
+    def get_project(self, project_id: int, user_info: dict) -> Optional[Project]:
+        """Get a project by ID with access control"""
+        project = self.db.query(Project).options(
+            joinedload(Project.workspace),
+            joinedload(Project.creator)
+        ).filter(Project.id == project_id).first()
+        
+        if not project:
+            return None
+        user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
+        logging.info(f"user_id only: {user_id}")
+        # Check access - creator, workspace owner, or workspace member
+        if not self._check_project_access(project, user_id):
+            raise HTTPException(status_code=403, detail="Access denied")
+        return project
+    
+    def get_projects(
+        self, 
+        user_info: dict,
+        filters: Optional[ProjectFilter] = None
+    ) -> Tuple[List[Project], int]:
+        """Get projects with filtering and pagination"""
+        
+        query = self.db.query(Project).options(
+            joinedload(Project.workspace),
+            joinedload(Project.creator)
+        )
+        user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
+        logging.info(f"user_id only: {user_id}")
+        # Base access filter - user can see projects they created or from workspaces they have access to
+        query = query.join(Workspace).filter(
+            or_(
+                Project.creator_id == user_id,
+                Workspace.owner_id == user_id,
+                # TODO: Add workspace member check 
+                # we need to list projects of Member as well.
+            )
+        )
+        
+        # Apply filters
+        if filters:
+            # Search filter
+            if filters.search:
+                search_term = f"%{filters.search}%"
+                query = query.filter(
+                    or_(
+                        Project.name.ilike(search_term),
+                        Project.description.ilike(search_term)
+                    )
+                )
+            
+            # Project type filter
+            if filters.project_type:
+                query = query.filter(Project.project_type == filters.project_type)
+            
+            # Status filter
+            if filters.status:
+                query = query.filter(Project.status == filters.status)
+            
+            # Workspace filter
+            if filters.workspace_id:
+                query = query.filter(Project.workspace_id == filters.workspace_id)
+            
+            # Creator filter
+            if filters.creator_id:
+                query = query.filter(Project.creator_id == filters.creator_id)
+            
+            # Published filter
+            if filters.is_published is not None:
+                query = query.filter(Project.is_published == filters.is_published)
+            
+            # Tags filter
+            if filters.tags:
+                for tag in filters.tags:
+                    query = query.filter(Project.tags.contains([tag]))
+        
+        # Order by updated_at desc BEFORE pagination
+        query = query.order_by(Project.updated_at.desc())
+        
+        # Get total count
+        total = query.count()
+        
+        # Apply pagination
+        if filters:
+            offset = (filters.page - 1) * filters.size
+            query = query.offset(offset).limit(filters.size)
+        
+        projects = query.all()
+        return projects, total
+    
+    def update_project(self, project_id: int, project_data: ProjectUpdate, user_id: int) -> Optional[Project]:
+        """Update a project"""
+        project = self.get_project(project_id, user_id)
+        if not project:
+            return None
+        
+        # Check if user can edit (creator or workspace owner)
+        if project.creator_id != user_id and project.workspace.owner_id != user_id:
+            raise HTTPException(status_code=403, detail="Access denied")
+        
+        # Update fields
+        update_data = project_data.dict(exclude_unset=True)
+        for field, value in update_data.items():
+            if field == 'name' and value != project.name:
+                # Update slug if name changed
+                project.slug = self._generate_slug(value, project.workspace_id)
+            setattr(project, field, value)
+        
+        self.db.commit()
+        self.db.refresh(project)
+        
+        return project
+    
+    def delete_project(self, project_id: int, user_id: int) -> bool:
+        """Delete a project"""
+        project = self.get_project(project_id, user_id)
+        if not project:
+            return False
+        
+        # Check if user can delete (creator or workspace owner)
+        if project.creator_id != user_id and project.workspace.owner_id != user_id:
+            raise HTTPException(status_code=403, detail="Access denied")
+        
+        self.db.delete(project)
+        self.db.commit()
+        
+        return True
+    
+    def publish_project(self, project_id: int, user_id: int, published_url: str) -> Optional[Project]:
+        """Publish a project"""
+        project = self.get_project(project_id, user_id)
+        if not project:
+            return None
+        
+        # Check if user can publish (creator or workspace owner)
+        if project.creator_id != user_id and project.workspace.owner_id != user_id:
+            raise HTTPException(status_code=403, detail="Access denied")
+        
+        project.is_published = True
+        project.published_url = published_url
+        project.published_at = func.now()
+        project.status = ProjectStatus.PUBLISHED
+        
+        self.db.commit()
+        self.db.refresh(project)
+        
+        return project
+    
+    def unpublish_project(self, project_id: int, user_id: int) -> Optional[Project]:
+        """Unpublish a project"""
+        project = self.get_project(project_id, user_id)
+        if not project:
+            return None
+        
+        # Check if user can unpublish (creator or workspace owner)
+        if project.creator_id != user_id and project.workspace.owner_id != user_id:
+            raise HTTPException(status_code=403, detail="Access denied")
+        
+        project.is_published = False
+        project.published_url = None
+        project.published_at = None
+        project.status = ProjectStatus.COMPLETED
+        
+        self.db.commit()
+        self.db.refresh(project)
+        
+        return project
+    
+    # Project Generation methods
+    def create_generation(self, generation_data: ProjectGenerationCreate, user_id: int) -> ProjectGeneration:
+        """Create a new generation request"""
+        
+        # Check if project exists and user has access
+        project = self.get_project(generation_data.project_id, user_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # Create the generation
+        db_generation = ProjectGeneration(
+            project_id=generation_data.project_id,
+            prompt=generation_data.prompt,
+            model_used=generation_data.model_used,
+            status=GenerationStatus.PENDING,
+            created_by_id=user_id
+        )
+        
+        self.db.add(db_generation)
+        self.db.commit()
+        self.db.refresh(db_generation)
+        
+        return db_generation
+    
+    def get_project_generations(self, project_id: int, user_id: int) -> List[ProjectGeneration]:
+        """Get all generations for a project"""
+        
+        # Check if project exists and user has access
+        project = self.get_project(project_id, user_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        return self.db.query(ProjectGeneration).filter(
+            ProjectGeneration.project_id == project_id
+        ).order_by(ProjectGeneration.created_at.desc()).all()
+    
+    def _generate_slug(self, name: str, workspace_id: int) -> str:
+        """Generate a unique slug for the project within the workspace"""
+        # Create base slug from name
+        base_slug = re.sub(r'[^a-zA-Z0-9-]', '-', name.lower())
+        base_slug = re.sub(r'-+', '-', base_slug).strip('-')
+        
+        # Ensure slug is unique within workspace
+        slug = base_slug
+        counter = 1
+        
+        while self.db.query(Project).filter(
+            and_(
+                Project.slug == slug,
+                Project.workspace_id == workspace_id
+            )
+        ).first():
+            slug = f"{base_slug}-{counter}"
+            counter += 1
+        
+        return slug
+    
+    def _check_project_access(self, project: Project, user_id: int) -> bool:
+        """Check if user has access to project"""
+        # Creator has access
+        if project.creator_id == user_id:
+            return True
+        
+        # Workspace owner has access
+        if project.workspace.owner_id == user_id:
+            return True
+        
+        # TODO: Check if user is workspace member
+        
+        return False
+    
+    def get_project_stats(self, user_id: int) -> dict:
+        """Get project statistics for user"""
+        total_projects = self.db.query(func.count(Project.id)).join(Workspace).filter(
+            or_(
+                Project.creator_id == user_id,
+                Workspace.owner_id == user_id
+            )
+        ).scalar()
+        
+        published_projects = self.db.query(func.count(Project.id)).join(Workspace).filter(
+            and_(
+                Project.is_published == True,
+                or_(
+                    Project.creator_id == user_id,
+                    Workspace.owner_id == user_id
+                )
+            )
+        ).scalar()
+        
+        draft_projects = self.db.query(func.count(Project.id)).join(Workspace).filter(
+            and_(
+                Project.status == ProjectStatus.DRAFT,
+                or_(
+                    Project.creator_id == user_id,
+                    Workspace.owner_id == user_id
+                )
+            )
+        ).scalar()
+        
+        return {
+            "total_projects": total_projects,
+            "published_projects": published_projects,
+            "draft_projects": draft_projects,
+            "in_progress_projects": total_projects - published_projects - draft_projects
+        }
