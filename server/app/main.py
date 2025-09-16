@@ -101,7 +101,7 @@ app.include_router(user_router)
 app.include_router(project_router)
 app.include_router(workspace_router)
 app.include_router(flow_router)
-app.include_router(memory_status_router)  # Add memory status router
+# app.include_router(memory_status_router)  # Add memory status router
 
 
 # Startup and shutdown events
