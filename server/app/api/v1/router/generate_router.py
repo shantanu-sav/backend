@@ -2,10 +2,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse, StreamingResponse
 from app.core.security import verify_token
 from app.utils.model_manager import ModelManager
-from ..services.model_service import model_service
-from ..services.streaming_service import StreamingService
+from app.services.v1.model_service import model_service
+from app.services.v1.streaming_service import StreamingService
 from ..services.screenshot_service import ScreenshotService
-from ..schemas.generate import (
+from app.schemas.v1.generate import (
     GenerateRequest,
     GenerateResponse,
     AvailableModelsResponse,
@@ -16,7 +16,7 @@ import uuid
 from app.core.exceptions import AppException
 from sqlalchemy.orm import Session
 from app.models.database import get_db
-from app.api.v1.services.user_service import UserService
+from app.services.v1.user_service import UserService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Generation"])

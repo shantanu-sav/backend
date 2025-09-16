@@ -11,8 +11,8 @@ from sqlalchemy import and_, or_, func
 from fastapi import HTTPException
 from app.models.workspace import Workspace, WorkspaceMember, WorkspaceInvitation, WorkspaceStatus, MemberRole
 from app.models.user import User
-from app.api.v1.services.user_service import UserService
-from app.api.v1.schemas.workspace import (
+from app.services.v1.user_service import UserService
+from app.schemas.v1.workspace import (
     WorkspaceCreate, 
     WorkspaceUpdate, 
     WorkspaceFilter,

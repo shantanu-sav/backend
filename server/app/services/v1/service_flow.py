@@ -1,8 +1,8 @@
 import sys
 from app.models import User, Workspace, Project
 from app.models.database import SessionLocal
-from app.api.v1.services.user_service import UserService
-from app.api.v1.schemas.user import UserCreate
+from app.services.v1.user_service import UserService
+from app.schemas.v1.user import UserCreate
 
 from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session

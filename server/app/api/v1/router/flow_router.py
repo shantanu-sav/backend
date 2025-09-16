@@ -1,8 +1,8 @@
 from fastapi import APIRouter, HTTPException, Depends
 from typing import Dict, Any
 from sqlalchemy.orm import Session
-from ..services.service_flow import intialize_flow
-from ..schemas.user import UserCreate
+from app.services.v1.service_flow import intialize_flow
+from app.schemas.v1.user import UserCreate
 from app.models.database import get_db
 from app.core.security import verify_token
 
