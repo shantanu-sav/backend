@@ -20,7 +20,7 @@ class ProjectBase(BaseModel):
 class ProjectCreate(ProjectBase):
     """Schema for creating a new project"""
     workspace_id: int = Field(..., description="Workspace ID where project will be created")
-
+    prompt: Optional[str] = None  # Initial prompt for generation
 
 class ProjectUpdate(BaseModel):
     """Schema for updating project information"""
