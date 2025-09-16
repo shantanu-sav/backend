@@ -1,0 +1,29 @@
+from fastapi import APIRouter, HTTPException, Depends
+from typing import Dict, Any
+from sqlalchemy.orm import Session
+from ..services.service_flow import intialize_flow
+from ..schemas.user import UserCreate
+from app.models.database import get_db
+from app.core.security import verify_token
+
+router = APIRouter(prefix="/flow", tags=["Easy Flows"])
+
+@router.post("/initialize")
+async def initialize(
+    data: UserCreate,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+) -> Dict[str, Any]:
+    """
+    Initialize a new flow
+    Creates a user, workspace, project, and establishes relations among them
+    """
+    try:
+        # Convert Pydantic model to dict for the service function
+        user_data = data.dict()
+        result = intialize_flow(user_data, db)
+        return {"success": True, "data": result}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    
+
