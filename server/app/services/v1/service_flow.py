@@ -1,11 +1,8 @@
 import sys
-print (sys.path)
 from app.models import User, Workspace, Project
 from app.models.database import SessionLocal
 from app.api.v1.services.user_service import UserService
 from app.api.v1.schemas.user import UserCreate
-# from app.models.user impor
-
 
 from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
@@ -77,23 +74,3 @@ def intialize_flow(user_data: Dict[str, Any], db: Optional[Session] = None) -> D
         raise e
     finally:
         db.close()
-
-if __name__ == "__main__":
-    print ("miiiinnnnnnn")
-    import time
-    unique_id = str(int(time.time()))
-    test_user_data = {
-                "display_name": "shahid1",
-                "avatar_url": "string.com/shahid",
-                "bio": "string",
-                "vibe_role": "user",
-                "vibe_permissions": {
-                    "additionalProp1": {}
-                },
-                "parent_user_id": "123223",
-                "parent_username": "shahid",
-                "email": "shahidd2@sav.com",
-                "parent_role": "string"
-                }
-    result = intialize_flow(test_user_data)
-    print("Created IDs:", result)

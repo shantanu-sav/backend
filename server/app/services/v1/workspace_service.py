@@ -188,21 +188,13 @@ class WorkspaceService:
         # Resolve user_id from username if provided
         if username and user_id is None:
             user = self.db.query(User).filter(User.parent_username == username).first()
-            if user:
-                user_id = user.id
-
-        workspace = self.get_workspace(workspace_id, user.id)
+            workspace = self.get_workspace(workspace_id, user.id)
         if not workspace:
             return None
         
         # Check if user can edit (owner or admin)
         if not self._check_workspace_edit_access(workspace, user_id):
             raise HTTPException(status_code=403, detail="Access denied")
-        
-        # Check if user can edit (owner or admin)
-        if not self._check_workspace_edit_access(workspace, user_id):
-            raise HTTPException(status_code=403, detail="Access denied")
-        
         # Update fields
         update_data = workspace_data.dict(exclude_unset=True)
         for field, value in update_data.items():
