@@ -10,8 +10,8 @@ from fastapi import HTTPException
 from app.models.project import Project, ProjectGeneration, ProjectStatus, GenerationStatus
 from app.models.workspace import Workspace
 from app.models.user import User
-from app.api.v1.services.user_service import UserService
-from app.api.v1.schemas.project import (
+from app.services.v1.user_service import UserService
+from app.schemas.v1.project import (
     ProjectCreate, 
     ProjectUpdate, 
     ProjectFilter,

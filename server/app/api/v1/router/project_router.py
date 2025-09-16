@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.models.database import get_db
 from app.core.security import verify_token
 from app.models.user import User
-from app.api.v1.schemas.project import (
+from app.schemas.v1.project import (
     ProjectCreate,
     ProjectUpdate,
     ProjectResponse,
@@ -19,7 +19,7 @@ from app.api.v1.schemas.project import (
     ProjectGenerationResponse,
     ProjectGenerationList
 )
-from app.api.v1.services.project_service import ProjectService
+from app.services.v1.project_service import ProjectService
 import logging
 import traceback
 router = APIRouter(prefix="/projects", tags=["projects"])
