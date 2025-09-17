@@ -22,7 +22,7 @@ from urllib.parse import urlparse
 # Ensure scraper module is importable
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from scraper.batch_crawler import BatchCrawlerService, BatchCrawlerOptions
+from .batch_crawler import BatchCrawlerService, BatchCrawlerOptions
 
 
 class SimpleBatchCrawler:

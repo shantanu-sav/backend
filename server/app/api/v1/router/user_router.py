@@ -10,7 +10,7 @@ import logging
 from app.models.database import get_db
 from app.core.security import verify_token
 from app.models.user import User, VibeRole
-from app.api.v1.schemas.user import (
+from app.schemas.v1.user import (
     UserCreate,
     UserUpdate,
     UserProfile,
@@ -20,7 +20,7 @@ from app.api.v1.schemas.user import (
     UserSummary,
     UserUsage
 )
-from app.api.v1.services.user_service import UserService
+from app.services.v1.user_service import UserService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/users", tags=["users"])

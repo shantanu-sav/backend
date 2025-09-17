@@ -1,10 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from app.core.security import verify_token
 from app.utils.model_manager import ModelManager
-from ..services.model_service import model_service
-from ..services.streaming_service import StreamingService
-from ..services.context_service import context_service
-from ..schemas.context_schemas import (
+from app.services.v1.model_service import model_service
+from app.services.v1.streaming_service import StreamingService
+from app.services.v1.context_service import context_service
+from app.schemas.v1.context_schemas import (
     ContextGenerationRequest
 )
 import logging
@@ -14,7 +14,7 @@ from app.core.exceptions import AppException
 from app.data.dummy.poc_questions import QUESTIONS
 from sqlalchemy.orm import Session
 from app.models.database import get_db
-from app.api.v1.services.user_service import UserService
+from app.services.v1.user_service import UserService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Generation"])
