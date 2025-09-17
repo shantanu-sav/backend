@@ -30,7 +30,6 @@ class UserService:
             )
         ).first()
         if existing_user:
-            print("existing user", existing_user)
             return existing_user
         # if existing_user:
         #     raise HTTPException(

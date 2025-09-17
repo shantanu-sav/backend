@@ -8,6 +8,10 @@ from app.schemas.v1.workspace import WorkspaceCreate
 
 from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
+import re
+import time
+import hashlib
+        
 
 def intialize_flow(user_data: Dict[str, Any], db: Optional[Session] = None) -> Dict[str, int]:
     """
@@ -33,9 +37,6 @@ def intialize_flow(user_data: Dict[str, Any], db: Optional[Session] = None) -> D
         user = service.create_user(user_create)
 
         # Create Workspace and relate to User
-        import re
-        import time
-        import hashlib
         
         # Create a safe unique suffix from email
         email_hash = hashlib.md5(user.email.encode()).hexdigest()[:8]
@@ -76,7 +77,6 @@ def intialize_flow(user_data: Dict[str, Any], db: Optional[Session] = None) -> D
             "project_id": project.project_uid
         }
     except Exception as e:
-        print("Error occurred while creating user, workspace, and project:", e)
         db.rollback()
         raise e
     finally:

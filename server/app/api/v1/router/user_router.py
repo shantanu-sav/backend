@@ -36,7 +36,6 @@ async def create_user(
     service = UserService(db)
     
     # Get current user and check admin privileges
-    # current_user = service.get_user_from_user_info(user_info)
     logger.info(f"Current user_data: {user_data}")
     user = service.create_user(user_data)
     # if not current_user or current_user.vibe_role != VibeRole.ADMIN:
