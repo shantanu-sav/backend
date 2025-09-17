@@ -320,17 +320,9 @@ class StreamingService:
                     app_url = result['urls']['app_url']
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_id': project_id, 'content': app_url}})}\n\n"
                     
-                    # Take screenshot silently in background
+                    # Take screenshot silently in background (non-blocking)
                     if screenshot_callback:
-                        try:
-                            logger.info(f"📸 Taking screenshot of deployed website: {app_url}")
-                            screenshot_result = screenshot_callback(app_url)
-                            if screenshot_result.get('success'):
-                                logger.info(f"✅ Screenshot saved: {screenshot_result.get('thumbnail_path')}")
-                            else:
-                                logger.error(f"❌ Screenshot failed: {screenshot_result.get('error', 'Unknown error')}")
-                        except Exception as e:
-                            logger.error(f"❌ Screenshot process failed: {e}")
+                        asyncio.create_task(StreamingService._take_screenshot_async(screenshot_callback, app_url))
                 else:
                     logger.error(f"❌ Deployment failed: {result['error']}")
             final_done_event = {
@@ -343,6 +335,24 @@ class StreamingService:
                 }
             }
             yield f"data: {json.dumps(final_done_event)}\n\n"
+    
+    @staticmethod
+    async def _take_screenshot_async(screenshot_callback: callable, app_url: str):
+        """Take screenshot in background without blocking the main flow"""
+        try:
+            logger.info(f"📸 Taking screenshot of deployed website: {app_url}")
+            
+            # Run screenshot capture in executor to avoid blocking
+            loop = asyncio.get_event_loop()
+            screenshot_result = await loop.run_in_executor(None, screenshot_callback, app_url)
+            
+            if screenshot_result.get('success'):
+                logger.info(f"✅ Screenshot saved: {screenshot_result.get('thumbnail_path')}")
+            else:
+                logger.error(f"❌ Screenshot failed: {screenshot_result.get('error', 'Unknown error')}")
+                
+        except Exception as e:
+            logger.error(f"❌ Background screenshot process failed: {e}")
     
     @staticmethod
     async def _save_artifact_files(files: dict, project_id: str):
