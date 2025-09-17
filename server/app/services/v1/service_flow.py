@@ -2,10 +2,16 @@ import sys
 from app.models import User, Workspace, Project
 from app.models.database import SessionLocal
 from app.services.v1.user_service import UserService
+from app.services.v1.workspace_service import WorkspaceService
 from app.schemas.v1.user import UserCreate
+from app.schemas.v1.workspace import WorkspaceCreate
 
 from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
+import re
+import time
+import hashlib
+        
 
 def intialize_flow(user_data: Dict[str, Any], db: Optional[Session] = None) -> Dict[str, int]:
     """
@@ -26,29 +32,34 @@ def intialize_flow(user_data: Dict[str, Any], db: Optional[Session] = None) -> D
     try:
         # Create User
         service = UserService(db)
+        workspace_service = WorkspaceService(db)
         user_create = UserCreate(**user_data)
         user = service.create_user(user_create)
-         # Get user.id
 
         # Create Workspace and relate to User
-        import re
-        import time
-        unique_suffix = str(int(time.time()))
+        
+        # Create a safe unique suffix from email
+        email_hash = hashlib.md5(user.email.encode()).hexdigest()[:8]
+        unique_suffix = email_hash
+        
         workspace_name = f"{user.display_name}'s Workspace"
+        # Clean the workspace name and make it slug-friendly
         workspace_slug = re.sub(r'[^a-zA-Z0-9]+', '-', workspace_name.lower()).strip('-')
         workspace_slug = f"{workspace_slug}-{unique_suffix}"  # Make it unique
-        workspace = Workspace(
-            name=workspace_name, 
-            slug=workspace_slug,
-            owner_id=user.id
-        )
-        db.add(workspace)
-        db.flush()  # Get workspace.id
-
-        # Create Project and relate to Workspace
+        
+        # Clean project name and make it slug-friendly
         project_name = f"{user.display_name}'s Project"
         project_slug = re.sub(r'[^a-zA-Z0-9]+', '-', project_name.lower()).strip('-')
         project_slug = f"{project_slug}-{unique_suffix}"  # Make it unique
+
+        workspace_create = WorkspaceCreate(
+            name=workspace_name,
+            slug=workspace_slug,
+            owner_id=user.id
+        )
+        workspace = workspace_service.create_workspace(workspace_create, user_id=user.id)
+
+        # Create Project and relate to Workspace
         project = Project(
             name=project_name,
             slug=project_slug,
@@ -58,9 +69,6 @@ def intialize_flow(user_data: Dict[str, Any], db: Optional[Session] = None) -> D
         db.add(project)
         db.flush()  # Get project.id
 
-        # Optionally, relate user to project (if model supports)
-        # project.users.append(user)  # If many-to-many
-
         db.commit()
 
         return {
@@ -69,7 +77,6 @@ def intialize_flow(user_data: Dict[str, Any], db: Optional[Session] = None) -> D
             "project_id": project.project_uid
         }
     except Exception as e:
-        print("Error occurred while creating user, workspace, and project:", e)
         db.rollback()
         raise e
     finally:
