@@ -10,10 +10,10 @@ from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage
 from langchain_core.callbacks import AsyncCallbackHandler
 
-from app.utils.prompt import SystemPrompts
 from app.utils.model_manager import ModelManager
 from deployment.deploy import ReactNodeDeployer
-from app.utils.discussion_prompt import DiscussionPrompts
+from app.prompts.v1.discussion_prompt import DiscussionPrompts
+from app.prompts.v1.website_generation import SystemPrompts
 from .stream_parser_service import StreamingContentParser
 from .memory_service import memory_service
 from .memory_service import MemoryPhase

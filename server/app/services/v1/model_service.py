@@ -1,6 +1,6 @@
 import logging
 from app.utils.model_manager import ModelManager
-from ..schemas.generate import (
+from app.schemas.v1.generate import (
     GenerateRequest,
     GenerateResponse,
     AvailableModelsResponse,

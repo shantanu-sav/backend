@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from app.core.security import verify_token
-from ..services.memory_service import memory_service, MemoryPhase
-from ..schemas.memory_schemas import MemoryStatusResponse, ProjectMemoryStatus
+from app.services.v1.memory_service import memory_service, MemoryPhase
+from app.schemas.v1.memory_schemas import MemoryStatusResponse, ProjectMemoryStatus
 import logging
 import json
 from pathlib import Path

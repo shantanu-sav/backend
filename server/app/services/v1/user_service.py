@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_, func
 from fastapi import HTTPException
 from app.models.user import User, UserStatus, VibeRole
-from app.api.v1.schemas.user import (
+from app.schemas.v1.user import (
     UserCreate, 
     UserUpdate, 
     UserFilter
@@ -29,12 +29,13 @@ class UserService:
                 User.email == user_data.email
             )
         ).first()
-        
         if existing_user:
-            raise HTTPException(
-                status_code=400,
-                detail="User with this parent_user_id or email already exists"
-            )
+            return existing_user
+        # if existing_user:
+        #     raise HTTPException(
+        #         status_code=400,
+        #         detail="User with this parent_user_id or email already exists"
+        #     )
         
         # Create the user
         db_user = User(
