@@ -66,7 +66,7 @@ def intialize_flow(user_data: Dict[str, Any], db: Optional[Session] = None) -> D
         return {
             "user_id": user.id,
             "workspace_id": workspace.id,
-            "project_id": project.project_uid
+            "project_uid": project.project_uid
         }
     except Exception as e:
         print("Error occurred while creating user, workspace, and project:", e)

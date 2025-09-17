@@ -106,7 +106,8 @@ async def generate_website_stream(
     request: GenerateRequest,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token),
-    project_id: str = None
+    project_id: int = None,
+    workspace_id: int = None
 ):
     """
     Streaming endpoint with LangChain memory-based context
@@ -142,6 +143,7 @@ async def generate_website_stream(
                 user_id=user_id,
                 model=request.model.lower(),
                 project_id=final_project_id,
+                workspace_id=workspace_id,
                 ischat=isChat,
                 session_id=session_id,
                 selected_element=request.selected_element,

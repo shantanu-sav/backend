@@ -1,9 +1,13 @@
 import re
 import uuid
 import logging
+import asyncio
+import time
+from datetime import datetime
 from typing import Dict, Optional, List
 from dataclasses import dataclass, field
 from enum import Enum
+from app.services.chat_history_service import ChatHistoryService
 
 logger = logging.getLogger(__name__)
 
@@ -23,9 +27,9 @@ class ParsedContent:
     current_action: Optional[Dict] = None
 
 class StreamingContentParser:
-    """Generic streaming parser with message_id and is_done format"""
-    
-    def __init__(self):
+    """Zero-latency streaming parser with memory-only chat history tracking"""
+
+    def __init__(self, workspace_id: int = None, user_id: int = None, project_id: str = None):
         self.buffer = ""
         self.current_section = None
         self.content = ParsedContent()
@@ -37,6 +41,21 @@ class StreamingContentParser:
         self.message_id = f"aimsg_{str(uuid.uuid4()).replace('-', '')[:20]}"
         self.detected_files = set()  # Track already detected files
         self.suggestions_detected = False  # Track if suggestions section started
+        
+        # Chat history tracking - memory only, zero external calls
+        self.user_id = user_id
+        self.project_id = project_id
+        self.workspace_id = workspace_id  # Default workspace_id
+        self.user_prompt = ""  # Store user prompt for chat history
+        self.chat_mode_content = ""  # Store chat mode content
+        self.accumulated_chat_data = {
+            "message_id": self.message_id,
+            "thought": "",
+            "reasoning": "",
+            "suggestions": "",
+            "files": [],
+            "timestamp": time.time()
+        }
         
         # Regex patterns for section detection
         self.patterns = {
@@ -53,7 +72,7 @@ class StreamingContentParser:
         }
     
     def process_token(self, token: str):
-        """Process tokens with generic streaming format"""
+        """Process tokens with zero-latency - pure memory operations only"""
         self.buffer += token
         events = []
         
@@ -80,6 +99,9 @@ class StreamingContentParser:
                             "is_done": False,
                         }
                     })
+                    
+                    # Zero-latency: just accumulate in memory
+                    self.accumulated_chat_data["thought"] += new_content
                     self.last_streamed_thought = thought_content
         
         # Stream incremental REASONING content
@@ -97,6 +119,9 @@ class StreamingContentParser:
                             "is_done": False,
                         }
                     })
+                    
+                    # Zero-latency: just accumulate in memory
+                    self.accumulated_chat_data["reasoning"] += new_content
                     self.last_streamed_reasoning = reasoning_content
         
         # Independent suggestions detection (doesn't interfere with artifact flow)
@@ -118,6 +143,9 @@ class StreamingContentParser:
                             "is_done": False,
                         }
                     })
+                    
+                    # Zero-latency: just accumulate in memory
+                    self.accumulated_chat_data["suggestions"] += new_content
                     self.last_streamed_suggestions = suggestions_content
         
         # Detect artifact silently (no streaming)
@@ -137,7 +165,7 @@ class StreamingContentParser:
         return events
     
     def _detect_new_files(self):
-        """Detect and stream new file events"""
+        """Zero-latency file detection with memory-only accumulation"""
         events = []
         
         # Find all file actions in the current buffer
@@ -159,6 +187,10 @@ class StreamingContentParser:
                         "is_done": False,
                     }
                 })
+                
+                # Zero-latency: just accumulate in memory
+                if clean_path not in self.accumulated_chat_data["files"]:
+                    self.accumulated_chat_data["files"].append(clean_path)
         
         return events
     
@@ -304,3 +336,39 @@ class StreamingContentParser:
                 "files_saved": files_saved
             }
         }
+    
+    def finalize_chat_history(self):
+        """Save accumulated chat history only at the very end"""
+        
+        # Use simple timestamp instead of complex formatting
+        current_timestamp = time.time()
+       
+        asyncio.create_task(
+            ChatHistoryService.save_final_accumulated_data(
+                self.project_id,
+                self.user_id,
+                self.workspace_id,
+                {
+                    "chat_history": [
+                        {
+                            "message_id": self.accumulated_chat_data["message_id"],
+                            "sender": "user",
+                            "prompt": self.user_prompt,
+                            "time": current_timestamp
+                        },
+                        {
+                            "message_id": self.accumulated_chat_data["message_id"],
+                            "sender": "assistant",
+                            "ai_response": {
+                                "thought": self.accumulated_chat_data["thought"].strip(),
+                                "reasoning": self.accumulated_chat_data["reasoning"].strip(),
+                                "suggestions": self.accumulated_chat_data["suggestions"].strip(),
+                                "files": self.accumulated_chat_data["files"],
+                                "chat": self.chat_mode_content.strip()  # Add chat data for chat mode
+                            },
+                            "time": current_timestamp
+                        }
+                    ]
+                }
+            )
+        )

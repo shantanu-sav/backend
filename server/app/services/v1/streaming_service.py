@@ -82,10 +82,11 @@ class StreamingService:
         prompt: str, 
         user_id: int, 
         model: str = "claude", 
-        project_id: str = None,
+        project_id: int = None,
         ischat: bool = False,
         session_id: str = None,
-        selected_element: dict = None
+        selected_element: dict = None,
+        workspace_id: int = None
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
         
@@ -95,8 +96,9 @@ class StreamingService:
             StreamingService._simple_cleanup()
         
         queue = asyncio.Queue()
-        parser = StreamingContentParser()
+        parser = StreamingContentParser(workspace_id=workspace_id, user_id=user_id, project_id=project_id)
         ai_response_content = ""  # Track full AI response for memory storage
+        chat_mode_content = ""  # Track chat mode content for JSON
 
         # Initialize the deployer with error handling
         try:
@@ -196,6 +198,8 @@ class StreamingService:
                         
                         # In chat mode, skip artifact parsing since we don't want file generation
                         if ischat:
+                            # Accumulate chat content for JSON storage
+                            chat_mode_content += event["content"]
                             # Simple text streaming for chat mode - no artifact processing
                             yield f"data: {json.dumps({'event': 'text', 'data': {'content': event['content']}})}\n\n"
                         else:
@@ -298,6 +302,11 @@ class StreamingService:
             yield f"data: {json.dumps(error_event)}\n\n"
         
         finally:
+            # Save chat history before cleanup with user prompt
+            parser.user_prompt = prompt  # Pass the user prompt to parser
+            parser.chat_mode_content = chat_mode_content if ischat else ""  # Pass chat content for chat mode
+            parser.finalize_chat_history()
+            
             logger.info("🔚 Stream generation finished")
             logger.info(f"Preview process started for project {project_id} {project_path}")
 
