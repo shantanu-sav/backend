@@ -8,7 +8,7 @@ import requests
 import logging
 from typing import List, Dict, Optional
 from urllib.parse import urlparse
-from ..api.v1.services.context_logging import get_logger
+from ..services.v1.context_logging import get_logger
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
 
 logger = get_logger(__name__)

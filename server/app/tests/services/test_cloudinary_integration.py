@@ -22,7 +22,7 @@ mock_modules = {
     'app.prompts.poc_prompts': Mock(), 
     'app.core.exceptions': Mock(),
     'app.data.dummy.poc_questions': Mock(),
-    'app.api.v1.services.memory_service': Mock(),
+    'app.services.v1.memory_service': Mock(),
 }
 
 # Create mock classes
@@ -37,9 +37,10 @@ class MockMemoryService:
 # Import the actual services after mocking dependencies
 with patch.dict('sys.modules', mock_modules):
     with patch('app.utils.model_manager.ModelManager', MockModelManager), \
-         patch('app.api.v1.services.memory_service.memory_service', MockMemoryService()):
-        from app.api.v1.services.context_service import ContextService
-        from app.api.v1.services.cloudinary_service import CloudinaryService
+         patch('app.services.v1.memory_service.memory_service', MockMemoryService()):
+        from app.services.v1.context_service import ContextService
+        from app.services.v1.cloudinary_service import CloudinaryService
+        from app.utils.context_utils import extract_image_urls, extract_crawled_image_urls, replace_urls_with_cloudinary
 
 
 class TestCloudinaryIntegration:
@@ -70,8 +71,8 @@ class TestCloudinaryIntegration:
         </savimg>
         """
         
-        # Use the actual function from ContextService
-        image_urls = context_service._extract_image_urls(generated_content)
+        # Use the actual function from context_utils
+        image_urls = extract_image_urls(generated_content)
         
         assert len(image_urls) == 3
         assert "https://example.com/hero.jpg" in image_urls
@@ -87,15 +88,15 @@ class TestCloudinaryIntegration:
         </crwalimg>
         """
         
-        # Use the actual function from ContextService
-        crawled_urls = context_service._extract_crawled_image_urls(extra_context)
+        # Use the actual function from context_utils
+        crawled_urls = extract_crawled_image_urls(extra_context)
         
         assert len(crawled_urls) == 2
         assert "https://scraped.com/gallery1.jpg" in crawled_urls
         assert "https://scraped.com/gallery2.png" in crawled_urls
 
     @pytest.mark.asyncio
-    @patch('app.api.v1.services.cloudinary_service.cloudinary')
+    @patch('app.services.v1.cloudinary_service.cloudinary')
     async def test_image_processing_and_upload(self, mock_cloudinary):
         """Ensure that each extracted image is parsed and uploaded to Cloudinary."""
         # Mock the cloudinary module completely
@@ -110,7 +111,7 @@ class TestCloudinaryIntegration:
         }
         
         # Import and create CloudinaryService after mocking
-        from app.api.v1.services.cloudinary_service import CloudinaryService
+        from app.services.v1.cloudinary_service import CloudinaryService
         cloudinary_service = CloudinaryService()
         
         # Use the actual CloudinaryService upload_image function
@@ -164,8 +165,8 @@ class TestCloudinaryIntegration:
         <useimg>https://res.cloudinary.com/demo/new3.jpg</useimg>
         """
         
-        # Use the actual URL replacement function from ContextService
-        updated_content = await context_service._replace_urls_with_cloudinary(
+        # Use the actual URL replacement function from context_utils
+        updated_content = await replace_urls_with_cloudinary(
             original_content, image_urls, crawled_urls, cloudinary_useimg_tags
         )
         
@@ -187,8 +188,8 @@ class TestCloudinaryIntegration:
         extra_context = "<crwalimg>\nhttps://scraped.com/image2.jpg\n</crwalimg>"
         
         # Use actual extraction functions
-        image_urls = context_service._extract_image_urls(generated_content)
-        crawled_urls = context_service._extract_crawled_image_urls(extra_context)
+        image_urls = extract_image_urls(generated_content)
+        crawled_urls = extract_crawled_image_urls(extra_context)
         
         # Step 2: Simulate Cloudinary upload response
         cloudinary_useimg_tags = """
@@ -198,7 +199,7 @@ class TestCloudinaryIntegration:
         
         # Step 3: Use actual URL replacement function
         combined_content = generated_content + "\n" + extra_context
-        final_content = await context_service._replace_urls_with_cloudinary(
+        final_content = await replace_urls_with_cloudinary(
             combined_content, image_urls, crawled_urls, cloudinary_useimg_tags
         )
         
