@@ -32,7 +32,7 @@ class WorkspaceService:
     def create_workspace(self, workspace_data: WorkspaceCreate, user_info: dict) -> Workspace:
         """Create a new workspace"""
         
-        user = UserService(self.db).get_user_from_user_info(user_info=user_info)
+        user = UserService(self.db).get_user_from_user_info(user_info=user_info).id
         logging.info(f"workspace user_id: {user.id}")
         # Generate slug if not provided
         slug = workspace_data.slug

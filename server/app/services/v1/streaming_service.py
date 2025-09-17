@@ -5,6 +5,7 @@ import threading
 from pathlib import Path
 from typing import AsyncGenerator
 import time
+from fastapi import HTTPException, status
 
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage
@@ -17,6 +18,10 @@ from app.prompts.v1.website_generation import SystemPrompts
 from .stream_parser_service import StreamingContentParser
 from .memory_service import memory_service
 from .memory_service import MemoryPhase
+
+
+#import tables
+from app.models.project import Project
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +91,8 @@ class StreamingService:
         ischat: bool = False,
         session_id: str = None,
         selected_element: dict = None,
-        workspace_id: int = None
+        workspace_id: int = None,
+        db = None
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
         
@@ -328,6 +334,35 @@ class StreamingService:
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_id': project_id, 'content': result['urls']['app_url']}})}\n\n"
                 else:
                     logger.error(f"❌ Deployment failed: {result['error']}")
+
+            #update the project table with preview url if deployment successful
+            if project_id and result.get('success'):
+                try:
+                    # First get project ID from project table using UUID
+                    project_record = db.query(Project).filter(
+                        Project.uuid == project_id,
+                        Project.user_id == user_id
+                    ).first()
+                    
+                    if not project_record:
+                        raise HTTPException(
+                            status_code=status.HTTP_404_NOT_FOUND,
+                            detail="Project not found"
+                        )
+                    
+                    # Update preview URL in project table
+                    preview_url = result['urls']['app_url']
+                    project_record.preview_url = preview_url
+                    db.commit()
+                    
+                    logger.info(f"✅ Updated project {project_id} with preview URL: {preview_url}")
+
+                except Exception as e:
+                    logger.error(f"Failed to update project for preview URL update: {e}")
+                    db.rollback()
+                finally:
+                    db.close()
+                                        
             final_done_event = {
                 "event": "done",
                 "data": {

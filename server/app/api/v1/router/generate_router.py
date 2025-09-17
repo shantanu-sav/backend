@@ -2,8 +2,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse, StreamingResponse
 from app.core.security import verify_token
 from app.utils.model_manager import ModelManager
-from app.services.v1.model_service import model_service
-from app.services.v1.streaming_service import StreamingService
 from app.schemas.v1.generate import (
     GenerateRequest,
     GenerateResponse,
@@ -15,7 +13,15 @@ import uuid
 from app.core.exceptions import AppException
 from sqlalchemy.orm import Session
 from app.models.database import get_db
+
+#import services
+from app.models.chat_history import ChatHistory
 from app.services.v1.user_service import UserService
+from app.services.v1.streaming_service import StreamingService
+from app.services.v1 import model_service
+
+#import tables
+from app.models.project import Project
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Generation"])
@@ -147,6 +153,7 @@ async def generate_website_stream(
                 ischat=isChat,
                 session_id=session_id,
                 selected_element=request.selected_element,
+                db=db
             ),
             media_type="text/event-stream",
             headers={
@@ -162,3 +169,68 @@ async def generate_website_stream(
     except Exception as e:
         logger.error(f"Stream request error: {e}")
         raise AppException(400, "Invalid request", "BAD_REQUEST")
+    
+
+
+
+@router.get("/generate/{project_uid}")
+async def get_generated_content(
+    project_uid: str,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Get generated content and chat history for a project.
+    """
+    try:
+        # Get user ID efficiently
+        service = UserService(db)
+        user_id = service.get_user_from_user_info(user_info)
+        
+        # First get project ID from project table using UUID
+       
+        project_record = db.query(Project).filter(
+            Project.uuid == project_uid,
+            Project.user_id == user_id
+        ).first()
+        
+        if not project_record:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Project not found"
+            )
+        #fetch this data from project table
+        project_id = project_record.id
+        preview_url = project_record.preview_url
+        
+        # Single query to get chat history using project ID
+        
+        chat_record = db.query(ChatHistory).filter(
+            ChatHistory.project_id == project_id,
+            ChatHistory.user_id == user_id
+        ).first()
+        
+        if not chat_record:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Chat history not found"
+            )
+        
+        
+        
+        # Return data directly from database
+        return {
+            "project_id": project_uid,
+            "preview_url": preview_url,
+            "chat_history": chat_record.chat_history.get("chat_history", []),
+            "workspace_id": chat_record.workspace_id,
+            "created_at": chat_record.created_at.isoformat(),
+            "updated_at": chat_record.updated_at.isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"Error fetching project {project_uid}: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch project data"
+        )
