@@ -71,12 +71,14 @@ class UserService:
         Assumes 'sub' format: 'user:<parent_user_id>:...'
         """
         sub = user_info.get('sub')
+        logging.info(f"user_info sub: {sub}")
         if not sub or not sub.startswith('user:'):
             return None
         parts = sub.split(':')
         if len(parts) < 2:
             return None
         parent_user_id = parts[1]
+        logging.info(f"Extracted parent_user_id: {parent_user_id}")
         return self.get_user_by_parent_id(parent_user_id)
 
     def get_user(self, user_id: int) -> Optional[User]:
