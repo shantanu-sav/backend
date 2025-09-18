@@ -46,8 +46,6 @@ def intialize_flow(user_data: Dict[str, Any], user_info: dict, db: Optional[Sess
     try:
         # Create User
         #check user_data contains same user_id as jwt
-        print (user_data,user_info)
-        # user_info.get("sub")
         user_details = parse_user_string(user_info.get("sub",""))
         if user_data.get("parent_user_id") != user_details["parent_user_id"]:
             raise ValueError("User ID mismatch between token and provided data")
