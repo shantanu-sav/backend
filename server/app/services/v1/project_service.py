@@ -202,6 +202,21 @@ class ProjectService:
         update_data = project_data.dict(exclude_unset=True)
         for field, value in update_data.items():
             if field == 'name' and value != project.name:
+                # Check for duplicate project name within the same workspace
+                existing_project = self.db.query(Project).filter(
+                    and_(
+                        Project.name == value,
+                        Project.workspace_id == project.workspace_id,
+                        Project.id != project_id  # Exclude current project
+                    )
+                ).first()
+                
+                if existing_project:
+                    raise HTTPException(
+                        status_code=409, 
+                        detail=f"A project with name '{value}' already exists in this workspace"
+                    )
+                
                 # Update slug if name changed
                 project.slug = self._generate_slug(value, project.workspace_id)
             setattr(project, field, value)
