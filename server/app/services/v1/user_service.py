@@ -31,12 +31,7 @@ class UserService:
         ).first()
         if existing_user:
             return existing_user
-        # if existing_user:
-        #     raise HTTPException(
-        #         status_code=400,
-        #         detail="User with this parent_user_id or email already exists"
-        #     )
-        
+
         # Create the user
         db_user = User(
             parent_user_id=user_data.parent_user_id,
