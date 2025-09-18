@@ -354,7 +354,7 @@ SUGGESTIONS:
       server: {
         port: 3000,
         proxy: {
-          '/vibe': {
+          '/api': {
             target: 'http://localhost:5000',
             changeOrigin: true,
           },
