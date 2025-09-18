@@ -173,11 +173,7 @@ class ProjectService:
         project = self.get_project_user_info(project_id, user_info)
         if not project:
             return None
-        
-        # # Check if user can edit (creator or workspace owner)
-        # if project.creator_id != user_id and project.workspace.owner_id != user_id:
-        #     raise HTTPException(status_code=403, detail="Access denied")
-        
+
         # Update fields
         update_data = project_data.dict(exclude_unset=True)
         for field, value in update_data.items():
