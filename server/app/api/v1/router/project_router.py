@@ -92,7 +92,7 @@ async def get_project(
     """Get a project by ID or UID"""
     service = ProjectService(db)
     project_id = service.resolve_project_id(project_identifier, user_info)
-    project = service.get_project_user_info(project_id, user_info=user_info)
+    project, user_id = service.get_project_user_info(project_id, user_info=user_info)
 
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
