@@ -63,7 +63,7 @@ def create_database_engine(database_url: str, debug: bool = False) -> Engine:
             },
             poolclass=StaticPool,
             pool_pre_ping=pool_pre_ping,
-            echo=debug or enable_query_logging,
+            echo=False,
             # SQLite specific optimizations
             execution_options={
                 "isolation_level": "AUTOCOMMIT"
@@ -99,7 +99,7 @@ def create_database_engine(database_url: str, debug: bool = False) -> Engine:
             pool_recycle=pool_recycle,
             pool_pre_ping=pool_pre_ping,
             # Performance settings
-            echo=debug or enable_query_logging,
+            echo=False,
             echo_pool=debug,
             # Connection arguments
             connect_args={
