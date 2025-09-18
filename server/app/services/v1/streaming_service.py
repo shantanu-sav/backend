@@ -17,6 +17,7 @@ from app.prompts.v1.website_generation import SystemPrompts
 from .stream_parser_service import StreamingContentParser
 from .memory_service import memory_service
 from .memory_service import MemoryPhase
+from .screenshot_service import ScreenshotService
 
 logger = logging.getLogger(__name__)
 
@@ -85,8 +86,7 @@ class StreamingService:
         project_id: str = None,
         ischat: bool = False,
         session_id: str = None,
-        selected_element: dict = None,
-        screenshot_callback: callable = None
+        selected_element: dict = None
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
         
@@ -98,6 +98,7 @@ class StreamingService:
         queue = asyncio.Queue()
         parser = StreamingContentParser()
         ai_response_content = ""  # Track full AI response for memory storage
+        screenshot_service = ScreenshotService()  # Initialize screenshot service
 
         # Initialize the deployer with error handling
         try:
@@ -321,8 +322,7 @@ class StreamingService:
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_id': project_id, 'content': app_url}})}\n\n"
                     
                     # Take screenshot silently in background (non-blocking)
-                    if screenshot_callback:
-                        asyncio.create_task(StreamingService._take_screenshot_async(screenshot_callback, app_url))
+                    asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url))
                 else:
                     logger.error(f"❌ Deployment failed: {result['error']}")
             final_done_event = {
@@ -337,14 +337,13 @@ class StreamingService:
             yield f"data: {json.dumps(final_done_event)}\n\n"
     
     @staticmethod
-    async def _take_screenshot_async(screenshot_callback: callable, app_url: str):
+    async def _take_screenshot_async(screenshot_service: ScreenshotService, app_url: str):
         """Take screenshot in background without blocking the main flow"""
         try:
             logger.info(f"📸 Taking screenshot of deployed website: {app_url}")
             
-            # Run screenshot capture in executor to avoid blocking
-            loop = asyncio.get_event_loop()
-            screenshot_result = await loop.run_in_executor(None, screenshot_callback, app_url)
+            # Run screenshot capture using asyncio.to_thread for better async handling
+            screenshot_result = await asyncio.to_thread(screenshot_service.take_website_screenshot, app_url)
             
             if screenshot_result.get('success'):
                 logger.info(f"✅ Screenshot saved: {screenshot_result.get('thumbnail_path')}")
