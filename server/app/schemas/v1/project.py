@@ -49,6 +49,7 @@ class ProjectResponse(ProjectBase):
     created_at: datetime
     updated_at: datetime
     published_at: Optional[datetime]
+    project_uid: str
     
     # Relationships
     workspace_name: Optional[str] = None
