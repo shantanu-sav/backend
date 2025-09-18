@@ -31,8 +31,6 @@ class ProjectService:
         creator_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
         logging.info(f"creator_id: {creator_id}")
         # Check if workspace exists and user has access
-        print(f"creator_id: {creator_id}")
-
         workspace = self.db.query(Workspace).filter(Workspace.id == project_data.workspace_id).first()
         if not workspace:
             raise HTTPException(status_code=404, detail="Workspace not found")
@@ -80,7 +78,7 @@ class ProjectService:
         
         return db_project
     
-    def get_project(self, project_id: int, user_info: dict) -> Optional[Project]:
+    def get_project_user_info(self, project_id: int, user_info: dict) -> Optional[Project]:
         """Get a project by ID with access control"""
         project = self.db.query(Project).options(
             joinedload(Project.workspace),
@@ -170,16 +168,12 @@ class ProjectService:
         projects = query.all()
         return projects, total
     
-    def update_project(self, project_id: int, project_data: ProjectUpdate, user_id: int) -> Optional[Project]:
+    def update_project(self, project_id: int, project_data: ProjectUpdate, user_info: dict) -> Optional[Project]:
         """Update a project"""
-        project = self.get_project(project_id, user_id)
+        project = self.get_project_user_info(project_id, user_info)
         if not project:
             return None
-        
-        # Check if user can edit (creator or workspace owner)
-        if project.creator_id != user_id and project.workspace.owner_id != user_id:
-            raise HTTPException(status_code=403, detail="Access denied")
-        
+
         # Update fields
         update_data = project_data.dict(exclude_unset=True)
         for field, value in update_data.items():
@@ -192,16 +186,17 @@ class ProjectService:
         self.db.refresh(project)
         
         return project
-    
-    def delete_project(self, project_id: int, user_id: int) -> bool:
+
+    def delete_project(self, project_id: int, user_info: dict) -> bool:
         """Delete a project"""
-        project = self.get_project(project_id, user_id)
+        
+        project = self.get_project_user_info(project_id, user_info)
         if not project:
             return False
         
-        # Check if user can delete (creator or workspace owner)
-        if project.creator_id != user_id and project.workspace.owner_id != user_id:
-            raise HTTPException(status_code=403, detail="Access denied")
+        # # Check if user can delete (creator or workspace owner)
+        # if project.creator_id != user_id and project.workspace.owner_id != user_id:
+        #     raise HTTPException(status_code=403, detail="Access denied")
         
         self.db.delete(project)
         self.db.commit()

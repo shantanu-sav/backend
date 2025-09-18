@@ -13,7 +13,7 @@ from .base import Base
 
 def generate_project_uid():
     """Generate a 6-digit alphanumeric unique ID for project"""
-    return ''.join(random.choices(string.ascii_uppercase + string.digits, k=6))
+    return ''.join(random.choices(string.ascii_uppercase + string.digits, k=6)).lower()
 
 
 class ProjectType(str, Enum):
