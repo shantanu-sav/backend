@@ -125,12 +125,12 @@ async def update_project(
     """Update a project"""
     service = ProjectService(db)
     project_id = resolve_project_id(project_identifier, service, user_info)
+    print ("ppppproject.  ", project_id)
+    # # Check if user has permission to update
+    # if not service.can_user_update_project(project_id, 999):
+    #     raise HTTPException(status_code=403, detail="Access denied")
     
-    # Check if user has permission to update
-    if not service.can_user_update_project(project_id, 999):
-        raise HTTPException(status_code=403, detail="Access denied")
-    
-    project = service.update_project(project_id, project_data, 999)
+    project = service.update_project(project_id, project_data, user_info=user_info )
     
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
