@@ -2,7 +2,7 @@
 Project API routes for CRUD operations
 """
 import math
-from typing import Optional
+from typing import Optional, Union
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
@@ -23,6 +23,7 @@ from app.services.v1.project_service import ProjectService
 import logging
 import traceback
 router = APIRouter(prefix="/projects", tags=["projects"])
+
 
 
 @router.post("/", response_model=ProjectResponse)
@@ -82,14 +83,15 @@ async def get_projects(
     )
 
 
-@router.get("/{project_id}", response_model=ProjectResponse)
+@router.get("/{project_identifier}", response_model=ProjectResponse)
 async def get_project(
-    project_id: int,
+    project_identifier: str,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
-    """Get a project by ID"""
+    """Get a project by ID or UID"""
     service = ProjectService(db)
+    project_id = service.resolve_project_id(project_identifier, user_info)
     project = service.get_project_user_info(project_id, user_info=user_info)
 
     if not project:
@@ -98,42 +100,177 @@ async def get_project(
     return project
 
 
-@router.put("/{project_id}", response_model=ProjectResponse)
+@router.put("/{project_identifier}", response_model=ProjectResponse)
 async def update_project(
-    project_id: int,
+    project_identifier: str,
     project_data: ProjectUpdate,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
     """Update a project"""
     service = ProjectService(db)
-    project = service.update_project(project_id, project_data, user_info=user_info)
+    project_id = service.resolve_project_id(project_identifier, user_info)
 
+    # # Check if user has permission to update
+    # if not service.can_user_update_project(project_id, 999):
+    #     raise HTTPException(status_code=403, detail="Access denied")
+    #TODO Check if project belongs to user
+    project = service.update_project(project_id, project_data, user_info=user_info )
+    
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     
     return project
 
 
-@router.delete("/{project_id}")
+@router.delete("/{project_identifier}")
 async def delete_project(
-    project_id: int,
+    project_identifier: str,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
     """Delete a project"""
     service = ProjectService(db)
-    
-    success = service.delete_project(project_id, user_info=user_info)
+    project_id = service.resolve_project_id(project_identifier, user_info)
+
+    # Check if user has permission to delete
+    # if not service.can_user_delete_project(project_id, user_info):
+    #     raise HTTPException(status_code=403, detail="Access denied")
+
+    success = service.delete_project(project_id, user_info)
     
     if not success:
         raise HTTPException(status_code=404, detail="Project not found")
     
     return {"message": "Project deleted successfully"}
 
-@router.post("/{project_id}/clone", response_model=ProjectResponse)
+
+@router.post("/{project_identifier}/generations", response_model=ProjectGenerationResponse)
+async def create_project_generation(
+    project_identifier: str,
+    generation_data: ProjectGenerationCreate,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Create a new project generation/version"""
+    service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
+    
+    # Check if user has access to the project
+    if not service.can_user_access_project(project_id, 999):
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    generation = service.create_project_generation(project_id, generation_data, 999)
+    
+    if not generation:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    return generation
+
+
+@router.get("/{project_identifier}/generations", response_model=ProjectGenerationList)
+async def get_project_generations(
+    project_identifier: str,
+    status: Optional[str] = Query(None, description="Filter by status"),
+    page: int = Query(1, ge=1, description="Page number"),
+    size: int = Query(10, ge=1, le=50, description="Page size"),
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Get project generations/versions with pagination"""
+    service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
+    
+    # Check if user has access to the project
+    if not service.can_user_access_project(project_id, 999):
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    generations, total = service.get_project_generations(project_id, status, page, size)
+    
+    pages = math.ceil(total / size) if total > 0 else 0
+    
+    return ProjectGenerationList(
+        generations=generations,
+        total=total,
+        page=page,
+        size=size,
+        pages=pages
+    )
+
+
+@router.get("/{project_identifier}/generations/{generation_id}", response_model=ProjectGenerationResponse)
+async def get_project_generation(
+    project_identifier: str,
+    generation_id: int,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Get a specific project generation"""
+    service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
+    
+    # Check if user has access to the project
+    if not service.can_user_access_project(project_id, 999):
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    generation = service.get_project_generation(generation_id)
+    
+    if not generation or generation.project_id != project_id:
+        raise HTTPException(status_code=404, detail="Generation not found")
+    
+    return generation
+
+
+@router.put("/{project_identifier}/generations/{generation_id}", response_model=ProjectGenerationResponse)
+async def update_project_generation(
+    project_identifier: str,
+    generation_id: int,
+    generation_data: ProjectGenerationCreate,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Update a project generation"""
+    service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
+    
+    # Check if user has permission to update the project
+    if not service.can_user_update_project(project_id, 999):
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    generation = service.update_project_generation(generation_id, generation_data, 999)
+    
+    if not generation or generation.project_id != project_id:
+        raise HTTPException(status_code=404, detail="Generation not found")
+    
+    return generation
+
+
+@router.delete("/{project_identifier}/generations/{generation_id}")
+async def delete_project_generation(
+    project_identifier: str,
+    generation_id: int,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Delete a project generation"""
+    service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
+    
+    # Check if user has permission to update the project
+    if not service.can_user_update_project(project_id, 999):
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    success = service.delete_project_generation(generation_id, 999)
+    
+    if not success:
+        raise HTTPException(status_code=404, detail="Generation not found")
+    
+    return {"message": "Project generation deleted successfully"}
+
+
+@router.post("/{project_identifier}/clone", response_model=ProjectResponse)
 async def clone_project(
-    project_id: int,
+    project_identifier: str,
     new_name: str = Query(..., description="Name for the cloned project"),
     workspace_id: Optional[int] = Query(None, description="Workspace ID for the clone"),
     db: Session = Depends(get_db),
@@ -141,6 +278,7 @@ async def clone_project(
 ):
     """Clone a project"""
     service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
     
     # Check if user has access to the original project
     if not service.can_user_access_project(project_id, 999):
