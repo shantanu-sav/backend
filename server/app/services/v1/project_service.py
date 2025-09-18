@@ -31,8 +31,6 @@ class ProjectService:
         creator_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
         logging.info(f"creator_id: {creator_id}")
         # Check if workspace exists and user has access
-        print(f"creator_id: {creator_id}")
-
         workspace = self.db.query(Workspace).filter(Workspace.id == project_data.workspace_id).first()
         if not workspace:
             raise HTTPException(status_code=404, detail="Workspace not found")
@@ -80,7 +78,7 @@ class ProjectService:
         
         return db_project
     
-    def get_project(self, project_id: int, user_info: dict) -> Optional[Project]:
+    def get_project_user_info(self, project_id: int, user_info: dict) -> Optional[Project]:
         """Get a project by ID with access control"""
         project = self.db.query(Project).options(
             joinedload(Project.workspace),
@@ -94,6 +92,25 @@ class ProjectService:
         # Check access - creator, workspace owner, or workspace member
         if not self._check_project_access(project, user_id):
             raise HTTPException(status_code=403, detail="Access denied")
+        return project, user_id
+    
+    def get_project_by_uid(self, project_uid: str, user_info: dict) -> Optional[Project]:
+        """Get a project by UID with access control"""
+        project = self.db.query(Project).options(
+            joinedload(Project.workspace),
+            joinedload(Project.creator)
+        ).filter(Project.project_uid == project_uid).first()
+        
+        if not project:
+            return None
+        
+        user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
+        logging.info(f"user_id for UID lookup: {user_id}")
+        
+        # Check access - creator, workspace owner, or workspace member
+        if not self._check_project_access(project, user_id):
+            raise HTTPException(status_code=403, detail="Access denied")
+        
         return project
     
     def get_projects(
@@ -170,13 +187,14 @@ class ProjectService:
         projects = query.all()
         return projects, total
     
-    def update_project(self, project_id: int, project_data: ProjectUpdate, user_id: int) -> Optional[Project]:
+    def update_project(self, project_id: int, project_data: ProjectUpdate, user_info: dict) -> Optional[Project]:
         """Update a project"""
-        project = self.get_project(project_id, user_id)
+        
+        # user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
+        project, user_id = self.get_project_user_info(project_id, user_info=user_info)
         if not project:
             return None
-        
-        # Check if user can edit (creator or workspace owner)
+        # # Check if user can edit (creator or workspace owner)
         if project.creator_id != user_id and project.workspace.owner_id != user_id:
             raise HTTPException(status_code=403, detail="Access denied")
         
@@ -192,17 +210,17 @@ class ProjectService:
         self.db.refresh(project)
         
         return project
-    
-    def delete_project(self, project_id: int, user_id: int) -> bool:
+
+    def delete_project(self, project_id: int, user_info: dict) -> bool:
         """Delete a project"""
-        project = self.get_project(project_id, user_id)
+        
+        project, user_id = self.get_project_user_info(project_id, user_info)
         if not project:
             return False
         
         # Check if user can delete (creator or workspace owner)
         if project.creator_id != user_id and project.workspace.owner_id != user_id:
-            raise HTTPException(status_code=403, detail="Access denied")
-        
+            raise HTTPException(status_code=403, detail="Access denied")       
         self.db.delete(project)
         self.db.commit()
         
@@ -354,3 +372,19 @@ class ProjectService:
             "draft_projects": draft_projects,
             "in_progress_projects": total_projects - published_projects - draft_projects
         }
+    
+    def resolve_project_id(self, project_identifier: str, user_info: dict) -> int:
+        """
+        Resolve project identifier to integer ID.
+        Accepts both integer ID and UID string.
+        """
+        try:
+            # Try to parse as integer first
+            return int(project_identifier)
+        except ValueError:
+            # If not an integer, treat as UID and resolve to ID
+            project = self.get_project_by_uid(project_identifier, user_info=user_info)
+            if not project:
+                raise HTTPException(status_code=404, detail="Project not found")
+            return project.id
+
