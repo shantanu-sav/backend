@@ -25,21 +25,6 @@ import traceback
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
-def resolve_project_id(project_identifier: str, service: ProjectService, user_info: dict) -> int:
-    """
-    Resolve project identifier to integer ID.
-    Accepts both integer ID and UID string.
-    """
-    try:
-        # Try to parse as integer first
-        return int(project_identifier)
-    except ValueError:
-        # If not an integer, treat as UID and resolve to ID
-        project = service.get_project_by_uid(project_identifier, user_info=user_info)
-        if not project:
-            raise HTTPException(status_code=404, detail="Project not found")
-        return project.id
-
 
 @router.post("/", response_model=ProjectResponse)
 async def create_project(
@@ -106,8 +91,8 @@ async def get_project(
 ):
     """Get a project by ID or UID"""
     service = ProjectService(db)
-    project_id = resolve_project_id(project_identifier, service, user_info)
-    project = service.get_project(project_id, user_info=user_info)
+    project_id = service.resolve_project_id(project_identifier, user_info)
+    project = service.get_project_user_info(project_id, user_info=user_info)
 
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -124,12 +109,12 @@ async def update_project(
 ):
     """Update a project"""
     service = ProjectService(db)
-    project_id = resolve_project_id(project_identifier, service, user_info)
-    print ("ppppproject.  ", project_id)
+    project_id = service.resolve_project_id(project_identifier, user_info)
+
     # # Check if user has permission to update
     # if not service.can_user_update_project(project_id, 999):
     #     raise HTTPException(status_code=403, detail="Access denied")
-    
+    #TODO Check if project belongs to user
     project = service.update_project(project_id, project_data, user_info=user_info )
     
     if not project:

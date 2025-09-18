@@ -372,3 +372,19 @@ class ProjectService:
             "draft_projects": draft_projects,
             "in_progress_projects": total_projects - published_projects - draft_projects
         }
+    
+    def resolve_project_id(self, project_identifier: str, user_info: dict) -> int:
+        """
+        Resolve project identifier to integer ID.
+        Accepts both integer ID and UID string.
+        """
+        try:
+            # Try to parse as integer first
+            return int(project_identifier)
+        except ValueError:
+            # If not an integer, treat as UID and resolve to ID
+            project = self.get_project_by_uid(project_identifier, user_info=user_info)
+            if not project:
+                raise HTTPException(status_code=404, detail="Project not found")
+            return project.id
+
