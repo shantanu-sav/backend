@@ -19,6 +19,7 @@ from app.models.chat_history import ChatHistory
 from app.services.v1.user_service import UserService
 from app.services.v1.streaming_service import StreamingService
 from app.services.v1 import model_service
+from app.services.v1.project_service import ProjectService
 
 #import tables
 from app.models.project import Project
@@ -190,24 +191,15 @@ async def get_generated_content(
     try:
         # Get user ID efficiently
         service = UserService(db)
-        user_id = service.get_user_from_user_info(user_info)
-        
-        # First get project ID from project table using UUID
-       
-        project_record = db.query(Project).filter(
-            Project.project_uid == project_uid,
-            Project.user_id == user_id
-        ).first()
-        
-        if not project_record:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Project not found"
-            )
+        project_service = ProjectService(db)
+        user_id = service.get_user_from_user_info(user_info).id        
+        project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
+
         #fetch this data from project table
-        project_id = project_record.id
-        preview_url = project_record.preview_url
-        
+        project_id = project.id
+        preview_url = project.preview_url
+        project_name = project.name
+
         # Single query to get chat history using project ID
         
         chat_record = db.query(ChatHistory).filter(
@@ -227,7 +219,7 @@ async def get_generated_content(
         return {
             "project_uid": project_uid,
             "preview_url": preview_url,
-            "project_name": project_record.project_name,
+            "project_name": project_name,
             "chat_history": chat_record.chat_history.get("chat_history", []),
             "workspace_id": chat_record.workspace_id,
             "created_at": chat_record.created_at.isoformat(),

@@ -5,7 +5,6 @@ import threading
 from pathlib import Path
 from typing import AsyncGenerator
 import time
-from fastapi import HTTPException, status
 
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage
@@ -13,15 +12,18 @@ from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.model_manager import ModelManager
 from deployment.deploy import ReactNodeDeployer
+
+#import prompts
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
-from .stream_parser_service import StreamingContentParser
+
+
+# import service
+from app.services.v1.project_service import ProjectService
 from .memory_service import memory_service
+from .stream_parser_service import StreamingContentParser
 from .memory_service import MemoryPhase
 
-
-#import tables
-from app.models.project import Project
 
 logger = logging.getLogger(__name__)
 
@@ -308,10 +310,13 @@ class StreamingService:
             yield f"data: {json.dumps(error_event)}\n\n"
         
         finally:
+            # First get project ID from project table using UUID
+            project_service = ProjectService(db)
+            project = project_service.get_project_by_uuid_and_user_id(project_id,user_id)
             # Save chat history before cleanup with user prompt
             parser.user_prompt = prompt  # Pass the user prompt to parser
             parser.chat_mode_content = chat_mode_content if ischat else ""  # Pass chat content for chat mode
-            parser.finalize_chat_history()
+            parser.finalize_chat_history(project.id)
             
             logger.info("🔚 Stream generation finished")
             logger.info(f"Preview process started for project {project_id} {project_path}")
@@ -336,24 +341,12 @@ class StreamingService:
                     logger.error(f"❌ Deployment failed: {result['error']}")
 
             #update the project table with preview url if deployment successful
-            if project_id and result.get('success'):
+            if project_id:
                 try:
-                    logger.info(f"Updating project {project_id} with preview URL with {user_id}")
-                    # First get project ID from project table using UUID
-                    project_record = db.query(Project).filter(
-                        Project.project_uid == project_id,
-                        Project.creator_id == user_id
-                    ).first()
-                    
-                    if not project_record:
-                        raise HTTPException(
-                            status_code=status.HTTP_404_NOT_FOUND,
-                            detail="Project not found"
-                        )
-                    
+                    logger.info(f"Updating project {project_id} with preview URL with {user_id}")                            
                     # Update preview URL in project table
                     preview_url = result['urls']['app_url']
-                    project_record.preview_url = preview_url
+                    project.preview_url = preview_url
                     db.commit()
                     
                     logger.info(f"✅ Updated project {project_id} with preview URL: {preview_url}")

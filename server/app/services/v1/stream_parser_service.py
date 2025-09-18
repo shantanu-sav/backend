@@ -336,18 +336,18 @@ class StreamingContentParser:
                 "files_saved": files_saved
             }
         }
-    
-    def finalize_chat_history(self):
+
+    def finalize_chat_history(self, project_id: int):
         """Save accumulated chat history only at the very end"""
         
         # Use simple timestamp instead of complex formatting
         current_timestamp = time.time()
         
-        if self.user_id and self.project_id and self.workspace_id:
-            logger.info(f"Finalizing chat history for user_id={self.user_id}, project_id={self.project_id}, workspace_id={self.workspace_id}")
+        if self.user_id and project_id and self.workspace_id:
+            logger.info(f"Finalizing chat history for user_id={self.user_id}, project_id={project_id}, workspace_id={self.workspace_id}")
             asyncio.create_task(
                 ChatHistoryService.save_final_accumulated_data(
-                    self.project_id,
+                    project_id,
                     self.user_id,
                     self.workspace_id,
                     {

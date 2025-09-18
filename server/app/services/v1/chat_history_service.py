@@ -74,24 +74,11 @@ class ChatHistoryService:
             db = next(get_db())
 
             logger.debug(f"Saving final chat history for project_id: {project_id}, user_id: {user_id} with data: {final_chat_data}")
-            
-            # Get actual project ID from project table using UUID
-            project_record = db.query(Project).filter(
-                Project.project_uid == project_id,
-                Project.creator_id == user_id
-            ).first()
-            
-            if not project_record:
-                logger.warning(f"Project not found for UUID: {project_id}, user: {user_id}")
-                db.close()
-                return
-                
-            actual_project_id = project_record.id
-            
+                        
             # Check if record exists
             existing_record = db.query(ChatHistory).filter(
                 and_(
-                    ChatHistory.project_id == actual_project_id,
+                    ChatHistory.project_id == project_id,
                     ChatHistory.user_id == user_id
                 )
             ).first()
@@ -109,7 +96,7 @@ class ChatHistoryService:
             else:
                 # Create new record
                 chat_history = ChatHistory(
-                    project_id=actual_project_id,
+                    project_id=project_id,
                     workspace_id=workspace_id,
                     user_id=user_id,
                     chat_history=final_chat_data
