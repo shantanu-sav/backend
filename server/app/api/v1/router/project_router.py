@@ -2,7 +2,7 @@
 Project API routes for CRUD operations
 """
 import math
-from typing import Optional
+from typing import Optional, Union
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
@@ -23,6 +23,22 @@ from app.services.v1.project_service import ProjectService
 import logging
 import traceback
 router = APIRouter(prefix="/projects", tags=["projects"])
+
+
+def resolve_project_id(project_identifier: str, service: ProjectService, user_info: dict) -> int:
+    """
+    Resolve project identifier to integer ID.
+    Accepts both integer ID and UID string.
+    """
+    try:
+        # Try to parse as integer first
+        return int(project_identifier)
+    except ValueError:
+        # If not an integer, treat as UID and resolve to ID
+        project = service.get_project_by_uid(project_identifier, user_info=user_info)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        return project.id
 
 
 @router.post("/", response_model=ProjectResponse)
@@ -82,14 +98,15 @@ async def get_projects(
     )
 
 
-@router.get("/{project_id}", response_model=ProjectResponse)
+@router.get("/{project_identifier}", response_model=ProjectResponse)
 async def get_project(
-    project_id: int,
+    project_identifier: str,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
-    """Get a project by ID"""
+    """Get a project by ID or UID"""
     service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
     project = service.get_project(project_id, user_info=user_info)
 
     if not project:
@@ -98,15 +115,16 @@ async def get_project(
     return project
 
 
-@router.put("/{project_id}", response_model=ProjectResponse)
+@router.put("/{project_identifier}", response_model=ProjectResponse)
 async def update_project(
-    project_id: int,
+    project_identifier: str,
     project_data: ProjectUpdate,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
     """Update a project"""
     service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
     
     # Check if user has permission to update
     if not service.can_user_update_project(project_id, 999):
@@ -120,14 +138,15 @@ async def update_project(
     return project
 
 
-@router.delete("/{project_id}")
+@router.delete("/{project_identifier}")
 async def delete_project(
-    project_id: int,
+    project_identifier: str,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
     """Delete a project"""
     service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
     
     # Check if user has permission to delete
     if not service.can_user_delete_project(project_id, 999):
@@ -141,15 +160,16 @@ async def delete_project(
     return {"message": "Project deleted successfully"}
 
 
-@router.post("/{project_id}/generations", response_model=ProjectGenerationResponse)
+@router.post("/{project_identifier}/generations", response_model=ProjectGenerationResponse)
 async def create_project_generation(
-    project_id: int,
+    project_identifier: str,
     generation_data: ProjectGenerationCreate,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
     """Create a new project generation/version"""
     service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
     
     # Check if user has access to the project
     if not service.can_user_access_project(project_id, 999):
@@ -163,9 +183,9 @@ async def create_project_generation(
     return generation
 
 
-@router.get("/{project_id}/generations", response_model=ProjectGenerationList)
+@router.get("/{project_identifier}/generations", response_model=ProjectGenerationList)
 async def get_project_generations(
-    project_id: int,
+    project_identifier: str,
     status: Optional[str] = Query(None, description="Filter by status"),
     page: int = Query(1, ge=1, description="Page number"),
     size: int = Query(10, ge=1, le=50, description="Page size"),
@@ -174,6 +194,7 @@ async def get_project_generations(
 ):
     """Get project generations/versions with pagination"""
     service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
     
     # Check if user has access to the project
     if not service.can_user_access_project(project_id, 999):
@@ -192,15 +213,16 @@ async def get_project_generations(
     )
 
 
-@router.get("/{project_id}/generations/{generation_id}", response_model=ProjectGenerationResponse)
+@router.get("/{project_identifier}/generations/{generation_id}", response_model=ProjectGenerationResponse)
 async def get_project_generation(
-    project_id: int,
+    project_identifier: str,
     generation_id: int,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
     """Get a specific project generation"""
     service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
     
     # Check if user has access to the project
     if not service.can_user_access_project(project_id, 999):
@@ -214,9 +236,9 @@ async def get_project_generation(
     return generation
 
 
-@router.put("/{project_id}/generations/{generation_id}", response_model=ProjectGenerationResponse)
+@router.put("/{project_identifier}/generations/{generation_id}", response_model=ProjectGenerationResponse)
 async def update_project_generation(
-    project_id: int,
+    project_identifier: str,
     generation_id: int,
     generation_data: ProjectGenerationCreate,
     db: Session = Depends(get_db),
@@ -224,6 +246,7 @@ async def update_project_generation(
 ):
     """Update a project generation"""
     service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
     
     # Check if user has permission to update the project
     if not service.can_user_update_project(project_id, 999):
@@ -237,15 +260,16 @@ async def update_project_generation(
     return generation
 
 
-@router.delete("/{project_id}/generations/{generation_id}")
+@router.delete("/{project_identifier}/generations/{generation_id}")
 async def delete_project_generation(
-    project_id: int,
+    project_identifier: str,
     generation_id: int,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
     """Delete a project generation"""
     service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
     
     # Check if user has permission to update the project
     if not service.can_user_update_project(project_id, 999):
@@ -259,9 +283,9 @@ async def delete_project_generation(
     return {"message": "Project generation deleted successfully"}
 
 
-@router.post("/{project_id}/clone", response_model=ProjectResponse)
+@router.post("/{project_identifier}/clone", response_model=ProjectResponse)
 async def clone_project(
-    project_id: int,
+    project_identifier: str,
     new_name: str = Query(..., description="Name for the cloned project"),
     workspace_id: Optional[int] = Query(None, description="Workspace ID for the clone"),
     db: Session = Depends(get_db),
@@ -269,6 +293,7 @@ async def clone_project(
 ):
     """Clone a project"""
     service = ProjectService(db)
+    project_id = resolve_project_id(project_identifier, service, user_info)
     
     # Check if user has access to the original project
     if not service.can_user_access_project(project_id, 999):

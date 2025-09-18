@@ -96,6 +96,25 @@ class ProjectService:
             raise HTTPException(status_code=403, detail="Access denied")
         return project
     
+    def get_project_by_uid(self, project_uid: str, user_info: dict) -> Optional[Project]:
+        """Get a project by UID with access control"""
+        project = self.db.query(Project).options(
+            joinedload(Project.workspace),
+            joinedload(Project.creator)
+        ).filter(Project.project_uid == project_uid).first()
+        
+        if not project:
+            return None
+        
+        user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
+        logging.info(f"user_id for UID lookup: {user_id}")
+        
+        # Check access - creator, workspace owner, or workspace member
+        if not self._check_project_access(project, user_id):
+            raise HTTPException(status_code=403, detail="Access denied")
+        
+        return project
+    
     def get_projects(
         self, 
         user_info: dict,
@@ -201,8 +220,7 @@ class ProjectService:
         
         # Check if user can delete (creator or workspace owner)
         if project.creator_id != user_id and project.workspace.owner_id != user_id:
-            raise HTTPException(status_code=403, detail="Access denied")
-        
+            raise HTTPException(status_code=403, detail="Access denied")       
         self.db.delete(project)
         self.db.commit()
         
