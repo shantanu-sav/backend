@@ -342,33 +342,35 @@ class StreamingContentParser:
         
         # Use simple timestamp instead of complex formatting
         current_timestamp = time.time()
-       
-        asyncio.create_task(
-            ChatHistoryService.save_final_accumulated_data(
-                self.project_id,
-                self.user_id,
-                self.workspace_id,
-                {
-                    "chat_history": [
-                        {
-                            "message_id": self.accumulated_chat_data["message_id"],
-                            "sender": "user",
-                            "prompt": self.user_prompt,
-                            "time": current_timestamp
-                        },
-                        {
-                            "message_id": self.accumulated_chat_data["message_id"],
-                            "sender": "assistant",
-                            "ai_response": {
-                                "thought": self.accumulated_chat_data["thought"].strip(),
-                                "reasoning": self.accumulated_chat_data["reasoning"].strip(),
-                                "suggestions": self.accumulated_chat_data["suggestions"].strip(),
-                                "files": self.accumulated_chat_data["files"],
-                                "chat": self.chat_mode_content.strip()  # Add chat data for chat mode
+        
+        if self.user_id and self.project_id and self.workspace_id:
+            logger.info(f"Finalizing chat history for user_id={self.user_id}, project_id={self.project_id}, workspace_id={self.workspace_id}")
+            asyncio.create_task(
+                ChatHistoryService.save_final_accumulated_data(
+                    self.project_id,
+                    self.user_id,
+                    self.workspace_id,
+                    {
+                        "chat_history": [
+                            {
+                                "message_id": self.accumulated_chat_data["message_id"],
+                                "sender": "user",
+                                "prompt": self.user_prompt,
+                                "time": current_timestamp
                             },
-                            "time": current_timestamp
-                        }
-                    ]
-                }
+                            {
+                                "message_id": self.accumulated_chat_data["message_id"],
+                                "sender": "assistant",
+                                "ai_response": {
+                                    "thought": self.accumulated_chat_data["thought"].strip(),
+                                    "reasoning": self.accumulated_chat_data["reasoning"].strip(),
+                                    "suggestions": self.accumulated_chat_data["suggestions"].strip(),
+                                    "files": self.accumulated_chat_data["files"],
+                                    "chat": self.chat_mode_content.strip()  # Add chat data for chat mode
+                                },
+                                "time": current_timestamp
+                            }
+                        ]
+                    }
+                )
             )
-        )

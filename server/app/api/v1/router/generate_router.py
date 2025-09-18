@@ -112,7 +112,7 @@ async def generate_website_stream(
     request: GenerateRequest,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token),
-    project_id: int = None,
+    project_id: str = None,
     workspace_id: int = None
 ):
     """
@@ -123,7 +123,11 @@ async def generate_website_stream(
     - LangChain memory automatically provides context for existing projects
     """
     
-    try:        
+    try:
+        if request.workspace_id is None:
+            raise AppException(400, f"{request.workspace_id}  or {workspace_id}Workspace ID must be provided in the request body if not in query params", "BAD_REQUEST")  
+
+
         final_project_id = (
             project_id or 
             request.project_id or 
@@ -140,7 +144,8 @@ async def generate_website_stream(
         
         # GET current user
         service = UserService(db)
-        user_id = service.get_user_from_user_info(user_info)
+        user_id = service.get_user_from_user_info(user_info).id
+        
         logger.info(f"Stream: User ID {user_id}")
 
         return StreamingResponse(
@@ -149,7 +154,7 @@ async def generate_website_stream(
                 user_id=user_id,
                 model=request.model.lower(),
                 project_id=final_project_id,
-                workspace_id=workspace_id,
+                workspace_id=request.workspace_id,
                 ischat=isChat,
                 session_id=session_id,
                 selected_element=request.selected_element,
@@ -190,7 +195,7 @@ async def get_generated_content(
         # First get project ID from project table using UUID
        
         project_record = db.query(Project).filter(
-            Project.uuid == project_uid,
+            Project.project_uid == project_uid,
             Project.user_id == user_id
         ).first()
         
@@ -220,8 +225,9 @@ async def get_generated_content(
         
         # Return data directly from database
         return {
-            "project_id": project_uid,
+            "project_uid": project_uid,
             "preview_url": preview_url,
+            "project_name": project_record.project_name,
             "chat_history": chat_record.chat_history.get("chat_history", []),
             "workspace_id": chat_record.workspace_id,
             "created_at": chat_record.created_at.isoformat(),

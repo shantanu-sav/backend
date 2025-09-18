@@ -13,14 +13,15 @@ def get_project_name_generation_prompt(project_description: str) -> str:
         str: Formatted prompt for AI model
     """
     return f"""
-Based on the following project description, generate a concise, professional project name (2-5 characters maximum).
-The name should be:
-- Clear and descriptive
-- Professional and business-appropriate
-- Easy to remember
-- No special characters or symbols
+    Based on the following project description, generate a concise, professional project name (3-5 words maximum).
+    The name should be:
+    - Clear and descriptive
+    - Professional and business-appropriate
+    - Easy to remember
+    - Words must be separated by hyphens (-) instead of spaces
+    - No special characters or symbols
 
-Project description: {project_description}
+    Project description: {project_description}
 
-Return only the project name, nothing else.
+Return only the project name in hyphenated format, nothing else.
 """

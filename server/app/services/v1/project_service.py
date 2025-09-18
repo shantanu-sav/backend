@@ -30,7 +30,7 @@ class ProjectService:
     def create_project(self, project_data: ProjectCreate, user_info: dict) -> Project:
         """Create a new project"""
         # user current_user, to get user_id
-        creator_id = UserService(self.db).get_user_from_user_info(user_info=user_info)
+        creator_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
         logging.info(f"creator_id: {creator_id}")
         # Check if workspace exists and user has access
         workspace = self.db.query(Workspace).filter(Workspace.id == project_data.workspace_id).first()

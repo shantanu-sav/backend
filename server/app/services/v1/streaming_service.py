@@ -338,10 +338,11 @@ class StreamingService:
             #update the project table with preview url if deployment successful
             if project_id and result.get('success'):
                 try:
+                    logger.info(f"Updating project {project_id} with preview URL with {user_id}")
                     # First get project ID from project table using UUID
                     project_record = db.query(Project).filter(
-                        Project.uuid == project_id,
-                        Project.user_id == user_id
+                        Project.project_uid == project_id,
+                        Project.creator_id == user_id
                     ).first()
                     
                     if not project_record:
