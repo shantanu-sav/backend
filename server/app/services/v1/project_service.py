@@ -92,7 +92,7 @@ class ProjectService:
         # Check access - creator, workspace owner, or workspace member
         if not self._check_project_access(project, user_id):
             raise HTTPException(status_code=403, detail="Access denied")
-        return project
+        return project, user_id
     
     def get_project_by_uid(self, project_uid: str, user_info: dict) -> Optional[Project]:
         """Get a project by UID with access control"""
@@ -191,12 +191,12 @@ class ProjectService:
         """Update a project"""
         
         # user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
-        project = self.get_project(project_id, user_info=user_info)
+        project, user_id = self.get_project_user_info(project_id, user_info=user_info)
         if not project:
             return None
         # # Check if user can edit (creator or workspace owner)
-        # if project.creator_id != user_id and project.workspace.owner_id != user_id:
-        #     raise HTTPException(status_code=403, detail="Access denied")
+        if project.creator_id != user_id and project.workspace.owner_id != user_id:
+            raise HTTPException(status_code=403, detail="Access denied")
         
         # Update fields
         update_data = project_data.dict(exclude_unset=True)
@@ -214,7 +214,7 @@ class ProjectService:
     def delete_project(self, project_id: int, user_info: dict) -> bool:
         """Delete a project"""
         
-        project = self.get_project_user_info(project_id, user_info)
+        project, user_id = self.get_project_user_info(project_id, user_info)
         if not project:
             return False
         

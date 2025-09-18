@@ -39,12 +39,14 @@ def initialize_vault_secrets(environment):
 
 # Load environment variables from .env file
 load_dotenv()
-
 # Only initialize HashiCorp Vault secrets in non-local environments
 environment = os.environ.get("ENVIRONMENT", "local").lower()
+
 if environment != "local":
     # Initialize HashiCorp Vault secrets to load them into environment variables
     secrets = initialize_vault_secrets(environment)
+    print ("------  "*100, secrets)
+    print ("------>>>>>>", os.environ.get("SECRET_KEY"))
     logging.info(f"Vault secrets initialized for environment: {environment}")
 else:
     logging.info("Skipping vault secrets initialization in local environment")
