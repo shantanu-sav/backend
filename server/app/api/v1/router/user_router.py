@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 import logging
 
+
 from app.models.database import get_db
 from app.core.security import verify_token
 from app.models.user import User, VibeRole
@@ -34,15 +35,13 @@ async def create_user(
 ):
     """Create a new user (admin only)"""
     service = UserService(db)
-    
     # Get current user and check admin privileges
     logger.info(f"Current user_data: {user_data}")
     current_user = service.get_user_from_user_info(user_info)
     if not current_user or current_user.vibe_role != VibeRole.ADMIN:
         raise HTTPException(status_code=403, detail="Admin access required")
     user = service.create_user(user_data)
-    logger.info(f"user user {user} creating new user")
-    # user = service.create_user(user_data)
+    logger.info(f"Created a new User: {user}")
     return user
 
 
@@ -54,11 +53,9 @@ async def get_current_user_profile(
     """Get current user profile"""
     service = UserService(db)
     user = service.get_user_from_user_info(user_info)
-    print ("current user"*200, user)
-
+    logging.info(f"Current user {user} fetching own profile")
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    
     return user
 
 @router.put("/me", response_model=UserResponse)
@@ -81,7 +78,6 @@ async def update_current_user_profile(
         avatar_url=profile_data.avatar_url,
         bio=profile_data.bio
     )
-    
     user = service.update_user(current_user.id, update_data)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")

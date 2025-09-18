@@ -305,37 +305,3 @@ async def clone_project(
         raise HTTPException(status_code=404, detail="Project not found")
     
     return cloned_project
-
-
-@router.get("/workspace/{workspace_id}/stats")
-async def get_workspace_project_stats(
-    workspace_id: int,
-    db: Session = Depends(get_db),
-    user_info: dict = Depends(verify_token)
-):
-    """Get project statistics for a workspace"""
-    service = ProjectService(db)
-    
-    # Check if user has access to the workspace
-    # This should use workspace service to check access, but for now we'll check if user has any projects in workspace
-    filters = ProjectFilter(workspace_id=workspace_id, page=1, size=1)
-    _, total = service.get_projects(filters, 999)
-    
-    if total == 0:
-        # Check if workspace exists and user has access by trying to create a dummy project (without actually creating)
-        # For now, we'll just assume they have access if they're querying
-        pass
-    
-    stats = service.get_workspace_project_stats(workspace_id)
-    return stats
-
-
-@router.get("/stats/overview")
-async def get_project_stats_overview(
-    db: Session = Depends(get_db),
-    user_info: dict = Depends(verify_token)
-):
-    """Get project statistics overview for current user"""
-    service = ProjectService(db)
-    stats = service.get_user_project_stats(user_info=user_info)
-    return stats
