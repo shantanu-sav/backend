@@ -317,7 +317,7 @@ class ReactNodeDeployer:
                 'project_path': str(project_path),
                 'urls': {
                     'app_url': f"https://{app_name}.fly.dev",
-                    'api_url': f"https://{app_name}.fly.dev/api"
+                    'api_url': f"https://{app_name}.fly.dev/vibe"
                 },
                 'deployment_output': deploy_result.stdout,
                 'app_info': app_info

@@ -38,7 +38,7 @@ class TestGenerateAPI:
             "model": "gemini",
             "use_fallback": True,
         }
-        response = client.post("/api/generate", json=request_data)
+        response = client.post("/vibe/generate", json=request_data)
         assert response.status_code == 401
         assert response.json()["detail"] == "Missing Bearer Token"
 
@@ -49,7 +49,7 @@ class TestGenerateAPI:
             "model": "gemini",
             "use_fallback": True,
         }
-        response = client.post("/api/generate", json=request_data, headers=auth_headers)
+        response = client.post("/vibe/generate", json=request_data, headers=auth_headers)
 
         # Should not return 401 (authentication should pass)
         assert response.status_code != 401
@@ -73,7 +73,7 @@ class TestGenerateAPI:
             "model": "gemini",
             "use_fallback": True,
         }
-        response = client.post("/api/generate", json=request_data, headers=auth_headers)
+        response = client.post("/vibe/generate", json=request_data, headers=auth_headers)
         assert response.status_code == 422  # Validation error
 
     def test_generate_endpoint_with_invalid_model(self, auth_headers):
@@ -83,7 +83,7 @@ class TestGenerateAPI:
             "model": "invalid_model",  # Invalid model
             "use_fallback": True,
         }
-        response = client.post("/api/generate", json=request_data, headers=auth_headers)
+        response = client.post("/vibe/generate", json=request_data, headers=auth_headers)
         assert response.status_code == 422  # Validation error
 
     def test_generate_endpoint_with_long_prompt(self, auth_headers):
@@ -93,7 +93,7 @@ class TestGenerateAPI:
             "model": "gemini",
             "use_fallback": True,
         }
-        response = client.post("/api/generate", json=request_data, headers=auth_headers)
+        response = client.post("/vibe/generate", json=request_data, headers=auth_headers)
         assert response.status_code == 422  # Validation error
 
     def test_generate_endpoint_with_different_models(self, auth_headers):
@@ -107,7 +107,7 @@ class TestGenerateAPI:
                 "use_fallback": True,
             }
             response = client.post(
-                "/api/generate", json=request_data, headers=auth_headers
+                "/vibe/generate", json=request_data, headers=auth_headers
             )
 
             # Authentication should pass regardless of model
@@ -124,7 +124,7 @@ class TestGenerateAPI:
             "model": "gemini",
             "use_fallback": False,
         }
-        response = client.post("/api/generate", json=request_data, headers=auth_headers)
+        response = client.post("/vibe/generate", json=request_data, headers=auth_headers)
 
         # Should not return authentication error
         assert response.status_code != 401
@@ -135,7 +135,7 @@ class TestGenerateAPI:
             "prompt": "Create a website"
             # Only required field, others should use defaults
         }
-        response = client.post("/api/generate", json=request_data, headers=auth_headers)
+        response = client.post("/vibe/generate", json=request_data, headers=auth_headers)
 
         # Should not return authentication error
         assert response.status_code != 401
@@ -152,7 +152,7 @@ class TestGenerateAPI:
             "model": "gemini",
             "use_fallback": True,
         }
-        response = client.post("/api/generate", json=request_data, headers=auth_headers)
+        response = client.post("/vibe/generate", json=request_data, headers=auth_headers)
 
         if response.status_code == 200:
             data = response.json()
@@ -177,7 +177,7 @@ class TestGenerateAPI:
 
     def test_models_endpoint(self, auth_headers):
         """Test the available models endpoint."""
-        response = client.get("/api/models", headers=auth_headers)
+        response = client.get("/vibe/models", headers=auth_headers)
 
         # Should not return authentication error
         assert response.status_code != 401
@@ -212,7 +212,7 @@ class TestGenerateAPI:
             "model": "gemini",
             "use_fallback": True,
         }
-        response = client.post("/api/preview", json=request_data, headers=auth_headers)
+        response = client.post("/vibe/preview", json=request_data, headers=auth_headers)
 
         # Should not return authentication error
         assert response.status_code != 401

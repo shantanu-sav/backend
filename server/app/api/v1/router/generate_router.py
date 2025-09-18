@@ -18,7 +18,7 @@ from app.models.database import get_db
 from app.services.v1.user_service import UserService
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api", tags=["Generation"])
+router = APIRouter(prefix="/vibe", tags=["Generation"])
 
 # Initialize model manager instead of model_service
 model_manager = ModelManager()

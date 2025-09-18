@@ -83,7 +83,7 @@ your-project/
 
 The deployed application provides:
 - **Frontend**: `https://your-app.fly.dev` (React app)
-- **Backend**: `https://your-app.fly.dev/api/*` (Node.js API)
+- **Backend**: `https://your-app.fly.dev/vibe/*` (Node.js API)
 
 ## Examples
 

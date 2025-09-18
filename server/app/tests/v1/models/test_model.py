@@ -22,7 +22,7 @@ class TestGenerateAPI:
     def test_generate_api_requires_authentication(self):
         """Test that generate API requires valid authentication."""
         response = client.post(
-            "/api/generate", json={"prompt": "Create a simple website"}
+            "/vibe/generate", json={"prompt": "Create a simple website"}
         )
         assert response.status_code == 401
         assert response.json()["detail"] == "Missing Bearer Token"
@@ -40,7 +40,7 @@ class TestGenerateAPI:
         )
 
         response = client.post(
-            "/api/generate",
+            "/vibe/generate",
             json={"prompt": "Create a simple website for a restaurant"},
             headers=auth_headers,
         )
@@ -66,7 +66,7 @@ class TestGenerateAPI:
         )
 
         response = client.post(
-            "/api/generate", json={"prompt": "Create a website"}, headers=auth_headers
+            "/vibe/generate", json={"prompt": "Create a website"}, headers=auth_headers
         )
 
         assert response.status_code == 500
