@@ -350,15 +350,12 @@ class StreamingService:
                         app_name=project_uid,
                         environment='preview'
                     )
-                import copy
+
                 if result and result['success']:
                     logger.info(f"✅ Deployment successful for {project_uid}")
-                    app_url = copy.deepcopy(result['urls']['app_url'])
-
-                    logger.info(f"Preview URL for {project_uid}: {app_url}")
-
-                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': result['urls']['app_url']}})}\n\n"
-
+                    app_url = result['urls']['app_url']
+                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url}})}\n\n"
+                    
                     # Take screenshot silently in background (non-blocking)
                     asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url))
                 else:
@@ -368,6 +365,15 @@ class StreamingService:
             if project_uid:
                 try:
                     logger.info(f"Updating project {project_uid} with preview URL with {user_id}")
+                    
+                    # Check if db connection is still active, reconnect if needed
+                    try:
+                        db.execute("SELECT 1")  # Simple connection test
+                    except:
+                        logger.warning("Database connection lost, attempting to reconnect")
+                        from app.models.database import get_db
+                        db = next(get_db())
+                    
                     # Update preview URL in project table
                     project.preview_url = result['urls']['app_url']
                     db.commit()
@@ -386,8 +392,7 @@ class StreamingService:
                     "message": "Stream completed",
                     "is_done": True,
                     "ischat": ischat,
-                    "project_uid": project_uid,
-                    "preview_url": result['urls']['app_url']
+                    "project_uid": project_uid
                 }
             }
             yield f"data: {json.dumps(final_done_event)}\n\n"
