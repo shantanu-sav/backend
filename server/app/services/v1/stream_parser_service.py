@@ -3,7 +3,6 @@ import uuid
 import logging
 import asyncio
 import time
-from datetime import datetime
 from typing import Dict, Optional, List
 from dataclasses import dataclass, field
 from enum import Enum
@@ -29,7 +28,7 @@ class ParsedContent:
 class StreamingContentParser:
     """Zero-latency streaming parser with memory-only chat history tracking"""
 
-    def __init__(self, workspace_id: int = None, user_id: int = None, project_id: str = None):
+    def __init__(self, workspace_id: int = None, user_id: int = None, project_uid: str = None, project=None, db=None):
         self.buffer = ""
         self.current_section = None
         self.content = ParsedContent()
@@ -44,8 +43,12 @@ class StreamingContentParser:
         
         # Chat history tracking - memory only, zero external calls
         self.user_id = user_id
-        self.project_id = project_id
+        self.project_uid = project_uid
         self.workspace_id = workspace_id  # Default workspace_id
+        self.project = project
+        self.project_id = project.id 
+        self.db = db
+        
         self.user_prompt = ""  # Store user prompt for chat history
         self.chat_mode_content = ""  # Store chat mode content
         self.accumulated_chat_data = {
@@ -310,7 +313,7 @@ class StreamingContentParser:
             "total_files": sum(len(a.get("actions", [])) for a in self.content.artifacts)
         }
     
-    def get_completion_event(self, project_id: str = None, files_saved: int = 0):
+    def get_completion_event(self, project_uid: str = None, files_saved: int = 0):
         """Generate final completion event with file operation details"""
         return {
             "event": "completion",
@@ -318,13 +321,13 @@ class StreamingContentParser:
                 "message_id": self.message_id,
                 "content": f"Generation completed! {files_saved} files processed.",
                 "is_done": False,
-                "project_id": project_id,
+                "project_uid": project_uid,
                 "files_saved": files_saved,
                 "operation_type": "update" if files_saved > 0 else "new"
             }
         }
 
-    def get_preview_event(self, project_id: str = None, files_saved: int = 0):
+    def get_preview_event(self, project_uid: str = None, files_saved: int = 0):
         """Generate preview event started"""
         return {
             "event": "preview",
@@ -332,22 +335,22 @@ class StreamingContentParser:
                 "message_id": self.message_id,
                 "content": "Preview generation started!",
                 "is_done": False,
-                "project_id": project_id,
+                "project_uid": project_uid,
                 "files_saved": files_saved
             }
         }
 
-    def finalize_chat_history(self, project_id: int):
+    def finalize_chat_history(self):
         """Save accumulated chat history only at the very end"""
         
         # Use simple timestamp instead of complex formatting
         current_timestamp = time.time()
         
-        if self.user_id and project_id and self.workspace_id:
-            logger.info(f"Finalizing chat history for user_id={self.user_id}, project_id={project_id}, workspace_id={self.workspace_id}")
+        if self.user_id and self.project_id and self.workspace_id:
+            logger.info(f"Finalizing chat history for user_id={self.user_id}, project_id={self.project_id}, workspace_id={self.workspace_id}")
             asyncio.create_task(
                 ChatHistoryService.save_final_accumulated_data(
-                    project_id,
+                    self.project_id,
                     self.user_id,
                     self.workspace_id,
                     {

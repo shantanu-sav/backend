@@ -6,13 +6,16 @@ from pathlib import Path
 from typing import Dict, List, Optional
 from datetime import datetime
 import time
+import asyncio
 
 from langchain.memory import ConversationBufferWindowMemory
 from langchain_core.messages import HumanMessage, AIMessage
 from langchain_anthropic import ChatAnthropic
 
 logger = logging.getLogger(__name__)
-
+# import services
+from app.services.v1.context_history_service import context_history_service
+          
 # Constants
 CONVERSATIONS_DATA_DIR = "app/data/conversations"
 MAX_MESSAGES = 16  # Keep last 16 messages (8 exchanges)
@@ -22,6 +25,7 @@ class MemoryPhase:
     BUSINESS = "business"
     QA = "qa" 
     WEB = "web"
+    CHAT = "chat"
 
 
 class ConversationMemoryService:
@@ -60,19 +64,19 @@ class ConversationMemoryService:
         
         return sanitized
     
-    def _get_phase_memory_key(self, project_id: str, phase: str) -> str:
-        """Generate phase-specific memory key - now uses project_id only"""
-        if not project_id:
+    def _get_phase_memory_key(self, project_uid: str, phase: str) -> str:
+        """Generate phase-specific memory key - now uses project_uid only"""
+        if not project_uid:
             raise ValueError("Project ID is required for phase-based memory")
-        return self._sanitize_memory_key(project_id)  # Same key for all phases
-    
-    def _get_memory_key(self, session_id: str, project_id: str = None, phase: str = None) -> str:
+        return self._sanitize_memory_key(project_uid)  # Same key for all phases
+
+    def _get_memory_key(self, project_uid: str = None, phase: str = None) -> str:
         """Generate memory key - supports both legacy and phase-based"""
         if phase:
-            return self._get_phase_memory_key(project_id, phase)
+            return self._get_phase_memory_key(project_uid, phase)
         
         # Legacy support
-        raw_key = project_id if project_id else session_id
+        raw_key = project_uid
         return self._sanitize_memory_key(raw_key)
     
     def _get_memory_file_path(self, memory_key: str) -> Path:
@@ -118,10 +122,10 @@ class ConversationMemoryService:
                 logger.info(f"📁 Loaded {len(existing_messages)} messages into LangChain memory for {memory_key}")
         except Exception as e:
             logger.error(f"Failed to load existing conversation into LangChain: {e}")
-    
-    def get_memory(self, session_id: str, project_id: str = None) -> List[Dict]:
+
+    def get_memory(self, project_uid: str = None) -> List[Dict]:
         """Get memory messages (for backward compatibility)"""
-        memory_key = self._get_memory_key(session_id, project_id)
+        memory_key = self._get_memory_key(project_uid)
         langchain_memory = self._get_or_create_langchain_memory(memory_key)
         
         # Convert LangChain messages to old format
@@ -141,16 +145,16 @@ class ConversationMemoryService:
                 })
         
         return messages
-    
-    def add_conversation_turn(self, session_id: str, user_message: str, ai_response: str, project_id: str = None, phase: str = None):
+
+    def add_conversation_turn(self,user_message: str, ai_response: str, project_uid: str = None, project_id: int = None, phase: str = None, user_id: int = None, workspace_id: int = None):
         """Add a complete conversation turn using LangChain memory"""
         try:
             # Use phase-based memory if phase is provided
             if phase:
-                memory_key = self._get_phase_memory_key(project_id, phase)
+                memory_key = self._get_phase_memory_key(project_uid, phase)
             else:
                 # Legacy support
-                memory_key = self._get_memory_key(session_id, project_id)
+                memory_key = self._get_memory_key(project_uid)
             
             langchain_memory = self._get_or_create_langchain_memory(memory_key)
             
@@ -172,15 +176,36 @@ class ConversationMemoryService:
             # Also persist to file for backup
             self._persist_to_file(memory_key, user_message, ai_response, phase)
             
+            # Save to context history service (non-blocking)
+            if phase and project_uid:
+                try:                    
+                    context_data = {
+                        "user_message": user_message,
+                        "ai_response": ai_response,
+                        "phase": phase,
+                        "timestamp": datetime.now().isoformat(),
+                        "project_uid": project_uid
+                    }
+                    
+                    # Get event loop and schedule the async save
+                    loop = asyncio.get_event_loop()
+                    loop.create_task(
+                        context_history_service.save_context_phase(
+                            project_uid, project_id, user_id, workspace_id, phase, context_data  # Using default user_id=1, workspace_id=1
+                        )
+                    )
+                except Exception as e:
+                    logger.error(f"Failed to save to context history: {e}")
+            
             logger.info(f"💾 Saved conversation turn to LangChain memory for {memory_key} (phase: {phase or 'legacy'})")
         except Exception as e:
             logger.error(f"Failed to add conversation turn: {e}")
-    
-    def get_conversation_context(self, session_id: str, project_id: str = None) -> str:
+
+    def get_conversation_context(self, project_uid: str = None) -> str:
         """Get formatted conversation context - clean project-based approach"""
         try:
-            # Use project_id as primary key for clean caching
-            memory_key = self._get_memory_key(session_id, project_id)
+            # Use project_uid as primary key for clean caching
+            memory_key = self._get_memory_key(project_uid)
             langchain_memory = self._get_or_create_langchain_memory(memory_key)
             
             # Get messages from LangChain memory
@@ -212,11 +237,11 @@ class ConversationMemoryService:
         except Exception as e:
             logger.error(f"Failed to get conversation context: {e}")
             return ""
-    
-    def get_conversation_history(self, session_id: str, project_id: str = None) -> dict:
+
+    def get_conversation_history(self, project_uid: str = None) -> dict:
         """Get full conversation history from LangChain memory"""
         try:
-            memory_key = self._get_memory_key(session_id, project_id)
+            memory_key = self._get_memory_key(project_uid)
             langchain_memory = self._get_or_create_langchain_memory(memory_key)
             
             messages = []
@@ -235,20 +260,20 @@ class ConversationMemoryService:
                     })
             
             return {
-                "session_id": session_id,
-                "project_id": project_id,
+                "memory_key": memory_key,
+                "project_uid": project_uid,
                 "messages": messages,
                 "message_count": len(messages)
             }
         except Exception as e:
             logger.error(f"Failed to get conversation history: {e}")
             return {"messages": [], "message_count": 0}
-    
-    def clear_conversation(self, session_id: str, project_id: str = None):
+
+    def clear_conversation(self, project_uid: str = None):
         """Clear conversation from LangChain memory (thread-safe)"""
         try:
-            memory_key = self._get_memory_key(session_id, project_id)
-            
+            memory_key = self._get_memory_key(project_uid)
+
             # Clear from LangChain memory (thread-safe)
             with self._memory_lock:
                 if memory_key in self.langchain_memories:
@@ -394,9 +419,9 @@ class ConversationMemoryService:
         }
 
     # Phase-Based Memory - Core Methods Only
-    def get_phase_memory(self, project_id: str, phase: str) -> str:
+    def get_phase_memory(self, project_uid: str, phase: str) -> str:
         """Get phase context with O(1) retrieval via cache"""
-        memory_key = self._get_phase_memory_key(project_id, phase)
+        memory_key = self._get_phase_memory_key(project_uid, phase)
         
         # O(1) cache lookup
         with self._cache_lock:
@@ -409,10 +434,10 @@ class ConversationMemoryService:
         # O(1) retrieval after cache build
         with self._cache_lock:
             return self._phase_cache.get(memory_key, {}).get(phase, "")
-    
-    def replace_phase_memory(self, project_id: str, phase: str, user_message: str, ai_response: str):
+
+    def replace_phase_memory(self, project_id: int, project_uid: str, phase: str, user_message: str, ai_response: str, user_id: int = None, workspace_id: int = None):
         """Replace phase content efficiently - removes old phase messages and adds new"""
-        memory_key = self._get_phase_memory_key(project_id, phase)
+        memory_key = self._get_phase_memory_key(project_uid, phase)
         
         # Get existing memory
         langchain_memory = self._get_or_create_langchain_memory(memory_key)
@@ -445,11 +470,33 @@ class ConversationMemoryService:
         # Also update file
         self._persist_to_file(memory_key, user_message, ai_response, phase)
         
-        logger.info(f"🔄 Replaced phase {phase} content for project {project_id}")
-    
-    def clear_phase_memory(self, project_id: str, phase: str):
+        # Save to context history service (non-blocking) - replace existing phase data
+        if phase and project_uid:
+            try:                    
+                context_data = {
+                    "user_message": user_message,
+                    "ai_response": ai_response,
+                    "phase": phase,
+                    "timestamp": datetime.now().isoformat(),
+                    "project_uid": project_uid,
+                    "action": "replace"
+                }
+                
+                # Get event loop and schedule the async save
+                loop = asyncio.get_event_loop()
+                loop.create_task(
+                    context_history_service.save_context_phase(
+                        project_uid, project_id, user_id, workspace_id, phase, context_data
+                    )
+                )
+            except Exception as e:
+                logger.error(f"Failed to save replaced context to context history: {e}")
+        
+        logger.info(f"🔄 Replaced phase {phase} content for project {project_uid}")
+
+    def clear_phase_memory(self, project_uid: str, phase: str):
         """Clear specific phase memory - removes only phase messages from shared file"""
-        memory_key = self._get_phase_memory_key(project_id, phase)
+        memory_key = self._get_phase_memory_key(project_uid, phase)
         
         # Get existing memory and filter out phase messages
         langchain_memory = self._get_or_create_langchain_memory(memory_key)
@@ -494,7 +541,7 @@ class ConversationMemoryService:
             except Exception as e:
                 logger.error(f"Failed to update file after phase clear: {e}")
         
-        logger.info(f"🗑️ Cleared phase {phase} for project {project_id}")
+        logger.info(f"🗑️ Cleared phase {phase} for project {project_uid}")
     
     def _clear_phase_cache(self, memory_key: str, phase: str = None):
         """Clear phase cache - O(1) operation"""
@@ -510,22 +557,22 @@ class ConversationMemoryService:
                         
         except Exception as e:
             logger.error(f"Failed to clear phase cache: {e}")
-    
-    def get_all_phases_memory(self, project_id: str) -> str:
+
+    def get_all_phases_memory(self, project_uid: str) -> str:
         """Get all phase contexts combined efficiently"""
         try:
             contexts = []
             
-            # Get all phases in order: BUSINESS, QA, WEB
-            for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB]:
-                phase_context = self.get_phase_memory(project_id, phase)
+            # Get all phases in order: BUSINESS, QA, WEB, CHAT
+            for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB, MemoryPhase.CHAT]:
+                phase_context = self.get_phase_memory(project_uid, phase)
                 if phase_context.strip():
                     contexts.append(phase_context)
             
             return "\n\n".join(contexts) if contexts else ""
             
         except Exception as e:
-            logger.error(f"Failed to get all phases memory for {project_id}: {e}")
+            logger.error(f"Failed to get all phases memory for {project_uid}: {e}")
             return ""
     
     # O(1) Cache Management Methods
@@ -572,7 +619,7 @@ class ConversationMemoryService:
             for msg in langchain_memory.chat_memory.messages:
                 if isinstance(msg, HumanMessage):
                     # Check if message has phase prefix
-                    for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB]:
+                    for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB, MemoryPhase.CHAT]:
                         if msg.content.startswith(f"[PHASE:{phase}]"):
                             clean_content = msg.content[len(f"[PHASE:{phase}] "):]
                             if phase not in phase_contents:
@@ -582,7 +629,7 @@ class ConversationMemoryService:
                             
                 elif isinstance(msg, AIMessage):
                     # Check if message has phase prefix
-                    for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB]:
+                    for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB, MemoryPhase.CHAT]:
                         if msg.content.startswith(f"[PHASE:{phase}]"):
                             clean_content = msg.content[len(f"[PHASE:{phase}] "):]
                             if phase not in phase_contents:
