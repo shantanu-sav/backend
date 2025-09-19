@@ -350,12 +350,15 @@ class StreamingService:
                         app_name=project_uid,
                         environment='preview'
                     )
-
+                import copy
                 if result and result['success']:
                     logger.info(f"✅ Deployment successful for {project_uid}")
-                    app_url = result['urls']['app_url']
-                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url}})}\n\n"
-                    
+                    app_url = copy.deepcopy(result['urls']['app_url'])
+
+                    logger.info(f"Preview URL for {project_uid}: {app_url}")
+
+                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': result['urls']['app_url']}})}\n\n"
+
                     # Take screenshot silently in background (non-blocking)
                     asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url))
                 else:
@@ -382,7 +385,11 @@ class StreamingService:
 
                 except Exception as e:
                     logger.error(f"Failed to update project for preview URL update: {e}")
-                    db.rollback()
+                    try:
+                        db.rollback()
+                    except:
+                        pass
+
                 finally:
                     db.close()
                                         
