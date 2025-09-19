@@ -63,6 +63,7 @@ class Project(Base):
     # github_code_url = Column(String(500), nullable=True)
     # production_url = Column(String(500), nullable=True)
     # production_status = Column(String(50), nullable=True)
+    thumbnail_base64 = Column(Text, nullable=True)
 
     # Project configuration
     project_type = Column(SQLEnum(ProjectType), default=ProjectType.WEBSITE, nullable=False)

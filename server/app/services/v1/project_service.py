@@ -211,16 +211,20 @@ class ProjectService:
         projects = query.all()
         return projects, total
     
-    def update_project(self, project_id: int, project_data: ProjectUpdate, user_info: dict) -> Optional[Project]:
+    def update_project(self, project_id: int, project_data: ProjectUpdate, user_info: dict = None, internal_update: bool = False) -> Optional[Project]:
         """Update a project"""
         
-        # user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
-        project, user_id = self.get_project_user_info(project_id, user_info=user_info)
-        if not project:
-            return None
-        # # Check if user can edit (creator or workspace owner)
-        if project.creator_id != user_id and project.workspace.owner_id != user_id:
-            raise HTTPException(status_code=403, detail="Access denied")
+        if internal_update:
+            project = self.db.query(Project).filter(Project.project_uid == project_id).first()
+            if not project:
+                return None
+        else:
+            project, user_id = self.get_project_user_info(project_id, user_info=user_info)
+            if not project:
+                return None
+            # # Check if user can edit (creator or workspace owner)
+            if project.creator_id != user_id and project.workspace.owner_id != user_id:
+                raise HTTPException(status_code=403, detail="Access denied")
         
         # Update fields
         update_data = project_data.dict(exclude_unset=True)

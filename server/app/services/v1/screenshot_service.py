@@ -13,6 +13,11 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import SessionNotCreatedException, WebDriverException
+from io import BytesIO
+from app.models.database import DatabaseSession
+from app.models.project import Project
+from app.services.v1.project_service import ProjectService
+from app.schemas.v1.project import ProjectUpdate
 
 try:
     from webdriver_manager.chrome import ChromeDriverManager
@@ -23,18 +28,9 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 class ScreenshotService:
-    def __init__(self, screenshots_dir: str = "app/static/thumbnails", base_url_path: str = None):
-        self.screenshots_dir = screenshots_dir
-        os.makedirs(screenshots_dir, exist_ok=True)
-        
-        # Configure URL path - derive from screenshots_dir if not provided
-        if base_url_path is None:
-            normalized_dir = screenshots_dir.replace('app/', '').replace('\\', '/')
-            self.base_url_path = f"/{normalized_dir.strip('/')}/"
-        else:
-            self.base_url_path = f"/{base_url_path.strip('/')}/"
-        
-        logger.info(f"📁 Screenshots: {self.screenshots_dir} → 🔗 URL: {self.base_url_path}")
+    def __init__(self):
+        # No temp directory needed - everything processed in memory
+        logger.info(f"📁 Screenshot service initialized (memory-only processing)")
         
         # Chrome options
         self.chrome_options = Options()
@@ -46,14 +42,6 @@ class ScreenshotService:
                       "--disable-renderer-backgrounding"]
         for arg in chrome_args:
             self.chrome_options.add_argument(arg)
-    
-    def get_url_path_config(self) -> dict:
-        """Get current URL path configuration for external reference."""
-        return {
-            "screenshots_dir": self.screenshots_dir,
-            "base_url_path": self.base_url_path,
-            "example_url": f"{self.base_url_path}example_thumbnail.jpg"
-        }
     
     def _create_chrome_driver(self):
         """Create Chrome driver with fallback options for version compatibility."""
@@ -125,12 +113,12 @@ class ScreenshotService:
         logger.error(error_msg)
         raise WebDriverException(error_msg)
     
-    def take_website_screenshot(self, url: str, width: int = 1024, height: int = 768,
-                               thumb_w: int = 300, thumb_h: int = 200, quality: int = 85) -> dict:
-        """Complete screenshot workflow: capture -> thumbnail -> base64 -> cleanup."""
+    def take_website_screenshot_and_save_to_db(self, url: str, project_uid: str, width: int = 1024, height: int = 768,
+                                             thumb_w: int = 300, thumb_h: int = 200, quality: int = 85) -> dict:
+        """Complete screenshot workflow with database save: capture -> thumbnail -> base64 -> save to DB (fully in-memory)."""
         driver = None
         try:
-            logger.info(f"📸 Processing: {url}")
+            logger.info(f"📸 Taking screenshot and saving to database for project {project_uid}: {url}")
             
             # Setup driver and capture
             driver = self._create_chrome_driver()
@@ -140,19 +128,12 @@ class ScreenshotService:
             WebDriverWait(driver, 10).until(EC.presence_of_element_located((By.TAG_NAME, "body")))
             time.sleep(2)
             
-            # Generate file paths
-            domain = re.sub(r'[^\w\-_.]', '_', re.sub(r'https?://', '', url))
-            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-            base_name = f"{domain}_{timestamp}"
-            temp_path = os.path.join(self.screenshots_dir, f"{base_name}_temp.png")
-            thumb_path = os.path.join(self.screenshots_dir, f"{base_name}_thumb.jpg")
-            base64_path = os.path.join(self.screenshots_dir, f"{base_name}_base64.txt")
+            # Capture screenshot directly to bytes (no temp file)
+            screenshot_bytes = driver.get_screenshot_as_png()
             
-            # Capture and process
-            driver.save_screenshot(temp_path)
-            
-            # Create thumbnail with smart cropping
-            with Image.open(temp_path) as img:
+            # Process image directly from bytes in memory
+            with Image.open(BytesIO(screenshot_bytes)) as img:
+                # Smart cropping
                 img_ratio, target_ratio = img.width / img.height, thumb_w / thumb_h
                 if img_ratio > target_ratio:
                     new_w = int(img.height * target_ratio)
@@ -163,32 +144,48 @@ class ScreenshotService:
                     top = (img.height - new_h) // 2
                     img = img.crop((0, top, img.width, top + new_h))
                 
+                # Resize and convert
                 thumb = img.resize((thumb_w, thumb_h), Image.Resampling.LANCZOS)
                 if thumb.mode in ('RGBA', 'P'):
                     rgb_img = Image.new('RGB', thumb.size, (255, 255, 255))
                     rgb_img.paste(thumb, mask=thumb.split()[-1] if thumb.mode == 'RGBA' else None)
                     thumb = rgb_img
                 
-                thumb.save(thumb_path, 'JPEG', quality=quality, optimize=True)
+                # Generate base64 directly from memory
+                img_buffer = BytesIO()
+                thumb.save(img_buffer, format='JPEG', quality=quality, optimize=True)
+                img_buffer.seek(0)
+                base64_data = f"data:image/jpeg;base64,{base64.b64encode(img_buffer.read()).decode('utf-8')}"
             
-            # Generate base64 and save
-            with open(thumb_path, "rb") as f:
-                base64_data = f"data:image/jpeg;base64,{base64.b64encode(f.read()).decode('utf-8')}"
-            with open(base64_path, 'w') as f:
-                f.write(base64_data)
-            
-            os.remove(temp_path)  # Cleanup
-            
-            logger.info(f"✅ Screenshot complete: {thumb_path}")
-            return {
-                "success": True, "url": url, "base64_thumbnail": base64_data,
-                "thumbnail_path": f"{self.base_url_path}{os.path.basename(thumb_path)}",
-                "base64_file_path": base64_path, "file_size": os.path.getsize(thumb_path),
-                "timestamp": datetime.now().isoformat()
-            }
+            # Save to database
+            try:
+                with DatabaseSession() as db:
+                    project_service = ProjectService(db)
+                    
+                    # Create ProjectUpdate with thumbnail data
+                    project_update = ProjectUpdate(thumbnail_base64=base64_data)
+                    
+                    # Use update_project directly with project UID and internal_update=True
+                    updated_project = project_service.update_project(
+                        project_id=project_uid,  
+                        project_data=project_update,
+                        user_info=None,
+                        internal_update=True
+                    )
+                    
+                    if updated_project:
+                        logger.info(f"✅ Screenshot and database save completed for project {project_uid}")
+                        return {"success": True, "database_saved": True, "url": url, "project_uid": project_uid}
+                    else:
+                        logger.error(f"❌ Project {project_uid} not found or update failed")
+                        return {"success": True, "database_saved": False, "database_error": f"Project {project_uid} not found or update failed"}
+                        
+            except Exception as db_error:
+                logger.error(f"❌ Database save failed: {db_error}")
+                return {"success": True, "database_saved": False, "database_error": str(db_error)}
             
         except Exception as e:
             logger.error(f"❌ Screenshot failed: {e}")
-            return {"success": False, "error": str(e), "url": url}
+            return {"success": False, "error": str(e), "url": url, "project_uid": project_uid}
         finally:
             if driver: driver.quit()
