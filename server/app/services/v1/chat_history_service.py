@@ -107,3 +107,23 @@ class ChatHistoryService:
         except Exception as e:
             logger.error(f"Final DB save error: {e}")
             raise
+
+
+    def get_chat_history(db: Session, project_id: int, user_id: int):
+        """Retrieve chat history for a project and user."""
+        try:
+            record = db.query(ChatHistory).filter(
+                and_(
+                    ChatHistory.project_id == project_id,
+                    ChatHistory.user_id == user_id
+                )
+            ).first()
+            
+            if record:
+                return record
+            else:
+                return {"chat_history": []}
+        
+        except Exception as e:
+            logger.error(f"Get chat history error: {e}")
+            return {"chat_history": []}

@@ -13,7 +13,7 @@ def get_project_name_generation_prompt(project_description: str) -> str:
         str: Formatted prompt for AI model
     """
     return f"""
-    Based on the following project description, generate a concise, professional project name (3-5 words maximum).
+    Based on the following project description, generate a concise, professional project name (3 words maximum).
     The name should be:
     - Clear and descriptive
     - Professional and business-appropriate

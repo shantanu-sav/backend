@@ -20,6 +20,7 @@ from app.services.v1.user_service import UserService
 from app.services.v1.streaming_service import StreamingService
 from app.services.v1 import model_service
 from app.services.v1.project_service import ProjectService
+from app.services.v1.chat_history_service import ChatHistoryService
 
 #import tables
 from app.models.project import Project
@@ -196,12 +197,9 @@ async def get_generated_content(
         project_name = project.name
 
         # Single query to get chat history using project ID
-        
-        chat_record = db.query(ChatHistory).filter(
-            ChatHistory.project_id == project_id,
-            ChatHistory.user_id == user_id
-        ).first()
-        
+
+        chat_record = ChatHistoryService.get_chat_history(db, project_id, user_id)
+
         if not chat_record:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
