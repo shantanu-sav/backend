@@ -114,40 +114,35 @@ async def generate_website_stream(
     request: GenerateRequest,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token),
-    project_id: str = None,
-    workspace_id: int = None
+    project_uid: str = None
 ):
     """
     Streaming endpoint with LangChain memory-based context
     
-    - **project_id**: Used by LangChain memory for conversation context
+    - **project_uid**: Used by LangChain memory for conversation context
     - **ischat**: Chat mode (true) vs Implementation mode (false)
     - LangChain memory automatically provides context for existing projects
     """
     
     try:
-        if request.workspace_id is None:
-            raise AppException(400, f"{request.workspace_id}  or {workspace_id}Workspace ID must be provided in the request body if not in query params", "BAD_REQUEST")  
-
-
-        final_project_id = (
-            project_id or 
-            request.project_id or 
-            str(uuid.uuid4())[:8] 
-        )
         
-        session_id = final_project_id
         isChat = request.isChat
-        
+        project_uid = project_uid or request.project_uid
         # Simple logging without update/new distinction
-        cache_status = "cached" if (project_id or request.project_id) else "new"
+        cache_status = "cached" if (project_uid or request.project_uid) else "new"
         mode = "Chat" if isChat else "Implementation"
-        logger.info(f"Stream: {user_info} | {mode} | Project: {final_project_id} ({cache_status})")
-        
+        logger.info(f"Stream: {user_info} | {mode} | Project: {project_uid} ({cache_status})")
+
         # GET current user
         service = UserService(db)
         user_id = service.get_user_from_user_info(user_info).id
-        
+        project_service = ProjectService(db)
+        project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
+        workspace_id = project.workspace_id
+
+        if workspace_id is None:
+            raise AppException(400, f"{workspace_id} Workspace ID NOT FOUND", "BAD_REQUEST") 
+         
         logger.info(f"Stream: User ID {user_id}")
 
         return StreamingResponse(
@@ -155,10 +150,10 @@ async def generate_website_stream(
                 prompt=request.prompt.strip(),
                 user_id=user_id,
                 model=request.model.lower(),
-                project_id=final_project_id,
-                workspace_id=request.workspace_id,
+                project_uid=project_uid,
+                project=project,
+                workspace_id=workspace_id,
                 ischat=isChat,
-                session_id=session_id,
                 selected_element=request.selected_element,
                 db=db
             ),
@@ -168,7 +163,7 @@ async def generate_website_stream(
                 "Connection": "keep-alive", 
                 "X-Accel-Buffering": "no",
                 "Access-Control-Allow-Origin": "*",
-                "X-Project-ID": final_project_id,
+                "X-Project-ID": project_uid,
                 "X-Cache-Status": cache_status
             }
         )

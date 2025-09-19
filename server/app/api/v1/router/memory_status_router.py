@@ -15,34 +15,34 @@ router = APIRouter(prefix="/api/memory", tags=["Memory Status"])
 MEMORY_STATUS_DIR = "app/data/memory_status"
 Path(MEMORY_STATUS_DIR).mkdir(parents=True, exist_ok=True)
 
-@router.get("/status/{project_id}", response_model=MemoryStatusResponse)
+@router.get("/status/{project_uid}", response_model=MemoryStatusResponse)
 async def get_memory_status_by_project(
-    project_id: str,
+    project_uid: str,
     current_user: dict = Depends(verify_token),
     save_to_file: bool = True
 ):
     """Get current LangChain memory status for a specific project ID
     
-    - **project_id**: The project ID to check memory status for
+    - **project_uid**: The project ID to check memory status for
     - **save_to_file**: Whether to save the status to a JSON file (default: True)
     """
     try:
-        logger.info(f"🔍 Getting memory status for project {project_id} by user {current_user.get('username')}")
+        logger.info(f"🔍 Getting memory status for project {project_uid} by user {current_user.get('username')}")
         
         # Get memory status for all phases
-        business_memory = memory_service.get_phase_memory(project_id, MemoryPhase.BUSINESS)
-        qa_memory = memory_service.get_phase_memory(project_id, MemoryPhase.QA)
-        code_memory = memory_service.get_phase_memory(project_id, MemoryPhase.CODE)
+        business_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.BUSINESS)
+        qa_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.QA)
+        code_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.CODE)
         
         # Get conversation history
-        conversation_history = memory_service.get_conversation_history(session_id=project_id, project_id=project_id)
+        conversation_history = memory_service.get_conversation_history(session_id=project_uid, project_uid=project_uid)
         
         # Get general memory stats
         memory_stats = memory_service.get_memory_stats()
         
         # Prepare status data
         status_data = {
-            "project_id": project_id,
+            "project_uid": project_uid,
             "timestamp": datetime.now().isoformat(),
             "requested_by": current_user.get('username'),
             "phases": {
@@ -75,14 +75,14 @@ async def get_memory_status_by_project(
         
         # Save to JSON file if requested
         if save_to_file:
-            file_path = await _save_status_to_file(project_id, status_data)
+            file_path = await _save_status_to_file(project_uid, status_data)
             status_data["saved_to_file"] = str(file_path)
             logger.info(f"💾 Memory status saved to file: {file_path}")
         
         return MemoryStatusResponse(**status_data)
         
     except Exception as e:
-        logger.error(f"❌ Error getting memory status for project {project_id}: {e}")
+        logger.error(f"❌ Error getting memory status for project {project_uid}: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to get memory status: {str(e)}"
@@ -107,15 +107,15 @@ async def get_all_projects_memory_status(
         for file_path in status_files:
             try:
                 # Extract project ID from filename
-                project_id = file_path.stem.replace("project_", "").replace("_status", "")
+                project_uid = file_path.stem.replace("project_", "").replace("_status", "")
                 
                 # Get current memory status
-                business_memory = memory_service.get_phase_memory(project_id, MemoryPhase.BUSINESS)
-                qa_memory = memory_service.get_phase_memory(project_id, MemoryPhase.QA)
-                code_memory = memory_service.get_phase_memory(project_id, MemoryPhase.CODE)
+                business_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.BUSINESS)
+                qa_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.QA)
+                code_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.CODE)
                 
                 project_status = {
-                    "project_id": project_id,
+                    "project_uid": project_uid,
                     "last_updated": datetime.fromtimestamp(file_path.stat().st_mtime).isoformat(),
                     "phases_active": {
                         "business": bool(business_memory.strip()),
@@ -157,12 +157,12 @@ async def get_all_projects_memory_status(
             detail=f"Failed to get all projects memory status: {str(e)}"
         )
 
-async def _save_status_to_file(project_id: str, status_data: Dict[Any, Any]) -> Path:
+async def _save_status_to_file(project_uid: str, status_data: Dict[Any, Any]) -> Path:
     """Save memory status to JSON file"""
     try:
         # Create filename with timestamp
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"project_{project_id}_status.json"
+        filename = f"project_{project_uid}_status.json"
         file_path = Path(MEMORY_STATUS_DIR) / filename
         
         # Save to file
@@ -194,17 +194,6 @@ async def _save_combined_status_to_file(combined_status: Dict[Any, Any]) -> Path
     except Exception as e:
         logger.error(f"❌ Error saving combined status to file: {e}")
         raise
-        # Create filename with timestamp
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = f"project_{project_id}_status.json"
-        file_path = Path(MEMORY_STATUS_DIR) / filename
-        
-        # Save to file
-        with open(file_path, 'w', encoding='utf-8') as f:
-            json.dump(status_data, f, indent=2, ensure_ascii=False)
-        
-        logger.info(f"📁 Saved memory status to {file_path}")
-        return file_path
         
     except Exception as e:
         logger.error(f"❌ Error saving status to file: {e}")

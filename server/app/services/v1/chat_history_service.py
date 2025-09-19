@@ -9,8 +9,6 @@ from sqlalchemy.orm import Session
 from sqlalchemy import and_
 from app.models.chat_history import ChatHistory
 from app.models.database import get_db
-import time
-from app.models.project import Project
 
 logger = logging.getLogger(__name__)
 
