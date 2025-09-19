@@ -16,6 +16,8 @@ from selenium.common.exceptions import SessionNotCreatedException, WebDriverExce
 from io import BytesIO
 from app.models.database import DatabaseSession
 from app.models.project import Project
+from app.services.v1.project_service import ProjectService
+from app.schemas.v1.project import ProjectUpdate
 
 try:
     from webdriver_manager.chrome import ChromeDriverManager
@@ -158,15 +160,26 @@ class ScreenshotService:
             # Save to database
             try:
                 with DatabaseSession() as db:
-                    project = db.query(Project).filter(Project.project_uid == project_uid).first()
-                    if project:
-                        project.thumbnail_base64 = base64_data
-                        db.commit()
+                    project_service = ProjectService(db)
+                    
+                    # Create ProjectUpdate with thumbnail data
+                    project_update = ProjectUpdate(thumbnail_base64=base64_data)
+                    
+                    # Use update_project directly with project UID and internal_update=True
+                    updated_project = project_service.update_project(
+                        project_id=project_uid,  
+                        project_data=project_update,
+                        user_info=None,
+                        internal_update=True
+                    )
+                    
+                    if updated_project:
                         logger.info(f"✅ Screenshot and database save completed for project {project_uid}")
                         return {"success": True, "database_saved": True, "url": url, "project_uid": project_uid}
                     else:
-                        logger.error(f"❌ Project {project_uid} not found")
-                        return {"success": True, "database_saved": False, "database_error": f"Project {project_uid} not found"}
+                        logger.error(f"❌ Project {project_uid} not found or update failed")
+                        return {"success": True, "database_saved": False, "database_error": f"Project {project_uid} not found or update failed"}
+                        
             except Exception as db_error:
                 logger.error(f"❌ Database save failed: {db_error}")
                 return {"success": True, "database_saved": False, "database_error": str(db_error)}
