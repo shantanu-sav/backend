@@ -92,7 +92,7 @@ async def get_project(
     """Get a project by ID or UID"""
     service = ProjectService(db)
     project_id = service.resolve_project_id(project_identifier, user_info)
-    project = service.get_project_user_info(project_id, user_info=user_info)
+    project, user_id = service.get_project_user_info(project_id, user_info=user_info)
 
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -143,129 +143,6 @@ async def delete_project(
         raise HTTPException(status_code=404, detail="Project not found")
     
     return {"message": "Project deleted successfully"}
-
-
-@router.post("/{project_identifier}/generations", response_model=ProjectGenerationResponse)
-async def create_project_generation(
-    project_identifier: str,
-    generation_data: ProjectGenerationCreate,
-    db: Session = Depends(get_db),
-    user_info: dict = Depends(verify_token)
-):
-    """Create a new project generation/version"""
-    service = ProjectService(db)
-    project_id = resolve_project_id(project_identifier, service, user_info)
-    
-    # Check if user has access to the project
-    if not service.can_user_access_project(project_id, 999):
-        raise HTTPException(status_code=403, detail="Access denied")
-    
-    generation = service.create_project_generation(project_id, generation_data, 999)
-    
-    if not generation:
-        raise HTTPException(status_code=404, detail="Project not found")
-    
-    return generation
-
-
-@router.get("/{project_identifier}/generations", response_model=ProjectGenerationList)
-async def get_project_generations(
-    project_identifier: str,
-    status: Optional[str] = Query(None, description="Filter by status"),
-    page: int = Query(1, ge=1, description="Page number"),
-    size: int = Query(10, ge=1, le=50, description="Page size"),
-    db: Session = Depends(get_db),
-    user_info: dict = Depends(verify_token)
-):
-    """Get project generations/versions with pagination"""
-    service = ProjectService(db)
-    project_id = resolve_project_id(project_identifier, service, user_info)
-    
-    # Check if user has access to the project
-    if not service.can_user_access_project(project_id, 999):
-        raise HTTPException(status_code=403, detail="Access denied")
-    
-    generations, total = service.get_project_generations(project_id, status, page, size)
-    
-    pages = math.ceil(total / size) if total > 0 else 0
-    
-    return ProjectGenerationList(
-        generations=generations,
-        total=total,
-        page=page,
-        size=size,
-        pages=pages
-    )
-
-
-@router.get("/{project_identifier}/generations/{generation_id}", response_model=ProjectGenerationResponse)
-async def get_project_generation(
-    project_identifier: str,
-    generation_id: int,
-    db: Session = Depends(get_db),
-    user_info: dict = Depends(verify_token)
-):
-    """Get a specific project generation"""
-    service = ProjectService(db)
-    project_id = resolve_project_id(project_identifier, service, user_info)
-    
-    # Check if user has access to the project
-    if not service.can_user_access_project(project_id, 999):
-        raise HTTPException(status_code=403, detail="Access denied")
-    
-    generation = service.get_project_generation(generation_id)
-    
-    if not generation or generation.project_id != project_id:
-        raise HTTPException(status_code=404, detail="Generation not found")
-    
-    return generation
-
-
-@router.put("/{project_identifier}/generations/{generation_id}", response_model=ProjectGenerationResponse)
-async def update_project_generation(
-    project_identifier: str,
-    generation_id: int,
-    generation_data: ProjectGenerationCreate,
-    db: Session = Depends(get_db),
-    user_info: dict = Depends(verify_token)
-):
-    """Update a project generation"""
-    service = ProjectService(db)
-    project_id = resolve_project_id(project_identifier, service, user_info)
-    
-    # Check if user has permission to update the project
-    if not service.can_user_update_project(project_id, 999):
-        raise HTTPException(status_code=403, detail="Access denied")
-    
-    generation = service.update_project_generation(generation_id, generation_data, 999)
-    
-    if not generation or generation.project_id != project_id:
-        raise HTTPException(status_code=404, detail="Generation not found")
-    
-    return generation
-
-
-@router.delete("/{project_identifier}/generations/{generation_id}")
-async def delete_project_generation(
-    project_identifier: str,
-    generation_id: int,
-    db: Session = Depends(get_db),
-    user_info: dict = Depends(verify_token)
-):
-    """Delete a project generation"""
-    service = ProjectService(db)
-    project_id = resolve_project_id(project_identifier, service, user_info)
-    
-    # Check if user has permission to update the project
-    if not service.can_user_update_project(project_id, 999):
-        raise HTTPException(status_code=403, detail="Access denied")
-    
-    success = service.delete_project_generation(generation_id, 999)
-    
-    if not success:
-        raise HTTPException(status_code=404, detail="Generation not found")
-    
-    return {"message": "Project generation deleted successfully"}
 
 
 @router.post("/{project_identifier}/clone", response_model=ProjectResponse)

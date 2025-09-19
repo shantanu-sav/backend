@@ -23,7 +23,7 @@ from app.services.v1.project_service import ProjectService
 from .memory_service import memory_service
 from .stream_parser_service import StreamingContentParser
 from .memory_service import MemoryPhase
-
+from .screenshot_service import ScreenshotService
 
 logger = logging.getLogger(__name__)
 
@@ -107,6 +107,7 @@ class StreamingService:
         parser = StreamingContentParser(workspace_id=workspace_id, user_id=user_id, project_id=project_id)
         ai_response_content = ""  # Track full AI response for memory storage
         chat_mode_content = ""  # Track chat mode content for JSON
+        screenshot_service = ScreenshotService()  # Initialize screenshot service
 
         # Initialize the deployer with error handling
         try:
@@ -336,7 +337,11 @@ class StreamingService:
 
                 if result['success']:
                     logger.info(f"✅ Deployment successful for {project_id}")
-                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_id': project_id, 'content': result['urls']['app_url']}})}\n\n"
+                    app_url = result['urls']['app_url']
+                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_id': project_id, 'content': app_url}})}\n\n"
+                    
+                    # Take screenshot silently in background (non-blocking)
+                    asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url))
                 else:
                     logger.error(f"❌ Deployment failed: {result['error']}")
 
@@ -367,6 +372,23 @@ class StreamingService:
                 }
             }
             yield f"data: {json.dumps(final_done_event)}\n\n"
+    
+    @staticmethod
+    async def _take_screenshot_async(screenshot_service: ScreenshotService, app_url: str):
+        """Take screenshot in background without blocking the main flow"""
+        try:
+            logger.info(f"📸 Taking screenshot of deployed website: {app_url}")
+            
+            # Run screenshot capture using asyncio.to_thread for better async handling
+            screenshot_result = await asyncio.to_thread(screenshot_service.take_website_screenshot, app_url)
+            
+            if screenshot_result.get('success'):
+                logger.info(f"✅ Screenshot saved: {screenshot_result.get('thumbnail_path')}")
+            else:
+                logger.error(f"❌ Screenshot failed: {screenshot_result.get('error', 'Unknown error')}")
+                
+        except Exception as e:
+            logger.error(f"❌ Background screenshot process failed: {e}")
     
     @staticmethod
     async def _save_artifact_files(files: dict, project_id: str):
