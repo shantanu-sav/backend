@@ -5,6 +5,7 @@ from app.services.v1.user_service import UserService
 from app.services.v1.workspace_service import WorkspaceService
 from app.schemas.v1.user import UserCreate
 from app.schemas.v1.workspace import WorkspaceCreate
+from app.services.v1.project_service import ProjectService
 
 from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
@@ -45,7 +46,7 @@ def intialize_flow(user_data: Dict[str, Any], user_info: dict, db: Optional[Sess
         db = SessionLocal()
     try:
         # Create User
-        #check user_data contains same user_id as jwt
+        #check user_data contains same user_id as jwt add
         user_details = parse_user_string(user_info.get("sub",""))
         if user_data.get("parent_user_id") != user_details["parent_user_id"]:
             raise ValueError("User ID mismatch between token and provided data")
@@ -64,11 +65,6 @@ def intialize_flow(user_data: Dict[str, Any], user_info: dict, db: Optional[Sess
         workspace_slug = re.sub(r'[^a-zA-Z0-9]+', '-', workspace_name.lower()).strip('-')
         workspace_slug = f"{workspace_slug}-{unique_suffix}"  # Make it unique
         
-        # Clean project name and make it slug-friendly
-        project_name = f"{user.display_name}'s Project"
-        project_slug = re.sub(r'[^a-zA-Z0-9]+', '-', project_name.lower()).strip('-')
-        project_slug = f"{project_slug}-{unique_suffix}"  # Make it unique
-
         workspace_create = WorkspaceCreate(
             name=workspace_name,
             slug=workspace_slug,
@@ -77,6 +73,12 @@ def intialize_flow(user_data: Dict[str, Any], user_info: dict, db: Optional[Sess
         workspace = workspace_service.create_workspace(workspace_create, user_id=user.id)
 
         # Create Project and relate to Workspace
+        # Clean project name and make it slug-friendly
+        project_service = ProjectService(db) 
+        project_name = project_service._generate_project_name(user_data.get("project_prompt"))
+        project_slug = re.sub(r'[^a-zA-Z0-9]+', '-', project_name.lower()).strip('-')
+        project_slug = f"{project_slug}-{unique_suffix}"  # Make it unique
+
         project = Project(
             name=project_name,
             slug=project_slug,
@@ -91,7 +93,8 @@ def intialize_flow(user_data: Dict[str, Any], user_info: dict, db: Optional[Sess
         return {
             "user_id": user.id,
             "workspace_id": workspace.id,
-            "project_uid": project.project_uid
+            "project_uid": project.project_uid,
+            "project_name": project.name
         }
     except Exception as e:
         db.rollback()
