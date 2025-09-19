@@ -13,6 +13,7 @@ from app.models.user import User
 from app.services.v1.user_service import UserService
 from app.schemas.v1.project import (
     ProjectCreate, 
+    ProjectCreateInitialize,
     ProjectUpdate, 
     ProjectFilter,
     ProjectGenerationCreate
@@ -20,6 +21,7 @@ from app.schemas.v1.project import (
 from app.utils.model_manager import ModelManager
 from app.prompts.v1.name_generation import get_project_name_generation_prompt
 import logging
+import random
 
 class ProjectService:
     """Service class for project operations"""
@@ -27,7 +29,7 @@ class ProjectService:
     def __init__(self, db: Session):
         self.db = db
 
-    def create_project(self, project_data: ProjectCreate, user_info: dict) -> Project:
+    def create_project(self, project_data: ProjectCreateInitialize, user_info: dict, initialize: bool = False) -> Project:
         """Create a new project"""
         # user current_user, to get user_id
         creator_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
@@ -42,25 +44,26 @@ class ProjectService:
             # TODO: Check if user is member of workspace
             # For now, only allow workspace owner to create projects
             raise HTTPException(status_code=403, detail="Access denied to workspace")
-        
+        #generate project name by llm
+        logging.info(f"Project data before name generation: {project_data}")
+        project_data.name = self._generate_project_name(project_data.prompt)
         # Check for duplicate project - same name within the same workspace
+        logging.info(f"Checking for existing project with name: {project_data.name} in workspace {project_data.workspace_id}")
         existing_project = self.db.query(Project).filter(
             and_(
                 Project.name == project_data.name,
                 Project.workspace_id == project_data.workspace_id
             )
         ).first()
+        print ("existing_project", existing_project )
         
-        if existing_project:
+        if existing_project and initialize == False:
             raise HTTPException(
                 status_code=409, 
                 detail=f"Project with name '{project_data.name}' already exists in this workspace"
             )
-        
-        #generate project name by llm
-        project_data.name = self._generate_project_name(project_data.prompt)
+        project_data.name = project_data.name + "-" + str(random.randint(1, 9999))  # Add random number at end
 
-        
         # Generate slug from name
         slug = self._generate_slug(project_data.name, project_data.workspace_id)
         
@@ -437,10 +440,11 @@ class ProjectService:
         
         try:
             # Get the prompt from the dedicated prompts module
-        
+            logging.info(f"Generating project name for prompt: {prompt}")
             name_generation_prompt = get_project_name_generation_prompt(prompt)
             
             # Use OpenAI provider specifically for project name generation
+            logging.info(f"Using OpenAI for project name generation {len(name_generation_prompt)} chars")
             generated_name = model_manager.query_model_question(name_generation_prompt, model_type="openai")
             
             # Clean up and validate the response
