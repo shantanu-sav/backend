@@ -161,6 +161,7 @@ class ScreenshotService:
                     project = db.query(Project).filter(Project.project_uid == project_uid).first()
                     if project:
                         project.thumbnail_base64 = base64_data
+                        db.commit()
                         logger.info(f"✅ Screenshot and database save completed for project {project_uid}")
                         return {"success": True, "database_saved": True, "url": url, "project_uid": project_uid}
                     else:
@@ -174,5 +175,4 @@ class ScreenshotService:
             logger.error(f"❌ Screenshot failed: {e}")
             return {"success": False, "error": str(e), "url": url, "project_uid": project_uid}
         finally:
-            if driver: 
-                driver.quit()
+            if driver: driver.quit()
