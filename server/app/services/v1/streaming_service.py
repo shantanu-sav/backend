@@ -354,7 +354,7 @@ class StreamingService:
                 if result and result['success']:
                     logger.info(f"✅ Deployment successful for {project_uid}")
                     app_url = result['urls']['app_url']
-                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url}})}\n\n"
+                    yield f"data: {json.dumps({'event': 'preview_success', 'project_uid': project_uid, 'content': app_url})}\n\n"
                     
                     # Take screenshot silently in background (non-blocking)
                     asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url))
@@ -383,7 +383,8 @@ class StreamingService:
                     "message": "Stream completed",
                     "is_done": True,
                     "ischat": ischat,
-                    "project_uid": project_uid
+                    "project_uid": project_uid,
+                    "preview_url": app_url
                 }
             }
             yield f"data: {json.dumps(final_done_event)}\n\n"
