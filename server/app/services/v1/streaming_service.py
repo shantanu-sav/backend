@@ -365,11 +365,11 @@ class StreamingService:
                     logger.error(f"❌ Deployment failed: {result['error']}")
 
             #update the project table with preview url if deployment successful
-            if project_uid and app_url:
+            if project_uid:
                 try:
                     logger.info(f"Updating project {project_uid} with preview URL with {user_id}")
                     # Update preview URL in project table
-                    project.preview_url = app_url
+                    project.preview_url = result['urls']['app_url']
                     db.commit()
                     
                     logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
