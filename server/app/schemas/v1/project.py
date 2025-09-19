@@ -22,6 +22,13 @@ class ProjectCreate(ProjectBase):
     workspace_id: int = Field(..., description="Workspace ID where project will be created")
     prompt: Optional[str] = None  # Initial prompt for generation
 
+class ProjectCreateInitialize(ProjectBase):
+    """Schema for creating a new project"""
+    name: Optional[str] = None
+    workspace_id: int = Field(..., description="Workspace ID where project will be created")
+    prompt: Optional[str] = None  # Initial prompt for generation
+
+
 class ProjectUpdate(BaseModel):
     """Schema for updating project information"""
     name: Optional[str] = Field(None, min_length=1, max_length=255)
