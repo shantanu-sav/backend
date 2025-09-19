@@ -98,11 +98,10 @@ async def get_users(
 ):
     """Get users with filtering and pagination (admin only)"""
     service = UserService(db)
-    
     # Get current user and check admin privileges
     current_user = service.get_user_from_user_info(user_info)
-    # if not current_user or current_user.vibe_role != VibeRole.ADMIN:
-    #     raise HTTPException(status_code=403, detail="Admin access required")
+    if not current_user or current_user.vibe_role != VibeRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
     
     logging.info(f"Admin user {current_user} requesting user list")
     
@@ -139,12 +138,12 @@ async def get_user(
     service = UserService(db)
     
     # Get current user
-    current_user = service.get_user_id(user_id)
+    current_user = service.get_user_from_user_info(user_info)
     if not current_user:
         raise HTTPException(status_code=404, detail="Current user not found")
     
     # Users can view their own profile, admins can view any profile
-    if user_id != current_user and current_user.vibe_role != VibeRole.ADMIN:
+    if user_id != current_user.id and current_user.vibe_role != VibeRole.ADMIN:
         raise HTTPException(status_code=403, detail="Access denied")
     
     user = service.get_user(user_id)
@@ -215,17 +214,6 @@ async def delete_user(
         raise HTTPException(status_code=404, detail="User not found")
     
     return {"message": "User deleted successfully"}
-
-
-@router.post("/sync", response_model=UserResponse)
-async def sync_user_from_parent(
-    parent_user_data: dict,
-    db: Session = Depends(get_db)
-):
-    """Sync user data from parent system (for federated auth)"""
-    service = UserService(db)
-    user = service.sync_user_from_parent(parent_user_data)
-    return user
 
 
 @router.get("/{user_id}/usage", response_model=UserUsage)
