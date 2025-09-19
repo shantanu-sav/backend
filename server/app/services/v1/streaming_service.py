@@ -360,7 +360,7 @@ class StreamingService:
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': result['urls']['app_url']}})}\n\n"
 
                     # Take screenshot silently in background (non-blocking)
-                    asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url))
+                    asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
                 else:
                     logger.error(f"❌ Deployment failed: {result['error']}")
 
@@ -393,21 +393,25 @@ class StreamingService:
             yield f"data: {json.dumps(final_done_event)}\n\n"
     
     @staticmethod
-    async def _take_screenshot_async(screenshot_service: ScreenshotService, app_url: str):
-        """Take screenshot in background without blocking the main flow"""
+    async def _take_screenshot_async(screenshot_service: ScreenshotService, app_url: str, project_uid: str = None):
+        """Take screenshot in background without blocking the main flow and save Base64 to database"""
         try:
-            logger.info(f"📸 Taking screenshot of deployed website: {app_url}")
+            logger.info(f"📸 Starting background screenshot process for project {project_uid}: {app_url}")
             
-            # Run screenshot capture using asyncio.to_thread for better async handling
-            screenshot_result = await asyncio.to_thread(screenshot_service.take_website_screenshot, app_url)
+            # Run screenshot capture and database save using asyncio.to_thread for better async handling
+            screenshot_result = await asyncio.to_thread(
+                screenshot_service.take_website_screenshot_and_save_to_db, 
+                app_url, 
+                project_uid
+            )
             
             if screenshot_result.get('success'):
-                logger.info(f"✅ Screenshot saved: {screenshot_result.get('thumbnail_path')}")
+                logger.info(f"✅ Screenshot process completed for project {project_uid}")
             else:
-                logger.error(f"❌ Screenshot failed: {screenshot_result.get('error', 'Unknown error')}")
+                logger.error(f"❌ Screenshot failed for project {project_uid}: {screenshot_result.get('error', 'Unknown error')}")
                 
         except Exception as e:
-            logger.error(f"❌ Background screenshot process failed: {e}")
+            logger.error(f"❌ Background screenshot process failed for project {project_uid}: {e}")
     
     @staticmethod
     async def _save_artifact_files(files: dict, project_uid: str):
