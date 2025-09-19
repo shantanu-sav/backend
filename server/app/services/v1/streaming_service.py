@@ -16,6 +16,7 @@ from deployment.deploy import ReactNodeDeployer
 #import prompts
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
+from app.services.v1.project_service import ProjectService
 
 
 # import service
@@ -368,6 +369,12 @@ class StreamingService:
             if project_uid:
                 try:
                     logger.info(f"Updating project {project_uid} with preview URL with {user_id}")
+                    
+                    project_service = ProjectService(db)
+                    project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
+                    if project is None:
+                        raise ValueError(f"Project with UID {project_uid} not found for user {user_id}")
+                    
                     # Update preview URL in project table
                     project.preview_url = result['urls']['app_url']
                     db.commit()
@@ -376,7 +383,11 @@ class StreamingService:
 
                 except Exception as e:
                     logger.error(f"Failed to update project for preview URL update: {e}")
-                    db.rollback()
+                    try:
+                        db.rollback()
+                    except:
+                        pass
+
                 finally:
                     db.close()
                                         
@@ -386,8 +397,7 @@ class StreamingService:
                     "message": "Stream completed",
                     "is_done": True,
                     "ischat": ischat,
-                    "project_uid": project_uid,
-                    "preview_url": result['urls']['app_url']
+                    "project_uid": project_uid
                 }
             }
             yield f"data: {json.dumps(final_done_event)}\n\n"
