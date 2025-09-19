@@ -6,6 +6,7 @@ from app.services.v1.workspace_service import WorkspaceService
 from app.schemas.v1.user import UserCreate
 from app.schemas.v1.workspace import WorkspaceCreate
 from app.services.v1.project_service import ProjectService
+from app.schemas.v1.project import ProjectCreateInitialize
 
 from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
@@ -75,18 +76,13 @@ def intialize_flow(user_data: Dict[str, Any], user_info: dict, db: Optional[Sess
         # Create Project and relate to Workspace
         # Clean project name and make it slug-friendly
         project_service = ProjectService(db) 
-        project_name = project_service._generate_project_name(user_data.get("project_prompt"))
-        project_slug = re.sub(r'[^a-zA-Z0-9]+', '-', project_name.lower()).strip('-')
-        project_slug = f"{project_slug}-{unique_suffix}"  # Make it unique
-
-        project = Project(
-            name=project_name,
-            slug=project_slug,
+        projcreate = ProjectCreateInitialize(
             workspace_id=workspace.id,
-            creator_id=user.id
+            creator_id=user.id,
+            prompt=user_data.get("project_prompt","")
         )
-        db.add(project)
-        db.flush()  # Get project.id
+        project = project_service.create_project(projcreate, user_info=user_info, initialize=True)
+        db.flush()  # Get project.id 
 
         db.commit()
 
