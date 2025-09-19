@@ -12,10 +12,16 @@ from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.model_manager import ModelManager
 from deployment.deploy import ReactNodeDeployer
+
+#import prompts
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
-from .stream_parser_service import StreamingContentParser
+
+
+# import service
+from app.services.v1.project_service import ProjectService
 from .memory_service import memory_service
+from .stream_parser_service import StreamingContentParser
 from .memory_service import MemoryPhase
 from .screenshot_service import ScreenshotService
 
@@ -83,10 +89,12 @@ class StreamingService:
         prompt: str, 
         user_id: int, 
         model: str = "claude", 
-        project_id: str = None,
+        project_id: int = None,
         ischat: bool = False,
         session_id: str = None,
-        selected_element: dict = None
+        selected_element: dict = None,
+        workspace_id: int = None,
+        db = None
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
         
@@ -96,8 +104,9 @@ class StreamingService:
             StreamingService._simple_cleanup()
         
         queue = asyncio.Queue()
-        parser = StreamingContentParser()
+        parser = StreamingContentParser(workspace_id=workspace_id, user_id=user_id, project_id=project_id)
         ai_response_content = ""  # Track full AI response for memory storage
+        chat_mode_content = ""  # Track chat mode content for JSON
         screenshot_service = ScreenshotService()  # Initialize screenshot service
 
         # Initialize the deployer with error handling
@@ -198,6 +207,8 @@ class StreamingService:
                         
                         # In chat mode, skip artifact parsing since we don't want file generation
                         if ischat:
+                            # Accumulate chat content for JSON storage
+                            chat_mode_content += event["content"]
                             # Simple text streaming for chat mode - no artifact processing
                             yield f"data: {json.dumps({'event': 'text', 'data': {'content': event['content']}})}\n\n"
                         else:
@@ -300,6 +311,14 @@ class StreamingService:
             yield f"data: {json.dumps(error_event)}\n\n"
         
         finally:
+            # First get project ID from project table using UUID
+            project_service = ProjectService(db)
+            project = project_service.get_project_by_uuid_and_user_id(project_id,user_id)
+            # Save chat history before cleanup with user prompt
+            parser.user_prompt = prompt  # Pass the user prompt to parser
+            parser.chat_mode_content = chat_mode_content if ischat else ""  # Pass chat content for chat mode
+            parser.finalize_chat_history(project.id)
+            
             logger.info("🔚 Stream generation finished")
             logger.info(f"Preview process started for project {project_id} {project_path}")
 
@@ -325,6 +344,24 @@ class StreamingService:
                     asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url))
                 else:
                     logger.error(f"❌ Deployment failed: {result['error']}")
+
+            #update the project table with preview url if deployment successful
+            if project_id:
+                try:
+                    logger.info(f"Updating project {project_id} with preview URL with {user_id}")                            
+                    # Update preview URL in project table
+                    preview_url = result['urls']['app_url']
+                    project.preview_url = preview_url
+                    db.commit()
+                    
+                    logger.info(f"✅ Updated project {project_id} with preview URL: {preview_url}")
+
+                except Exception as e:
+                    logger.error(f"Failed to update project for preview URL update: {e}")
+                    db.rollback()
+                finally:
+                    db.close()
+                                        
             final_done_event = {
                 "event": "done",
                 "data": {

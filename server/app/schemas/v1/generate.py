@@ -29,6 +29,11 @@ class GenerateRequest(BaseModel):
         None, 
         description="Project ID for continuity in chat mode"
     )
+
+    workspace_id: Optional[int] = Field(
+        None, 
+        description="Workspace ID for continuity in chat mode"
+    )
     selected_element: Optional[Dict[str, str]] = Field(
         None,
         description="Optional selected element for context generation"

@@ -1,7 +1,7 @@
 """
 Project service for CRUD operations and business logic
 """
-import math
+from fastapi import HTTPException, status
 import re
 from typing import Optional, List, Tuple
 from sqlalchemy.orm import Session, joinedload
@@ -17,6 +17,8 @@ from app.schemas.v1.project import (
     ProjectFilter,
     ProjectGenerationCreate
 )
+from app.utils.model_manager import ModelManager
+from app.prompts.v1.name_generation import get_project_name_generation_prompt
 import logging
 
 class ProjectService:
@@ -54,6 +56,10 @@ class ProjectService:
                 status_code=409, 
                 detail=f"Project with name '{project_data.name}' already exists in this workspace"
             )
+        
+        #generate project name by llm
+        project_data.name = self._generate_project_name(project_data.prompt)
+
         
         # Generate slug from name
         slug = self._generate_slug(project_data.name, project_data.workspace_id)
@@ -104,6 +110,24 @@ class ProjectService:
         if not project:
             return None
 
+        # Check access - creator, workspace owner, or workspace member
+        if not self._check_project_access(project, user_id):
+            raise HTTPException(status_code=403, detail="Access denied")
+        
+        return project
+
+    def get_project_by_uuid_and_user_id(self, project_uid: str, user_id: int) -> Optional[Project]:
+        """Get a project by UID with access control"""
+        project = self.db.query(Project).options(
+            joinedload(Project.workspace),
+            joinedload(Project.creator)
+        ).filter(Project.project_uid == project_uid).first()
+        
+        if not project:
+            return None
+        
+        logging.info(f"user_id for UID lookup: {user_id}")
+        
         # Check access - creator, workspace owner, or workspace member
         if not self._check_project_access(project, user_id):
             raise HTTPException(status_code=403, detail="Access denied")
@@ -402,3 +426,68 @@ class ProjectService:
                 raise HTTPException(status_code=404, detail="Project not found")
             return project.id
 
+    
+    def _generate_project_name(self, prompt: Optional[str]) -> str:
+        """Generate a project name using OpenAI based on the project prompt"""
+        if not prompt:
+            return "Untitled Project"
+        
+        # Initialize model manager once for both methods
+        model_manager = ModelManager()
+        
+        try:
+            # Get the prompt from the dedicated prompts module
+            name_generation_prompt = get_project_name_generation_prompt(prompt)
+            
+            # Use OpenAI provider specifically for project name generation
+            generated_name = model_manager.query_model_question(name_generation_prompt, model_type="openai")
+            
+            # Clean up and validate the response
+            return self._clean_and_validate_project_name(generated_name)
+            
+        except Exception as e:
+            logging.error(f"Error generating project name with OpenAI: {str(e)}")
+            # Fallback to Claude using the same model manager instance
+            return self._generate_fallback_name(prompt, name_generation_prompt, model_manager)
+
+    def _generate_fallback_name(self, prompt: str, name_generation_prompt: str = None, model_manager: ModelManager = None) -> str:
+        """Generate a fallback project name when AI generation fails - uses Claude model"""
+        # Use provided model manager or create new one if called independently
+        if model_manager is None:
+            model_manager = ModelManager()
+        
+        # Generate prompt if not provided (for independent calls)
+        if name_generation_prompt is None:
+            name_generation_prompt = get_project_name_generation_prompt(prompt)
+            
+        try:    
+            # Use Claude provider as fallback
+            generated_name = model_manager.query_model_question(name_generation_prompt, model_type="claude")
+            
+            # Clean up and validate the response
+            cleaned_name = self._clean_and_validate_project_name(generated_name)
+            
+            if cleaned_name and cleaned_name != "Generated Project":
+                return cleaned_name
+                
+        except Exception as e:
+            logging.error(f"Error generating fallback project name with Claude: {str(e)}")
+        
+        # Final fallback - extract key words from prompt
+        words = re.findall(r'\b[a-zA-Z]{3,}\b', prompt.lower())
+        if words:
+            # Take first 2-3 meaningful words and capitalize
+            key_words = [word.capitalize() for word in words[:3]]
+            return " ".join(key_words) + " Project"
+            return "New Project"
+    
+    def _clean_and_validate_project_name(self, generated_name: str) -> str:
+        """Clean up and validate AI-generated project name"""
+        # Clean up the response - remove quotes, extra whitespace, etc.
+        cleaned_name = generated_name.strip().strip('"').strip("'").strip()
+        
+        # Validate the name length and format
+        if len(cleaned_name) > 100:  # Reasonable length limit
+            cleaned_name = cleaned_name[:100].rsplit(' ', 1)[0]  # Cut at word boundary
+        
+        return cleaned_name if cleaned_name else "Generated Project"

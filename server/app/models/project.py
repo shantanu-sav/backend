@@ -58,7 +58,7 @@ class Project(Base):
 
     # Thumbnail
     # thumbnail = Column(String(500), nullable=True)
-    # preview_url = Column(String(500), nullable=True)
+    preview_url = Column(String(500), nullable=True)
     # preview_status = Column(String(50), nullable=True)
     # github_code_url = Column(String(500), nullable=True)
     # production_url = Column(String(500), nullable=True)

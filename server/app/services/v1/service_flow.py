@@ -91,7 +91,7 @@ def intialize_flow(user_data: Dict[str, Any], user_info: dict, db: Optional[Sess
         return {
             "user_id": user.id,
             "workspace_id": workspace.id,
-            "project_id": project.project_uid
+            "project_uid": project.project_uid
         }
     except Exception as e:
         db.rollback()
