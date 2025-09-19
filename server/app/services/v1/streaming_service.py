@@ -337,7 +337,8 @@ class StreamingService:
             logger.info("🔚 Stream generation finished")
             logger.info(f"Preview process started for project {project_uid} {project_path}")
 
-            
+            result = None  # Initialize result variable
+            app_url = None  # Initialize app_url variable
 
             if project_path:
                 # Show preview event before deployment starts
@@ -350,7 +351,7 @@ class StreamingService:
                         environment='preview'
                     )
 
-                if result['success']:
+                if result and result['success']:
                     logger.info(f"✅ Deployment successful for {project_uid}")
                     app_url = result['urls']['app_url']
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url}})}\n\n"
@@ -361,15 +362,14 @@ class StreamingService:
                     logger.error(f"❌ Deployment failed: {result['error']}")
 
             #update the project table with preview url if deployment successful
-            if project_uid:
+            if project_uid and app_url:
                 try:
                     logger.info(f"Updating project {project_uid} with preview URL with {user_id}")
                     # Update preview URL in project table
-                    preview_url = result['urls']['app_url']
-                    project.preview_url = preview_url
+                    project.preview_url = app_url
                     db.commit()
                     
-                    logger.info(f"✅ Updated project {project_uid} with preview URL: {preview_url}")
+                    logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
 
                 except Exception as e:
                     logger.error(f"Failed to update project for preview URL update: {e}")
