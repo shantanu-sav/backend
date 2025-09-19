@@ -16,6 +16,7 @@ from deployment.deploy import ReactNodeDeployer
 #import prompts
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
+from app.services.v1.project_service import ProjectService
 
 
 # import service
@@ -369,13 +370,10 @@ class StreamingService:
                 try:
                     logger.info(f"Updating project {project_uid} with preview URL with {user_id}")
                     
-                    # Check if db connection is still active, reconnect if needed
-                    try:
-                        db.execute("SELECT 1")  # Simple connection test
-                    except:
-                        logger.warning("Database connection lost, attempting to reconnect")
-                        from app.models.database import get_db
-                        db = next(get_db())
+                    project_service = ProjectService(db)
+                    project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
+                    if project is None:
+                        raise ValueError(f"Project with UID {project_uid} not found for user {user_id}")
                     
                     # Update preview URL in project table
                     project.preview_url = result['urls']['app_url']
