@@ -437,6 +437,7 @@ class ProjectService:
         
         try:
             # Get the prompt from the dedicated prompts module
+        
             name_generation_prompt = get_project_name_generation_prompt(prompt)
             
             # Use OpenAI provider specifically for project name generation
