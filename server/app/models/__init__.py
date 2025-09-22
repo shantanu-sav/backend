@@ -9,6 +9,8 @@ from .knowledge import (
     KnowledgeItem,
     FileType
 )
+from .chat_history import ChatHistory
+from .context_history import ContextHistory
 
 __all__ = [
     # Database
@@ -27,4 +29,6 @@ __all__ = [
     
     # Knowledge models
     "KnowledgeItem", "FileType"
+    # Chat and Context History models
+    "ChatHistory", "ContextHistory"
 ]
