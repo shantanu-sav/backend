@@ -121,48 +121,5 @@ class Settings(BaseSettings):
     cloudinary_api_key: Optional[str] = Field(None, env="CLOUDINARY_API_KEY")
     cloudinary_api_secret: Optional[str] = Field(None, env="CLOUDINARY_API_SECRET")
 
-    @model_validator(mode="after")
-    def validate_and_log_services(self):
-        available_services = []
-        if self.openai_api_key:
-            available_services.append("OpenAI")
-        if self.anthropic_api_key:
-            available_services.append("Anthropic Claude")
-        if self.cloudinary_cloud_name and self.cloudinary_api_key and self.cloudinary_api_secret:
-            available_services.append("Cloudinary")
-        if available_services:
-            logger.info(f"Available AI services: {', '.join(available_services)}")
-        else:
-            logger.warning(
-                "No AI API keys configured. AI generation features will not be available."
-            )
-        
-        # Check authentication configuration
-        if self.auth_method != "legacy":
-            if not self.parent_website_url or not self.parent_api_url:
-                logger.warning(
-                    f"Federated auth method '{self.auth_method}' selected but parent URLs not configured. "
-                    "Falling back to legacy authentication."
-                )
-                self.auth_method = "legacy"
-            else:
-                logger.info(f"Federated authentication configured: {self.auth_method}")
-        else:
-            logger.info("Using legacy JWT authentication")
-        
-        return self
-    
-    @property
-    def is_federated_auth(self) -> bool:
-        """Check if federated authentication is enabled and properly configured"""
-        return (
-            self.auth_method != "legacy" and 
-            self.parent_website_url and 
-            self.parent_api_url
-        )
-
-    model_config = {"env_file": ".env", "extra": "ignore"}
-
-
 settings = Settings()
 print ("----"*100, os.environ.get("SECRET_KEY"))
