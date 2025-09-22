@@ -46,19 +46,23 @@ jobs:
         if ! flyctl apps list | grep -q "$STAGING_APP"; then
           echo "📱 Creating staging app: $STAGING_APP"
           flyctl apps create "$STAGING_APP" --org personal
-          
-          echo "🔐 Setting up staging secrets..."
-          flyctl secrets set --app "$STAGING_APP" \
-            SECRET_KEY="${{ secrets.STAGING_SECRET_KEY || secrets.SECRET_KEY }}" \
-            ADMIN_USERNAME="${{ secrets.STAGING_ADMIN_USERNAME || secrets.ADMIN_USERNAME }}" \
-            ADMIN_PASSWORD="${{ secrets.STAGING_ADMIN_PASSWORD || secrets.ADMIN_PASSWORD }}" \
-            OPENAI_API_KEY="${{ secrets.STAGING_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}" \
-            ANTHROPIC_API_KEY="${{ secrets.STAGING_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
-            GOOGLE_API_KEY="${{ secrets.STAGING_GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}" \
-            FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}"
         else
           echo "✅ Staging app already exists"
         fi
+          
+        echo "🔍 Checking existing secrets..."
+        flyctl secrets list --app "$STAGING_APP" || echo "No secrets found or app doesn't exist yet"
+        
+        echo "🔐 Setting up staging secrets... Aka Updating...."
+        flyctl secrets set --app "$STAGING_APP" \
+          SECRET_KEY="${{ secrets.STAGING_SECRET_KEY || secrets.SECRET_KEY }}" \
+          ADMIN_USERNAME="${{ secrets.STAGING_ADMIN_USERNAME || secrets.ADMIN_USERNAME }}" \
+          ADMIN_PASSWORD="${{ secrets.STAGING_ADMIN_PASSWORD || secrets.ADMIN_PASSWORD }}" \
+          OPENAI_API_KEY="${{ secrets.STAGING_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}" \
+          ANTHROPIC_API_KEY="${{ secrets.STAGING_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
+          GOOGLE_API_KEY="${{ secrets.STAGING_GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}" \
+          FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" \
+          DATABASE_URL="${{ secrets.STAGING_DATABASE_URL || secrets.DATABASE_URL }}"
         
         echo "🚀 Deploying to staging..."
         flyctl deploy --app "$STAGING_APP" --config server/fly.staging.toml --remote-only
@@ -68,17 +72,23 @@ jobs:
     - name: 🏥 Staging Health Check
       run: |
         echo "⏳ Waiting for deployment to be ready..."
-        sleep 30
         
-        echo "🏥 Running health check..."
-        if curl -f https://vibe-coder-backend-staging.fly.dev/health; then
-          echo "✅ Staging deployment successful!"
-        else
-          echo "❌ Staging health check failed"
+        # Retry health check every 5 seconds for up to 30 seconds
+        for i in {1..6}; do
+          sleep 5
+          echo "🔄 Health check attempt $i/6..."
+          if curl -f https://vibe-coder-backend-staging.fly.dev/health; then
+          echo "✅ Staging deployment ready!"
+          break
+          fi
+          
+          if [ $i -eq 6 ]; then
+          echo "❌ Health check failed after 6 attempts (30 seconds)"
           echo "📋 Checking logs..."
-          flyctl logs --app vibe-coder-backend-staging
+          flyctl logs --app "$STAGING_APP" --no-tail
           exit 1
-        fi
+          fi
+        done
 
     - name: 💬 Staging Deployment Notification
       uses: actions/github-script@v7
