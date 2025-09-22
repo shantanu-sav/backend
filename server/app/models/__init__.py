@@ -28,7 +28,7 @@ __all__ = [
     "ProjectType", "ProjectStatus", "GenerationStatus",
     
     # Knowledge models
-    "KnowledgeItem", "FileType"
+    "KnowledgeItem", "FileType",
     # Chat and Context History models
     "ChatHistory", "ContextHistory"
 ]
