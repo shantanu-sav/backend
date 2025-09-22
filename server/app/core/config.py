@@ -44,6 +44,7 @@ environment = os.environ.get("ENVIRONMENT", "local").lower()
 
 if environment != "local":
     # Initialize HashiCorp Vault secrets to load them into environment variables
+    logging.info(f"Vault secrets initializing for environment: {environment}")
     secrets = initialize_vault_secrets(environment)
     logging.info(f"Vault secrets initialized for environment: {environment}")
 else:
@@ -79,7 +80,7 @@ class Settings(BaseSettings):
     )
 
     # Database Configuration
-    database_url: str = Field("sqlite:///./vibe_coder.db", env="DATABASE_URL")
+    database_url: str = Field(..., env="DATABASE_URL")
     
     # File Storage
     data_dir: str = Field("data", env="DATA_DIR")
