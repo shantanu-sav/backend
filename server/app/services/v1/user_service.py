@@ -29,12 +29,13 @@ class UserService:
                 User.email == user_data.email
             )
         ).first()
-        
         if existing_user:
-            raise HTTPException(
-                status_code=400,
-                detail="User with this parent_user_id or email already exists"
-            )
+            return existing_user
+        # if existing_user:
+        #     raise HTTPException(
+        #         status_code=400,
+        #         detail="User with this parent_user_id or email already exists"
+        #     )
         
         # Create the user
         db_user = User(
@@ -75,6 +76,7 @@ class UserService:
         Assumes 'sub' format: 'user:<parent_user_id>:...'
         """
         sub = user_info.get('sub')
+        
         if not sub or not sub.startswith('user:'):
             return None
         parts = sub.split(':')

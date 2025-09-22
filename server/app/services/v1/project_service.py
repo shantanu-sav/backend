@@ -1,7 +1,7 @@
 """
 Project service for CRUD operations and business logic
 """
-import math
+from fastapi import HTTPException, status
 import re
 from typing import Optional, List, Tuple
 from sqlalchemy.orm import Session, joinedload
@@ -13,11 +13,15 @@ from app.models.user import User
 from app.services.v1.user_service import UserService
 from app.schemas.v1.project import (
     ProjectCreate, 
+    ProjectCreateInitialize,
     ProjectUpdate, 
     ProjectFilter,
     ProjectGenerationCreate
 )
+from app.utils.model_manager import ModelManager
+from app.prompts.v1.name_generation import get_project_name_generation_prompt
 import logging
+import random
 
 class ProjectService:
     """Service class for project operations"""
@@ -25,14 +29,12 @@ class ProjectService:
     def __init__(self, db: Session):
         self.db = db
 
-    def create_project(self, project_data: ProjectCreate, user_info: dict) -> Project:
+    def create_project(self, project_data: ProjectCreateInitialize, user_info: dict, initialize: bool = False) -> Project:
         """Create a new project"""
         # user current_user, to get user_id
         creator_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
         logging.info(f"creator_id: {creator_id}")
         # Check if workspace exists and user has access
-        print(f"creator_id: {creator_id}")
-
         workspace = self.db.query(Workspace).filter(Workspace.id == project_data.workspace_id).first()
         if not workspace:
             raise HTTPException(status_code=404, detail="Workspace not found")
@@ -42,21 +44,26 @@ class ProjectService:
             # TODO: Check if user is member of workspace
             # For now, only allow workspace owner to create projects
             raise HTTPException(status_code=403, detail="Access denied to workspace")
-        
+        #generate project name by llm
+        logging.info(f"Project data before name generation: {project_data}")
+        project_data.name = self._generate_project_name(project_data.prompt)
         # Check for duplicate project - same name within the same workspace
+        logging.info(f"Checking for existing project with name: {project_data.name} in workspace {project_data.workspace_id}")
         existing_project = self.db.query(Project).filter(
             and_(
                 Project.name == project_data.name,
                 Project.workspace_id == project_data.workspace_id
             )
         ).first()
+        print ("existing_project", existing_project )
         
-        if existing_project:
+        if existing_project and initialize == False:
             raise HTTPException(
                 status_code=409, 
                 detail=f"Project with name '{project_data.name}' already exists in this workspace"
             )
-        
+        project_data.name = project_data.name + "-" + str(random.randint(1, 9999))  # Add random number at end
+
         # Generate slug from name
         slug = self._generate_slug(project_data.name, project_data.workspace_id)
         
@@ -80,7 +87,7 @@ class ProjectService:
         
         return db_project
     
-    def get_project(self, project_id: int, user_info: dict) -> Optional[Project]:
+    def get_project_user_info(self, project_id: int, user_info: dict) -> Optional[Project]:
         """Get a project by ID with access control"""
         project = self.db.query(Project).options(
             joinedload(Project.workspace),
@@ -94,6 +101,40 @@ class ProjectService:
         # Check access - creator, workspace owner, or workspace member
         if not self._check_project_access(project, user_id):
             raise HTTPException(status_code=403, detail="Access denied")
+        return project, user_id
+    
+    def get_project_by_uid(self, project_uid: str, user_id: dict) -> Optional[Project]:
+        """Get a project by UID with access control"""
+        project = self.db.query(Project).options(
+            joinedload(Project.workspace),
+            joinedload(Project.creator)
+        ).filter(Project.project_uid == project_uid).first()
+        
+        if not project:
+            return None
+
+        # Check access - creator, workspace owner, or workspace member
+        if not self._check_project_access(project, user_id):
+            raise HTTPException(status_code=403, detail="Access denied")
+        
+        return project
+
+    def get_project_by_uuid_and_user_id(self, project_uid: str, user_id: int) -> Optional[Project]:
+        """Get a project by UID with access control"""
+        project = self.db.query(Project).options(
+            joinedload(Project.workspace),
+            joinedload(Project.creator)
+        ).filter(Project.project_uid == project_uid).first()
+        
+        if not project:
+            return None
+        
+        logging.info(f"user_id for UID lookup: {user_id}")
+        
+        # Check access - creator, workspace owner, or workspace member
+        if not self._check_project_access(project, user_id):
+            raise HTTPException(status_code=403, detail="Access denied")
+        
         return project
     
     def get_projects(
@@ -170,20 +211,40 @@ class ProjectService:
         projects = query.all()
         return projects, total
     
-    def update_project(self, project_id: int, project_data: ProjectUpdate, user_id: int) -> Optional[Project]:
+    def update_project(self, project_id: int, project_data: ProjectUpdate, user_info: dict = None, internal_update: bool = False) -> Optional[Project]:
         """Update a project"""
-        project = self.get_project(project_id, user_id)
-        if not project:
-            return None
         
-        # Check if user can edit (creator or workspace owner)
-        if project.creator_id != user_id and project.workspace.owner_id != user_id:
-            raise HTTPException(status_code=403, detail="Access denied")
+        if internal_update:
+            project = self.db.query(Project).filter(Project.project_uid == project_id).first()
+            if not project:
+                return None
+        else:
+            project, user_id = self.get_project_user_info(project_id, user_info=user_info)
+            if not project:
+                return None
+            # # Check if user can edit (creator or workspace owner)
+            if project.creator_id != user_id and project.workspace.owner_id != user_id:
+                raise HTTPException(status_code=403, detail="Access denied")
         
         # Update fields
         update_data = project_data.dict(exclude_unset=True)
         for field, value in update_data.items():
             if field == 'name' and value != project.name:
+                # Check for duplicate project name within the same workspace
+                existing_project = self.db.query(Project).filter(
+                    and_(
+                        Project.name == value,
+                        Project.workspace_id == project.workspace_id,
+                        Project.id != project_id  # Exclude current project
+                    )
+                ).first()
+                
+                if existing_project:
+                    raise HTTPException(
+                        status_code=409, 
+                        detail=f"A project with name '{value}' already exists in this workspace"
+                    )
+                
                 # Update slug if name changed
                 project.slug = self._generate_slug(value, project.workspace_id)
             setattr(project, field, value)
@@ -192,17 +253,17 @@ class ProjectService:
         self.db.refresh(project)
         
         return project
-    
-    def delete_project(self, project_id: int, user_id: int) -> bool:
+
+    def delete_project(self, project_id: int, user_info: dict) -> bool:
         """Delete a project"""
-        project = self.get_project(project_id, user_id)
+        
+        project, user_id = self.get_project_user_info(project_id, user_info)
         if not project:
             return False
         
         # Check if user can delete (creator or workspace owner)
         if project.creator_id != user_id and project.workspace.owner_id != user_id:
-            raise HTTPException(status_code=403, detail="Access denied")
-        
+            raise HTTPException(status_code=403, detail="Access denied")       
         self.db.delete(project)
         self.db.commit()
         
@@ -354,3 +415,88 @@ class ProjectService:
             "draft_projects": draft_projects,
             "in_progress_projects": total_projects - published_projects - draft_projects
         }
+    
+    def resolve_project_id(self, project_identifier: str, user_info: dict) -> int:
+        """
+        Resolve project identifier to integer ID.
+        Accepts both integer ID and UID string.
+        """
+        user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
+        logging.info(f"user_id for UID lookup: {user_id}")
+        try:
+            # Try to parse as integer first
+            return int(project_identifier)
+        except ValueError:
+            # If not an integer, treat as UID and resolve to ID
+            project = self.get_project_by_uid(project_identifier, user_id=user_id)
+            if not project:
+                raise HTTPException(status_code=404, detail="Project not found")
+            return project.id
+
+    
+    def _generate_project_name(self, prompt: Optional[str]) -> str:
+        """Generate a project name using OpenAI based on the project prompt"""
+        if not prompt:
+            return "Untitled Project"
+        
+        # Initialize model manager once for both methods
+        model_manager = ModelManager()
+        
+        try:
+            # Get the prompt from the dedicated prompts module
+            logging.info(f"Generating project name for prompt: {prompt}")
+            name_generation_prompt = get_project_name_generation_prompt(prompt)
+            
+            # Use OpenAI provider specifically for project name generation
+            logging.info(f"Using OpenAI for project name generation {len(name_generation_prompt)} chars")
+            generated_name = model_manager.query_model_question(name_generation_prompt, model_type="openai")
+            
+            # Clean up and validate the response
+            return self._clean_and_validate_project_name(generated_name)
+            
+        except Exception as e:
+            logging.error(f"Error generating project name with OpenAI: {str(e)}")
+            # Fallback to Claude using the same model manager instance
+            return self._generate_fallback_name(prompt, name_generation_prompt, model_manager)
+
+    def _generate_fallback_name(self, prompt: str, name_generation_prompt: str = None, model_manager: ModelManager = None) -> str:
+        """Generate a fallback project name when AI generation fails - uses Claude model"""
+        # Use provided model manager or create new one if called independently
+        if model_manager is None:
+            model_manager = ModelManager()
+        
+        # Generate prompt if not provided (for independent calls)
+        if name_generation_prompt is None:
+            name_generation_prompt = get_project_name_generation_prompt(prompt)
+            
+        try:    
+            # Use Claude provider as fallback
+            generated_name = model_manager.query_model_question(name_generation_prompt, model_type="claude")
+            
+            # Clean up and validate the response
+            cleaned_name = self._clean_and_validate_project_name(generated_name)
+            
+            if cleaned_name and cleaned_name != "Generated Project":
+                return cleaned_name
+                
+        except Exception as e:
+            logging.error(f"Error generating fallback project name with Claude: {str(e)}")
+        
+        # Final fallback - extract key words from prompt
+        words = re.findall(r'\b[a-zA-Z]{3,}\b', prompt.lower())
+        if words:
+            # Take first 2-3 meaningful words and capitalize
+            key_words = [word.capitalize() for word in words[:3]]
+            return " ".join(key_words) + " Project"
+            return "New Project"
+    
+    def _clean_and_validate_project_name(self, generated_name: str) -> str:
+        """Clean up and validate AI-generated project name"""
+        # Clean up the response - remove quotes, extra whitespace, etc.
+        cleaned_name = generated_name.strip().strip('"').strip("'").strip()
+        
+        # Validate the name length and format
+        if len(cleaned_name) > 100:  # Reasonable length limit
+            cleaned_name = cleaned_name[:100].rsplit(' ', 1)[0]  # Cut at word boundary
+        
+        return cleaned_name if cleaned_name else "Generated Project"

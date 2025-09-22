@@ -38,10 +38,10 @@ def initialize_vault_secrets(environment):
             logging.error(f"Error loading Vault secrets for {resource}: {str(e)}")
 
 # Load environment variables from .env file
-load_dotenv()
-
+load_dotenv(override=True)
 # Only initialize HashiCorp Vault secrets in non-local environments
 environment = os.environ.get("ENVIRONMENT", "local").lower()
+
 if environment != "local":
     # Initialize HashiCorp Vault secrets to load them into environment variables
     secrets = initialize_vault_secrets(environment)
@@ -165,3 +165,4 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+print ("----"*100, os.environ.get("SECRET_KEY"))

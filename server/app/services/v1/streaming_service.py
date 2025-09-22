@@ -12,11 +12,21 @@ from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.model_manager import ModelManager
 from deployment.deploy import ReactNodeDeployer
+
+#import prompts
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
-from .stream_parser_service import StreamingContentParser
+from app.services.v1.project_service import ProjectService
+
+
+# import service
 from .memory_service import memory_service
+from .stream_parser_service import StreamingContentParser
 from .memory_service import MemoryPhase
+from .screenshot_service import ScreenshotService
+#import models
+from app.models.project import Project
+
 
 logger = logging.getLogger(__name__)
 
@@ -54,9 +64,9 @@ class StreamingService:
     
     # Simple session tracking for cleanup
     @classmethod
-    def _track_session(cls, session_id: str, project_id: str = None):
+    def _track_session(cls, project_uid: str = None):
         """Track session access for simple cleanup (thread-safe)"""
-        session_key = f"{session_id}_{project_id}" if project_id else session_id
+        session_key = f"{project_uid}"
         with cls._session_lock:
             cls._session_access[session_key] = time.time()
     
@@ -82,21 +92,25 @@ class StreamingService:
         prompt: str, 
         user_id: int, 
         model: str = "claude", 
-        project_id: str = None,
+        project_uid: str = None,
+        project: Project = None,
         ischat: bool = False,
-        session_id: str = None,
-        selected_element: dict = None
+        selected_element: dict = None,
+        workspace_id: int = None,
+        db = None
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
         
         # Track session and do simple cleanup
-        if session_id:
-            StreamingService._track_session(session_id, project_id)
+        if project_uid:
+            StreamingService._track_session(project_uid)
             StreamingService._simple_cleanup()
         
         queue = asyncio.Queue()
-        parser = StreamingContentParser()
+        parser = StreamingContentParser(workspace_id=workspace_id, user_id=user_id, project_uid=project_uid, project=project, db=db)
         ai_response_content = ""  # Track full AI response for memory storage
+        chat_mode_content = ""  # Track chat mode content for JSON
+        screenshot_service = ScreenshotService()  # Initialize screenshot service
 
         # Initialize the deployer with error handling
         try:
@@ -109,27 +123,27 @@ class StreamingService:
         try:
             # Get conversation context using optimized phase-based logic
             context = ""
-            if session_id:
+            if project_uid:
                 try:                   
                     # Fast single check: WEB phase first
-                    web_context = memory_service.get_phase_memory(session_id, MemoryPhase.WEB)
-                    
+                    web_context = memory_service.get_phase_memory(project_uid, MemoryPhase.WEB)
+
                     if web_context.strip():
                         # WEB exists - use it (fastest path)
                         context = web_context
-                        logger.info(f"🌐 Using WEB context for {session_id}")
+                        logger.info(f"🌐 Using WEB context for {project_uid}")
                     else:
                         # WEB doesn't exist - get all phases at once
-                        context = memory_service.get_all_phases_memory(session_id)
-                        logger.info(f"🔄 Using all phases for {session_id}")
-                        
+                        context = memory_service.get_all_phases_memory(project_uid)
+                        logger.info(f"🔄 Using all phases for {project_uid}")
+
                 except Exception as e:
                     # Fast fail - no elaborate fallbacks
-                    logger.warning(f"Phase context failed for {session_id}: {e}")
+                    logger.warning(f"Phase context failed for {project_uid}: {e}")
                     context = ""
             else:
-                logger.warning(f"⚠️ No session_id provided")
-            
+                logger.warning(f"⚠️ No project_uid provided")
+
             # Manipulate the Prompt by Apply EFFICIENT CATCHING if selected element provided
             if selected_element is not None:
                 element_info = f"""
@@ -142,18 +156,18 @@ class StreamingService:
                 prompt = f"{prompt}\n{element_info}"
             # Get existing project files if project exists (for updates)
             existing_files_context = ""
-            if project_id and not ischat:
-                existing_files_context = await StreamingService._get_existing_project_files(project_id)
+            if project_uid and not ischat:
+                existing_files_context = await StreamingService._get_existing_project_files(project_uid)
                 if existing_files_context:
-                    logger.info(f"📂 Retrieved existing project files for {project_id}")
+                    logger.info(f"📂 Retrieved existing project files for {project_uid}")
                 else:
-                    logger.info(f"📂 No existing files found for project {project_id} (new project)")
+                    logger.info(f"📂 No existing files found for project {project_uid} (new project)")
             
             # Choose prompt based on chat mode with context
             if ischat:
                 # Use discussion prompt for chat mode - no implementation, just guidance
                 full_prompt = DiscussionPrompts.get_discussion_prompt(prompt, context=context)
-                logger.info(f"🗣️ Using discussion mode for session {session_id} - no file generation")
+                logger.info(f"🗣️ Using discussion mode for session {project_uid} - no file generation")
             else:
                 # Use implementation prompt with context from previous conversations AND existing files
                 combined_context = context
@@ -161,9 +175,9 @@ class StreamingService:
                     combined_context = f"{context}\n\n{existing_files_context}" if context else existing_files_context
                 
                 full_prompt = SystemPrompts.get_system_prompt(prompt, context=combined_context)
-                logger.info(f"🚀 Using implementation mode for project {project_id} with context and existing files")
+                logger.info(f"🚀 Using implementation mode for project {project_uid} with context and existing files")
             
-            logger.info(f"🚀 Starting generation for project {project_id} | Chat: {ischat} | Session: {session_id}")
+            logger.info(f"🚀 Starting generation for project {project_uid} | Chat: {ischat}")
             
             # Initialize LLM with streaming using model manager
             if model.lower() == "claude":
@@ -196,6 +210,8 @@ class StreamingService:
                         
                         # In chat mode, skip artifact parsing since we don't want file generation
                         if ischat:
+                            # Accumulate chat content for JSON storage
+                            chat_mode_content += event["content"]
                             # Simple text streaming for chat mode - no artifact processing
                             yield f"data: {json.dumps({'event': 'text', 'data': {'content': event['content']}})}\n\n"
                         else:
@@ -207,26 +223,42 @@ class StreamingService:
                                 yield f"data: {json.dumps(parser_event)}\n\n"
                     
                     elif event["type"] == "done":
-                        # Save conversation to WEB phase (replace if exists)
-                        if session_id and ai_response_content.strip():
+                        # Save conversation to appropriate phase based on mode
+                        if project_uid and ai_response_content.strip():
                             try:
-                                # Always save to WEB phase with replace logic
-                                memory_service.replace_phase_memory(
-                                    project_id=session_id,
-                                    phase=MemoryPhase.WEB,
-                                    user_message=prompt,
-                                    ai_response=ai_response_content
-                                )
-                                logger.info(f"💾 Saved/Replaced WEB phase for {session_id} (chat: {ischat})")
+                                if ischat:
+                                    # Save chat mode conversation to CHAT phase (accumulate)
+                                    memory_service.add_conversation_turn(
+                                        user_message=prompt,
+                                        ai_response=ai_response_content,
+                                        project_uid=project_uid,
+                                        project_id=project.id,
+                                        user_id=user_id,
+                                        workspace_id=workspace_id,
+                                        phase=MemoryPhase.CHAT
+                                    )
+                                    logger.info(f"💾 Added CHAT conversation for {project_uid} - context history auto-saved")
+                                else:
+                                    # Save implementation mode conversation to WEB phase (replace)
+                                    memory_service.replace_phase_memory(
+                                        project_id=project.id,
+                                        project_uid=project_uid,
+                                        user_id=user_id,
+                                        workspace_id=workspace_id,
+                                        phase=MemoryPhase.WEB,
+                                        user_message=prompt,
+                                        ai_response=ai_response_content
+                                    )
+                                    logger.info(f"💾 Saved/Replaced WEB phase for {project_uid} - context history auto-saved")
                                 
                                 # Update session tracking after successful save
-                                StreamingService._track_session(session_id, project_id)
+                                StreamingService._track_session(project_uid)
                                 
                             except Exception as e:
-                                logger.error(f"Failed to save conversation to WEB phase: {e}")
-                        elif not session_id:
-                            logger.warning(f"⚠️ No session_id provided for WEB phase save (chat: {ischat})")
-                        
+                                logger.error(f"Failed to save conversation to phase: {e}")
+                        elif not project_uid:
+                            logger.warning(f"⚠️ No project_uid provided for phase save (chat: {ischat})")
+
                         if ischat:
                             # Chat mode - no file generation, just send completion
                             logger.info("✅ Chat consultation complete - no files generated")
@@ -235,7 +267,7 @@ class StreamingService:
                                 "data": {
                                     "message": "Chat consultation completed",
                                     "ischat": True,
-                                    "session_id": session_id,
+                                    "project_uid": project_uid,
                                     "files_saved": 0
                                 }
                             }
@@ -247,13 +279,13 @@ class StreamingService:
                             
                             # Save artifact files to project folder (not streamed)
                             files_saved = 0
-                            if final_result['artifact'] and project_id:
+                            if final_result['artifact'] and project_uid:
                                 logger.info(f"💾 Saving {len(final_result['artifact'])} files")
-                                project_path = await StreamingService._save_artifact_files(final_result['artifact'], project_id)
+                                project_path = await StreamingService._save_artifact_files(final_result['artifact'], project_uid)
                                 files_saved = len(final_result['artifact'])
                             
                             # Send final completion event
-                            final_completion_event = parser.get_completion_event(project_id, files_saved)
+                            final_completion_event = parser.get_completion_event(project_uid, files_saved)
                             final_completion_event["data"]["ischat"] = False
                         
                         yield f"data: {json.dumps(final_completion_event)}\n\n"
@@ -269,7 +301,7 @@ class StreamingService:
                                 "is_done": True,
                                 "error": True,
                                 "ischat": ischat,
-                                "session_id": session_id
+                                "project_uid": project_uid
                             }
                         }
                         yield f"data: {json.dumps(error_event)}\n\n"
@@ -292,54 +324,115 @@ class StreamingService:
                     "is_done": True,
                     "error": True,
                     "ischat": ischat,
-                    "session_id": session_id
+                    "project_uid": project_uid
                 }
             }
             yield f"data: {json.dumps(error_event)}\n\n"
         
         finally:
-            logger.info("🔚 Stream generation finished")
-            logger.info(f"Preview process started for project {project_id} {project_path}")
-
+            # Save chat history before cleanup with user prompt
+            parser.user_prompt = prompt  # Pass the user prompt to parser
+            parser.chat_mode_content = chat_mode_content if ischat else ""  # Pass chat content for chat mode
+            parser.finalize_chat_history()
             
+            logger.info("🔚 Stream generation finished")
+            logger.info(f"Preview process started for project {project_uid} {project_path}")
+
+            result = None  # Initialize result variable
+            app_url = None  # Initialize app_url variable
 
             if project_path:
                 # Show preview event before deployment starts
-                yield f"data: {json.dumps(parser.get_preview_event(project_id, files_saved))}\n\n"
+                yield f"data: {json.dumps(parser.get_preview_event(project_uid, files_saved))}\n\n"
 
                 # Save final done event with project path
                 result = deployer.deploy(
                         project_path=project_path,
-                        app_name=project_id,
+                        app_name=project_uid,
                         environment='preview'
                     )
+                import copy
+                if result and result['success']:
+                    logger.info(f"✅ Deployment successful for {project_uid}")
+                    app_url = copy.deepcopy(result['urls']['app_url'])
 
-                if result['success']:
-                    logger.info(f"✅ Deployment successful for {project_id}")
-                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_id': project_id, 'content': result['urls']['app_url']}})}\n\n"
+                    logger.info(f"Preview URL for {project_uid}: {app_url}")
+
+                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': result['urls']['app_url']}})}\n\n"
+
+                    # Take screenshot silently in background (non-blocking)
+                    asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
                 else:
                     logger.error(f"❌ Deployment failed: {result['error']}")
+
+            #update the project table with preview url if deployment successful
+            if project_uid:
+                try:
+                    logger.info(f"Updating project {project_uid} with preview URL with {user_id}")
+                    
+                    project_service = ProjectService(db)
+                    project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
+                    if project is None:
+                        raise ValueError(f"Project with UID {project_uid} not found for user {user_id}")
+                    
+                    # Update preview URL in project table
+                    project.preview_url = result['urls']['app_url']
+                    db.commit()
+                    
+                    logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
+
+                except Exception as e:
+                    logger.error(f"Failed to update project for preview URL update: {e}")
+                    try:
+                        db.rollback()
+                    except:
+                        pass
+
+                finally:
+                    db.close()
+                                        
             final_done_event = {
                 "event": "done",
                 "data": {
                     "message": "Stream completed",
                     "is_done": True,
                     "ischat": ischat,
-                    "session_id": session_id
+                    "project_uid": project_uid
                 }
             }
             yield f"data: {json.dumps(final_done_event)}\n\n"
     
     @staticmethod
-    async def _save_artifact_files(files: dict, project_id: str):
+    async def _take_screenshot_async(screenshot_service: ScreenshotService, app_url: str, project_uid: str = None):
+        """Take screenshot in background without blocking the main flow and save Base64 to database"""
+        try:
+            logger.info(f"📸 Starting background screenshot process for project {project_uid}: {app_url}")
+            
+            # Run screenshot capture and database save using asyncio.to_thread for better async handling
+            screenshot_result = await asyncio.to_thread(
+                screenshot_service.take_website_screenshot_and_save_to_db, 
+                app_url, 
+                project_uid
+            )
+            
+            if screenshot_result.get('success'):
+                logger.info(f"✅ Screenshot process completed for project {project_uid}")
+            else:
+                logger.error(f"❌ Screenshot failed for project {project_uid}: {screenshot_result.get('error', 'Unknown error')}")
+                
+        except Exception as e:
+            logger.error(f"❌ Background screenshot process failed for project {project_uid}: {e}")
+    
+    @staticmethod
+    async def _save_artifact_files(files: dict, project_uid: str):
         """Save fullstack application files with proper directory structure"""
         try:
-            base_dir = Path(STATIC_FILES_PATH) / project_id
+            base_dir = Path(STATIC_FILES_PATH) / project_uid
             base_dir.mkdir(parents=True, exist_ok=True)
             
             saved_files = []
             
-            logger.info(f"💾 Saving {len(files)} files for project {project_id}")
+            logger.info(f"💾 Saving {len(files)} files for project {project_uid}")
             
             for relative_path, content in files.items():
                 if not content or not relative_path:
@@ -360,7 +453,7 @@ class StreamingService:
             if saved_files:
                 # Create a simple manifest
                 manifest = {
-                    "project_id": project_id,
+                    "project_uid": project_uid,
                     "type": "fullstack",
                     "files": saved_files,
                     "structure": {
@@ -376,27 +469,27 @@ class StreamingService:
                 
                 logger.info(f"🎉 Project created: {base_dir}")
             else:
-                logger.error(f"❌ No files saved for project {project_id}")
+                logger.error(f"❌ No files saved for project {project_uid}")
             return base_dir
         except Exception as e:
             logger.error(f"Failed to save files: {e}")
             raise
     
     @staticmethod
-    async def get_conversation_history(session_id: str, project_id: str = None) -> dict:
+    async def get_conversation_history(memory_key: str, project_uid: str = None) -> dict:
         """Get conversation history from LangChain memory"""
-        if session_id:
-            StreamingService._track_session(session_id, project_id)
-        return memory_service.get_conversation_history(session_id, project_id)
+        if memory_key:
+            StreamingService._track_session(project_uid)
+        return memory_service.get_conversation_history(memory_key, project_uid)
     
     @staticmethod
-    async def clear_session_memory(session_id: str, project_id: str = None) -> dict:
+    async def clear_session_memory(project_uid: str = None) -> dict:
         """Clear LangChain conversation memory for a session"""
         try:
-            memory_service.clear_conversation(session_id, project_id)
-            
+            memory_service.clear_conversation(project_uid)
+
             # Remove from session tracking (thread-safe)
-            session_key = f"{session_id}_{project_id}" if project_id else session_id
+            session_key = f"project_uid"
             with StreamingService._session_lock:
                 StreamingService._session_access.pop(session_key, None)
             
@@ -414,10 +507,10 @@ class StreamingService:
         return basic_stats
     
     @staticmethod
-    async def _get_existing_project_files(project_id: str) -> str:
+    async def _get_existing_project_files(project_uid: str) -> str:
         """Get existing project files to provide context for updates"""
         try:
-            project_path = Path(STATIC_FILES_PATH) / project_id
+            project_path = Path(STATIC_FILES_PATH) / project_uid
             
             if not project_path.exists():
                 return ""
@@ -446,9 +539,9 @@ class StreamingService:
                     except Exception as e:
                         logger.warning(f"Could not read file {file_path}: {e}")
             
-            logger.info(f"Loaded existing files context for project {project_id}")
+            logger.info(f"Loaded existing files context for project {project_uid}")
             return files_context
             
         except Exception as e:
-            logger.error(f"Error getting existing files for project {project_id}: {e}")
+            logger.error(f"Error getting existing files for project {project_uid}: {e}")
             return ""

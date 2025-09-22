@@ -61,7 +61,7 @@ class TestAuthentication:
 
     def test_protected_endpoint_without_token(self, test_client):
         """Test that protected endpoints require JWT token."""
-        response = test_client.post("/api/generate", json={"prompt": "test"})
+        response = test_client.post("/vibe/generate", json={"prompt": "test"})
         assert response.status_code == 401
         assert response.json()["detail"] == "Missing Bearer Token"
 
@@ -69,7 +69,7 @@ class TestAuthentication:
         """Test that invalid JWT token is rejected."""
         headers = {"Authorization": "Bearer invalid-token"}
         response = test_client.post(
-            "/api/generate", json={"prompt": "test"}, headers=headers
+            "/vibe/generate", json={"prompt": "test"}, headers=headers
         )
         assert response.status_code == 401
         assert response.json()["detail"] == "Invalid Bearer Token"
@@ -77,7 +77,7 @@ class TestAuthentication:
     def test_protected_endpoint_with_valid_token(self, test_client, auth_headers):
         """Test that valid JWT token allows access."""
         response = test_client.post(
-            "/api/generate", json={"prompt": "test"}, headers=auth_headers
+            "/vibe/generate", json={"prompt": "test"}, headers=auth_headers
         )
         # Note: This might return 500 if models aren't configured,
         # but it should not be 401
@@ -88,12 +88,12 @@ class TestAuthentication:
         response = test_client.get("/docs")
         assert response.status_code == 200
 
-    @pytest.mark.parametrize("endpoint", ["/api/generate", "/api/models"])
+    @pytest.mark.parametrize("endpoint", ["/vibe/generate", "/vibe/models"])
     def test_multiple_protected_endpoints_require_auth(self, test_client, endpoint):
         """Test multiple protected endpoints require authentication."""
         response = (
             test_client.get(endpoint)
-            if endpoint == "/api/models"
+            if endpoint == "/vibe/models"
             else test_client.post(endpoint, json={"prompt": "test"})
         )
         assert response.status_code == 401

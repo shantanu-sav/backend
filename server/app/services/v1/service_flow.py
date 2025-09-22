@@ -2,12 +2,34 @@ import sys
 from app.models import User, Workspace, Project
 from app.models.database import SessionLocal
 from app.services.v1.user_service import UserService
+from app.services.v1.workspace_service import WorkspaceService
 from app.schemas.v1.user import UserCreate
+from app.schemas.v1.workspace import WorkspaceCreate
+from app.services.v1.project_service import ProjectService
+from app.schemas.v1.project import ProjectCreateInitialize
 
 from typing import Dict, Any, Optional
 from sqlalchemy.orm import Session
+import re
+import time
+import hashlib
+        
 
-def intialize_flow(user_data: Dict[str, Any], db: Optional[Session] = None) -> Dict[str, int]:
+def parse_user_string(s):
+    parts = s.split(':')
+    
+    if len(parts) != 5 or parts[0] != 'user':
+        raise ValueError("Invalid format")
+    
+    return {
+        'entity': parts[0],
+        'parent_user_id': parts[1],
+        'uuid': parts[2],
+        'role': parts[3],
+        'status': parts[4]
+    }
+
+def intialize_flow(user_data: Dict[str, Any], user_info: dict, db: Optional[Session] = None ) -> Dict[str, int]:
     """
     Creates a user, workspace, project, and establishes relations among them.
     :param user_data: dict with user details (e.g., {'name': ..., 'email': ...})
@@ -25,51 +47,52 @@ def intialize_flow(user_data: Dict[str, Any], db: Optional[Session] = None) -> D
         db = SessionLocal()
     try:
         # Create User
+        #check user_data contains same user_id as jwt add
+        user_details = parse_user_string(user_info.get("sub",""))
+        if user_data.get("parent_user_id") != user_details["parent_user_id"]:
+            raise ValueError("User ID mismatch between token and provided data")
         service = UserService(db)
+        workspace_service = WorkspaceService(db)
+        
         user_create = UserCreate(**user_data)
         user = service.create_user(user_create)
-         # Get user.id
 
-        # Create Workspace and relate to User
-        import re
-        import time
-        unique_suffix = str(int(time.time()))
+        # Create a safe unique suffix from email
+        email_hash = hashlib.md5(user.email.encode()).hexdigest()[:8]
+        unique_suffix = email_hash
+        
         workspace_name = f"{user.display_name}'s Workspace"
+        # Clean the workspace name and make it slug-friendly
         workspace_slug = re.sub(r'[^a-zA-Z0-9]+', '-', workspace_name.lower()).strip('-')
         workspace_slug = f"{workspace_slug}-{unique_suffix}"  # Make it unique
-        workspace = Workspace(
-            name=workspace_name, 
+        
+        workspace_create = WorkspaceCreate(
+            name=workspace_name,
             slug=workspace_slug,
             owner_id=user.id
         )
-        db.add(workspace)
-        db.flush()  # Get workspace.id
+        workspace = workspace_service.create_workspace(workspace_create, user_id=user.id)
 
         # Create Project and relate to Workspace
-        project_name = f"{user.display_name}'s Project"
-        project_slug = re.sub(r'[^a-zA-Z0-9]+', '-', project_name.lower()).strip('-')
-        project_slug = f"{project_slug}-{unique_suffix}"  # Make it unique
-        project = Project(
-            name=project_name,
-            slug=project_slug,
+        # Clean project name and make it slug-friendly
+        project_service = ProjectService(db) 
+        projcreate = ProjectCreateInitialize(
             workspace_id=workspace.id,
-            creator_id=user.id
+            creator_id=user.id,
+            prompt=user_data.get("project_prompt","")
         )
-        db.add(project)
-        db.flush()  # Get project.id
-
-        # Optionally, relate user to project (if model supports)
-        # project.users.append(user)  # If many-to-many
+        project = project_service.create_project(projcreate, user_info=user_info, initialize=True)
+        db.flush()  # Get project.id 
 
         db.commit()
 
         return {
             "user_id": user.id,
             "workspace_id": workspace.id,
-            "project_id": project.project_uid
+            "project_uid": project.project_uid,
+            "project_name": project.name
         }
     except Exception as e:
-        print("Error occurred while creating user, workspace, and project:", e)
         db.rollback()
         raise e
     finally:

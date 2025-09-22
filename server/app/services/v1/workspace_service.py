@@ -29,11 +29,15 @@ class WorkspaceService:
     def __init__(self, db: Session):
         self.db = db
     
-    def create_workspace(self, workspace_data: WorkspaceCreate, user_info: dict) -> Workspace:
+    def create_workspace(self, workspace_data: WorkspaceCreate, user_info: dict =None, user_id: int=None) -> Workspace:
         """Create a new workspace"""
-        
-        user = UserService(self.db).get_user_from_user_info(user_info=user_info)
-        logging.info(f"workspace user_id: {user.id}")
+        if user_info:
+            user = UserService(self.db).get_user_from_user_info(user_info=user_info)
+            logging.info(f"workspace user_id: {user.id}")
+        elif user_id:
+            user = UserService(self.db).get_user(user_id=user_id)
+        else:
+            user = None
         # Generate slug if not provided
         slug = workspace_data.slug
         if not slug:
@@ -41,9 +45,10 @@ class WorkspaceService:
         
         # Check if slug is unique
         existing_workspace = self.db.query(Workspace).filter(Workspace.slug == slug).first()
-        if existing_workspace:
-            raise HTTPException(status_code=400, detail="Workspace slug already exists")
         
+        if existing_workspace:
+            return existing_workspace
+
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
         

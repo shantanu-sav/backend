@@ -13,7 +13,7 @@ from .base import Base
 
 def generate_project_uid():
     """Generate a 6-digit alphanumeric unique ID for project"""
-    return ''.join(random.choices(string.ascii_uppercase + string.digits, k=6))
+    return ''.join(random.choices(string.ascii_uppercase + string.digits, k=6)).lower()
 
 
 class ProjectType(str, Enum):
@@ -58,11 +58,12 @@ class Project(Base):
 
     # Thumbnail
     # thumbnail = Column(String(500), nullable=True)
-    # preview_url = Column(String(500), nullable=True)
+    preview_url = Column(String(500), nullable=True)
     # preview_status = Column(String(50), nullable=True)
     # github_code_url = Column(String(500), nullable=True)
     # production_url = Column(String(500), nullable=True)
     # production_status = Column(String(50), nullable=True)
+    thumbnail_base64 = Column(Text, nullable=True)
 
     # Project configuration
     project_type = Column(SQLEnum(ProjectType), default=ProjectType.WEBSITE, nullable=False)
