@@ -22,7 +22,7 @@ from app.services.v1.project_service import ProjectService
 
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api", tags=["Generation"])
+router = APIRouter(prefix="/vibe", tags=["Generation"])
 
 # Initialize model manager instead of model_service
 model_manager = ModelManager()

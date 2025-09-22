@@ -26,7 +26,7 @@ from app.services.v1.chat_history_service import ChatHistoryService
 from app.models.project import Project
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api", tags=["Generation"])
+router = APIRouter(prefix="/vibe", tags=["Generation"])
 
 # Initialize model manager instead of model_service
 model_manager = ModelManager()

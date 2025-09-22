@@ -117,13 +117,13 @@ class TestEnvironmentVaultIntegration:
             
             # 3. Try to access a protected API endpoint with the token
             headers = {"Authorization": f"Bearer {token_data['access_token']}"}
-            api_response = test_client.get("/api/models", headers=headers)
+            api_response = test_client.get("/vibe/models", headers=headers)
             
             # Verify successful API access
             assert api_response.status_code == 200, f"API access failed in {env_name} environment"
             
             # 4. Check that a protected endpoint rejects without token
-            no_auth_response = test_client.get("/api/models")
+            no_auth_response = test_client.get("/vibe/models")
             assert no_auth_response.status_code == 401, "Protected endpoint accessible without auth"
             
             # 5. For non-local environments, verify HashiCorp Vault was used correctly
@@ -144,7 +144,7 @@ class TestEnvironmentVaultIntegration:
         
         # Try to access a protected endpoint with an invalid token
         headers = {"Authorization": "Bearer invalid.token.format"}
-        response = test_client.get("/api/models", headers=headers)
+        response = test_client.get("/vibe/models", headers=headers)
         
         # Should be rejected
         assert response.status_code == 401, "API accepted an invalid token"

@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Dict, Any
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/memory", tags=["Memory Status"])
+router = APIRouter(prefix="/vibe/memory", tags=["Memory Status"])
 
 # Constants for JSON file storage
 MEMORY_STATUS_DIR = "app/data/memory_status"

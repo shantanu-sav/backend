@@ -36,7 +36,7 @@ class TestContextAPI:
         request_data = {
             "prompt": "Create a todo app"
         }
-        response = test_client.post("/api/gencontext", json=request_data)
+        response = test_client.post("/vibe/gencontext", json=request_data)
         assert response.status_code == 401
 
     def test_context_endpoint_with_invalid_token(self, test_client):
@@ -45,7 +45,7 @@ class TestContextAPI:
         request_data = {
             "prompt": "Create a todo app"
         }
-        response = test_client.post("/api/gencontext", json=request_data, headers=headers)
+        response = test_client.post("/vibe/gencontext", json=request_data, headers=headers)
         assert response.status_code == 401
 
     @patch('app.api.v1.services.context_service.context_service.generate_business_context')
@@ -68,7 +68,7 @@ class TestContextAPI:
             "qa": "optional qa context"
         }
         
-        response = test_client.post("/api/gencontext", json=request_data, headers=auth_headers)
+        response = test_client.post("/vibe/gencontext", json=request_data, headers=auth_headers)
         assert response.status_code == 200
         
         # Verify response matches ContextGenerationResponse schema
@@ -89,7 +89,7 @@ class TestContextAPI:
             "prompt": "Create a blog app with authentication"
         }
         
-        response = test_client.post("/api/gencontext", json=request_data, headers=auth_headers)
+        response = test_client.post("/vibe/gencontext", json=request_data, headers=auth_headers)
         assert response.status_code == 200
         
         # Verify fallback response structure from context_router.py
@@ -109,7 +109,7 @@ class TestContextAPI:
             "qa": "Which auth method? JWT. Database choice? PostgreSQL"
         }
         
-        response = test_client.post("/api/gencontext", json=qa_request, headers=auth_headers)
+        response = test_client.post("/vibe/gencontext", json=qa_request, headers=auth_headers)
         assert response.status_code == 200
         
         data = response.json()
@@ -127,7 +127,7 @@ class TestContextAPI:
             "qa": 123  # Should be string or None
         }
         
-        response = test_client.post("/api/gencontext", json=invalid_request, headers=auth_headers)
+        response = test_client.post("/vibe/gencontext", json=invalid_request, headers=auth_headers)
         assert response.status_code == 422
 
     def test_minimal_valid_request(self, test_client, auth_headers):
@@ -137,7 +137,7 @@ class TestContextAPI:
             "prompt": "Build a restaurant website"
         }
         
-        response = test_client.post("/api/gencontext", json=minimal_request, headers=auth_headers)
+        response = test_client.post("/vibe/gencontext", json=minimal_request, headers=auth_headers)
         assert response.status_code == 200
         
         data = response.json()
@@ -165,7 +165,7 @@ class TestContextAPI:
         if qa:
             request_data["qa"] = qa
         
-        response = test_client.post("/api/gencontext", json=request_data, headers=auth_headers)
+        response = test_client.post("/vibe/gencontext", json=request_data, headers=auth_headers)
         assert response.status_code == 200
         
         data = response.json()
@@ -183,7 +183,7 @@ class TestContextAPI:
             "prompt": long_prompt
         }
         
-        response = test_client.post("/api/gencontext", json=request_data, headers=auth_headers)
+        response = test_client.post("/vibe/gencontext", json=request_data, headers=auth_headers)
         assert response.status_code == 422
 
     def test_schema_extra_forbid(self, test_client, auth_headers):
@@ -193,5 +193,5 @@ class TestContextAPI:
             "extra_field": "this should not be allowed"  # Schema has extra="forbid"
         }
         
-        response = test_client.post("/api/gencontext", json=request_data, headers=auth_headers)
+        response = test_client.post("/vibe/gencontext", json=request_data, headers=auth_headers)
         assert response.status_code == 422
