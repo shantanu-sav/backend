@@ -27,4 +27,7 @@ __all__ = [
     
     # Knowledge models
     "KnowledgeItem", "FileType"
+
+    # File upload models
+    "FileUpload"
 ]
