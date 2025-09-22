@@ -2,8 +2,6 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse, StreamingResponse
 from app.core.security import verify_token
 from app.utils.model_manager import ModelManager
-from app.services.v1.model_service import model_service
-from app.services.v1.streaming_service import StreamingService
 from app.schemas.v1.generate import (
     GenerateRequest,
     GenerateResponse,
@@ -15,7 +13,17 @@ import uuid
 from app.core.exceptions import AppException
 from sqlalchemy.orm import Session
 from app.models.database import get_db
+
+#import services
+from app.models.chat_history import ChatHistory
 from app.services.v1.user_service import UserService
+from app.services.v1.streaming_service import StreamingService
+from app.services.v1 import model_service
+from app.services.v1.project_service import ProjectService
+from app.services.v1.chat_history_service import ChatHistoryService
+
+#import tables
+from app.models.project import Project
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/vibe", tags=["Generation"])
@@ -106,34 +114,35 @@ async def generate_website_stream(
     request: GenerateRequest,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token),
-    project_id: str = None
+    project_uid: str = None
 ):
     """
     Streaming endpoint with LangChain memory-based context
     
-    - **project_id**: Used by LangChain memory for conversation context
+    - **project_uid**: Used by LangChain memory for conversation context
     - **ischat**: Chat mode (true) vs Implementation mode (false)
     - LangChain memory automatically provides context for existing projects
     """
     
-    try:        
-        final_project_id = (
-            project_id or 
-            request.project_id or 
-            str(uuid.uuid4())[:8] 
-        )
+    try:
         
-        session_id = final_project_id
         isChat = request.isChat
-        
+        project_uid = project_uid or request.project_uid
         # Simple logging without update/new distinction
-        cache_status = "cached" if (project_id or request.project_id) else "new"
+        cache_status = "cached" if (project_uid or request.project_uid) else "new"
         mode = "Chat" if isChat else "Implementation"
-        logger.info(f"Stream: {user_info} | {mode} | Project: {final_project_id} ({cache_status})")
-        
+        logger.info(f"Stream: {user_info} | {mode} | Project: {project_uid} ({cache_status})")
+
         # GET current user
         service = UserService(db)
-        user_id = service.get_user_from_user_info(user_info)
+        user_id = service.get_user_from_user_info(user_info).id
+        project_service = ProjectService(db)
+        project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
+        workspace_id = project.workspace_id
+
+        if workspace_id is None:
+            raise AppException(400, f"{workspace_id} Workspace ID NOT FOUND", "BAD_REQUEST") 
+         
         logger.info(f"Stream: User ID {user_id}")
 
         return StreamingResponse(
@@ -141,10 +150,12 @@ async def generate_website_stream(
                 prompt=request.prompt.strip(),
                 user_id=user_id,
                 model=request.model.lower(),
-                project_id=final_project_id,
+                project_uid=project_uid,
+                project=project,
+                workspace_id=workspace_id,
                 ischat=isChat,
-                session_id=session_id,
                 selected_element=request.selected_element,
+                db=db
             ),
             media_type="text/event-stream",
             headers={
@@ -152,7 +163,7 @@ async def generate_website_stream(
                 "Connection": "keep-alive", 
                 "X-Accel-Buffering": "no",
                 "Access-Control-Allow-Origin": "*",
-                "X-Project-ID": final_project_id,
+                "X-Project-ID": project_uid,
                 "X-Cache-Status": cache_status
             }
         )
@@ -160,3 +171,57 @@ async def generate_website_stream(
     except Exception as e:
         logger.error(f"Stream request error: {e}")
         raise AppException(400, "Invalid request", "BAD_REQUEST")
+    
+
+
+
+@router.get("/generate/{project_uid}")
+async def get_generated_content(
+    project_uid: str,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Get generated content and chat history for a project.
+    """
+    try:
+        # Get user ID efficiently
+        service = UserService(db)
+        project_service = ProjectService(db)
+        user_id = service.get_user_from_user_info(user_info).id        
+        project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
+
+        #fetch this data from project table
+        project_id = project.id
+        preview_url = project.preview_url
+        project_name = project.name
+
+        # Single query to get chat history using project ID
+
+        chat_record = ChatHistoryService.get_chat_history(db, project_id, user_id)
+
+        if not chat_record:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Chat history not found"
+            )
+        
+        
+        
+        # Return data directly from database
+        return {
+            "project_uid": project_uid,
+            "preview_url": preview_url,
+            "project_name": project_name,
+            "chat_history": chat_record.chat_history.get("chat_history", []),
+            "workspace_id": chat_record.workspace_id,
+            "created_at": chat_record.created_at.isoformat(),
+            "updated_at": chat_record.updated_at.isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"Error fetching project {project_uid}: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch project data"
+        )

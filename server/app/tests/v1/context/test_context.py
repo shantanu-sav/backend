@@ -54,7 +54,7 @@ class TestContextAPI:
         # Mock the context service to return proper ContextGenerationResponse structure
         mock_context_service.return_value = {
             "success": True,
-            "project_id": "test123",
+            "project_uid": "test123",
             "questions": {"follow_up_questions": ["What features do you need?", "Which technology stack?"]},
             "message": "Context and questions generated successfully",
             "type": "business_context"
@@ -63,7 +63,7 @@ class TestContextAPI:
         # Request matching ContextGenerationRequest schema
         request_data = {
             "prompt": "Create a todo app with user authentication",
-            "project_id": "test123",
+            "project_uid": "test123",
             "isqa": False,
             "qa": "optional qa context"
         }
@@ -74,7 +74,7 @@ class TestContextAPI:
         # Verify response matches ContextGenerationResponse schema
         data = response.json()
         assert data["success"] is True
-        assert "project_id" in data
+        assert "project_uid" in data
         assert "questions" in data
         assert "message" in data
         assert data["type"] == "business_context"
@@ -97,14 +97,14 @@ class TestContextAPI:
         assert data["success"] is False
         assert data["type"] == "fallback"
         assert "Unable to generate context" in data["response"]
-        assert "project_id" in data
+        assert "project_uid" in data
 
     def test_generate_context_qa_mode_success(self, test_client, auth_headers):
         """Test Q&A mode returns 200 with proper response."""
         # Request matching ContextGenerationRequest schema for QA mode
         qa_request = {
             "prompt": "How to implement authentication?",
-            "project_id": "qa123",
+            "project_uid": "qa123",
             "isqa": True,
             "qa": "Which auth method? JWT. Database choice? PostgreSQL"
         }
@@ -122,7 +122,7 @@ class TestContextAPI:
         """Test endpoint with invalid data returns 422."""
         # Schema violation: missing required 'prompt' field
         invalid_request = {
-            "project_id": "test123",
+            "project_uid": "test123",
             "isqa": "not_boolean",  # Should be boolean
             "qa": 123  # Should be string or None
         }
@@ -142,24 +142,24 @@ class TestContextAPI:
         
         data = response.json()
         assert "success" in data
-        assert "project_id" in data
+        assert "project_uid" in data
         assert "type" in data
 
-    @pytest.mark.parametrize("prompt,project_id,isqa,qa", [
+    @pytest.mark.parametrize("prompt,project_uid,isqa,qa", [
         ("Create a todo app", None, False, None),
         ("Build e-commerce", "proj123", False, "some qa context"),
         ("How to add auth?", "qa_proj", True, "Auth method: JWT"),
         ("Restaurant website", "rest456", False, None),
     ])
-    def test_multiple_valid_requests(self, prompt, project_id, isqa, qa, test_client, auth_headers):
+    def test_multiple_valid_requests(self, prompt, project_uid, isqa, qa, test_client, auth_headers):
         """Test multiple valid request formats according to schema."""
         request_data = {
             "prompt": prompt
         }
         
         # Add optional fields only if provided
-        if project_id:
-            request_data["project_id"] = project_id
+        if project_uid:
+            request_data["project_uid"] = project_uid
         if isqa is not None:
             request_data["isqa"] = isqa
         if qa:
@@ -171,9 +171,9 @@ class TestContextAPI:
         data = response.json()
         assert "success" in data
         assert "type" in data
-        # Auto-generated project_id should be 8 characters if not provided
-        if not project_id:
-            assert isinstance(data["project_id"], str) and data["project_id"], "project_id should be a non-empty string"
+        # Auto-generated project_uid should be 8 characters if not provided
+        if not project_uid:
+            assert isinstance(data["project_uid"], str) and data["project_uid"], "project_uid should be a non-empty string"
 
     def test_schema_field_validation(self, test_client, auth_headers):
         """Test schema field type and length validation."""

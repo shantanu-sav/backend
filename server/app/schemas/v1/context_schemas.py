@@ -12,9 +12,9 @@ class ContextGenerationRequest(BaseModel):
         example="I want to build a website for a local restaurant in Chicago"
     )
 
-    project_id: str = Field(
+    project_uid: str = Field(
         None,
-        description="Optional project ID for session management",
+        description="Optional project UID for session management",
         max_length=50,
         example="ABC123XY"
     )

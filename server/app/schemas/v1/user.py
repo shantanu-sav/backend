@@ -25,6 +25,9 @@ class UserCreate(UserBase):
     email: str = Field(..., description="User email address")
     parent_role: Optional[str] = None
 
+class InitializeUser(UserCreate):
+    project_prompt: str = Field(..., description="Prompt to initialize project")
+
 
 class UserUpdate(BaseModel):
     """Schema for updating user information"""

@@ -24,30 +24,31 @@ class ContextService:
     async def generate_business_context(
         self, 
         user_prompt: str, 
-        project_id: str = None, 
+        project_uid: str = None,
+        project_id: int = None, 
         user_id: str = None,
+        workspace_id: str = None,
         isqa: bool = False,
         questions: str = None
     ) -> dict:
         """Generate business context and follow-up questions"""
         try:
-            # Generate project ID
-            final_project_id = project_id or str(uuid.uuid4())[:8]
-
-
+            
             if isqa:
-                # Store QA answers in QA phase
+                # Store QA answers in memory service (context history is handled automatically)
                 memory_service.add_conversation_turn(
-                    session_id=None,
                     user_message="QA Session Answers",
                     ai_response=questions,
-                    project_id=final_project_id,
+                    project_uid=project_uid,
+                    project_id=project_id,
+                    user_id=user_id,
+                    workspace_id=workspace_id,
                     phase=MemoryPhase.QA
                 )
 
                 return {
                     "success": True,
-                    "project_id": final_project_id,
+                    "project_uid": project_uid,
                     "questions": {"follow_up_questions": []},
                     "message": "Context and questions generated successfully",
                     "type": "business_context"
@@ -85,14 +86,17 @@ class ContextService:
             logger.info(f"Scraped Context Generated Context: {len(scraped_context_generated_context)}")
             logger.info(f"Scraped Context Generated Context: {scraped_context_generated_context}")
 
-            # Store business context in BUSINESS phase (persistent)
+            # Store business context in BUSINESS phase (context history is handled automatically)
             memory_service.add_conversation_turn(
-                session_id=None,
                 user_message=f"Business Context: {user_prompt}",
                 ai_response=scraped_context_generated_context,
-                project_id=final_project_id,
+                project_uid=project_uid,
+                project_id=project_id,
+                user_id=user_id,
+                workspace_id=workspace_id,
                 phase=MemoryPhase.BUSINESS
             )
+            
             formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)
             logger.info(f"formatted_question_prompt: {formatted_question_prompt}")
            
@@ -108,9 +112,20 @@ class ContextService:
                 logger.error(f"Error parsing generated questions JSON: {e}\nRaw: {generated_questions}\nCleaned: {cleaned_questions}")
                 raise AppException(500, f"Failed to parse questions JSON: {str(e)}", "QUESTION_JSON_PARSE_ERROR")
 
+            # Store questions in memory service (context history is handled automatically)
+            memory_service.add_conversation_turn(
+                user_message=formatted_question_prompt,
+                ai_response=str(parsed_once_questions),
+                project_uid=project_uid,
+                project_id=project_id,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                phase="questions"
+            )
+
             return {
                 "success": True,
-                "project_id": final_project_id,
+                "project_uid": project_uid,
                 "questions": parsed_once_questions,
                 "message": "Context and questions generated successfully",
                 "type": "business_context"
@@ -212,20 +227,13 @@ class ContextService:
             logger.error(f"Error getting logo for {url}: {e}")
             return None
 
-    def get_project_context(self, project_id: str, phase: str) -> str:
+    def get_project_context(self, project_uid: str, phase: str) -> str:
         """Get context for specific phase"""
         try:
-            return memory_service.get_phase_memory(project_id, phase)
+            return memory_service.get_phase_memory(project_uid, phase)
         except Exception as e:
             logger.error(f"Error getting project context: {e}")
             return ""
-    
-    def clear_web_content(self, project_id: str):
-        """Clear web content to regenerate"""
-        try:
-            memory_service.replace_phase_memory(project_id, MemoryPhase.WEB, "", "")
-            logger.info(f"Cleared web content for project {project_id}")
-        except Exception as e:
-            logger.error(f"Error clearing web content: {e}")
+
 # Create singleton instance
 context_service = ContextService()

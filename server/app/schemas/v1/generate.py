@@ -25,10 +25,11 @@ class GenerateRequest(BaseModel):
     model: Optional[ModelType] = Field(ModelType.CLAUDE, description="AI model to use for generation")
     use_fallback: Optional[bool] = Field(True, description="Whether to use fallback models if primary fails")
     isChat: Optional[bool] = Field(False, description="Enable chat mode with conversation memory")
-    project_id: Optional[str] = Field(
+    project_uid: Optional[str] = Field(
         None, 
-        description="Project ID for continuity in chat mode"
+        description="Project UUID for continuity in chat mode"
     )
+
     selected_element: Optional[Dict[str, str]] = Field(
         None,
         description="Optional selected element for context generation"
