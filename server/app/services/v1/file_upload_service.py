@@ -178,7 +178,7 @@ class FileUploadService:
         """Optimized batch file upload with concurrent processing."""
         # Fast initial validation
         self.validate_batch_structure(files, permissions_dict)
-        project_id = self.validate_project_access(project_uuid, user_info)
+        project_id = self.validate_project_access(project_uuid, user_info)  # Convert project_uuid to project_id
         
         # Pre-create upload directory
         upload_dir = self.static_dir / project_uuid
@@ -203,14 +203,14 @@ class FileUploadService:
                     file, permission, project_uuid, timestamp, filenames
                 )
                 
-                # Add project_id to database record
+                # Add project_id to database record (converted from project_uuid)
                 db_record_data["project_id"] = project_id
                 
                 # Prepare batch operations
                 file_operations.append((content, file_path))
                 db_records_data.append(db_record_data)
                 
-                # Prepare response data
+                # Prepare response data (return project_uuid for UI)
                 processed_files.append({
                     "original_name": file.filename,
                     "filename": db_record_data["filename"],
@@ -218,21 +218,20 @@ class FileUploadService:
                     "size": len(content),
                     "content_type": file.content_type,
                     "public": db_record_data["permission"],
-                    "text": db_record_data["text"]
+                    "project_uuid": project_uuid  # Return project_uuid in response
                 })
             
             # Execute batch operations
             # 1. Save all files concurrently
             await self.save_files_batch(file_operations)
             
-            # 2. Create all database records in single transaction
+            # 2. Create all database records in single transaction (stores project_id)
             file_records = self.create_file_records_batch(db_records_data)
             
-            # 3. Build final response
+            # 3. Build final response (include project_uuid for UI)
             for i, file_record in enumerate(file_records):
                 processed_files[i].update({
                     "id": file_record.id,
-                    "project_uuid": project_uuid,
                     "uploaded_at": file_record.uploaded_at.isoformat(),
                     "created_at": file_record.created_at.isoformat()
                 })
@@ -260,5 +259,5 @@ class FileUploadService:
             "message": "Files uploaded successfully",
             "files": processed_files,
             "count": len(processed_files),
-            "project_uuid": project_uuid
+            "project_uuid": project_uuid  # Return project_uuid in main response
         }

@@ -9,7 +9,7 @@ class FileUpload(Base):
     __tablename__ = "files_uploads"
     
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    project_id = Column(Integer, ForeignKey('projects.id'), nullable=False)
+    project_id = Column(Integer,nullable=False)
     filename = Column(String(255), nullable=False)
     original_filename = Column(String(255), nullable=False)
     text = Column(Text, nullable=True)  # File content if text file
@@ -27,7 +27,7 @@ class FileUpload(Base):
     def to_dict(self):
         return {
             "id": self.id,
-            "project_id": self.project_id,
+            "project_id": self.project_id,  # Return actual project_id stored in DB
             "filename": self.filename,
             "original_filename": self.original_filename,
             "text": self.text,
@@ -35,6 +35,5 @@ class FileUpload(Base):
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "uploaded_at": self.uploaded_at.isoformat() if self.uploaded_at else None,
             "file_path": self.file_path,
-            "file_size": self.file_size,
-            "content_type": self.content_type
+            "url": self.url
         }
