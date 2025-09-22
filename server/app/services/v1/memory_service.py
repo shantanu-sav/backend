@@ -15,6 +15,8 @@ from langchain_anthropic import ChatAnthropic
 logger = logging.getLogger(__name__)
 # import services
 from app.services.v1.context_history_service import context_history_service
+
+from app.models.database import get_db
           
 # Constants
 CONVERSATIONS_DATA_DIR = "app/data/conversations"
@@ -100,13 +102,48 @@ class ConversationMemoryService:
         
         # Load existing conversation after lock release (outside lock to avoid deadlock)
         if not hasattr(memory, '_loaded'):
-            self._load_existing_into_langchain(memory_key)
+            self._load_existing_into_langchain_from_file(memory_key)
             memory._loaded = True
         
         return memory
-    
-    def _load_existing_into_langchain(self, memory_key: str):
-        """Load existing conversation from file into LangChain memory"""
+
+    def _load_existing_into_langchain_from_db(self, project_uid=None, memory_key: str=None):
+        """Direct JSON query loader - most efficient for specific phases"""
+        try:
+            project_uid = memory_key
+            phases = ['web', 'chat']
+            
+            
+            db = next(get_db())
+            try:
+                # Direct JSON query - most efficient
+                phases_data = context_history_service.get_specific_phases_direct(db, project_uid, 1, phases)
+                
+                if phases_data:
+                    langchain_memory = self.langchain_memories[memory_key]
+                    loaded_count = 0
+                    
+                    for phase, phase_data in phases_data.items():
+                        if phase_data and 'user_message' in phase_data and 'ai_response' in phase_data:
+                            langchain_memory.chat_memory.add_user_message(f"[PHASE:{phase}] {phase_data['user_message']}")
+                            langchain_memory.chat_memory.add_ai_message(f"[PHASE:{phase}] {phase_data['ai_response']}")
+                            self._replace_phase_cache(memory_key, phase, phase_data['user_message'], phase_data['ai_response'])
+                            loaded_count += 1
+                    
+                    if loaded_count > 0:
+                        logger.info(f"⚡ Direct JSON query loaded {loaded_count} phases for {memory_key}")
+                        return True
+                        
+            finally:
+                db.close()
+            
+            return False
+        except Exception as e:
+            logger.error(f"Direct JSON query failed for {memory_key}: {e}")
+            return False
+
+    def _load_existing_into_langchain_from_file(self, memory_key: str):
+        """Load existing conversation from file into LangChain memory with database fallback"""
         try:
             existing_messages = self._load_memory_from_file(memory_key)
             if existing_messages:

@@ -2,12 +2,15 @@ from fastapi import HTTPException, UploadFile
 from typing import List, Dict, Tuple
 import os
 from pathlib import Path
-import aiofiles
 from datetime import datetime
 import uuid
 from sqlalchemy.orm import Session
 import asyncio
 import re
+import aiofiles
+import cloudinary
+import cloudinary.uploader
+from app.core.config import settings
 
 from app.models.files_upload import FileUpload
 from app.services.v1.user_service import UserService
@@ -19,12 +22,18 @@ class FileUploadService:
         self.db = db
         self.static_dir = Path("app/static")
         self.static_dir.mkdir(exist_ok=True, parents=True)
-        self.allowed_extensions = {".txt", ".pdf"}  # Use set for O(1) lookup
+        self.allowed_extensions = {".txt", ".pdf"}
         self.allowed_types = {"text/plain", "application/pdf"}
         self.max_file_size = 10 * 1024 * 1024  # 10MB
         self.max_files = 10
-        # Pre-compile regex for filename validation
         self.invalid_filename_pattern = re.compile(r'[<>:"|?*\\/]')
+        
+        # Configure Cloudinary
+        cloudinary.config(
+            cloud_name=settings.cloudinary_cloud_name,
+            api_key=settings.cloudinary_api_key,
+            api_secret=settings.cloudinary_api_secret
+        )
 
     def validate_project_access(self, project_uuid: str, user_info: dict) -> int:
         """Validate project access and return project_id."""
@@ -41,16 +50,79 @@ class FileUploadService:
         
         return project.id
 
-    async def save_files_batch(self, file_operations: List[Tuple[bytes, str]]) -> None:
-        """Save multiple files concurrently."""
-        async def save_single_file(content: bytes, file_path: str):
-            async with aiofiles.open(file_path, 'wb') as f:
-                await f.write(content)
+    async def upload_to_cloudinary(self, content: bytes, filename: str, project_uuid: str, content_type: str) -> str:
+        """Upload file to Cloudinary and return the URL."""
+        try:
+            # Generate unique public_id
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            file_id = str(uuid.uuid4())[:8]
+            public_id = f"vibe_files/{project_uuid}/{timestamp}_{file_id}_{filename}"
+            
+            # Determine resource type
+            resource_type = "raw"  # For PDFs and other non-image files
+            if content_type == "text/plain":
+                resource_type = "raw"
+            
+            # Upload to Cloudinary
+            upload_result = cloudinary.uploader.upload(
+                content,
+                public_id=public_id,
+                resource_type=resource_type,
+                folder=f"vibe_files/{project_uuid}",
+                use_filename=True,
+                unique_filename=False,
+                overwrite=False
+            )
+            
+            return upload_result.get('secure_url')
+            
+        except Exception as e:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to upload file '{filename}' to Cloudinary: {str(e)}"
+            )
+
+    async def upload_files_to_cloudinary_batch(self, file_operations: List[Tuple[bytes, str, str, str]]) -> List[str]:
+        """Upload multiple files to Cloudinary concurrently."""
+        async def upload_single_file(content: bytes, filename: str, project_uuid: str, content_type: str):
+            return await self.upload_to_cloudinary(content, filename, project_uuid, content_type)
         
-        # Execute all file writes concurrently
-        await asyncio.gather(*[
-            save_single_file(content, path) for content, path in file_operations
-        ])
+        # Execute all uploads concurrently
+        upload_tasks = [
+            upload_single_file(content, filename, project_uuid, content_type) 
+            for content, filename, project_uuid, content_type in file_operations
+        ]
+        
+        return await asyncio.gather(*upload_tasks)
+
+    async def save_file_locally(self, content: bytes, project_uuid: str, filename: str) -> str:
+        """Save file to local static directory and return the static path."""
+        # Create directory structure: static/{project_uuid}/files/
+        project_dir = self.static_dir / project_uuid / "files"
+        project_dir.mkdir(parents=True, exist_ok=True)
+        
+        # Full file path
+        file_path = project_dir / filename
+        
+        # Save file
+        async with aiofiles.open(file_path, 'wb') as f:
+            await f.write(content)
+        
+        # Return static path for serving
+        return f"static/{project_uuid}/files/{filename}"
+
+    async def save_files_locally_batch(self, file_operations: List[Tuple[bytes, str, str]]) -> List[str]:
+        """Save multiple files locally concurrently."""
+        async def save_single_file(content: bytes, project_uuid: str, filename: str):
+            return await self.save_file_locally(content, project_uuid, filename)
+        
+        # Execute all file saves concurrently
+        save_tasks = [
+            save_single_file(content, project_uuid, filename) 
+            for content, project_uuid, filename in file_operations
+        ]
+        
+        return await asyncio.gather(*save_tasks)
 
     def create_file_records_batch(self, file_records_data: List[Dict]) -> List[FileUpload]:
         """Create multiple database records in a single transaction."""
@@ -145,10 +217,6 @@ class FileUploadService:
         file_id = str(uuid.uuid4())[:8]
         new_filename = f"{timestamp}_{file_id}_{filename}"
         
-        # Create file path
-        upload_dir = self.static_dir / project_uuid
-        file_path = upload_dir / new_filename
-        
         # Process text content if needed
         file_text = None
         if file.content_type == "text/plain":
@@ -159,76 +227,98 @@ class FileUploadService:
             except UnicodeDecodeError:
                 file_text = content.decode('utf-8', errors='ignore')
         
-        # Prepare database record data
+        # Prepare database record data (URL will be set after Cloudinary upload)
         db_record_data = {
             "filename": new_filename,
             "original_filename": filename,
             "text": file_text,
             "permission": permission["public"],
-            "file_path": str(file_path),
-            "url": f"/static/{project_uuid}/{new_filename}"
+            "file_path": "",  # Will be set to Cloudinary URL
+            "url": ""  # Will be set to Cloudinary URL
         }
         
         # Reset file position for potential reuse
         await file.seek(0)
         
-        return db_record_data, content, str(file_path)
+        return db_record_data, content, file.content_type
 
     async def upload_files_batch(self, files: List[UploadFile], permissions_dict: Dict, project_uuid: str, user_info: dict) -> Dict:
-        """Optimized batch file upload with concurrent processing."""
+        """Optimized batch file upload with Cloudinary integration for public files and local storage for all files."""
         # Fast initial validation
         self.validate_batch_structure(files, permissions_dict)
-        project_id = self.validate_project_access(project_uuid, user_info)  # Convert project_uuid to project_id
-        
-        # Pre-create upload directory
-        upload_dir = self.static_dir / project_uuid
-        upload_dir.mkdir(exist_ok=True, parents=True)
+        project_id = self.validate_project_access(project_uuid, user_info)
         
         # Generate timestamp once for all files
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         
         # Track filenames for duplicate detection
         filenames = set()
-        file_operations = []
+        cloudinary_operations = []  # Only for public files
+        local_save_operations = []  # For all files
         db_records_data = []
         processed_files = []
+        public_file_indices = []  # Track which files are public
         
         try:
             # Process all files sequentially for validation, prepare for batch operations
-            for file in files:
+            for i, file in enumerate(files):
                 # Validate permission for this file
                 permission = self.validate_file_permission(file.filename, permissions_dict)
                 
-                db_record_data, content, file_path = await self.process_file_data(
+                db_record_data, content, content_type = await self.process_file_data(
                     file, permission, project_uuid, timestamp, filenames
                 )
                 
-                # Add project_id to database record (converted from project_uuid)
+                # Add project_id to database record
                 db_record_data["project_id"] = project_id
                 
-                # Prepare batch operations
-                file_operations.append((content, file_path))
+                # Prepare local file save for all files
+                local_save_operations.append((content, project_uuid, db_record_data["filename"]))
+                
+                # Only prepare Cloudinary upload for public files
+                if permission["public"]:
+                    cloudinary_operations.append((content, file.filename, project_uuid, content_type))
+                    public_file_indices.append(i)
+                
                 db_records_data.append(db_record_data)
                 
-                # Prepare response data (return project_uuid for UI)
+                # Prepare response data template
                 processed_files.append({
                     "original_name": file.filename,
                     "filename": db_record_data["filename"],
-                    "path": file_path,
                     "size": len(content),
-                    "content_type": file.content_type,
+                    "content_type": content_type,
                     "public": db_record_data["permission"],
-                    "project_uuid": project_uuid  # Return project_uuid in response
+                    "project_uuid": project_uuid
                 })
             
             # Execute batch operations
-            # 1. Save all files concurrently
-            await self.save_files_batch(file_operations)
+            # 1. Save all files locally concurrently
+            local_paths = await self.save_files_locally_batch(local_save_operations)
             
-            # 2. Create all database records in single transaction (stores project_id)
+            # 2. Upload only public files to Cloudinary concurrently
+            cloudinary_urls = []
+            if cloudinary_operations:
+                cloudinary_urls = await self.upload_files_to_cloudinary_batch(cloudinary_operations)
+            
+            # 3. Update database records with paths and URLs
+            for i, local_path in enumerate(local_paths):
+                # Set local file path for all files
+                db_records_data[i]["file_path"] = local_path
+                
+                # Set Cloudinary URL only for public files
+                if i in public_file_indices and cloudinary_urls:
+                    url_index = public_file_indices.index(i)
+                    cloudinary_url = cloudinary_urls[url_index]
+                    db_records_data[i]["url"] = cloudinary_url
+                else:
+                    # Private files don't get Cloudinary URL
+                    db_records_data[i]["url"] = None
+            
+            # 4. Create all database records in single transaction
             file_records = self.create_file_records_batch(db_records_data)
             
-            # 3. Build final response (include project_uuid for UI)
+            # 5. Build final response
             for i, file_record in enumerate(file_records):
                 processed_files[i].update({
                     "id": file_record.id,
@@ -237,14 +327,16 @@ class FileUploadService:
                 })
         
         except Exception as e:
-            # Fast cleanup - rollback DB and remove any created files
+            # Rollback database changes
             self.db.rollback()
             
-            # Cleanup files that might have been created
+            # Cleanup any locally saved files
             cleanup_tasks = []
-            for _, file_path in file_operations:
-                if os.path.exists(file_path):
-                    cleanup_tasks.append(asyncio.create_task(asyncio.to_thread(os.unlink, file_path)))
+            for i, (_, project_uuid, filename) in enumerate(local_save_operations):
+                if i < len(local_paths):  # Only cleanup files that were actually saved
+                    file_path = self.static_dir / project_uuid / "files" / filename
+                    if file_path.exists():
+                        cleanup_tasks.append(asyncio.create_task(asyncio.to_thread(os.unlink, file_path)))
             
             if cleanup_tasks:
                 await asyncio.gather(*cleanup_tasks, return_exceptions=True)
@@ -259,5 +351,5 @@ class FileUploadService:
             "message": "Files uploaded successfully",
             "files": processed_files,
             "count": len(processed_files),
-            "project_uuid": project_uuid  # Return project_uuid in main response
+            "project_uuid": project_uuid
         }
