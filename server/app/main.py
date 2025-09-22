@@ -20,6 +20,7 @@ from .api.v1.router.project_router import router as project_router
 from .api.v1.router.workspace_router import router as workspace_router
 from .api.v1.router.flow_router import router as flow_router
 from .api.v1.router.memory_status_router import router as memory_status_router
+from .api.v1.router.transcription_router import router as transcription_router
 from .core.config import settings
 from .core.logging_config import setup_logging
 from .core.exceptions import (
@@ -102,6 +103,7 @@ app.include_router(user_router)
 app.include_router(project_router)
 app.include_router(workspace_router)
 app.include_router(flow_router)
+app.include_router(transcription_router)
 # app.include_router(memory_status_router)  # Add memory status router
 
 
