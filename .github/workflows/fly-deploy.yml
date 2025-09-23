@@ -63,9 +63,9 @@ jobs:
           GOOGLE_API_KEY="${{ secrets.STAGING_GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}" \
           FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" \
           DATABASE_URL="${{ secrets.STAGING_DATABASE_URL || secrets.DATABASE_URL }}"\
-          HASHICORP_ROLE_ID="${{ secrets.PROD_HASHICORP_ROLE_ID || secrets.PROD_HASHICORP_ROLE_ID }}" \
-          HASHICORP_SECRET_ID="${{ secrets.PROD_HASHICORP_SECRET_ID || secrets.PROD_HASHICORP_SECRET_ID }}" \
-          ENVIRONMENT="staging"
+          HASHICORP_ROLE_ID="${{ secrets.HASHICORP_ROLE_ID || secrets.HASHICORP_ROLE_ID }}" \
+          HASHICORP_SECRET_ID="${{ secrets.HASHICORP_SECRET_ID || secrets.HASHICORP_SECRET_ID }}" \
+          ENVIRONMENT="${{ secrets.ENVIRONMENT || secrets.ENVIRONMENT }}"
         echo "🚀 Deploying to staging..."
         flyctl deploy --app "$STAGING_APP" --config server/fly.staging.toml --remote-only
       env:
