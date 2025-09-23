@@ -47,7 +47,7 @@ QUESTION FORMAT:
 Analyze the business_info and generate exactly 5 appropriate questions and format is below Return only JSON based on the format:
 {{"follow_up_questions":
 [{{"id":1,"topic":"[]","question":"We have [specific current info from business_info]. What about [specific missing detail]?","answer_format":"[Format guidance for the missing detail]"}},
-{{"id":2,"topic":"[]","question":"We have [specific current info from business_info]. What about [specific missing detail]?","answer_format":"[Format guidance for the missing detail]"}},
-{{"id":3,"topic":"[]","question":"We have [specific current info from business_info]. What about [specific missing detail]?","answer_format":"[Format guidance for the missing detail]"}},
-{{"id":4,"topic":"[]","question":"We have [specific current info from business_info]. What about [specific missing detail]?","answer_format":"[Format guidance for the missing detail]"}},
-{{"id":5,"topic":"[]","question":"We have [specific current info from business_info]. What about [specific missing detail]?","answer_format":"[Format guidance for the missing detail]"}}]}}"""
+{{"id":2,"topic":"[]","question":"","answer_format":""}},
+{{"id":3,"topic":"[]","question":"","answer_format":""}},
+{{"id":4,"topic":"[]","question":"","answer_format":""}},
+{{"id":5,"topic":"[]","question":"","answer_format":""}}]}}"""
