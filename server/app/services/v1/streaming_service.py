@@ -145,6 +145,7 @@ class StreamingService:
                 logger.warning(f"⚠️ No project_uid provided")
 
             # Manipulate the Prompt by Apply EFFICIENT CATCHING if selected element provided
+            selected_element_prompt = None
             if selected_element is not None:
                 element_info = f"""
                 EFFICIENT CATCHING - TARGET ELEMENT:
@@ -153,6 +154,7 @@ class StreamingService:
                 - data-component-id: {selected_element.get('data-component-id', 'data attributes not available')}
                 - HTML TAG: {selected_element.get('tag', 'data attributes not available')}
                 Update this specific element only and user requested changes. Use the data attributes for precise targeting."""
+                selected_element_prompt = prompt
                 prompt = f"{prompt}\n{element_info}"
             # Get existing project files if project exists (for updates)
             existing_files_context = ""
@@ -240,6 +242,8 @@ class StreamingService:
                                     logger.info(f"💾 Added CHAT conversation for {project_uid} - context history auto-saved")
                                 else:
                                     # Save implementation mode conversation to WEB phase (replace)
+                                    if selected_element is not None:
+                                        prompt = selected_element_prompt
                                     memory_service.replace_phase_memory(
                                         project_id=project.id,
                                         project_uid=project_uid,
