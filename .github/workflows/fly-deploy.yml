@@ -65,7 +65,7 @@ jobs:
           DATABASE_URL="${{ secrets.STAGING_DATABASE_URL || secrets.DATABASE_URL }}"\
           HASHICORP_ROLE_ID="${{ secrets.HASHICORP_ROLE_ID || secrets.HASHICORP_ROLE_ID }}" \
           HASHICORP_SECRET_ID="${{ secrets.HASHICORP_SECRET_ID || secrets.HASHICORP_SECRET_ID }}" \
-          ENVIRONMENT="staging"
+          ENVIRONMENT="${{ secrets.ENVIRONMENT || secrets.ENVIRONMENT }}"
         echo "🚀 Deploying to staging..."
         flyctl deploy --app "$STAGING_APP" --config server/fly.staging.toml --remote-only
       env:
