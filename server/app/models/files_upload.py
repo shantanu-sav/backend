@@ -10,7 +10,7 @@ class FileUpload(Base):
     __tablename__ = "files_uploads"
     
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    project_id = Column(Integer, ForeignKey('projects.id'), nullable=False)
+    project_uid = Column(Integer, ForeignKey('projects.id'), nullable=False)
     filename = Column(String(255), nullable=False)
     original_filename = Column(String(255), nullable=False)
     text = Column(Text, nullable=True)  # File content if text file
