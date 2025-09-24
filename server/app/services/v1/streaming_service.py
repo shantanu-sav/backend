@@ -126,10 +126,20 @@ class StreamingService:
             if file_records:
                 files_context = "UPLOADED FILES CONTEXT:\n\n"
                 for file_record in file_records:
-                    if file_record.text:
-                        files_context += f"{file_record.text}\n\n"
+                    # Determine file location and usage based on permission
+                    if file_record.permission:
+                        # Public file - stored in Cloudinary
+                        location_info = f"LOCATION: Cloudinary CDN (Public Access)\n URL: {file_record.url}\n USAGE: Use this Cloudinary URL for linking in websites and public access"
                     else:
-                        files_context += ""
+                        # Private file - stored locally
+                        location_info = f"LOCATION: Local server at client/public/files/{file_record.original_filename}\n ACCESS: Private file stored in client/public folder\n USAGE: Reference as local asset in project structure"
+                    
+                    files_context += f"--- FILE: {file_record.original_filename} ---\n"
+                    files_context += f"{location_info}\n"
+                    
+                    # Add file content if available
+                    if file_record.text:
+                        files_context += f"📝 CONTENT:\n{file_record.text}\n\n"
                 
                 logger.info(f"📄 Loaded {len(file_records)} uploaded files for project {project_uid}")
             else:

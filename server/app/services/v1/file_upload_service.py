@@ -24,8 +24,8 @@ class FileUploadService:
         self.static_dir.mkdir(exist_ok=True, parents=True)
         self.allowed_extensions = {".txt", ".pdf"}
         self.allowed_types = {"text/plain", "application/pdf"}
-        self.max_file_size = 10 * 1024 * 1024  # 10MB
-        self.max_files = 10
+        self.max_file_size = 5 * 1024 * 1024  # 5MB
+        self.max_files = 5
         self.invalid_filename_pattern = re.compile(r'[<>:"|?*\\/]')
         
         # Configure Cloudinary
@@ -119,13 +119,13 @@ class FileUploadService:
 
     async def save_files_locally_batch(self, file_operations: List[Tuple[bytes, str, str, bool]]) -> List[str]:
         """Save multiple files locally concurrently."""
-        async def save_single_file(content: bytes, project_uid: str, filename: str, is_public: bool):
-            return await self.save_file_locally(content, project_uid, filename, is_public)
-        
+        async def save_single_file(content: bytes, project_uid: str, original_filename: str, is_public: bool):
+            return await self.save_file_locally(content, project_uid, original_filename, is_public)
+
         # Execute all file saves concurrently
         save_tasks = [
-            save_single_file(content, project_uid, filename, is_public)
-            for content, project_uid, filename, is_public in file_operations
+            save_single_file(content, project_uid, original_filename, is_public)
+            for content, project_uid, original_filename, is_public in file_operations
         ]
         
         return await asyncio.gather(*save_tasks)
@@ -286,7 +286,7 @@ class FileUploadService:
                     public_file_indices.append(i)
                 else:
                     # Private files: Save locally to client/public folder
-                    local_save_operations.append((content, project_uid, db_record_data["filename"], permission["public"]))
+                    local_save_operations.append((content, project_uid, file.filename, permission["public"]))
                     private_file_indices.append(i)
                 
                 db_records_data.append(db_record_data)
@@ -345,14 +345,14 @@ class FileUploadService:
             
             # Cleanup any locally saved files
             cleanup_tasks = []
-            for i, (_, project_uid_op, filename, is_public) in enumerate(local_save_operations):
+            for i, (_, project_uid_op, original_filename, is_public) in enumerate(local_save_operations):
                 if i < len(local_paths):  # Only cleanup files that were actually saved
                     if not is_public:
                         # Private files are in client/public folder
-                        file_path = self.static_dir / project_uid_op / "client" / "public" / filename
+                        file_path = self.static_dir / project_uid_op / "client" / "public" / original_filename
                     else:
                         # Public files backup are in files folder  
-                        file_path = self.static_dir / project_uid_op / "files" / filename
+                        file_path = self.static_dir / project_uid_op / "files" / original_filename
                     
                     if file_path.exists():
                         cleanup_tasks.append(asyncio.create_task(asyncio.to_thread(os.unlink, file_path)))
