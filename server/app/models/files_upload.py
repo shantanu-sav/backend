@@ -36,3 +36,56 @@ class FileUpload(Base):
             "file_path": self.file_path,
             "url": self.url
         }
+
+    @classmethod
+    def get_files_by_project_id(cls, db, project_id):
+        """
+        Retrieve all file records for a given project_id
+        
+        Args:
+            db: Database session
+            project_id: The project ID to get files for
+            
+        Returns:
+            List of FileUpload objects
+        """
+        return db.query(cls).filter(cls.project_id == project_id).all()
+
+    @classmethod
+    def get_files_by_project_and_file_ids(cls, db, project_id, file_ids):
+        """
+        Retrieve specific file records by project_id and list of file_ids
+        
+        Args:
+            db: Database session
+            project_id: The project ID to get files for
+            file_ids: List of file IDs to retrieve (can be single ID or multiple IDs)
+            
+        Returns:
+            List of FileUpload objects matching the criteria
+        """
+        if isinstance(file_ids, str):
+            file_ids = [file_ids]  # Convert single ID to list
+        
+        return db.query(cls).filter(
+            cls.project_id == project_id,
+            cls.id.in_(file_ids)
+        ).all()
+
+    @classmethod
+    def get_file_by_project_and_file_id(cls, db, project_id, file_id):
+        """
+        Retrieve a single file record by project_id and file_id
+        
+        Args:
+            db: Database session
+            project_id: The project ID
+            file_id: The specific file ID
+            
+        Returns:
+            FileUpload object or None if not found
+        """
+        return db.query(cls).filter(
+            cls.project_id == project_id,
+            cls.id == file_id
+        ).first()

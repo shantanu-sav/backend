@@ -28,6 +28,7 @@ class MemoryPhase:
     QA = "qa" 
     WEB = "web"
     CHAT = "chat"
+    FILES = "files"
 
 
 class ConversationMemoryService:
@@ -111,7 +112,7 @@ class ConversationMemoryService:
         """Direct JSON query loader - most efficient for specific phases"""
         try:
             project_uid = memory_key
-            phases = ['web', 'chat']
+            phases = ['web', 'chat', 'files']
             
             
             db = next(get_db())
@@ -600,11 +601,11 @@ class ConversationMemoryService:
         try:
             contexts = []
             
-            # Get all phases in order: BUSINESS, QA, WEB, CHAT
-            for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB, MemoryPhase.CHAT]:
+            # Get all phases in order: BUSINESS, QA, WEB, CHAT, FILES
+            for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB, MemoryPhase.CHAT, MemoryPhase.FILES]:
                 phase_context = self.get_phase_memory(project_uid, phase)
                 if phase_context.strip():
-                    contexts.append(phase_context)
+                    contexts.append(f"[{phase.upper()} CONTEXT]\n{phase_context}")
             
             return "\n\n".join(contexts) if contexts else ""
             
@@ -656,7 +657,7 @@ class ConversationMemoryService:
             for msg in langchain_memory.chat_memory.messages:
                 if isinstance(msg, HumanMessage):
                     # Check if message has phase prefix
-                    for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB, MemoryPhase.CHAT]:
+                    for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB, MemoryPhase.CHAT, MemoryPhase.FILES]:
                         if msg.content.startswith(f"[PHASE:{phase}]"):
                             clean_content = msg.content[len(f"[PHASE:{phase}] "):]
                             if phase not in phase_contents:
@@ -666,7 +667,7 @@ class ConversationMemoryService:
                             
                 elif isinstance(msg, AIMessage):
                     # Check if message has phase prefix
-                    for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB, MemoryPhase.CHAT]:
+                    for phase in [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB, MemoryPhase.CHAT, MemoryPhase.FILES]:
                         if msg.content.startswith(f"[PHASE:{phase}]"):
                             clean_content = msg.content[len(f"[PHASE:{phase}] "):]
                             if phase not in phase_contents:
