@@ -28,9 +28,9 @@ primary_region = 'iad'
   path = '/health'
 
 [vm]
-  memory = '2gb'
-  cpu_kind = 'shared'
-  cpus = 2
+  memory = '8gb'
+  cpu_kind = 'performance'
+  cpus = 4
 
 [[mounts]]
   source = 'logs_volume_staging'
