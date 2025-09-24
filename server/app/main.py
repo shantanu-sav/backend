@@ -1,4 +1,3 @@
-
 import sys
 from pathlib import Path
 #  Add the server root directory to Python path to access scraper module
@@ -12,6 +11,7 @@ from .helper.auth import JWTMiddleware
 from .api.v1.router.health_router import router as health_router
 from .api.v1.router.generate_router import router as generate_router
 from .api.v1.router.context_router import router as context_router
+from .api.v1.router.file_router import router as file_router
 
 from .api.v1.router.auth_router import router as auth_router
 from .api.v1.router.user_router import router as user_router
@@ -97,6 +97,7 @@ app.include_router(health_router)
 app.include_router(auth_router)
 app.include_router(generate_router)
 app.include_router(context_router)
+app.include_router(file_router)
 # app.include_router(knowledge_router)
 app.include_router(user_router)
 app.include_router(project_router)
