@@ -155,7 +155,7 @@ async def clone_project(
 ):
     """Clone a project"""
     service = ProjectService(db)
-    project_id = resolve_project_id(project_identifier, service, user_info)
+    project_id = service.resolve_project_id(project_identifier, service, user_info)
     
     # Check if user has access to the original project
     if not service.can_user_access_project(project_id, 999):
