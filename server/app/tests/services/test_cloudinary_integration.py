@@ -115,7 +115,7 @@ class TestCloudinaryIntegration:
         cloudinary_service = CloudinaryService()
         
         # Use the actual CloudinaryService upload_image function
-        result = await cloudinary_service.upload_image("https://example.com/test.jpg")
+        result = await cloudinary_service.upload_image("https://example.com/test.jpg", "test_project_123")
         
         # Verify upload was called and returns expected structure
         mock_uploader.upload.assert_called_once()

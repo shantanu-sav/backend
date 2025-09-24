@@ -5,6 +5,7 @@ from app.prompts.v1.question_prompt import question_prompt
 from app.prompts.v1.web_search import web_search
 from app.core.exceptions import AppException
 from app.services.v1.memory_service import memory_service, MemoryPhase
+from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
 import json
 import requests
 from .cloudinary_service import cloudinary_service
@@ -107,7 +108,7 @@ class ContextService:
             logger.info("=" * 60)
             
             # Complete Cloudinary flow: Extract → Upload → Get CDN URLs → Create useimg tags
-            cloudinary_useimg_tags = await upload_images_to_cloudinary(image_urls, crawled_image_urls, cloudinary_service)
+            cloudinary_useimg_tags = await upload_images_to_cloudinary(image_urls, crawled_image_urls, cloudinary_service, project_uid)
             
             if cloudinary_useimg_tags:
                 logger.info("✅ Cloudinary integration completed successfully!")

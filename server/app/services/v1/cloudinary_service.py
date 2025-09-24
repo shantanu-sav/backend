@@ -93,13 +93,14 @@ class CloudinaryService:
             logger.error(f"Error validating URL {image_url}: {e}")
             return None
 
-    async def upload_image(self, image_url: str, folder: str = "vibe_coder") -> Optional[Dict[str, str]]:
+    async def upload_image(self, image_url: str, project_uid: str, folder: str = "vibe") -> Optional[Dict[str, str]]:
         """
         Upload an image from URL to Cloudinary
         
         Args:
             image_url: The URL of the image to upload
-            folder: Cloudinary folder to organize images
+            project_uid: The project unique identifier for folder organization
+            folder: Base Cloudinary folder to organize images (default: "vibe")
             
         Returns:
             Dict with original_url and cloudinary_url, or None if failed
@@ -113,14 +114,16 @@ class CloudinaryService:
             
             # Generate unique public_id
             public_id = self.generate_unique_public_id()
-            full_public_id = f"{folder}/{public_id}"
             
             # Upload image to Cloudinary
             upload_result = cloudinary.uploader.upload(
                 clean_url,
-                public_id=full_public_id,
-                overwrite=True,
+                public_id=public_id,
                 resource_type="image",
+                folder=f"{folder}/{project_uid}/images",
+                use_filename=True,
+                unique_filename=False,
+                overwrite=False,
                 quality="auto"  # Auto-optimize quality
             )
             
@@ -131,7 +134,7 @@ class CloudinaryService:
                 return {
                     "original_url": clean_url,  # Return the clean URL
                     "cloudinary_url": cloudinary_url,
-                    "public_id": full_public_id
+                    "public_id": upload_result.get("public_id")
                 }
             else:
                 logger.error(f"Failed to get secure_url from upload result: {upload_result}")
@@ -141,13 +144,14 @@ class CloudinaryService:
             logger.error(f"Error uploading image {image_url} to Cloudinary: {e}")
             return None
     
-    async def upload_images_batch(self, image_urls: List[str], folder: str = "vibe_coder") -> Dict[str, str]:
+    async def upload_images_batch(self, image_urls: List[str], project_uid: str, folder: str = "vibe") -> Dict[str, str]:
         """
         Upload multiple images to Cloudinary
         
         Args:
             image_urls: List of image URLs to upload
-            folder: Cloudinary folder to organize images
+            project_uid: The project unique identifier for folder organization
+            folder: Base Cloudinary folder to organize images (default: "vibe")
             
         Returns:
             Dict mapping original URLs to Cloudinary URLs
@@ -159,7 +163,7 @@ class CloudinaryService:
         
         for i, image_url in enumerate(image_urls, 1):
             try:              
-                upload_result = await self.upload_image(image_url, folder)
+                upload_result = await self.upload_image(image_url, project_uid, folder)
                 
                 if upload_result:
                     results[upload_result["original_url"]] = upload_result["cloudinary_url"]

@@ -269,7 +269,7 @@ def extract_crawled_image_urls(extra_context: str) -> list:
         logger.error(f"Error extracting crawled image URLs: {e}")
         return []
 
-async def upload_images_to_cloudinary(image_urls: list, crawled_image_urls: list, cloudinary_service) -> str:
+async def upload_images_to_cloudinary(image_urls: list, crawled_image_urls: list, cloudinary_service, project_uid: str) -> str:
     """
     Complete flow: Extract original images → Upload to Cloudinary → Extract Cloudinary URLs → Create useimg tags
     
@@ -277,6 +277,7 @@ async def upload_images_to_cloudinary(image_urls: list, crawled_image_urls: list
         image_urls: URLs from <savimg> tags (generated content)
         crawled_image_urls: URLs from <crwalimg> tags (scraped content)
         cloudinary_service: Cloudinary service instance
+        project_uid: The project unique identifier for folder organization
         
     Returns:
         String containing <useimg> tags with Cloudinary CDN URLs
@@ -298,7 +299,7 @@ async def upload_images_to_cloudinary(image_urls: list, crawled_image_urls: list
         
         cloudinary_results = await cloudinary_service.upload_images_batch(
             all_image_urls, 
-            folder="vibe_coder_context"
+            project_uid=project_uid
         )
         
         if not cloudinary_results:
