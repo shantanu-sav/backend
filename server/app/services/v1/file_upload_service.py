@@ -11,6 +11,9 @@ import aiofiles
 import cloudinary
 import cloudinary.uploader
 from app.core.config import settings
+import io
+import PyPDF2
+
 
 from app.models.files_upload import FileUpload
 from app.services.v1.user_service import UserService
@@ -34,6 +37,31 @@ class FileUploadService:
             api_key=settings.cloudinary_api_key,
             api_secret=settings.cloudinary_api_secret
         )
+
+    def extract_pdf_text(self, content: bytes) -> str:
+        """Extract text from PDF content cleanly."""        
+        try:
+            pdf_stream = io.BytesIO(content)
+            pdf_reader = PyPDF2.PdfReader(pdf_stream)
+            
+            text_content = ""
+            for page in pdf_reader.pages:
+                page_text = page.extract_text()
+                if page_text:
+                    text_content += page_text + "\n"
+            
+            # Clean up the extracted text
+            cleaned_text = text_content.strip()
+            
+            # If no text was extracted, return empty string
+            if not cleaned_text:
+                return ""
+            
+            return cleaned_text
+            
+        except Exception as e:
+            # If PDF text extraction fails, return empty string instead of failing
+            return ""
 
     def validate_project_access(self, project_uid: str, user_info: dict) -> int:
         """Validate project access and return project_id."""
@@ -223,7 +251,7 @@ class FileUploadService:
         file_id = str(uuid.uuid4())[:8]
         new_filename = f"{timestamp}_{file_id}_{filename}"
         
-        # Process text content if needed
+        # Process text content based on file type
         file_text = None
         if file.content_type == "text/plain":
             try:
@@ -232,6 +260,11 @@ class FileUploadService:
                     raise HTTPException(status_code=400, detail=f"Empty text file '{filename}'")
             except UnicodeDecodeError:
                 file_text = content.decode('utf-8', errors='ignore')
+        elif file.content_type == "application/pdf":
+            # Extract text from PDF
+            file_text = self.extract_pdf_text(content)
+            # Note: We don't raise an error if PDF text extraction returns empty string
+            # as some PDFs might be image-based or encrypted
         
         # Prepare database record data (URL will be set after Cloudinary upload)
         db_record_data = {

@@ -25,6 +25,10 @@ async def upload_files_batch(
     """
     Upload multiple files with permissions - Optimized for speed.
     
+    Supported formats:
+    - Text files: .txt (with text extraction)
+    - PDF files: .pdf (with text extraction, max 5MB)
+    
     Form Data:
     - files: Multiple file objects
     - file_permissions: JSON string mapping filename to permission
