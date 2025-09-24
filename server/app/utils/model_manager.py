@@ -15,6 +15,7 @@ from langchain_core.prompts import (
 )
 
 from app.core.config import settings
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -343,7 +344,7 @@ Build a modern, fresh website with excellent design for:
 
         try:
             logger.info(f"Querying {model_type} model with native web search")
-            
+            time.sleep(10)
             # Create OpenAI model with native web search tools
             web_search_model = ChatOpenAI(
                 model="gpt-5",
