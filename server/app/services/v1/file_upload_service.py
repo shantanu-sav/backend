@@ -53,10 +53,8 @@ class FileUploadService:
     async def upload_to_cloudinary(self, content: bytes, filename: str, project_uid: str, content_type: str) -> str:
         """Upload file to Cloudinary and return the URL."""
         try:
-            # Generate unique public_id
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            file_id = str(uuid.uuid4())[:8]
-            public_id = f"vibe_files/{project_uid}/{timestamp}_{file_id}_{filename}"
+            # Generate public_id: vibe/project_uid/files/upload/filename
+            public_id = f"vibe/{project_uid}/files/upload/{filename}"
             
             # Determine resource type
             resource_type = "raw"  # For PDFs and other non-image files
@@ -68,10 +66,10 @@ class FileUploadService:
                 content,
                 public_id=public_id,
                 resource_type=resource_type,
-                folder=f"vibe_files/{project_uid}",
+                folder=f"vibe/{project_uid}/files/upload",
                 use_filename=True,
                 unique_filename=False,
-                overwrite=False
+                overwrite=True
             )
             
             return upload_result.get('secure_url')
@@ -95,10 +93,18 @@ class FileUploadService:
         
         return await asyncio.gather(*upload_tasks)
 
-    async def save_file_locally(self, content: bytes, project_uid: str, filename: str) -> str:
+    async def save_file_locally(self, content: bytes, project_uid: str, filename: str, is_public: bool = False) -> str:
         """Save file to local static directory and return the static path."""
-        # Create directory structure: static/{project_uid}/files/
-        project_dir = self.static_dir / project_uid / "files"
+        if not is_public:
+            # For private files (permission: false), save to client/public folder
+            project_dir = self.static_dir / project_uid / "client" / "public"
+            static_path = f"static/{project_uid}/client/public/{filename}"
+        else:
+            # For public files (permission: true), save to files folder (backup)
+            project_dir = self.static_dir / project_uid / "files"
+            static_path = f"static/{project_uid}/files/{filename}"
+        
+        # Create directory structure
         project_dir.mkdir(parents=True, exist_ok=True)
         
         # Full file path
@@ -109,17 +115,17 @@ class FileUploadService:
             await f.write(content)
         
         # Return static path for serving
-        return f"static/{project_uid}/files/{filename}"
+        return static_path
 
-    async def save_files_locally_batch(self, file_operations: List[Tuple[bytes, str, str]]) -> List[str]:
+    async def save_files_locally_batch(self, file_operations: List[Tuple[bytes, str, str, bool]]) -> List[str]:
         """Save multiple files locally concurrently."""
-        async def save_single_file(content: bytes, project_uid: str, filename: str):
-            return await self.save_file_locally(content, project_uid, filename)
+        async def save_single_file(content: bytes, project_uid: str, filename: str, is_public: bool):
+            return await self.save_file_locally(content, project_uid, filename, is_public)
         
         # Execute all file saves concurrently
         save_tasks = [
-            save_single_file(content, project_uid, filename)
-            for content, project_uid, filename in file_operations
+            save_single_file(content, project_uid, filename, is_public)
+            for content, project_uid, filename, is_public in file_operations
         ]
         
         return await asyncio.gather(*save_tasks)
@@ -254,10 +260,11 @@ class FileUploadService:
         # Track filenames for duplicate detection
         filenames = set()
         cloudinary_operations = []  # Only for public files
-        local_save_operations = []  # For all files
+        local_save_operations = []  # For private files only
         db_records_data = []
         processed_files = []
         public_file_indices = []  # Track which files are public
+        private_file_indices = []  # Track which files are private
         
         try:
             # Process all files sequentially for validation, prepare for batch operations
@@ -272,13 +279,15 @@ class FileUploadService:
                 # Add project_id to database record
                 db_record_data["project_id"] = project_id
                 
-                # Prepare local file save for all files
-                local_save_operations.append((content, project_uid, db_record_data["filename"]))
-                
-                # Only prepare Cloudinary upload for public files
+                # Handle file storage based on permission
                 if permission["public"]:
+                    # Public files: Use Cloudinary
                     cloudinary_operations.append((content, file.filename, project_uid, content_type))
                     public_file_indices.append(i)
+                else:
+                    # Private files: Save locally to client/public folder
+                    local_save_operations.append((content, project_uid, db_record_data["filename"], permission["public"]))
+                    private_file_indices.append(i)
                 
                 db_records_data.append(db_record_data)
                 
@@ -293,27 +302,31 @@ class FileUploadService:
                 })
             
             # Execute batch operations
-            # 1. Save all files locally concurrently
-            local_paths = await self.save_files_locally_batch(local_save_operations)
+            # 1. Save private files locally concurrently
+            local_paths = []
+            if local_save_operations:
+                local_paths = await self.save_files_locally_batch(local_save_operations)
             
-            # 2. Upload only public files to Cloudinary concurrently
+            # 2. Upload public files to Cloudinary concurrently
             cloudinary_urls = []
             if cloudinary_operations:
                 cloudinary_urls = await self.upload_files_to_cloudinary_batch(cloudinary_operations)
             
             # 3. Update database records with paths and URLs
-            for i, local_path in enumerate(local_paths):
-                # Set local file path for all files
-                db_records_data[i]["file_path"] = local_path
-                
-                # Set Cloudinary URL only for public files
-                if i in public_file_indices and cloudinary_urls:
-                    url_index = public_file_indices.index(i)
-                    cloudinary_url = cloudinary_urls[url_index]
-                    db_records_data[i]["url"] = cloudinary_url
-                else:
-                    # Private files don't get Cloudinary URL
-                    db_records_data[i]["url"] = None
+            local_path_index = 0
+            cloudinary_url_index = 0
+            
+            for i in range(len(db_records_data)):
+                if i in private_file_indices:
+                    # Private files: Set local path
+                    db_records_data[i]["file_path"] = local_paths[local_path_index]
+                    db_records_data[i]["url"] = None  # No public URL for private files
+                    local_path_index += 1
+                elif i in public_file_indices:
+                    # Public files: Set Cloudinary URL
+                    db_records_data[i]["url"] = cloudinary_urls[cloudinary_url_index]
+                    db_records_data[i]["file_path"] = cloudinary_urls[cloudinary_url_index]  # Use Cloudinary URL as file path
+                    cloudinary_url_index += 1
             
             # 4. Create all database records in single transaction
             file_records = self.create_file_records_batch(db_records_data)
@@ -332,9 +345,15 @@ class FileUploadService:
             
             # Cleanup any locally saved files
             cleanup_tasks = []
-            for i, (_, project_uid, filename) in enumerate(local_save_operations):
+            for i, (_, project_uid_op, filename, is_public) in enumerate(local_save_operations):
                 if i < len(local_paths):  # Only cleanup files that were actually saved
-                    file_path = self.static_dir / project_uid / "files" / filename
+                    if not is_public:
+                        # Private files are in client/public folder
+                        file_path = self.static_dir / project_uid_op / "client" / "public" / filename
+                    else:
+                        # Public files backup are in files folder  
+                        file_path = self.static_dir / project_uid_op / "files" / filename
+                    
                     if file_path.exists():
                         cleanup_tasks.append(asyncio.create_task(asyncio.to_thread(os.unlink, file_path)))
             
