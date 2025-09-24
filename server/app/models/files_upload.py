@@ -1,16 +1,14 @@
 from sqlalchemy import Column, String, Text, Boolean, DateTime, Integer, ForeignKey
-from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship
 from datetime import datetime
 import uuid
-
-Base = declarative_base()
+from .base import Base
 
 class FileUpload(Base):
     __tablename__ = "files_uploads"
     
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
-    project_uid = Column(Integer, ForeignKey('projects.id'), nullable=False)
+    project_id = Column(Integer, ForeignKey('projects.id'), nullable=False)
     filename = Column(String(255), nullable=False)
     original_filename = Column(String(255), nullable=False)
     text = Column(Text, nullable=True)  # File content if text file
@@ -24,7 +22,7 @@ class FileUpload(Base):
 
     def __repr__(self):
         return f"<FileUpload(id={self.id}, project_id={self.project_id}, filename={self.filename})>"
-    
+
     def to_dict(self):
         return {
             "id": self.id,

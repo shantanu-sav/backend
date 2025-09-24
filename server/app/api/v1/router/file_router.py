@@ -18,7 +18,7 @@ STATIC_DIR.mkdir(exist_ok=True, parents=True)
 async def upload_files_batch(
     files: List[UploadFile] = File(...),
     file_permissions: str = Form(...),  # JSON string with permissions for each file
-    project_uuid: str = Form(...),
+    project_uid: str = Form(...),
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
@@ -29,7 +29,7 @@ async def upload_files_batch(
     - files: Multiple file objects
     - file_permissions: JSON string mapping filename to permission
       '{"file1.txt": {"public": true}, "file2.pdf": {"public": false}}'
-    - project_uuid: Project identifier
+    - project_uid: Project identifier
     """
     
     # Parse file permissions
@@ -42,4 +42,4 @@ async def upload_files_batch(
         raise HTTPException(status_code=400, detail="file_permissions must be a JSON object")
     
     file_service = FileUploadService(db)
-    return await file_service.upload_files_batch(files, permissions_dict, project_uuid, user_info)
+    return await file_service.upload_files_batch(files, permissions_dict, project_uid, user_info)

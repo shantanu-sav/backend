@@ -95,6 +95,7 @@ class Project(Base):
     creator = relationship("User", back_populates="projects")
     generations = relationship("ProjectGeneration", back_populates="project", cascade="all, delete-orphan")
     versions = relationship("ProjectVersion", back_populates="project", cascade="all, delete-orphan")
+    files_uploads = relationship("FileUpload", back_populates="project", cascade="all, delete-orphan")
 
     def __repr__(self):
         return f"<Project(id={self.id}, project_uid='{self.project_uid}', name='{self.name}', workspace_id={self.workspace_id})>"
