@@ -58,7 +58,7 @@ alembic check || echo "Migration check complete"\n\
 echo "Running migrations..."\n\
 alembic upgrade head\n\
 echo "Starting application..."\n\
-exec uvicorn app.main:app --host 0.0.0.0 --port 8000' > /app/start.sh
+exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4' > /app/start.sh
 
 RUN chmod +x /app/start.sh
 
