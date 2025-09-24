@@ -5,6 +5,7 @@ from abc import ABC, abstractmethod
 from pydantic.v1 import SecretStr
 
 from langchain_openai import ChatOpenAI
+from langchain_openai import OpenAI
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.prompts import (
@@ -32,6 +33,7 @@ class BaseProvider(ABC):
         pass
 
 
+
 class OpenAIProvider(BaseProvider):
     """OpenAI GPT provider."""
 
@@ -42,8 +44,8 @@ class OpenAIProvider(BaseProvider):
             try:
                 self.model = ChatOpenAI(
                     model="gpt-4.1",
-                    temperature=0.5,
-                    max_tokens=10000000,
+                    temperature=1,
+                    max_completion_tokens=32000,
                     openai_api_key=api_key
                 )
                 logger.info("OpenAI provider initialized successfully")
