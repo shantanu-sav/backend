@@ -122,6 +122,10 @@ class Settings(BaseSettings):
     cloudinary_api_key: str = Field(..., env="CLOUDINARY_API_KEY")
     cloudinary_api_secret: str = Field(..., env="CLOUDINARY_API_SECRET")
 
+    # Git/GitHub Configuration
+    github_username: str = Field("vibesav", env="GITHUB_USERNAME")
+    github_token: Optional[str] = Field("REDACTED_TOKEN", env="GITHUB_TOKEN")  # Personal access token
+    github_repo_prefix: str = Field("vibe-", env="GITHUB_REPO_PREFIX")  # Prefix for repo names
 
 
 settings = Settings()

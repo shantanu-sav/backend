@@ -1,0 +1,75 @@
+from fastapi import APIRouter, HTTPException, Depends
+from sqlalchemy.orm import Session
+from app.core.security import verify_token
+from app.models.database import get_db
+from app.services.v1.git_service import git_service
+from app.services.v1.user_service import UserService
+from app.services.v1.project_service import ProjectService
+import logging
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/vibe/git", tags=["Git Operations"])
+
+@router.get("/status/{project_uid}")
+async def get_git_status(
+    project_uid: str,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Get Git status for a project"""
+    try:
+        # Validate project access
+        user_service = UserService(db)
+        user_id = user_service.get_user_from_user_info(user_info).id
+        project_service = ProjectService(db)
+        project = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
+        
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found or access denied")
+        
+        # Get Git status
+        result = await git_service.get_git_status_async(project_uid)
+        
+        return {
+            "project_uid": project_uid,
+            "git_status": result
+        }
+        
+    except Exception as e:
+        logger.error(f"Git status error for {project_uid}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to get Git status")
+
+@router.post("/rollback/{project_uid}/{commit_hash}")
+async def rollback_project(
+    project_uid: str,
+    commit_hash: str,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Rollback project to a specific commit"""
+    try:
+        # Validate project access
+        user_service = UserService(db)
+        user_id = user_service.get_user_from_user_info(user_info).id
+        project_service = ProjectService(db)
+        project = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
+        
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found or access denied")
+        
+        # Perform rollback
+        result = await git_service.rollback_to_commit_async(project_uid, commit_hash)
+        
+        if not result['success']:
+            raise HTTPException(status_code=400, detail=result.get('error', 'Rollback failed'))
+        
+        return {
+            "project_uid": project_uid,
+            "rollback": result
+        }
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Git rollback error for {project_uid}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to rollback project")

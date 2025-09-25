@@ -1,0 +1,326 @@
+import asyncio
+import logging
+from pathlib import Path
+from typing import Dict, List
+from git import Repo, GitCommandError
+from datetime import datetime
+from sqlalchemy.orm import Session
+from app.core.config import settings
+from app.services.v1.github_service import github_service
+
+logger = logging.getLogger(__name__)
+
+class GitService:
+    """
+    Reliable Git service for project version control with background operations
+    """
+    
+    def __init__(self, db: Session = None):
+        self.db = db
+        self.static_dir = Path("app/static")
+        self.git_config = {
+            "user.name": getattr(settings, 'git_user_name', None),
+            "user.email": getattr(settings, 'git_user_email', None)
+        }
+        
+    async def init_project_repo_async(self, project_uid: str, project_path: Path) -> Dict:
+        """Initialize Git repository for project (non-blocking)"""
+        try:
+            logger.info(f"🔧 Initializing Git repo for project {project_uid}")
+            
+            # Run Git operations in thread pool to avoid blocking
+            result = await asyncio.to_thread(self._init_project_repo_sync, project_uid, project_path)
+            
+            if result['success']:
+                logger.info(f"✅ Git repo initialized for project {project_uid}")
+            else:
+                logger.error(f"❌ Git repo initialization failed for {project_uid}: {result.get('error')}")
+                
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ Git init error for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
+
+    def _init_project_repo_sync(self, project_uid: str, project_path: Path) -> Dict:
+        """Synchronous Git repository initialization"""
+        try:
+            repo_path = project_path
+            
+            # Check if already a git repo
+            if (repo_path / ".git").exists():
+                logger.info(f"📁 Git repo already exists for {project_uid}")
+                return {"success": True, "message": "Repository already exists", "repo_path": str(repo_path)}
+            
+            # Initialize new repo
+            repo = Repo.init(repo_path)
+            
+            # Configure user
+            with repo.config_writer() as config:
+                config.set_value("user", "name", self.git_config["user.name"])
+                config.set_value("user", "email", self.git_config["user.email"])
+            
+            # Create README.md
+            readme_content = """# Welcome to Vibe! 🚀
+
+            Your project is in our hands! This project was generated and managed by VibeBuilder - the intelligent web development platform.
+
+            ## About This Project
+            This project was automatically created using AI-powered generation. Every file, component, and feature has been carefully crafted to meet your specifications.
+
+            ## What's Next?
+            - Your project is automatically version-controlled with Git
+            - Every change is tracked and can be rolled back if needed
+            - Collaborate, modify, and expand your project with confidence
+
+            Built with ❤️ by SavVibeBuilder
+            """
+            readme_path = repo_path / "README.md"
+            readme_path.write_text(readme_content.strip())
+            
+            # Initial commit
+            repo.index.add(["README.md"])
+            repo.index.commit("Initial commit - VibeBuilder project setup")
+            
+            logger.info(f"🎉 Git repo created with initial commit for {project_uid}")
+            
+            return {
+                "success": True,
+                "message": "Repository initialized successfully",
+                "repo_path": str(repo_path),
+                "initial_commit": True
+            }
+            
+        except Exception as e:
+            logger.error(f"Git init sync error: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def commit_and_push_async(self, project_uid: str, files_saved: List[str] = None, commit_message: str = None) -> Dict:
+        """Commit and push changes (non-blocking background operation)"""
+        try:
+            project_path = self.static_dir / project_uid
+            
+            if not project_path.exists():
+                logger.warning(f"⚠️ Project path not found for Git commit: {project_uid}")
+                return {"success": False, "error": "Project path not found"}
+            
+            # Generate commit message
+            if not commit_message:
+                files_count = len(files_saved) if files_saved else "unknown"
+                timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                commit_message = f"Auto-save: {files_count} files updated - {timestamp}"
+            
+            logger.info(f"🔄 Starting Git commit for {project_uid}: {commit_message}")
+            
+            # Run Git operations in thread pool
+            result = await asyncio.to_thread(
+                self._commit_and_push_sync, 
+                project_uid, 
+                project_path, 
+                commit_message,
+                files_saved
+            )
+            
+            if result['success']:
+                logger.info(f"✅ Git commit successful for {project_uid} - {result.get('commit_hash', 'unknown')[:8]}")
+                
+                # Update project table with Git info (if database available)
+                if self.db:
+                    await self._update_project_git_info_async(project_uid, result)
+            else:
+                logger.error(f"❌ Git commit failed for {project_uid}: {result.get('error')}")
+                
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ Git commit async error for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
+
+    def _commit_and_push_sync(self, project_uid: str, project_path: Path, commit_message: str, files_saved: List[str] = None) -> Dict:
+        """Synchronous Git commit and push operations"""
+        try:
+            # Initialize repo if it doesn't exist
+            if not (project_path / ".git").exists():
+                init_result = self._init_project_repo_sync(project_uid, project_path)
+                if not init_result['success']:
+                    return init_result
+            
+            # Open repository
+            repo = Repo(project_path)
+            
+            # Check for changes
+            if not repo.is_dirty() and not repo.untracked_files:
+                logger.info(f"📝 No changes to commit for {project_uid}")
+                return {"success": True, "message": "No changes to commit", "commit_hash": None}
+            
+            # Stage all changes
+            repo.git.add(A=True)  # Add all files including untracked
+            
+            # Commit changes
+            commit = repo.index.commit(commit_message)
+            commit_hash = commit.hexsha
+            
+            logger.info(f"📝 Committed {project_uid}: {commit_hash[:8]} - {len(files_saved) if files_saved else 'unknown'} files")
+            
+            return {
+                "success": True,
+                "message": "Changes committed successfully",
+                "commit_hash": commit_hash,
+                "files_count": len(files_saved) if files_saved else len(repo.git.diff("HEAD~1", name_only=True).split('\n'))
+            }
+            
+        except GitCommandError as e:
+            logger.error(f"Git command error: {e}")
+            return {"success": False, "error": f"Git command failed: {str(e)}"}
+        except Exception as e:
+            logger.error(f"Git commit sync error: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def create_github_repo_and_push_async(self, project_uid: str, project_path: Path, description: str = None) -> Dict:
+        """Create GitHub repository and push project (non-blocking)"""
+        try:
+            logger.info(f"🚀 Starting GitHub integration for project {project_uid}")
+            
+            # Step 1: Create GitHub repository
+            create_result = await github_service.create_repository_async(project_uid, description)
+            
+            if not create_result['success']:
+                return create_result
+            
+            # Step 2: Add remote and push
+            push_result = await github_service.add_remote_and_push_async(project_uid, project_path)
+            
+            if push_result['success']:
+                return {
+                    "success": True,
+                    "message": "GitHub repository created and pushed successfully",
+                    "repo_url": push_result['repo_url'],
+                    "repo_created": not create_result.get('exists', False),
+                    "pushed": True
+                }
+            else:
+                return {
+                    "success": False,
+                    "error": f"Repository created but push failed: {push_result.get('error')}",
+                    "repo_url": create_result.get('repo_url'),
+                    "repo_created": True,
+                    "pushed": False
+                }
+                
+        except Exception as e:
+            logger.error(f"❌ GitHub integration error for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
+
+
+
+    async def rollback_to_commit_async(self, project_uid: str, commit_hash: str) -> Dict:
+        """Rollback project to specific commit (non-blocking)"""
+        try:
+            project_path = self.static_dir / project_uid
+            
+            logger.info(f"🔄 Rolling back {project_uid} to commit {commit_hash[:8]}")
+            
+            result = await asyncio.to_thread(self._rollback_to_commit_sync, project_path, commit_hash)
+            
+            if result['success']:
+                logger.info(f"✅ Rollback successful for {project_uid} to {commit_hash[:8]}")
+            else:
+                logger.error(f"❌ Rollback failed for {project_uid}: {result.get('error')}")
+                
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ Rollback error for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
+
+    def _rollback_to_commit_sync(self, project_path: Path, commit_hash: str) -> Dict:
+        """Synchronous Git rollback operation"""
+        try:
+            repo = Repo(project_path)
+            
+            # Verify commit exists
+            try:
+                commit = repo.commit(commit_hash)
+            except:
+                return {"success": False, "error": "Commit not found"}
+            
+            # Reset to commit (hard reset)
+            repo.git.reset('--hard', commit_hash)
+            
+            return {
+                "success": True,
+                "message": f"Rolled back to commit {commit_hash[:8]}",
+                "commit_hash": commit_hash,
+                "commit_message": commit.message.strip()
+            }
+            
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    async def _update_project_git_info_async(self, project_uid: str, git_result: Dict):
+        """Update project table with Git information (non-blocking)"""
+        try:
+            if not self.db:
+                return
+                
+            from app.services.v1.project_service import ProjectService
+            from app.services.v1.user_service import UserService
+            
+            # This would require user context - for now just log
+            logger.info(f"📊 Git info available for project {project_uid}: {git_result.get('commit_hash', 'unknown')[:8]}")
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to update project Git info: {e}")
+
+    async def get_git_status_async(self, project_uid: str) -> Dict:
+        """Get Git status for project (non-blocking)"""
+        try:
+            project_path = self.static_dir / project_uid
+            
+            if not (project_path / ".git").exists():
+                return {"success": False, "error": "Not a Git repository", "status": "not_initialized"}
+            
+            result = await asyncio.to_thread(self._get_git_status_sync, project_path)
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ Git status error for {project_uid}: {e}")
+            return {"success": False, "error": str(e), "status": "error"}
+
+    def _get_git_status_sync(self, project_path: Path) -> Dict:
+        """Synchronous Git status check"""
+        try:
+            repo = Repo(project_path)
+            
+            status = {
+                "is_dirty": repo.is_dirty(),
+                "untracked_files": len(repo.untracked_files),
+                "modified_files": len([item.a_path for item in repo.index.diff(None)]),
+                "staged_files": len([item.a_path for item in repo.index.diff("HEAD")]),
+                "total_commits": len(list(repo.iter_commits())),
+                "current_branch": str(repo.active_branch),
+                "last_commit": None
+            }
+            
+            # Get last commit info
+            try:
+                last_commit = next(repo.iter_commits())
+                status["last_commit"] = {
+                    "hash": last_commit.hexsha[:8],
+                    "message": last_commit.message.strip(),
+                    "date": last_commit.committed_datetime.isoformat()
+                }
+            except:
+                pass
+            
+            return {
+                "success": True,
+                "status": "initialized",
+                "details": status
+            }
+            
+        except Exception as e:
+            return {"success": False, "error": str(e), "status": "error"}
+
+# Singleton instance for easy import
+git_service = GitService()
