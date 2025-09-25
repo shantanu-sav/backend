@@ -5,9 +5,21 @@ from app.prompts.v1.question_prompt import question_prompt
 from app.prompts.v1.web_search import web_search
 from app.core.exceptions import AppException
 from app.services.v1.memory_service import memory_service, MemoryPhase
-import json
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
+import json
 import requests
+from .cloudinary_service import cloudinary_service
+from app.utils.context_utils import (
+    replace_urls_with_cloudinary,
+    extract_image_urls,
+    extract_crawled_image_urls,
+    upload_images_to_cloudinary,
+    extract_links,
+    clean_json_string,
+    fetch_official_site,
+    fetch_logo,
+    scrape_links
+)
 # logger = logging.getLogger(__name__)
 import logging
 
@@ -65,10 +77,14 @@ class ContextService:
 
             logger.info(f"Generated Content: {generated_content}")
 
-            fetch_official_site = self.fetch_official_site(generated_content)
-            logger.info(f"Official Site: {fetch_official_site}")
-            if fetch_official_site is not None:
-                logo_url = self.fetch_logo(fetch_official_site)
+            # Extract image URLs from savimg tags
+            image_urls = extract_image_urls(generated_content)
+            logger.info(f"Extracted Image URLs: {image_urls}")
+
+            fetch_official_site_result = fetch_official_site(generated_content)
+            logger.info(f"Official Site: {fetch_official_site_result}")
+            if fetch_official_site_result is not None:
+                logo_url = fetch_logo(fetch_official_site_result)
                 if logo_url:
                     logger.info(f"Logo URL: {logo_url}")
                     generated_content += f"\n- Logo URL: {logo_url}"
@@ -77,14 +93,46 @@ class ContextService:
 
             #step 1.1 Call scraper to get extra context.
             
-            links = self._extract_links(generated_content)
+            links = extract_links(generated_content)
             logger.info(f"Links: {links}")
-            extra_context = await self._scrape_links(links)
+            extra_context = await scrape_links(links)
             logger.info(f"Extra Context: {extra_context}")
+
+            # Extract crawled image URLs from extra_context
+            crawled_image_urls = extract_crawled_image_urls(extra_context)
+            logger.info(f"Extracted Crawled Image URLs: {crawled_image_urls}")
+
+            # 🚀 CLOUDINARY INTEGRATION FLOW
+            logger.info("=" * 60)
+            logger.info("🚀 STARTING CLOUDINARY INTEGRATION FLOW")
+            logger.info("=" * 60)
+            
+            # Complete Cloudinary flow: Extract → Upload → Get CDN URLs → Create useimg tags
+            cloudinary_useimg_tags = await upload_images_to_cloudinary(image_urls, crawled_image_urls, cloudinary_service, project_uid)
+            
+            if cloudinary_useimg_tags:
+                logger.info("✅ Cloudinary integration completed successfully!")
+            else:
+                logger.warning("⚠️  No Cloudinary URLs generated (no images uploaded)")
+            
+            logger.info("=" * 60)
+
             # Step 2: Generate follow-up questions
-            scraped_context_generated_context = str(generated_content) + "\n"+str(extra_context)
-            logger.info(f"Scraped Context Generated Context: {len(scraped_context_generated_context)}")
-            logger.info(f"Scraped Context Generated Context: {scraped_context_generated_context}")
+            
+            # Build context with original structure but replace URLs
+            scraped_context_generated_context = str(generated_content) + "\n" + str(extra_context)
+            
+            # 🔄 Replace old URLs with Cloudinary URLs if available
+            if cloudinary_useimg_tags:
+                logger.info("🔄 Replacing old image URLs with Cloudinary URLs...")
+                scraped_context_generated_context = await replace_urls_with_cloudinary(
+                    scraped_context_generated_context, 
+                    image_urls, 
+                    crawled_image_urls, 
+                    cloudinary_useimg_tags
+                )
+            else:
+                logger.info("ℹ️  No Cloudinary URLs available for replacement")
 
             # Store business context in BUSINESS phase (context history is handled automatically)
             memory_service.add_conversation_turn(
@@ -105,7 +153,7 @@ class ContextService:
                 model_type="claude"
             )
             logger.info(f"Generated Questions (raw): {generated_questions}")
-            cleaned_questions = self._clean_json_string(generated_questions)
+            cleaned_questions = clean_json_string(generated_questions)
             try:
                 parsed_once_questions = json.loads(cleaned_questions)
             except Exception as e:
