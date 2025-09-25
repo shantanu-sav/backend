@@ -16,14 +16,15 @@ from deployment.deploy import ReactNodeDeployer
 #import prompts
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
-from app.services.v1.project_service import ProjectService
-
+from app.prompts.v1.inspector_prompt import InspectorPrompt
 
 # import service
 from .memory_service import memory_service
 from .stream_parser_service import StreamingContentParser
 from .memory_service import MemoryPhase
 from .screenshot_service import ScreenshotService
+from app.services.v1.project_service import ProjectService
+
 #import models
 from app.models.project import Project
 from app.models.files_upload import FileUpload
@@ -191,13 +192,7 @@ class StreamingService:
             # Manipulate the Prompt by Apply EFFICIENT CATCHING if selected element provided
             selected_element_prompt = None
             if selected_element is not None:
-                element_info = f"""
-                EFFICIENT CATCHING - TARGET ELEMENT:
-                - data-component-path: {selected_element.get('data-component-path', 'data attributes not available')}
-                - data-component-line: {selected_element.get('data-component-line', 'data attributes not available')}
-                - data-component-id: {selected_element.get('data-component-id', 'data attributes not available')}
-                - HTML TAG: {selected_element.get('tag', 'data attributes not available')}
-                Update this specific element only and user requested changes. Use the data attributes for precise targeting."""
+                element_info = InspectorPrompt.get_element_targeting_prompt(selected_element)
                 selected_element_prompt = prompt
                 prompt = f"{prompt}\n{element_info}"
             # Get existing project files if project exists (for updates)
@@ -595,6 +590,11 @@ class StreamingService:
                         logger.warning(f"Could not read file {file_path}: {e}")
             
             logger.info(f"Loaded existing files context for project {project_uid}")
+            return files_context
+            
+        except Exception as e:
+            logger.error(f"Error getting existing files for project {project_uid}: {e}")
+            return ""
             return files_context
             
         except Exception as e:
