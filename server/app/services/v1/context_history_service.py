@@ -6,7 +6,7 @@ import asyncio
 import logging
 import threading
 from sqlalchemy.orm import Session
-from sqlalchemy import and_
+from sqlalchemy import and_, text
 from app.models.context_history import ContextHistory
 from app.models.database import get_db
 
@@ -175,6 +175,44 @@ class ContextHistoryService:
             
         except Exception as e:
             logger.error(f"Error retrieving context phase '{phase}': {e}")
+            return {}
+    
+    @staticmethod
+    def get_specific_phases_direct(db: Session, project_id: int, user_id: int, phases: list) -> dict:
+        """Direct JSON query for specific phases - most efficient approach"""
+        try:
+            # Build dynamic JSON extraction for multiple phases
+            json_extracts = []
+            for phase in phases:
+                json_extracts.append(f"context->'{phase}' as {phase}_data")
+            
+            json_fields = ", ".join(json_extracts)
+            
+            # Raw SQL with ORM session
+            query = text(f"""
+                SELECT {json_fields}
+                FROM context_history 
+                WHERE project_id = :project_id AND user_id = :user_id
+            """)
+            
+            result = db.execute(query, {
+                'project_id': project_id, 
+                'user_id': user_id
+            }).first()
+            
+            if result:
+                # Convert result to dict
+                phase_data = {}
+                for phase in phases:
+                    data = getattr(result, f"{phase}_data", None)
+                    if data:
+                        phase_data[phase] = data
+                return phase_data
+            
+            return {}
+            
+        except Exception as e:
+            logger.error(f"Error with direct JSON query for phases {phases}: {e}")
             return {}
 
 context_history_service = ContextHistoryService()

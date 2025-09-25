@@ -113,8 +113,7 @@ async def preview_website(
 async def generate_website_stream(
     request: GenerateRequest,
     db: Session = Depends(get_db),
-    user_info: dict = Depends(verify_token),
-    project_uid: str = None
+    user_info: dict = Depends(verify_token)
 ):
     """
     Streaming endpoint with LangChain memory-based context
@@ -127,9 +126,10 @@ async def generate_website_stream(
     try:
         
         isChat = request.isChat
-        project_uid = project_uid or request.project_uid
+        project_uid = request.project_uid
+        files = request.files or []
         # Simple logging without update/new distinction
-        cache_status = "cached" if (project_uid or request.project_uid) else "new"
+        cache_status = "cached" if project_uid else "new"
         mode = "Chat" if isChat else "Implementation"
         logger.info(f"Stream: {user_info} | {mode} | Project: {project_uid} ({cache_status})")
 
@@ -155,7 +155,8 @@ async def generate_website_stream(
                 workspace_id=workspace_id,
                 ischat=isChat,
                 selected_element=request.selected_element,
-                db=db
+                db=db,
+                files=files
             ),
             media_type="text/event-stream",
             headers={

@@ -131,6 +131,10 @@ class Settings(BaseSettings):
     claude_max_tokens: int = Field(60000, env="CLAUDE_MAX_TOKENS")
     claude_temperature: float = Field(0.4, env="CLAUDE_TEMPERATURE")
 
+    # Cloudinary Configuration
+    cloudinary_cloud_name: str = Field(..., env="CLOUDINARY_CLOUD_NAME")
+    cloudinary_api_key: str = Field(..., env="CLOUDINARY_API_KEY")
+    cloudinary_api_secret: str = Field(..., env="CLOUDINARY_API_SECRET")
     # Domain Service Configuration
     domain_microservice_url: str = Field(..., env="DOMAIN_MICROSERVICE_URL")
     internal_api_key: str = Field(..., env="INTERNAL_API_KEY")

@@ -35,6 +35,11 @@ class GenerateRequest(BaseModel):
         description="Optional selected element for context generation"
     )
 
+    files: List[str] = Field(
+        default_factory=list,
+        description="List of file paths to include in the generation context"
+    )
+
     @validator('prompt')
     def validate_prompt(cls, v):
         if not v.strip():
