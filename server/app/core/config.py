@@ -30,6 +30,20 @@ def initialize_vault_secrets(environment):
                     os.environ["SECRET_KEY"] = jwt_secret
                 else:
                     logging.warning("JWT_SECRET_KEY not found in Vault secrets")
+                
+                # Load domain service configuration
+                domain_service_url = secrets[f'{resource}-{environment}'].get("DOMAIN_MICROSERVICE_URL")
+                if domain_service_url:
+                    os.environ["DOMAIN_MICROSERVICE_URL"] = domain_service_url
+                else:
+                    logging.warning("DOMAIN_MICROSERVICE_URL not found in Vault secrets")
+                
+                internal_api_key = secrets[f'{resource}-{environment}'].get("INTERNAL_API_KEY")
+                if internal_api_key:
+                    os.environ["INTERNAL_API_KEY"] = internal_api_key
+                else:
+                    logging.warning("INTERNAL_API_KEY not found in Vault secrets")
+                
                 logging.info(f"Successfully loaded secrets for {resource}")
             else:
                 logging.warning(f"No secrets found for {resource}")
@@ -121,6 +135,10 @@ class Settings(BaseSettings):
     cloudinary_cloud_name: str = Field(..., env="CLOUDINARY_CLOUD_NAME")
     cloudinary_api_key: str = Field(..., env="CLOUDINARY_API_KEY")
     cloudinary_api_secret: str = Field(..., env="CLOUDINARY_API_SECRET")
+    # Domain Service Configuration
+    domain_microservice_url: str = Field(..., env="DOMAIN_MICROSERVICE_URL")
+    internal_api_key: str = Field(..., env="INTERNAL_API_KEY")
+
 
     # Git/GitHub Configuration
     github_username: str = Field("vibesav", env="GITHUB_USERNAME")

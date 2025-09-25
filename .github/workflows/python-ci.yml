@@ -64,6 +64,8 @@ jobs:
       CLOUDINARY_CLOUD_NAME : ${{ secrets.CLOUDINARY_CLOUD_NAME }}  
       CLOUDINARY_API_KEY : ${{ secrets.CLOUDINARY_API_KEY }}  
       CLOUDINARY_API_SECRET : ${{ secrets.CLOUDINARY_API_SECRET }}
+      DOMAIN_MICROSERVICE_URL : ${{ secrets.DOMAIN_MICROSERVICE_URL }}  
+      INTERNAL_API_KEY : ${{ secrets.INTERNAL_API_KEY }}
     
     steps:
     - name: Checkout code

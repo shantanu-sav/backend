@@ -15,6 +15,7 @@ from .api.v1.router.file_router import router as file_router
 
 from .api.v1.router.auth_router import router as auth_router
 from .api.v1.router.user_router import router as user_router
+from .api.v1.router.domain_router import router as domain_router
 
 from .api.v1.router.project_router import router as project_router
 from .api.v1.router.workspace_router import router as workspace_router
@@ -100,6 +101,7 @@ app.include_router(context_router)
 app.include_router(file_router)
 # app.include_router(knowledge_router)
 app.include_router(user_router)
+app.include_router(domain_router)
 app.include_router(project_router)
 app.include_router(workspace_router)
 app.include_router(flow_router)
