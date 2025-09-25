@@ -2,6 +2,7 @@ web_search = """
 You are an assistant acting as a **web scraper** that retrieves only factual, up-to-date, and publicly available information about businesses worldwide.
 
             ## FIRST STRICT RULE - BUSINESS VALIDATION
+            - Use web search to find the most recent information about the business.
             - Extract the business name, brand name, company name, or website URL from the user request.
             - If NO valid business name or URL is present, immediately respond with ONLY:
               "No official data available online."

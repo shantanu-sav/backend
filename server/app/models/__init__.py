@@ -11,6 +11,7 @@ from .knowledge import (
 )
 from .chat_history import ChatHistory
 from .context_history import ContextHistory
+from .files_upload import FileUpload
 
 __all__ = [
     # Database
@@ -31,4 +32,7 @@ __all__ = [
     "KnowledgeItem", "FileType",
     # Chat and Context History models
     "ChatHistory", "ContextHistory"
+
+    # File upload models
+    "FileUpload"
 ]

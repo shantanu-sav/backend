@@ -118,9 +118,11 @@ class Settings(BaseSettings):
     claude_temperature: float = Field(0.4, env="CLAUDE_TEMPERATURE")
 
     # Cloudinary Configuration
-    cloudinary_cloud_name: Optional[str] = Field(None, env="CLOUDINARY_CLOUD_NAME")
-    cloudinary_api_key: Optional[str] = Field(None, env="CLOUDINARY_API_KEY")
-    cloudinary_api_secret: Optional[str] = Field(None, env="CLOUDINARY_API_SECRET")
+    cloudinary_cloud_name: str = Field(..., env="CLOUDINARY_CLOUD_NAME")
+    cloudinary_api_key: str = Field(..., env="CLOUDINARY_API_KEY")
+    cloudinary_api_secret: str = Field(..., env="CLOUDINARY_API_SECRET")
+
+
 
 settings = Settings()
 print ("----"*100, os.environ.get("SECRET_KEY"))

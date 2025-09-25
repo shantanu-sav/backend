@@ -26,6 +26,7 @@ from .memory_service import MemoryPhase
 from .screenshot_service import ScreenshotService
 #import models
 from app.models.project import Project
+from app.models.files_upload import FileUpload
 
 
 logger = logging.getLogger(__name__)
@@ -97,7 +98,8 @@ class StreamingService:
         ischat: bool = False,
         selected_element: dict = None,
         workspace_id: int = None,
-        db = None
+        db = None,
+        files = None
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
         
@@ -111,7 +113,49 @@ class StreamingService:
         ai_response_content = ""  # Track full AI response for memory storage
         chat_mode_content = ""  # Track chat mode content for JSON
         screenshot_service = ScreenshotService()  # Initialize screenshot service
+        files_context = ""  # Load files context
 
+        if len(files) > 0:
+            project_service = ProjectService(db)
+            project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
+
+            # Get file records using project_id and file_ids
+            file_records = FileUpload.get_files_by_project_and_file_ids(db, project.id, files)
+            logger.info(f"Loading {len(file_records)} uploaded files for project {project_uid}")
+
+            if file_records:
+                files_context = "UPLOADED FILES CONTEXT:\n\n"
+                for file_record in file_records:
+                    # Determine file location and usage based on permission
+                    if file_record.permission:
+                        # Public file - stored in Cloudinary
+                        location_info = f"LOCATION: Cloudinary CDN (Public Access)\n URL: {file_record.url}\n USAGE: Use this Cloudinary URL for linking in websites and public access"
+                    else:
+                        # Private file - stored locally
+                        location_info = f"LOCATION: Local server at client/public/files/{file_record.original_filename}\n ACCESS: Private file stored in client/public folder\n USAGE: Reference as local asset in project structure"
+                    
+                    files_context += f"--- FILE: {file_record.original_filename} ---\n"
+                    files_context += f"{location_info}\n"
+                    
+                    # Add file content if available
+                    if file_record.text:
+                        files_context += f"📝 CONTENT:\n{file_record.text}\n\n"
+                
+                logger.info(f"📄 Loaded {len(file_records)} uploaded files for project {project_uid}")
+            else:
+                logger.warning(f"⚠️ No file records found for project {project.id} with file IDs: {files}")
+
+            # add files context to memory as FILES phase
+            memory_service.add_conversation_turn(
+                                        user_message=prompt,
+                                        ai_response=files_context,
+                                        project_uid=project_uid,
+                                        project_id=project.id,
+                                        user_id=user_id,
+                                        workspace_id=workspace_id,
+                                        phase=MemoryPhase.FILES
+                                    )
+            logger.info(f"💾 Added FILES context for {project_uid} - uploaded files auto-saved")
         # Initialize the deployer with error handling
         try:
             deployer = ReactNodeDeployer()
@@ -166,16 +210,23 @@ class StreamingService:
             # Choose prompt based on chat mode with context
             if ischat:
                 # Use discussion prompt for chat mode - no implementation, just guidance
-                full_prompt = DiscussionPrompts.get_discussion_prompt(prompt, context=context)
+                # Include files context in chat mode as well
+                combined_context = context
+                if files_context:
+                    combined_context = f"{context}\n\n{files_context}" if context else files_context
+                
+                full_prompt = DiscussionPrompts.get_discussion_prompt(prompt, context=combined_context)
                 logger.info(f"🗣️ Using discussion mode for session {project_uid} - no file generation")
             else:
-                # Use implementation prompt with context from previous conversations AND existing files
+                # Use implementation prompt with context from previous conversations, existing files, AND uploaded files
                 combined_context = context
                 if existing_files_context:
                     combined_context = f"{context}\n\n{existing_files_context}" if context else existing_files_context
+                if files_context:
+                    combined_context = f"{combined_context}\n\n{files_context}" if combined_context else files_context
                 
                 full_prompt = SystemPrompts.get_system_prompt(prompt, context=combined_context)
-                logger.info(f"🚀 Using implementation mode for project {project_uid} with context and existing files")
+                logger.info(f"🚀 Using implementation mode for project {project_uid} with context, existing files, and uploaded files")
             
             logger.info(f"🚀 Starting generation for project {project_uid} | Chat: {ischat}")
             
