@@ -15,15 +15,10 @@ FOR EXISTING BUSINESSES - Ask missing details which can help to build a beautifu
 
 FOR NEW BUSINESSES - Ask website creation essentials:
 - Do NOT mention "no official data available online" or similar phrases in questions
-- Ask direct questions about their business vision and website needs
-
-EXAMPLES ARE BELOW:
-- E.G. "What would you like to name your business?"
-- E.G. "What are the most important features you want on your website?"
-- E.G. "What are your main services or products you want to highlight?"
-- E.G. "What contact information should be displayed on the website?"
-- E.G. "Do you prefer a modern, traditional, or specific style for your website?"
-- E.G. "Do you have examples of websites you like or want to draw inspiration from?"
+- Ask questions about their business vision and website needs
+- Ask friendly questions that are most related to the user prompt
+- Focus on understanding their specific business concept and vision
+- Don;t ask website bugget, timeline, or technical implementation questions
 
 CRITICAL REQUIREMENTS:
 - Return ONLY valid JSON format

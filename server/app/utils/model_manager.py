@@ -64,9 +64,6 @@ class OpenAIProvider(BaseProvider):
 
         start_time = time.time()
         messages = [
-            SystemMessage(
-                content="You are an expert web developer. Generate only valid HTML code."
-            ),
             HumanMessage(content=prompt),
         ]
 
@@ -156,59 +153,6 @@ class ModelManager:
 
         available_models = self.get_available_models()
         logger.info(f"ModelManager initialized with {len(available_models)} available models: {available_models}")
-        
-        self.website_prompt_template = ChatPromptTemplate.from_messages([
-            SystemMessagePromptTemplate.from_template("""
-Expert web developer and professional UI designer: Create a modern, aesthetically pleasing website with fresh design.
-
-MUST:
-- Output ONLY valid HTML5 with CSS in <style> tags
-- Use semantic HTML, CSS Grid/Flexbox, and accessibility standards
-- Create a FRESH, MODERN design with clean aesthetics and current design trends
-- Include subtle animations and micro-interactions for engagement
-- Include real, engaging content (no placeholders)
-- Ensure mobile-first, fast-loading, SEO-optimized design
-- Use real image URLs for all RELEVANTimages (no placeholder images)
-- Create a professional, business-oriented design that inspires trust
-- Ensure cross-browser compatibility especially with Microsoft Edge
-- Generate a COMPLETE website with all necessary code
-- If user specifies a theme or style, strictly follow it and enhance it
-- Create a RELEVANT business name and logo that matches the website purpose
-
-INCLUDE:
-- Professional, compact logo and brand identity in header
-- Modern navigation with clear information architecture
-- Thoughtfully chosen typography and spacing for readability
-- Purposeful color palette (3-4 colors maximum) that enhances the brand
-- High-quality imagery that aligns with the website's purpose
-- Descriptive alt text for images
-- Business-focused sections organized in a logical flow
-- White space and visual hierarchy to guide users' attention
-- Strategic placement of conversion elements
-- Cross-browser compatible features (avoid experimental CSS)
-- Return ONLY complete HTML with embedded CSS
-"""),
-            HumanMessagePromptTemplate.from_template("""
-Build a modern, fresh website with excellent design for:
-
-{user_prompt}
-
-- Create a relevant, memorable business name and logo that fits the website purpose
-- Design with current web trends and professional aesthetics
-- Use a clean, uncluttered layout with purposeful white space
-- Ensure harmonious color palette (3-4 colors) that enhances the brand
-- Include subtle animations and hover effects that feel natural
-- Generate all sections with vibrant, relevant content
-- Ensure user-friendly, visually striking design that feels current
-- Include real images with appropriate URLs (no placeholder images)
-- Create a business-oriented layout that drives conversions
-- Ensure cross-browser compatibility, especially with Microsoft Edge
-- Follow any theme or style specifications exactly and enhance them beautifully
-- Return ONLY complete HTML with embedded CSS
-"""
-                ),
-            ]
-        )
 
         self._initialized = True
 
@@ -369,13 +313,3 @@ Build a modern, fresh website with excellent design for:
             except Exception as fallback_error:
                 logger.error(f"Fallback also failed: {fallback_error}")
                 raise Exception(f"Error querying {model_type} model: {str(e)}")
-
-    def _clean_response(self, content: str) -> str:
-        """Clean up markdown code blocks if present."""
-        if not content:
-            return ""
-        if "```html" in content:
-            return content.split("```html")[1].split("```")[0].strip()
-        elif "```" in content:
-            return content.split("```")[1].split("```")[0].strip()
-        return content.strip()
