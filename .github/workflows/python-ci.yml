@@ -60,6 +60,10 @@ jobs:
       ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      CLOUDINARY_CLOUD_NAME : ${{ secrets.CLOUDINARY_CLOUD_NAME }}  
+      CLOUDINARY_API_KEY : ${{ secrets.CLOUDINARY_API_KEY }}  
+      CLOUDINARY_API_SECRET : ${{ secrets.CLOUDINARY_API_SECRET }}
     
     steps:
     - name: Checkout code

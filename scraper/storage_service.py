@@ -285,8 +285,13 @@ class StorageService:
                 md_lines.append(f"### Image {i}")
                 md_lines.append("")
                 
-                # Always show the image URL
-                md_lines.append(f"**URL**: {img.url}")
+                # Show the image URL with crwalimg tags
+                img_line = f"**URL**: <crwalimg>{img.url}</crwalimg>"
+                if img.alt_text:
+                    img_line += f" (Alt: {img.alt_text})"
+                if img.title:
+                    img_line += f" (Title: {img.title})"
+                md_lines.append(img_line)
                 
                 if img.download_success and img.local_path:
                     # Use relative path for markdown with alt text
@@ -747,15 +752,17 @@ class StorageService:
                         title_attr = img_meta.get('title', '')
                         
                         if img_url:
-                            # Create clean image markdown
+                            # Create image line with crwalimg tags
+                            img_line = f"{j}. <crwalimg>{img_url}</crwalimg>"
+                            
                             if alt_text:
-                                md_lines.append(f"{j}. ![{alt_text}]({img_url})")
-                            else:
-                                md_lines.append(f"{j}. ![Image {j}]({img_url})")
+                                img_line += f" (Alt: {alt_text})"
                             
                             # Add title if different from alt text
                             if title_attr and title_attr != alt_text and title_attr.strip():
-                                md_lines.append(f"   *{title_attr}*")
+                                img_line += f" (Title: {title_attr})"
+                                
+                            md_lines.append(img_line)
                             
                     md_lines.append("")
             
@@ -915,6 +922,32 @@ class StorageService:
                 elif tag_name == 'br':
                     # Line breaks
                     result.append('')
+                
+                elif tag_name == 'img':
+                    # Images - wrap URLs with <crwalimg> tags
+                    img_src = element.get('src') or element.get('data-src') or element.get('data-lazy-src')
+                    if img_src:
+                        # Convert relative URLs to absolute
+                        from urllib.parse import urljoin
+                        if img_src.startswith('//'):
+                            img_src = 'https:' + img_src
+                        elif img_src.startswith('/') and base_url:
+                            img_src = urljoin(base_url, img_src)
+                        elif not img_src.startswith(('http://', 'https://')) and base_url:
+                            img_src = urljoin(base_url, img_src)
+                        
+                        # Wrap image URL with crwalimg tags
+                        alt_text = element.get('alt', '')
+                        title_text = element.get('title', '')
+                        
+                        img_line = f"<crwalimg>{img_src}</crwalimg>"
+                        if alt_text:
+                            img_line += f" (Alt: {alt_text})"
+                        if title_text:
+                            img_line += f" (Title: {title_text})"
+                        
+                        result.append(img_line)
+                        result.append('')
                 
                 elif tag_name in ['div', 'section', 'article']:
                     # Block elements - process children
