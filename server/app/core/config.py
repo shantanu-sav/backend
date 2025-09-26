@@ -141,7 +141,6 @@ class Settings(BaseSettings):
 
     # Neon Database Configuration
     neon_api_key: str = Field(..., env="NEON_API_KEY")
-    neon_base_url: str = Field("https://console.neon.tech/api/v2", env="NEON_BASE_URL")
     neon_org_id: str = Field(..., env="NEON_ORG_ID")
 
 

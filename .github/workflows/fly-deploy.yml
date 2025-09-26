@@ -70,7 +70,6 @@ jobs:
           CLOUDINARY_API_KEY="${{ secrets.CLOUDINARY_API_KEY || secrets.CLOUDINARY_API_KEY }}" \
           CLOUDINARY_API_SECRET="${{ secrets.CLOUDINARY_API_SECRET || secrets.CLOUDINARY_API_SECRET }}" 
           NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
-          NEON_BASE_URL="${{ secrets.NEON_BASE_URL || secrets.NEON_BASE_URL }}" \
           NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"
         echo "🚀 Deploying to staging..."
         flyctl deploy --app "$STAGING_APP" --config server/fly.staging.toml --remote-only

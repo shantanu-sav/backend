@@ -15,12 +15,14 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+# Neon API Base URL constant
+NEON_BASE_URL = "https://console.neon.tech/api/v2"
+
 
 @dataclass
 class NeonConfig:
     """Configuration class for Neon API settings"""
     api_key: str
-    base_url: str
     org_id: str
 
     @classmethod
@@ -28,7 +30,6 @@ class NeonConfig:
         """Create configuration from application settings"""
         return cls(
             api_key=settings.neon_api_key,
-            base_url=settings.neon_base_url,
             org_id=settings.neon_org_id
         )
 
@@ -63,14 +64,12 @@ class NeonDBService:
         """Validate the configuration parameters"""
         if not self.config.api_key:
             raise ValueError("NEON_API_KEY is required but not configured")
-        if not self.config.base_url:
-            raise ValueError("NEON_BASE_URL is required but not configured")
         if not self.config.org_id:
             raise ValueError("NEON_ORG_ID is required but not configured")
     
     def _make_request(self, method: str, endpoint: str, **kwargs) -> Dict[str, Any]:
         """Make HTTP request to Neon API with error handling"""
-        url = f"{self.config.base_url.rstrip('/')}/{endpoint.lstrip('/')}"
+        url = f"{NEON_BASE_URL.rstrip('/')}/{endpoint.lstrip('/')}"
         
         try:
             logger.debug(f"Making {method} request to {url}")
@@ -198,7 +197,7 @@ class NeonDBService:
             "endpoint": {
                 "type": endpoint_type,  # read_write or read_only
                 "branch_id": branch_id,
-                "autoscaling_limit_min_cu": 1,
+                "autoscaling_limit_min_cu": 0.25,
                 "autoscaling_limit_max_cu": 1
             }
         }
@@ -456,29 +455,10 @@ class NeonDBService:
         self._make_request('DELETE', f'projects/{project_id}')
         logger.info(f"Project {project_id} deleted successfully")
         return True
-
-    def delete_branch(self, project_id: str, branch_id: str) -> bool:
-        """
-        Delete a branch from a project
-        
-        Args:
-            project_id (str): ID of the project
-            branch_id (str): ID of the branch to delete
-            
-        Returns:
-            bool: True if successful
-            
-        Raises:
-            NeonAPIError: If deletion fails
-        """
-        logger.info(f"Deleting branch {branch_id} from project {project_id}")
-        self._make_request('DELETE', f'projects/{project_id}/branches/{branch_id}')
-        logger.info(f"Branch {branch_id} deleted successfully")
-        return True
     
     def test_database_connection(self, connection_string: str) -> Dict[str, Any]:
         """
-        Test database connectivity by connecting, creating a test table, querying it, and cleaning up
+        Test database connectivity with a simple query
         
         Args:
             connection_string (str): PostgreSQL connection string
@@ -495,14 +475,10 @@ class NeonDBService:
                 'details': {}
             }
         
-        test_table_name = "neon_test_connectivity_table"
         results = {
             'success': False,
             'connection_test': False,
-            'table_creation': False,
-            'data_insertion': False,
-            'data_query': False,
-            'table_cleanup': False,
+            'query_test': False,
             'error': None,
             'details': {}
         }
@@ -518,73 +494,26 @@ class NeonDBService:
             results['details']['connection'] = "Successfully connected to PostgreSQL database"
             logger.info("✓ Connected to PostgreSQL database successfully!")
             
+            # Test 2: Execute simple query to verify connectivity
             cursor = conn.cursor()
+            logger.info("Testing database query execution...")
+            cursor.execute("SELECT 1;")
+            result = cursor.fetchone()
             
-            # Test 2: List existing tables
-            cursor.execute("""
-                SELECT table_name
-                FROM information_schema.tables
-                WHERE table_schema = 'public'
-                ORDER BY table_name;
-            """)
-            existing_tables = cursor.fetchall()
-            results['details']['existing_tables'] = [table[0] for table in existing_tables]
-            logger.info(f"Found {len(existing_tables)} existing tables in database")
-            
-            # Test 3: Create test table
-            logger.info(f"Creating test table: {test_table_name}")
-            cursor.execute(f"""
-                CREATE TABLE IF NOT EXISTS {test_table_name} (
-                    id SERIAL PRIMARY KEY,
-                    test_message TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                );
-            """)
-            conn.commit()
-            results['table_creation'] = True
-            results['details']['table_creation'] = f"Successfully created table {test_table_name}"
-            logger.info("✓ Test table created successfully!")
-            
-            # Test 4: Insert test data
-            logger.info("Inserting test data...")
-            cursor.execute(f"""
-                INSERT INTO {test_table_name} (test_message) 
-                VALUES ('Neon DB connectivity test successful');
-            """)
-            conn.commit()
-            results['data_insertion'] = True
-            results['details']['data_insertion'] = "Successfully inserted test data"
-            logger.info("✓ Test data inserted successfully!")
-            
-            # Test 5: Query test data
-            logger.info("Querying test data...")
-            cursor.execute(f"SELECT * FROM {test_table_name};")
-            rows = cursor.fetchall()
-            results['data_query'] = True
-            results['details']['data_query'] = f"Successfully queried {len(rows)} rows"
-            results['details']['queried_data'] = rows
-            logger.info(f"✓ Successfully queried {len(rows)} rows from test table!")
-            
-            # Test 6: Clean up - Drop test table
-            logger.info(f"Cleaning up test table: {test_table_name}")
-            cursor.execute(f"DROP TABLE IF EXISTS {test_table_name};")
-            conn.commit()
-            results['table_cleanup'] = True
-            results['details']['table_cleanup'] = f"Successfully dropped table {test_table_name}"
-            logger.info("✓ Test table cleaned up successfully!")
-            
-            # All tests passed
-            results['success'] = True
-            results['details']['summary'] = "All database connectivity tests passed successfully!"
+            if result and result[0] == 1:
+                results['query_test'] = True
+                results['details']['query_test'] = "Successfully executed test query"
+                logger.info("✓ Database query test passed!")
+                
+                # All tests passed
+                results['success'] = True
+                results['details']['summary'] = "Database connectivity test passed successfully!"
+            else:
+                results['error'] = "Query test failed: unexpected result"
+                logger.error("❌ Database query test failed: unexpected result")
             
         except psycopg2.Error as e:
             error_msg = f"PostgreSQL error: {str(e)}"
-            logger.error(error_msg)
-            results['error'] = error_msg
-            results['details']['error_details'] = str(e)
-            
-        except Exception as e:
-            error_msg = f"Unexpected error during database test: {str(e)}"
             logger.error(error_msg)
             results['error'] = error_msg
             results['details']['error_details'] = str(e)
@@ -601,41 +530,3 @@ class NeonDBService:
                 logger.error(f"Error closing database connection: {e}")
         
         return results
-
-
-# Convenience functions for direct usage (following the existing patterns in the codebase)
-def create_neon_project(project_name: str) -> Dict[str, Any]:
-    """Convenience function to create a Neon project"""
-    service = NeonDBService()
-    return service.create_project(project_name)
-
-
-def create_neon_branch(project_id: str, branch_name: str, parent_branch: str = 'main') -> Dict[str, Any]:
-    """Convenience function to create a Neon branch"""
-    service = NeonDBService()
-    return service.create_branch(project_id, branch_name, parent_branch)
-
-
-def get_neon_branches(project_id: str) -> List[Dict[str, str]]:
-    """Convenience function to get Neon branches"""
-    service = NeonDBService()
-    return service.get_branches(project_id)
-
-
-def get_neon_connection_uri(project_id: str, branch_id: str, database_name: str = 'neondb', 
-                           role_name: str = 'neondb_owner') -> str:
-    """Convenience function to get Neon connection URI"""
-    service = NeonDBService()
-    return service.get_connection_uri(project_id, branch_id, database_name, role_name)
-
-
-def create_neon_project_with_dev_branch(project_name: str) -> Dict[str, Any]:
-    """Convenience function to create a Neon project with dev branch"""
-    service = NeonDBService()
-    return service.create_project_with_dev_branch(project_name)
-
-
-def test_neon_database_connection(connection_string: str) -> Dict[str, Any]:
-    """Convenience function to test Neon database connectivity"""
-    service = NeonDBService()
-    return service.test_database_connection(connection_string)

@@ -67,7 +67,6 @@ jobs:
       DOMAIN_MICROSERVICE_URL : ${{ secrets.DOMAIN_MICROSERVICE_URL }}  
       INTERNAL_API_KEY : ${{ secrets.INTERNAL_API_KEY }}
       NEON_API_KEY : ${{ secrets.NEON_API_KEY }}
-      NEON_BASE_URL : ${{ secrets.NEON_BASE_URL }}
       NEON_ORG_ID : ${{ secrets.NEON_ORG_ID }}
     steps:
     - name: Checkout code
