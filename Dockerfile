@@ -23,10 +23,6 @@ RUN apt-get update && apt-get install -y \
 ENV CHROME_BIN=/usr/bin/chromium
 ENV CHROMEDRIVER_PATH=/usr/bin/chromedriver
 
-# Configure Git for GitPython
-RUN git config --global user.name "vibesav" && \
-    git config --global user.email "vibe@sav.com" && \
-    git config --global init.defaultBranch main
 
 # Intall Fly CLI
 RUN curl -L https://fly.io/install.sh | sh
