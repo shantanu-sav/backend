@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.constants import STATIC_FILES_PATH
 from app.services.v1.github_service import github_service
 from app.models.project import Project
+from app.models.deployment import Deployment, DeploymentStatus
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +29,10 @@ class GitService:
             "user.email": getattr(settings, 'git_user_email', f"{settings.github_username}@vibebuilder.com")
         }
     
-    def _update_project_git_info(self, project_uid: str, git_status: str = None, 
+    def _update_deployment_git_info(self, project_uid: str, git_status: str = None, 
                                 commit_hash: str = None, commit_message: str = None, 
                                 github_repo_url: str = None) -> None:
-        """Update project Git information in database efficiently (non-blocking)"""
+        """Update deployment Git information in database efficiently (non-blocking)"""
         try:
             if not self.db:
                 # Get a new database session if none provided
@@ -50,31 +51,44 @@ class GitService:
                 logger.warning(f"⚠️ Project {project_uid} not found in database")
                 return
             
+            # Get or create deployment for this project (default to development)
+            deployment = db.query(Deployment).filter(Deployment.project_id == project.id).first()
+            if not deployment:
+                # Create new deployment record
+                deployment = Deployment(
+                    project_id=project.id,
+                    deployment_type="development",
+                    status=DeploymentStatus.PENDING
+                )
+                db.add(deployment)
+                db.flush()  # Get the ID
+                logger.info(f"📦 Created new deployment record for project {project_uid}")
+            
             # Update only the provided fields
             updates_made = []
             
             if git_status is not None:
-                project.git_status = git_status
+                deployment.git_status = git_status
                 updates_made.append(f"status={git_status}")
             
             if commit_hash is not None:
-                project.last_commit_hash = commit_hash
+                deployment.last_commit_hash = commit_hash
                 updates_made.append(f"commit={commit_hash[:8]}")
             
             if commit_message is not None:
-                project.last_commit_message = commit_message
+                deployment.last_commit_message = commit_message
                 updates_made.append(f"message='{commit_message[:50]}...'")
             
             if github_repo_url is not None:
-                project.github_repo_url = github_repo_url
+                deployment.github_repo_url = github_repo_url
                 updates_made.append(f"repo_url={github_repo_url}")
             
             if updates_made:
                 db.commit()
-                logger.info(f"📊 Updated project {project_uid} Git info: {', '.join(updates_made)}")
+                logger.info(f"📊 Updated deployment Git info for {project_uid}: {', '.join(updates_made)}")
             
         except Exception as e:
-            logger.error(f"❌ Failed to update Git info for {project_uid}: {e}")
+            logger.error(f"❌ Failed to update deployment Git info for {project_uid}: {e}")
             try:
                 db.rollback()
             except:
@@ -188,7 +202,7 @@ Built with ❤️ by SavVibeBuilder
             logger.info(f"🎉 Git repo created with initial commit for {project_uid}")
             
             # Update database with initial Git status
-            self._update_project_git_info(
+            self._update_deployment_git_info(
                 project_uid=project_uid,
                 git_status="initialized",
                 commit_hash=dev_commit.hexsha,
@@ -236,9 +250,9 @@ Built with ❤️ by SavVibeBuilder
             if result['success']:
                 logger.info(f"✅ Git commit successful for {project_uid} - {result.get('commit_hash', 'unknown')[:8]}")
                 
-                # Update project table with Git info (if database available)
+                # Update deployment table with Git info (if database available)
                 if self.db:
-                    await self._update_project_git_info_async(project_uid, result)
+                    await self._update_deployment_git_info_async(project_uid, result)
             else:
                 logger.error(f"❌ Git commit failed for {project_uid}: {result.get('error')}")
                 
@@ -275,7 +289,7 @@ Built with ❤️ by SavVibeBuilder
             logger.info(f"📝 Committed {project_uid}: {commit_hash[:8]} - {len(files_saved) if files_saved else 'unknown'} files")
             
             # Update database with commit information
-            self._update_project_git_info(
+            self._update_deployment_git_info(
                 project_uid=project_uid,
                 git_status="committed",
                 commit_hash=commit_hash,
@@ -312,7 +326,7 @@ Built with ❤️ by SavVibeBuilder
             
             if push_result['success']:
                 # Update database with GitHub repository URL and status
-                self._update_project_git_info(
+                self._update_deployment_git_info(
                     project_uid=project_uid,
                     git_status="synced",
                     github_repo_url=push_result['repo_url']
@@ -327,7 +341,7 @@ Built with ❤️ by SavVibeBuilder
                 }
             else:
                 # Update database with error status
-                self._update_project_git_info(
+                self._update_deployment_git_info(
                     project_uid=project_uid,
                     git_status="push_failed",
                     github_repo_url=create_result.get('repo_url')
@@ -391,8 +405,8 @@ Built with ❤️ by SavVibeBuilder
         except Exception as e:
             return {"success": False, "error": str(e)}
 
-    async def _update_project_git_info_async(self, project_uid: str, git_result: Dict):
-        """Update project table with Git information (non-blocking)"""
+    async def _update_deployment_git_info_async(self, project_uid: str, git_result: Dict):
+        """Update deployment table with Git information (non-blocking)"""
         try:
             if not self.db:
                 return
@@ -401,10 +415,10 @@ Built with ❤️ by SavVibeBuilder
             from app.services.v1.user_service import UserService
             
             # This would require user context - for now just log
-            logger.info(f"📊 Git info available for project {project_uid}: {git_result.get('commit_hash', 'unknown')[:8]}")
+            logger.info(f"📊 Git info available for deployment {project_uid}: {git_result.get('commit_hash', 'unknown')[:8]}")
             
         except Exception as e:
-            logger.error(f"❌ Failed to update project Git info: {e}")
+            logger.error(f"❌ Failed to update deployment Git info: {e}")
 
     async def get_git_status_async(self, project_uid: str) -> Dict:
         """Get Git status for project (non-blocking)"""

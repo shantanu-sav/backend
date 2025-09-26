@@ -58,13 +58,10 @@ class Project(Base):
 
     # URLs and deployment
     preview_url = Column(String(500), nullable=True)
-    github_repo_url = Column(String(500), nullable=True)  # GitHub repository URL
     # production_url = Column(String(500), nullable=True)
     
-    # Git integration
-    git_status = Column(String(50), nullable=True)  # initialized, synced, error, etc.
-    last_commit_hash = Column(String(40), nullable=True)  # Latest Git commit hash
-    last_commit_message = Column(Text, nullable=True)  # Latest commit message
+    # Default deployment reference
+    deployment_id = Column(Integer, ForeignKey("deployments.id"), nullable=True)
     # Visual
     thumbnail_base64 = Column(Text, nullable=True)
 
@@ -99,6 +96,8 @@ class Project(Base):
     generations = relationship("ProjectGeneration", back_populates="project", cascade="all, delete-orphan")
     versions = relationship("ProjectVersion", back_populates="project", cascade="all, delete-orphan")
     files_uploads = relationship("FileUpload", back_populates="project", cascade="all, delete-orphan")
+    deployments = relationship("Deployment", foreign_keys="Deployment.project_id", back_populates="project", cascade="all, delete-orphan")
+    deployment = relationship("Deployment", foreign_keys=[deployment_id])
 
     def __repr__(self):
         return f"<Project(id={self.id}, project_uid='{self.project_uid}', name='{self.name}', workspace_id={self.workspace_id})>"
