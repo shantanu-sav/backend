@@ -68,7 +68,7 @@ jobs:
           ENVIRONMENT="${{ secrets.ENVIRONMENT || secrets.ENVIRONMENT }}"\
           CLOUDINARY_CLOUD_NAME="${{ secrets.CLOUDINARY_CLOUD_NAME || secrets.CLOUDINARY_CLOUD_NAME }}" \
           CLOUDINARY_API_KEY="${{ secrets.CLOUDINARY_API_KEY || secrets.CLOUDINARY_API_KEY }}" \
-          CLOUDINARY_API_SECRET="${{ secrets.CLOUDINARY_API_SECRET || secrets.CLOUDINARY_API_SECRET }}" 
+          CLOUDINARY_API_SECRET="${{ secrets.CLOUDINARY_API_SECRET || secrets.CLOUDINARY_API_SECRET }}" \
           NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
           NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"
         echo "🚀 Deploying to staging..."
