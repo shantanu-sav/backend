@@ -1,0 +1,20 @@
+"""
+Shared constants for the application
+"""
+from pathlib import Path
+import os
+
+# Static files directory - use absolute path for Docker container
+STATIC_FILES_PATH = Path("/app/app/static")
+
+# Ensure the directory exists on import
+try:
+    STATIC_FILES_PATH.mkdir(parents=True, exist_ok=True)
+except Exception:
+    # Fallback for development environment
+    STATIC_FILES_PATH = Path("app/static").resolve()
+    STATIC_FILES_PATH.mkdir(parents=True, exist_ok=True)
+
+# File processing constants
+MAX_FILE_SIZE_BYTES = 50000  # 50KB limit for file content loading
+ALLOWED_FILE_EXTENSIONS = ['.html', '.css', '.js', '.jsx', '.ts', '.tsx', '.json', '.md', '.txt', '.py']

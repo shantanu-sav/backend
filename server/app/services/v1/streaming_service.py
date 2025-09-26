@@ -3,7 +3,7 @@ import json
 import logging
 import threading
 from pathlib import Path
-from typing import AsyncGenerator
+from typing import AsyncGenerator, List
 import time
 
 from langchain_anthropic import ChatAnthropic
@@ -33,10 +33,8 @@ from app.models.files_upload import FileUpload
 
 logger = logging.getLogger(__name__)
 
-# Constants
-STATIC_FILES_PATH = "app/static"
-MAX_FILE_SIZE_BYTES = 50000  # 50KB limit for file content loading
-ALLOWED_FILE_EXTENSIONS = ['.html', '.css', '.js', '.jsx', '.ts', '.tsx', '.json', '.md', '.txt', '.py']
+# Import constants from shared module
+from app.core.constants import STATIC_FILES_PATH, MAX_FILE_SIZE_BYTES, ALLOWED_FILE_EXTENSIONS
 
 
 class SSECallbackHandler(AsyncCallbackHandler):

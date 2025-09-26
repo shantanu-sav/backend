@@ -14,10 +14,10 @@ class GitHubService:
     
     def __init__(self):
         self.base_url = "https://api.github.com"
-        self.username = getattr(settings, 'github_username', 'vibesav')
-        self.token = getattr(settings, 'github_token', None)
-        self.org = getattr(settings, 'github_org', None)
-        self.repo_prefix = getattr(settings, 'github_repo_prefix', 'vibe-')
+        self.username = settings.github_username
+        self.token = settings.github_token
+        self.org = getattr(settings, 'github_org', None)  # Optional org setting
+        self.repo_prefix = settings.github_repo_prefix
         
         # Headers for GitHub API
         self.headers = {
@@ -86,7 +86,7 @@ class GitHubService:
             create_data = {
                 "name": repo_name,
                 "description": description,
-                "private": False,  # Set to True if you want private repos
+                "private": True,  # Create private repositories by default
                 "auto_init": False,  # We'll push our own initial commit
                 "gitignore_template": None,
                 "license_template": None

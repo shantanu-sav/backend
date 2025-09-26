@@ -56,13 +56,16 @@ class Project(Base):
     slug = Column(String(100), nullable=False, index=True)  # Unique within workspace
     description = Column(Text, nullable=True)
 
-    # Thumbnail
-    # thumbnail = Column(String(500), nullable=True)
+    # URLs and deployment
     preview_url = Column(String(500), nullable=True)
-    # preview_status = Column(String(50), nullable=True)
-    # github_code_url = Column(String(500), nullable=True)
+    github_repo_url = Column(String(500), nullable=True)  # GitHub repository URL
     # production_url = Column(String(500), nullable=True)
-    # production_status = Column(String(50), nullable=True)
+    
+    # Git integration
+    git_status = Column(String(50), nullable=True)  # initialized, synced, error, etc.
+    last_commit_hash = Column(String(40), nullable=True)  # Latest Git commit hash
+    last_commit_message = Column(Text, nullable=True)  # Latest commit message
+    # Visual
     thumbnail_base64 = Column(Text, nullable=True)
 
     # Project configuration

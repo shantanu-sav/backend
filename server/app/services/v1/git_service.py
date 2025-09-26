@@ -6,7 +6,9 @@ from git import Repo, GitCommandError
 from datetime import datetime
 from sqlalchemy.orm import Session
 from app.core.config import settings
+from app.core.constants import STATIC_FILES_PATH
 from app.services.v1.github_service import github_service
+from app.models.project import Project
 
 logger = logging.getLogger(__name__)
 
@@ -17,16 +19,80 @@ class GitService:
     
     def __init__(self, db: Session = None):
         self.db = db
-        self.static_dir = Path("app/static")
+        # Use shared constant for static directory
+        self.static_dir = STATIC_FILES_PATH
+        logger.info(f"📁 Using static directory: {self.static_dir}")
+        
         self.git_config = {
-            "user.name": getattr(settings, 'git_user_name', None),
-            "user.email": getattr(settings, 'git_user_email', None)
+            "user.name": getattr(settings, 'git_user_name', settings.github_username),
+            "user.email": getattr(settings, 'git_user_email', f"{settings.github_username}@vibebuilder.com")
         }
+    
+    def _update_project_git_info(self, project_uid: str, git_status: str = None, 
+                                commit_hash: str = None, commit_message: str = None, 
+                                github_repo_url: str = None) -> None:
+        """Update project Git information in database efficiently (non-blocking)"""
+        try:
+            if not self.db:
+                # Get a new database session if none provided
+                from app.models.database import get_db
+                try:
+                    db = next(get_db())
+                except Exception as db_error:
+                    logger.warning(f"⚠️ Could not get database session for {project_uid}: {db_error}")
+                    return
+            else:
+                db = self.db
+            
+            # Find project by UID
+            project = db.query(Project).filter(Project.project_uid == project_uid).first()
+            if not project:
+                logger.warning(f"⚠️ Project {project_uid} not found in database")
+                return
+            
+            # Update only the provided fields
+            updates_made = []
+            
+            if git_status is not None:
+                project.git_status = git_status
+                updates_made.append(f"status={git_status}")
+            
+            if commit_hash is not None:
+                project.last_commit_hash = commit_hash
+                updates_made.append(f"commit={commit_hash[:8]}")
+            
+            if commit_message is not None:
+                project.last_commit_message = commit_message
+                updates_made.append(f"message='{commit_message[:50]}...'")
+            
+            if github_repo_url is not None:
+                project.github_repo_url = github_repo_url
+                updates_made.append(f"repo_url={github_repo_url}")
+            
+            if updates_made:
+                db.commit()
+                logger.info(f"📊 Updated project {project_uid} Git info: {', '.join(updates_made)}")
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to update Git info for {project_uid}: {e}")
+            try:
+                db.rollback()
+            except:
+                pass
+        finally:
+            # Close the database session if we created it
+            if not self.db and 'db' in locals():
+                try:
+                    db.close()
+                except:
+                    pass
         
     async def init_project_repo_async(self, project_uid: str, project_path: Path) -> Dict:
         """Initialize Git repository for project (non-blocking)"""
         try:
             logger.info(f"🔧 Initializing Git repo for project {project_uid}")
+            logger.info(f"📍 Project path: {project_path} (absolute: {project_path.resolve()})")
+            logger.info(f"📁 Static dir: {self.static_dir}")
             
             # Run Git operations in thread pool to avoid blocking
             result = await asyncio.to_thread(self._init_project_repo_sync, project_uid, project_path)
@@ -47,6 +113,19 @@ class GitService:
         try:
             repo_path = project_path
             
+            # Validate that the project path makes sense
+            if not repo_path.is_absolute():
+                logger.warning(f"⚠️ Project path is not absolute, resolving: {repo_path}")
+                repo_path = repo_path.resolve()
+            
+            # Ensure the project directory exists with better error handling
+            try:
+                repo_path.mkdir(parents=True, exist_ok=True)
+                logger.info(f"📁 Created/verified project directory: {repo_path}")
+            except Exception as mkdir_error:
+                logger.error(f"❌ Failed to create project directory {repo_path}: {mkdir_error}")
+                return {"success": False, "error": f"Failed to create project directory: {str(mkdir_error)}"}
+            
             # Check if already a git repo
             if (repo_path / ".git").exists():
                 logger.info(f"📁 Git repo already exists for {project_uid}")
@@ -63,32 +142,50 @@ class GitService:
             # Create README.md
             readme_content = """# Welcome to Vibe! 🚀
 
-            Your project is in our hands! This project was generated and managed by VibeBuilder - the intelligent web development platform.
+Your project is in our hands! This project was generated and managed by VibeBuilder - the intelligent web development platform.
 
-            ## About This Project
-            This project was automatically created using AI-powered generation. Every file, component, and feature has been carefully crafted to meet your specifications.
+## About This Project
+This project was automatically created using AI-powered generation. Every file, component, and feature has been carefully crafted to meet your specifications.
 
-            ## What's Next?
-            - Your project is automatically version-controlled with Git
-            - Every change is tracked and can be rolled back if needed
-            - Collaborate, modify, and expand your project with confidence
+## What's Next?
+- Your project is automatically version-controlled with Git
+- Every change is tracked and can be rolled back if needed
+- Collaborate, modify, and expand your project with confidence
 
-            Built with ❤️ by SavVibeBuilder
-            """
+Built with ❤️ by SavVibeBuilder
+"""
             readme_path = repo_path / "README.md"
-            readme_path.write_text(readme_content.strip())
+            
+            # Ensure the directory exists before writing the file
+            readme_path.parent.mkdir(parents=True, exist_ok=True)
+            
+            try:
+                readme_path.write_text(readme_content.strip())
+                logger.info(f"📝 Created README.md at: {readme_path}")
+            except Exception as write_error:
+                logger.error(f"❌ Failed to write README.md: {write_error}")
+                return {"success": False, "error": f"Failed to create README.md: {str(write_error)}"}
             
             # Initial commit
             repo.index.add(["README.md"])
-            repo.index.commit("Initial commit - VibeBuilder project setup")
+            initial_commit = repo.index.commit("Initial commit - VibeBuilder project setup")
             
             logger.info(f"🎉 Git repo created with initial commit for {project_uid}")
+            
+            # Update database with initial Git status
+            self._update_project_git_info(
+                project_uid=project_uid,
+                git_status="initialized",
+                commit_hash=initial_commit.hexsha,
+                commit_message="Initial commit - VibeBuilder project setup"
+            )
             
             return {
                 "success": True,
                 "message": "Repository initialized successfully",
                 "repo_path": str(repo_path),
-                "initial_commit": True
+                "initial_commit": True,
+                "commit_hash": initial_commit.hexsha
             }
             
         except Exception as e:
@@ -162,6 +259,14 @@ class GitService:
             
             logger.info(f"📝 Committed {project_uid}: {commit_hash[:8]} - {len(files_saved) if files_saved else 'unknown'} files")
             
+            # Update database with commit information
+            self._update_project_git_info(
+                project_uid=project_uid,
+                git_status="committed",
+                commit_hash=commit_hash,
+                commit_message=commit_message
+            )
+            
             return {
                 "success": True,
                 "message": "Changes committed successfully",
@@ -191,6 +296,13 @@ class GitService:
             push_result = await github_service.add_remote_and_push_async(project_uid, project_path)
             
             if push_result['success']:
+                # Update database with GitHub repository URL and status
+                self._update_project_git_info(
+                    project_uid=project_uid,
+                    git_status="synced",
+                    github_repo_url=push_result['repo_url']
+                )
+                
                 return {
                     "success": True,
                     "message": "GitHub repository created and pushed successfully",
@@ -199,6 +311,13 @@ class GitService:
                     "pushed": True
                 }
             else:
+                # Update database with error status
+                self._update_project_git_info(
+                    project_uid=project_uid,
+                    git_status="push_failed",
+                    github_repo_url=create_result.get('repo_url')
+                )
+                
                 return {
                     "success": False,
                     "error": f"Repository created but push failed: {push_result.get('error')}",
