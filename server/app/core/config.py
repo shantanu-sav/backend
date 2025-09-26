@@ -139,6 +139,10 @@ class Settings(BaseSettings):
     domain_microservice_url: str = Field(..., env="DOMAIN_MICROSERVICE_URL")
     internal_api_key: str = Field(..., env="INTERNAL_API_KEY")
 
+    # Neon Database Configuration
+    neon_api_key: str = Field(..., env="NEON_API_KEY")
+    neon_org_id: str = Field(..., env="NEON_ORG_ID")
+
 
 
 
