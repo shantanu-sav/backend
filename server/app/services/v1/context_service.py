@@ -3,6 +3,7 @@ import re
 from app.utils.model_manager import ModelManager
 from app.prompts.v1.question_prompt import question_prompt
 from app.prompts.v1.web_search import web_search
+from app.prompts.v1.fallback_business_prompt import fallback_business_prompt
 from app.core.exceptions import AppException
 from app.services.v1.memory_service import memory_service, MemoryPhase
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
@@ -74,8 +75,25 @@ class ContextService:
                 model_type="openai"
             )
             logger.info(f"Prompt: {formatted_prompt}")
-
             logger.info(f"Generated Content: {generated_content}")
+
+            # Check if no business data was found
+            if ("No official data available online" in generated_content or 
+                "no business found" in generated_content.lower() or
+                len(generated_content.strip()) < 50):
+                
+                logger.info("No business data found, calling OpenAI provider with fallback prompt")
+                
+                formatted_fallback_prompt = fallback_business_prompt.format(user_prompt=user_prompt)
+                
+                # Use OpenAI provider directly
+                openai_provider = self.model_manager.providers.get("openai")
+                if openai_provider and openai_provider.is_available():
+                    generated_content = openai_provider.generate(formatted_fallback_prompt)
+                    logger.info(f"Fallback Generated Content: {generated_content}")
+                else:
+                    logger.error("OpenAI provider not available for fallback")
+                    raise AppException(500, "OpenAI provider not available for fallback", "OPENAI_PROVIDER_ERROR")
 
             # Extract image URLs from savimg tags
             image_urls = extract_image_urls(generated_content)
@@ -120,7 +138,7 @@ class ContextService:
             # Step 2: Generate follow-up questions
             
             # Build context with original structure but replace URLs
-            scraped_context_generated_context = str(generated_content) + "\n" + str(extra_context)
+            scraped_context_generated_context = str(generated_content) + "\n" + str(extra_context) + "\n user prompt:" + str(user_prompt)
             
             # 🔄 Replace old URLs with Cloudinary URLs if available
             if cloudinary_useimg_tags:

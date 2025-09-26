@@ -66,7 +66,8 @@ jobs:
       CLOUDINARY_API_SECRET : ${{ secrets.CLOUDINARY_API_SECRET }}
       DOMAIN_MICROSERVICE_URL : ${{ secrets.DOMAIN_MICROSERVICE_URL }}  
       INTERNAL_API_KEY : ${{ secrets.INTERNAL_API_KEY }}
-    
+      NEON_API_KEY : ${{ secrets.NEON_API_KEY }}
+      NEON_ORG_ID : ${{ secrets.NEON_ORG_ID }}
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
