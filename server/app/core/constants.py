@@ -18,3 +18,10 @@ except Exception:
 # File processing constants
 MAX_FILE_SIZE_BYTES = 50000  # 50KB limit for file content loading
 ALLOWED_FILE_EXTENSIONS = ['.html', '.css', '.js', '.jsx', '.ts', '.tsx', '.json', '.md', '.txt', '.py']
+
+# Git/GitHub Configuration Constants
+GITHUB_USERNAME = "vibesav"
+GITHUB_REPO_PREFIX = "vibe-"
+GITHUB_EMAIL = "vibe@sav.com"
+GIT_USER_NAME = "vibesav"
+GIT_USER_EMAIL = "vibe@sav.com"
