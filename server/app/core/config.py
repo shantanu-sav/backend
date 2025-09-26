@@ -145,14 +145,14 @@ class Settings(BaseSettings):
 
 
     # Git/GitHub Configuration
-    github_username: str = Field("vibesav", env="GITHUB_USERNAME")
+    github_username: str = Field(..., env="GITHUB_USERNAME")
     github_token: Optional[str] = Field(None, env="GITHUB_TOKEN")  # Personal access token - load from environment
-    github_repo_prefix: str = Field("vibe-", env="GITHUB_REPO_PREFIX") 
-    github_email: str = Field("vibe@sav.com", env="GITHUB_EMAIL")
+    github_repo_prefix: str = Field(..., env="GITHUB_REPO_PREFIX") 
+    github_email: str = Field(..., env="GITHUB_EMAIL")
     
     # Git user configuration for commits
-    git_user_name: str = Field("VibeBuilder", env="GIT_USER_NAME")
-    git_user_email: str = Field("vibe@sav.com", env="GIT_USER_EMAIL")
+    git_user_name: str = Field(..., env="GIT_USER_NAME")
+    git_user_email: str = Field(..., env="GIT_USER_EMAIL")
 
 
 settings = Settings()
