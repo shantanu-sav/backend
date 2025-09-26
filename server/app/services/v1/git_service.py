@@ -139,36 +139,51 @@ class GitService:
                 config.set_value("user", "name", self.git_config["user.name"])
                 config.set_value("user", "email", self.git_config["user.email"])
             
-            # Create README.md
-            readme_content = """# Welcome to Vibe! 🚀
+            # Create init.md (avoids conflicts with user's README.md)
+            init_content = """# VibeBuilder Project Initialization 🚀
 
-Your project is in our hands! This project was generated and managed by VibeBuilder - the intelligent web development platform.
+This project was automatically initialized by VibeBuilder - the intelligent web development platform.
 
-## About This Project
-This project was automatically created using AI-powered generation. Every file, component, and feature has been carefully crafted to meet your specifications.
+## Project Setup
+- ✅ Git repository initialized
+- ✅ Version control enabled
+- ✅ Ready for development
 
-## What's Next?
-- Your project is automatically version-controlled with Git
-- Every change is tracked and can be rolled back if needed
-- Collaborate, modify, and expand your project with confidence
+## About VibeBuilder
+Your project is generated and managed by AI-powered tools. Every file, component, and feature is crafted to meet your specifications.
+
+## Development Workflow
+- All changes are automatically tracked with Git
+- Every modification can be rolled back if needed
+- Collaborate and expand your project with confidence
 
 Built with ❤️ by SavVibeBuilder
+
+---
+*This file was auto-generated during project initialization. You can safely delete it if not needed.*
 """
-            readme_path = repo_path / "README.md"
+            init_path = repo_path / "init.md"
             
             # Ensure the directory exists before writing the file
-            readme_path.parent.mkdir(parents=True, exist_ok=True)
+            init_path.parent.mkdir(parents=True, exist_ok=True)
             
             try:
-                readme_path.write_text(readme_content.strip())
-                logger.info(f"📝 Created README.md at: {readme_path}")
+                init_path.write_text(init_content.strip())
+                logger.info(f"📝 Created init.md at: {init_path}")
             except Exception as write_error:
-                logger.error(f"❌ Failed to write README.md: {write_error}")
-                return {"success": False, "error": f"Failed to create README.md: {str(write_error)}"}
+                logger.error(f"❌ Failed to write init.md: {write_error}")
+                return {"success": False, "error": f"Failed to create init.md: {str(write_error)}"}
             
-            # Initial commit
-            repo.index.add(["README.md"])
+            # Add and make initial commit on main/master branch first
+            repo.index.add(["init.md"])
             initial_commit = repo.index.commit("Initial commit - VibeBuilder project setup")
+            
+            # Now create development branch and switch to it
+            repo.create_head('development')
+            repo.heads.development.checkout()
+            
+            # Update commit message to reflect development branch
+            dev_commit = repo.index.commit("Switch to development branch - VibeBuilder setup", parent_commits=[initial_commit])
             
             logger.info(f"🎉 Git repo created with initial commit for {project_uid}")
             
@@ -176,16 +191,16 @@ Built with ❤️ by SavVibeBuilder
             self._update_project_git_info(
                 project_uid=project_uid,
                 git_status="initialized",
-                commit_hash=initial_commit.hexsha,
-                commit_message="Initial commit - VibeBuilder project setup"
+                commit_hash=dev_commit.hexsha,
+                commit_message="Switch to development branch - VibeBuilder setup"
             )
             
             return {
                 "success": True,
-                "message": "Repository initialized successfully",
+                "message": "Repository initialized successfully on development branch",
                 "repo_path": str(repo_path),
                 "initial_commit": True,
-                "commit_hash": initial_commit.hexsha
+                "commit_hash": dev_commit.hexsha
             }
             
         except Exception as e:
