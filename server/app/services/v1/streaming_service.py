@@ -581,11 +581,49 @@ class StreamingService:
             
             if github_result['success']:
                 logger.info(f"✅ GitHub integration successful for {project_uid}: {github_result['repo_url']}")
+                
+                # After successful GitHub repo creation, set up database integration
+                # await StreamingService._database_integration_async(project_uid)
             else:
                 logger.warning(f"⚠️ GitHub integration failed for {project_uid}: {github_result.get('error')}")
                 
         except Exception as e:
             logger.error(f"❌ GitHub integration error for {project_uid}: {e}")
+
+    @staticmethod
+    async def _database_integration_async(project_uid: str):
+        """Setup database and GitHub secrets after repo creation"""
+        try:
+            from app.services.v1.project_database_service import project_database_service
+            from app.models.database import SessionLocal
+            from app.models.project import Project
+            
+            logger.info(f"🗄️ Setting up database for {project_uid}")
+            
+            # Get project name
+            db = SessionLocal()
+            try:
+                project = db.query(Project).filter(Project.project_uid == project_uid).first()
+                if not project:
+                    logger.error(f"❌ Project {project_uid} not found")
+                    return
+                
+                # Setup database and secrets
+                result = await project_database_service.setup_database_and_secrets(
+                    project_uid, project.name
+                )
+                
+                if result.get('success'):
+                    logger.info(f"✅ Database setup complete for {project_uid}")
+                    logger.info(f"🔐 Created {result.get('secrets_count', 0)} GitHub secrets")
+                else:
+                    logger.warning(f"⚠️ Database setup failed: {result.get('error')}")
+                
+            finally:
+                db.close()
+                
+        except Exception as e:
+            logger.error(f"❌ Database setup error for {project_uid}: {e}")
 
     @staticmethod
     async def get_conversation_history(memory_key: str, project_uid: str = None) -> dict:
