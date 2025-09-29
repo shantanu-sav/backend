@@ -48,6 +48,7 @@ Example:
     - Beautiful, modern UI with responsive design
     - Smooth animations and interactions
     - Professional color schemes & typography
+    - Never combine linear-gradient or background-blend-mode with your hero image background. Use a plain image only.
 
   BACKEND (Node.js + Express - 20% focus)
     - Single `server.js` file
