@@ -246,22 +246,87 @@ def get_db_stats() -> dict:
             "error": str(e)
         }
 
-# Optimized dependency to get DB session
+class ResilientSession:
+    """
+    Session wrapper that auto-recovers from connection issues
+    """
+    def __init__(self):
+        self._session = None
+        self._create_session()
+    
+    def _create_session(self):
+        """Create fresh session"""
+        if self._session:
+            try:
+                self._session.close()
+            except:
+                pass
+        self._session = SessionLocal()
+        
+    def _ensure_connection(self):
+        """Test and recover connection if needed"""
+        try:
+            self._session.execute(text("SELECT 1"))
+        except Exception as e:
+            logger.warning(f"Session expired, recovering: {type(e).__name__}")
+            self._create_session()
+            self._session.execute(text("SELECT 1"))  # Test recovery
+    
+    def execute(self, *args, **kwargs):
+        """Execute with auto-recovery"""
+        self._ensure_connection()
+        return self._session.execute(*args, **kwargs)
+    
+    def query(self, *args, **kwargs):
+        """Query with auto-recovery"""
+        self._ensure_connection()
+        return self._session.query(*args, **kwargs)
+    
+    def add(self, *args, **kwargs):
+        """Add with auto-recovery"""
+        self._ensure_connection()
+        return self._session.add(*args, **kwargs)
+    
+    def commit(self):
+        """Commit with auto-recovery"""
+        self._ensure_connection()
+        return self._session.commit()
+    
+    def rollback(self):
+        """Rollback (no recovery needed)"""
+        try:
+            return self._session.rollback()
+        except:
+            # If rollback fails, create fresh session
+            self._create_session()
+    
+    def close(self):
+        """Close session"""
+        if self._session:
+            try:
+                self._session.close()
+            except:
+                pass
+    
+    def __getattr__(self, name):
+        """Proxy other session methods with auto-recovery"""
+        self._ensure_connection()
+        return getattr(self._session, name)
+
+# Resilient database session dependency  
 def get_db():
     """
-    Database session dependency with proper error handling and connection management
+    Database session dependency with automatic recovery throughout the request lifecycle
     """
-    db = SessionLocal()
+    resilient_db = ResilientSession()
     try:
-        # Test the connection
-        db.execute(text("SELECT 1"))
-        yield db
+        yield resilient_db
     except Exception as e:
-        logger.error(f"Database session error: {e}")
-        db.rollback()
+        logger.error(f"Database operation failed: {e}")
+        resilient_db.rollback()
         raise
     finally:
-        db.close()
+        resilient_db.close()
 
 # Context manager for database operations
 class DatabaseSession:

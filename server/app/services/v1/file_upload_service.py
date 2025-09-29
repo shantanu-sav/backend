@@ -129,24 +129,39 @@ class FileUploadService:
         if not is_public:
             # For private files (permission: false), save to client/public folder
             project_dir = self.static_dir / project_uid / "client" / "public"
-            static_path = f"static/{project_uid}/client/public/{filename}"
+            project_dir.mkdir(parents=True, exist_ok=True)
+            
+            # Full file path
+            file_path = project_dir / filename
+            
+            # Save file
+            async with aiofiles.open(file_path, 'wb') as f:
+                await f.write(content)
+            
+            # ALSO save to files folder for URL access
+            files_dir = self.static_dir / project_uid / "files"
+            files_dir.mkdir(parents=True, exist_ok=True)
+            files_path = files_dir / filename
+            
+            async with aiofiles.open(files_path, 'wb') as f:
+                await f.write(content)
+            
+            # Return client/public path for private files
+            return f"static/{project_uid}/client/public/{filename}"
         else:
-            # For public files (permission: true), save to files folder (backup)
+            # For public files (permission: true), save to files folder only
             project_dir = self.static_dir / project_uid / "files"
-            static_path = f"static/{project_uid}/files/{filename}"
-        
-        # Create directory structure
-        project_dir.mkdir(parents=True, exist_ok=True)
-        
-        # Full file path
-        file_path = project_dir / filename
-        
-        # Save file
-        async with aiofiles.open(file_path, 'wb') as f:
-            await f.write(content)
-        
-        # Return static path for serving
-        return static_path
+            project_dir.mkdir(parents=True, exist_ok=True)
+            
+            # Full file path
+            file_path = project_dir / filename
+            
+            # Save file
+            async with aiofiles.open(file_path, 'wb') as f:
+                await f.write(content)
+            
+            # Return files path for public files
+            return f"static/{project_uid}/files/{filename}"
 
     async def save_files_locally_batch(self, file_operations: List[Tuple[bytes, str, str, bool]]) -> List[str]:
         """Save multiple files locally concurrently."""
