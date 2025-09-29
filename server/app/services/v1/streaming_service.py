@@ -481,7 +481,13 @@ class StreamingService:
         try:
             base_dir = Path(STATIC_FILES_PATH) / project_uid
             base_dir.mkdir(parents=True, exist_ok=True)
-            
+
+            files_dir_public = base_dir / "files" / "public" / "images"
+            files_dir_public.mkdir(parents=True, exist_ok=True)
+
+            files_dir_private = base_dir / "files" / "private" / "images"
+            files_dir_private.mkdir(parents=True, exist_ok=True)
+
             saved_files = []
             
             logger.info(f"💾 Saving {len(files)} files for project {project_uid}")

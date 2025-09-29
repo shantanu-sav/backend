@@ -147,7 +147,7 @@ class Settings(BaseSettings):
 
     # Git/GitHub Configuration
     github_username: str = Field(GITHUB_USERNAME, env="GITHUB_USERNAME")
-    github_token: Optional[str] = Field(None, env="GITHUB_TOKEN")  # Personal access token - load from environment
+    github_token: Optional[str] = Field(None, env="TOKEN_GITHUB")  # Personal access token - load from environment
     github_repo_prefix: str = Field(GITHUB_REPO_PREFIX, env="GITHUB_REPO_PREFIX") 
     github_email: str = Field(GITHUB_EMAIL, env="GITHUB_EMAIL")
     
