@@ -79,8 +79,8 @@ class ContextService:
             logger.info(f"Generated Content: {generated_content}")
 
             # Check if no business data was found
-            if ("No official data available online" in generated_content or 
-                "no business found" in generated_content.lower() or
+            if (("No official data available online" in generated_content or 
+                "no business found" in generated_content.lower()) and
                 len(generated_content.strip()) < 50):
                 
                 logger.info("No business data found, calling OpenAI provider with fallback prompt")
