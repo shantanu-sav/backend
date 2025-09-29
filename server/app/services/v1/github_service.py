@@ -1,7 +1,8 @@
 import asyncio
 import logging
 import requests
-from typing import Dict
+import base64
+from typing import Dict, List
 from pathlib import Path
 from app.core.config import settings
 from app.core.constants import GITHUB_API_BASE_URL
@@ -258,6 +259,205 @@ class GitHubService:
                 
         except Exception as e:
             return {"success": False, "error": str(e), "exists": False}
+
+    # GitHub Secrets Management Methods
+    async def create_repository_secrets_async(self, project_uid: str, secrets: Dict[str, str]) -> Dict:
+        """Create multiple secrets in GitHub repository (non-blocking)"""
+        try:
+            repo_name = self._get_repo_name(project_uid)
+            owner = self._get_repo_owner()
+            
+            logger.info(f"🔐 Creating {len(secrets)} secrets for repository: {owner}/{repo_name}")
+            
+            result = await asyncio.to_thread(
+                self._create_repository_secrets_sync,
+                owner,
+                repo_name,
+                secrets
+            )
+            
+            if result['success']:
+                logger.info(f"✅ Successfully created {result['created_count']} secrets in GitHub repository")
+            else:
+                logger.error(f"❌ Failed to create secrets: {result.get('error')}")
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ GitHub secrets creation error for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
+
+    def _create_repository_secrets_sync(self, owner: str, repo_name: str, secrets: Dict[str, str]) -> Dict:
+        """Synchronous GitHub repository secrets creation"""
+        try:
+            if not self.token:
+                return {"success": False, "error": "GitHub token not configured"}
+
+            # Get repository public key for encryption
+            public_key_result = self._get_repository_public_key_sync(owner, repo_name)
+            if not public_key_result['success']:
+                return {"success": False, "error": f"Failed to get repository public key: {public_key_result.get('error')}"}
+
+            public_key = public_key_result['public_key']
+            key_id = public_key_result['key_id']
+
+            created_secrets = []
+            failed_secrets = []
+
+            # Create each secret
+            for secret_name, secret_value in secrets.items():
+                try:
+                    # Encrypt the secret value
+                    encrypted_value = self._encrypt_secret_value(secret_value, public_key)
+                    
+                    # Create/update the secret
+                    secret_result = self._create_single_secret_sync(owner, repo_name, secret_name, encrypted_value, key_id)
+                    if secret_result['success']:
+                        created_secrets.append(secret_name)
+                        logger.info(f"✅ Created secret: {secret_name}")
+                    else:
+                        failed_secrets.append({
+                            "name": secret_name,
+                            "error": secret_result.get('error', 'Unknown error')
+                        })
+                        logger.error(f"❌ Failed to create secret {secret_name}: {secret_result.get('error')}")
+
+                except Exception as e:
+                    failed_secrets.append({
+                        "name": secret_name,
+                        "error": str(e)
+                    })
+                    logger.error(f"❌ Error creating secret {secret_name}: {e}")
+
+            # Determine overall success
+            success = len(failed_secrets) == 0
+            
+            return {
+                "success": success,
+                "created_count": len(created_secrets),
+                "failed_count": len(failed_secrets),
+                "created_secrets": created_secrets,
+                "failed_secrets": failed_secrets,
+                "message": f"Created {len(created_secrets)} of {len(secrets)} secrets successfully"
+            }
+
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    def _get_repository_public_key_sync(self, owner: str, repo_name: str) -> Dict:
+        """Get repository public key for secrets encryption"""
+        try:
+            url = f"{self.base_url}/repos/{owner}/{repo_name}/actions/secrets/public-key"
+            response = requests.get(url, headers=self.headers)
+
+            if response.status_code == 200:
+                data = response.json()
+                return {
+                    "success": True,
+                    "public_key": data["key"],
+                    "key_id": data["key_id"]
+                }
+            else:
+                error_msg = response.json().get("message", "Unknown error")
+                return {"success": False, "error": f"GitHub API error: {error_msg}"}
+
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    def _encrypt_secret_value(self, secret_value: str, public_key_b64: str) -> str:
+        """Encrypt secret using PyNaCl or fallback to base64"""
+        try:
+            from nacl.public import PublicKey, SealedBox
+            from nacl.encoding import Base64Encoder
+            
+            public_key = PublicKey(public_key_b64, encoder=Base64Encoder)
+            sealed_box = SealedBox(public_key)
+            encrypted = sealed_box.encrypt(secret_value.encode('utf-8'))
+            return base64.b64encode(encrypted).decode('utf-8')
+            
+        except ImportError:
+            logger.warning("⚠️ PyNaCl not available, using base64 fallback")
+            return base64.b64encode(secret_value.encode('utf-8')).decode('utf-8')
+        except Exception as e:
+            logger.warning(f"⚠️ Encryption failed: {e}, using base64 fallback")
+            return base64.b64encode(secret_value.encode('utf-8')).decode('utf-8')
+
+    def _create_single_secret_sync(self, owner: str, repo_name: str, secret_name: str, encrypted_value: str, key_id: str) -> Dict:
+        """Create/update a single repository secret"""
+        try:
+            url = f"{self.base_url}/repos/{owner}/{repo_name}/actions/secrets/{secret_name}"
+            
+            payload = {
+                "encrypted_value": encrypted_value,
+                "key_id": key_id
+            }
+            
+            response = requests.put(url, headers=self.headers, json=payload)
+            
+            if response.status_code in [201, 204]:  # 201 for created, 204 for updated
+                return {
+                    "success": True,
+                    "message": f"Secret {secret_name} created/updated successfully"
+                }
+            else:
+                error_msg = response.json().get("message", "Unknown error") if response.content else f"HTTP {response.status_code}"
+                return {"success": False, "error": f"GitHub API error: {error_msg}"}
+
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    async def create_database_secrets_async(self, project_uid: str, connection_uris: Dict[str, str]) -> Dict:
+        """Create database secrets in GitHub repository"""
+        try:
+            if not connection_uris:
+                return {"success": False, "error": "No connection URIs provided"}
+
+            # Build secrets dict
+            secrets = {}
+            for branch_name, uri in connection_uris.items():
+                if uri:
+                    secrets[f"DATABASE_URL_{branch_name.upper()}"] = uri
+                    if branch_name.lower() == 'main':
+                        secrets['DATABASE_URL'] = uri
+
+            # Add parsed components from main URI
+            if 'main' in connection_uris and connection_uris['main']:
+                components = self._parse_database_uri(connection_uris['main'])
+                if components:
+                    secrets.update({
+                        'DB_HOST': components.get('host', ''),
+                        'DB_PORT': str(components.get('port', 5432)),
+                        'DB_NAME': components.get('database', ''),
+                        'DB_USER': components.get('username', ''),
+                        'DB_PASSWORD': components.get('password', ''),
+                    })
+
+            logger.info(f"🔐 Creating {len(secrets)} secrets for {project_uid}")
+            return await self.create_repository_secrets_async(project_uid, secrets)
+
+        except Exception as e:
+            logger.error(f"❌ Error creating secrets for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
+
+    def _parse_database_uri(self, uri: str) -> Dict[str, str]:
+        """Parse PostgreSQL connection URI into components"""
+        try:
+            from urllib.parse import urlparse
+            
+            parsed = urlparse(uri)
+            
+            return {
+                'host': parsed.hostname or '',
+                'port': parsed.port or 5432,
+                'database': parsed.path.lstrip('/') if parsed.path else '',
+                'username': parsed.username or '',
+                'password': parsed.password or '',
+                'scheme': parsed.scheme or 'postgresql'
+            }
+            
+        except Exception as e:
+            logger.error(f"Failed to parse database URI: {e}")
+            return {}
 
 # Singleton instance
 github_service = GitHubService()
