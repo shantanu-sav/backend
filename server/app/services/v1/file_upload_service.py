@@ -26,8 +26,8 @@ class FileUploadService:
         from app.core.constants import STATIC_FILES_PATH
         self.static_dir = STATIC_FILES_PATH
         self.static_dir.mkdir(exist_ok=True, parents=True)
-        self.allowed_extensions = {".txt", ".pdf"}
-        self.allowed_types = {"text/plain", "application/pdf"}
+        self.allowed_extensions = {".txt", ".pdf", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg"}
+        self.allowed_types = {"text/plain", "application/pdf", "image/jpeg", "image/jpg", "image/png", "image/gif", "image/webp", "image/bmp", "image/svg+xml"}
         self.max_file_size = 5 * 1024 * 1024  # 5MB
         self.max_files = 5
         self.invalid_filename_pattern = re.compile(r'[<>:"|?*\\/]')
@@ -87,7 +87,9 @@ class FileUploadService:
             
             # Determine resource type
             resource_type = "raw"  # For PDFs and other non-image files
-            if content_type == "text/plain":
+            if content_type.startswith("image/"):
+                resource_type = "image"
+            elif content_type == "text/plain":
                 resource_type = "raw"
             
             # Upload to Cloudinary
@@ -232,7 +234,7 @@ class FileUploadService:
         if file.content_type not in self.allowed_types:
             raise HTTPException(
                 status_code=400, 
-                detail=f"File {filename}: Only .txt and .pdf files are allowed"
+                detail=f"File {filename}: Only .txt, .pdf, and image files (.jpg, .jpeg, .png, .gif, .webp, .bmp, .svg) are allowed"
             )
         
         # Check extension
@@ -266,6 +268,9 @@ class FileUploadService:
             file_text = self.extract_pdf_text(content)
             # Note: We don't raise an error if PDF text extraction returns empty string
             # as some PDFs might be image-based or encrypted
+        elif file.content_type.startswith("image/"):
+            # Skip text extraction for images
+            file_text = None
         
         # Prepare database record data (URL will be set after Cloudinary upload)
         db_record_data = {

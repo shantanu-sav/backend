@@ -28,11 +28,12 @@ async def upload_files_batch(
     Supported formats:
     - Text files: .txt (with text extraction)
     - PDF files: .pdf (with text extraction, max 5MB)
+    - Image files: .jpg, .jpeg, .png, .gif, .webp, .bmp, .svg (no text extraction)
     
     Form Data:
     - files: Multiple file objects
     - file_permissions: JSON string mapping filename to permission
-      '{"file1.txt": {"public": true}, "file2.pdf": {"public": false}}'
+      '{"file1.txt": {"public": true}, "image.jpg": {"public": false}}'
     - project_uid: Project identifier
     """
     
