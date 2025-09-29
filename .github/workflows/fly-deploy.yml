@@ -71,7 +71,8 @@ jobs:
           CLOUDINARY_API_SECRET="${{ secrets.CLOUDINARY_API_SECRET || secrets.CLOUDINARY_API_SECRET }}" \
           NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
           NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"\
-          TOKEN_GITHUB="${{ secrets.TOKEN_GITHUB || secrets.TOKEN_GITHUB }}"  
+          TOKEN_GITHUB="${{ secrets.TOKEN_GITHUB || secrets.TOKEN_GITHUB }}" 
+        echo "✅ Staging secrets set"
         echo "🚀 Deploying to staging..."
         flyctl deploy --app "$STAGING_APP" --config server/fly.staging.toml --remote-only
       env:
