@@ -28,15 +28,16 @@ __all__ = [
     # Project models
     "Project", "ProjectGeneration", "ProjectVersion", 
     "ProjectType", "ProjectStatus", "GenerationStatus",
-    
-    # Deployment models
-    "Deployment", "DeploymentStatus", "DeploymentType",
-    
+
     # Knowledge models
     "KnowledgeItem", "FileType",
+    
     # Chat and Context History models
     "ChatHistory", "ContextHistory"
 
     # File upload models
     "FileUpload"
+
+    # Deployment models
+    "Deployment", "DeploymentStatus", "DeploymentType",
 ]

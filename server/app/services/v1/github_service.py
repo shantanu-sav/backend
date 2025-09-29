@@ -5,6 +5,7 @@ import base64
 from typing import Dict, List
 from pathlib import Path
 from app.core.config import settings
+from app.core.constants import GITHUB_API_BASE_URL
 
 logger = logging.getLogger(__name__)
 
@@ -14,7 +15,7 @@ class GitHubService:
     """
     
     def __init__(self):
-        self.base_url = "https://api.github.com"
+        self.base_url = GITHUB_API_BASE_URL
         self.username = settings.github_username
         self.token = settings.github_token
         self.org = getattr(settings, 'github_org', None)  # Optional org setting
@@ -169,20 +170,40 @@ class GitHubService:
                 origin = repo.create_remote('origin', remote_url)
                 logger.info(f"📝 Added remote origin for {repo_name}")
             
-            # Push to GitHub
+            # Create and push both main and development branches
             try:
-                # Push main/master branch
+                branches_pushed = []
                 current_branch = repo.active_branch.name
-                origin.push(refspec=f"{current_branch}:{current_branch}")
+                
+                # Ensure main branch exists
+                if 'main' not in [head.name for head in repo.heads]:
+                    # Create main branch from current HEAD
+                    main_branch = repo.create_head('main')
+                    logger.info(f"📝 Created main branch for {repo_name}")
+                
+                # Ensure development branch exists  
+                if 'development' not in [head.name for head in repo.heads]:
+                    # Create development branch from current HEAD
+                    dev_branch = repo.create_head('development')
+                    logger.info(f"📝 Created development branch for {repo_name}")
+                
+                # Push main branch
+                origin.push(refspec="main:main")
+                branches_pushed.append('main')
+                
+                # Push development branch
+                origin.push(refspec="development:development")  
+                branches_pushed.append('development')
                 
                 repo_url = f"https://github.com/{owner}/{repo_name}"
                 
                 return {
                     "success": True,
-                    "message": "Successfully pushed to GitHub",
+                    "message": f"Successfully pushed branches: {', '.join(branches_pushed)}",
                     "repo_url": repo_url,
                     "remote_url": remote_url.replace(f":{self.token}@", ":***@") if self.token else remote_url,
-                    "branch": current_branch
+                    "branch": current_branch,
+                    "branches_pushed": branches_pushed
                 }
                 
             except Exception as push_error:

@@ -5,6 +5,7 @@ import logging
 import os
 from dotenv import load_dotenv
 from app.utils.hashicorp_utils import get_hashicorp_oauth_token, get_hashicorp_variables
+from app.core.constants import GITHUB_USERNAME, GITHUB_REPO_PREFIX, GITHUB_EMAIL, GIT_USER_NAME, GIT_USER_EMAIL
 
 
 logger = logging.getLogger(__name__)
@@ -145,14 +146,14 @@ class Settings(BaseSettings):
 
 
     # Git/GitHub Configuration
-    github_username: str = Field("vibesav", env="GITHUB_USERNAME")
+    github_username: str = Field(GITHUB_USERNAME, env="GITHUB_USERNAME")
     github_token: Optional[str] = Field(None, env="GITHUB_TOKEN")  # Personal access token - load from environment
-    github_repo_prefix: str = Field("vibe-", env="GITHUB_REPO_PREFIX") 
-    github_email: str = Field("vibe@sav.com", env="GITHUB_EMAIL")
+    github_repo_prefix: str = Field(GITHUB_REPO_PREFIX, env="GITHUB_REPO_PREFIX") 
+    github_email: str = Field(GITHUB_EMAIL, env="GITHUB_EMAIL")
     
     # Git user configuration for commits
-    git_user_name: str = Field("VibeBuilder", env="GIT_USER_NAME")
-    git_user_email: str = Field("vibe@sav.com", env="GIT_USER_EMAIL")
+    git_user_name: str = Field(GIT_USER_NAME, env="GIT_USER_NAME")
+    git_user_email: str = Field(GIT_USER_EMAIL, env="GIT_USER_EMAIL")
 
 
 settings = Settings()
