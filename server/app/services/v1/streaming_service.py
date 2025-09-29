@@ -329,8 +329,9 @@ class StreamingService:
                             # Save artifact files to project folder (not streamed)
                             files_saved = 0
                             if final_result['artifact'] and project_uid:
-                                logger.info(f"💾 Saving {len(final_result['artifact'])} files")
+                                logger.info(f"💾 Saving Artifacts {len(final_result['artifact'])} files")
                                 project_path = await StreamingService._save_artifact_files(final_result['artifact'], project_uid)
+                                logger.info(f"💾 Saved artifacts to {project_path}")
                                 files_saved = len(final_result['artifact'])
                             
                             # Send final completion event
@@ -535,7 +536,7 @@ class StreamingService:
             return base_dir
         except Exception as e:
             logger.error(f"Failed to save files: {e}")
-            raise
+            raise e
 
     @staticmethod
     async def _git_integration_async(project_uid: str, project_path: Path, saved_files: List[str]):
