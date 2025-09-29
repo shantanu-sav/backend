@@ -23,7 +23,8 @@ from app.services.v1.project_service import ProjectService
 class FileUploadService:
     def __init__(self, db: Session):
         self.db = db
-        self.static_dir = Path("app/static")
+        from app.core.constants import STATIC_FILES_PATH
+        self.static_dir = STATIC_FILES_PATH
         self.static_dir.mkdir(exist_ok=True, parents=True)
         self.allowed_extensions = {".txt", ".pdf"}
         self.allowed_types = {"text/plain", "application/pdf"}
@@ -242,7 +243,7 @@ class FileUploadService:
         # Read and validate file content
         content = await file.read()
         if len(content) > self.max_file_size:
-            raise HTTPException(status_code=400, detail=f"File '{filename}' exceeds 10MB limit")
+            raise HTTPException(status_code=400, detail=f"File '{filename}' exceeds 5MB limit")
         
         if len(content) == 0:
             raise HTTPException(status_code=400, detail=f"File '{filename}' is empty")

@@ -56,13 +56,13 @@ class Project(Base):
     slug = Column(String(100), nullable=False, index=True)  # Unique within workspace
     description = Column(Text, nullable=True)
 
-    # Thumbnail
-    # thumbnail = Column(String(500), nullable=True)
+    # URLs and deployment
     preview_url = Column(String(500), nullable=True)
-    # preview_status = Column(String(50), nullable=True)
-    # github_code_url = Column(String(500), nullable=True)
     # production_url = Column(String(500), nullable=True)
-    # production_status = Column(String(50), nullable=True)
+    
+    # Default deployment reference
+    deployment_id = Column(Integer, ForeignKey("deployments.id"), nullable=True)
+    # Visual
     thumbnail_base64 = Column(Text, nullable=True)
 
     # Project configuration
@@ -96,6 +96,8 @@ class Project(Base):
     generations = relationship("ProjectGeneration", back_populates="project", cascade="all, delete-orphan")
     versions = relationship("ProjectVersion", back_populates="project", cascade="all, delete-orphan")
     files_uploads = relationship("FileUpload", back_populates="project", cascade="all, delete-orphan")
+    deployments = relationship("Deployment", foreign_keys="Deployment.project_id", back_populates="project", cascade="all, delete-orphan")
+    deployment = relationship("Deployment", foreign_keys=[deployment_id])
 
     def __repr__(self):
         return f"<Project(id={self.id}, project_uid='{self.project_uid}', name='{self.name}', workspace_id={self.workspace_id})>"

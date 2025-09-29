@@ -5,6 +5,7 @@ from .database import Base, get_db, engine, SessionLocal
 from .user import User, VibeRole, UserStatus
 from .workspace import Workspace, WorkspaceMember, WorkspaceInvitation, WorkspaceType, WorkspaceStatus, MemberRole
 from .project import Project, ProjectGeneration, ProjectVersion, ProjectType, ProjectStatus, GenerationStatus
+from .deployment import Deployment, DeploymentStatus, DeploymentType
 from .knowledge import (
     KnowledgeItem,
     FileType
@@ -27,12 +28,16 @@ __all__ = [
     # Project models
     "Project", "ProjectGeneration", "ProjectVersion", 
     "ProjectType", "ProjectStatus", "GenerationStatus",
-    
+
     # Knowledge models
     "KnowledgeItem", "FileType",
+    
     # Chat and Context History models
     "ChatHistory", "ContextHistory"
 
     # File upload models
     "FileUpload"
+
+    # Deployment models
+    "Deployment", "DeploymentStatus", "DeploymentType",
 ]

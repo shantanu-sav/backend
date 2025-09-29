@@ -8,18 +8,21 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV PYTHONPATH=/app:/app/scraper
 
-# Install system dependencies for scraper
+# Install system dependencies for scraper and Git
 RUN apt-get update && apt-get install -y \
     curl \
     ca-certificates \
     chromium \
     chromium-driver \
+    git \
+    build-essential \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
 
 # Set Chrome options for headless mode
 ENV CHROME_BIN=/usr/bin/chromium
 ENV CHROMEDRIVER_PATH=/usr/bin/chromedriver
+
 
 # Intall Fly CLI
 RUN curl -L https://fly.io/install.sh | sh

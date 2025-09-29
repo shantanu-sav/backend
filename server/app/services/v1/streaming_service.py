@@ -3,7 +3,7 @@ import json
 import logging
 import threading
 from pathlib import Path
-from typing import AsyncGenerator
+from typing import AsyncGenerator, List
 import time
 
 from langchain_anthropic import ChatAnthropic
@@ -23,6 +23,7 @@ from .memory_service import memory_service
 from .stream_parser_service import StreamingContentParser
 from .memory_service import MemoryPhase
 from .screenshot_service import ScreenshotService
+from .git_service import git_service
 from app.services.v1.project_service import ProjectService
 
 #import models
@@ -32,10 +33,8 @@ from app.models.files_upload import FileUpload
 
 logger = logging.getLogger(__name__)
 
-# Constants
-STATIC_FILES_PATH = "app/static"
-MAX_FILE_SIZE_BYTES = 50000  # 50KB limit for file content loading
-ALLOWED_FILE_EXTENSIONS = ['.html', '.css', '.js', '.jsx', '.ts', '.tsx', '.json', '.md', '.txt', '.py']
+# Import constants from shared module
+from app.core.constants import STATIC_FILES_PATH, MAX_FILE_SIZE_BYTES, ALLOWED_FILE_EXTENSIONS
 
 
 class SSECallbackHandler(AsyncCallbackHandler):
@@ -518,13 +517,76 @@ class StreamingService:
                 manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
                 
                 logger.info(f"🎉 Project created: {base_dir}")
+                
+                # Future-proof: Non-blocking Git integration (background task)
+                logger.info(f"🔄 Starting background Git operations for {project_uid}")
+                asyncio.create_task(
+                    StreamingService._git_integration_async(project_uid, base_dir, saved_files)
+                )
+                
             else:
                 logger.error(f"❌ No files saved for project {project_uid}")
             return base_dir
         except Exception as e:
             logger.error(f"Failed to save files: {e}")
             raise
-    
+
+    @staticmethod
+    async def _git_integration_async(project_uid: str, project_path: Path, saved_files: List[str]):
+        """Non-blocking Git integration for project version control"""
+        try:
+            logger.info(f"🚀 Git integration started for project {project_uid}")
+            
+            # Initialize repository if needed
+            init_result = await git_service.init_project_repo_async(project_uid, project_path)
+            
+            if not init_result['success']:
+                logger.warning(f"⚠️ Git init failed for {project_uid}: {init_result.get('error')}")
+                return
+            
+            # Commit changes
+            commit_result = await git_service.commit_and_push_async(
+                project_uid, 
+                saved_files, 
+                f"VibeBuilder auto-save: {len(saved_files)} files updated"
+            )
+            
+            if commit_result['success']:
+                commit_hash = commit_result.get('commit_hash', 'unknown')
+                logger.info(f"✅ Git commit successful for {project_uid}: {commit_hash[:8] if commit_hash else 'no-changes'}")
+                
+                # GitHub integration (non-blocking background)
+                logger.info(f"🌐 Starting GitHub integration for {project_uid}")
+                asyncio.create_task(
+                    StreamingService._github_integration_async(project_uid, project_path, saved_files)
+                )
+            else:
+                logger.error(f"❌ Git commit failed for {project_uid}: {commit_result.get('error')}")
+                
+        except Exception as e:
+            logger.error(f"❌ Git integration error for {project_uid}: {e}")
+
+    @staticmethod
+    async def _github_integration_async(project_uid: str, project_path: Path, saved_files: List[str]):
+        """Non-blocking GitHub integration (runs after Git commit)"""
+        try:
+            logger.info(f"🌐 GitHub integration started for project {project_uid}")
+            
+            # Create GitHub repo and push
+            github_result = await git_service.create_github_repo_and_push_async(
+                project_uid, 
+                project_path,
+                f"VibeBuilder project: {project_uid} - {len(saved_files)} files"
+            )
+            
+            if github_result['success']:
+                logger.info(f"✅ GitHub integration successful for {project_uid}: {github_result['repo_url']}")
+            else:
+                logger.warning(f"⚠️ GitHub integration failed for {project_uid}: {github_result.get('error')}")
+                
+        except Exception as e:
+            logger.error(f"❌ GitHub integration error for {project_uid}: {e}")
+
     @staticmethod
     async def get_conversation_history(memory_key: str, project_uid: str = None) -> dict:
         """Get conversation history from LangChain memory"""
