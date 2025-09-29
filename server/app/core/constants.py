@@ -20,6 +20,7 @@ MAX_FILE_SIZE_BYTES = 50000  # 50KB limit for file content loading
 ALLOWED_FILE_EXTENSIONS = ['.html', '.css', '.js', '.jsx', '.ts', '.tsx', '.json', '.md', '.txt', '.py']
 
 # Git/GitHub Configuration Constants
+GITHUB_API_BASE_URL = "https://api.github.com"
 GITHUB_USERNAME = "vibesav"
 GITHUB_REPO_PREFIX = "vibe-"
 GITHUB_EMAIL = "vibe@sav.com"

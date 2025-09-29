@@ -6,7 +6,7 @@ from git import Repo, GitCommandError
 from datetime import datetime
 from sqlalchemy.orm import Session
 from app.core.config import settings
-from app.core.constants import STATIC_FILES_PATH
+from app.core.constants import STATIC_FILES_PATH, GIT_USER_NAME, GIT_USER_EMAIL
 from app.services.v1.github_service import github_service
 from app.models.project import Project
 from app.models.deployment import Deployment, DeploymentStatus
@@ -25,8 +25,8 @@ class GitService:
         logger.info(f"📁 Using static directory: {self.static_dir}")
         
         self.git_config = {
-            "user.name": getattr(settings, 'git_user_name', settings.github_username),
-            "user.email": getattr(settings, 'git_user_email', f"{settings.github_username}@vibebuilder.com")
+            "user.name": GIT_USER_NAME,
+            "user.email": GIT_USER_EMAIL
         }
     
     def _update_deployment_git_info(self, project_uid: str, git_status: str = None, 
@@ -62,6 +62,7 @@ class GitService:
                 )
                 db.add(deployment)
                 db.flush()  # Get the ID
+                db.commit()
                 logger.info(f"📦 Created new deployment record for project {project_uid}")
             
             # Update only the provided fields
@@ -155,26 +156,6 @@ class GitService:
             
             # Create init.md (avoids conflicts with user's README.md)
             init_content = """# VibeBuilder Project Initialization 🚀
-
-This project was automatically initialized by VibeBuilder - the intelligent web development platform.
-
-## Project Setup
-- ✅ Git repository initialized
-- ✅ Version control enabled
-- ✅ Ready for development
-
-## About VibeBuilder
-Your project is generated and managed by AI-powered tools. Every file, component, and feature is crafted to meet your specifications.
-
-## Development Workflow
-- All changes are automatically tracked with Git
-- Every modification can be rolled back if needed
-- Collaborate and expand your project with confidence
-
-Built with ❤️ by SavVibeBuilder
-
----
-*This file was auto-generated during project initialization. You can safely delete it if not needed.*
 """
             init_path = repo_path / "init.md"
             

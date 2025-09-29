@@ -4,6 +4,7 @@ import requests
 from typing import Dict
 from pathlib import Path
 from app.core.config import settings
+from app.core.constants import GITHUB_API_BASE_URL
 
 logger = logging.getLogger(__name__)
 
@@ -13,7 +14,7 @@ class GitHubService:
     """
     
     def __init__(self):
-        self.base_url = "https://api.github.com"
+        self.base_url = GITHUB_API_BASE_URL
         self.username = settings.github_username
         self.token = settings.github_token
         self.org = getattr(settings, 'github_org', None)  # Optional org setting
