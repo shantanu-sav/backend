@@ -17,7 +17,7 @@ class GitHubService:
     def __init__(self):
         self.base_url = GITHUB_API_BASE_URL
         self.username = settings.github_username
-        self.token = settings.github_token
+        self.token = settings.repo_token
         self.org = getattr(settings, 'github_org', None)  # Optional org setting
         self.repo_prefix = settings.github_repo_prefix
         

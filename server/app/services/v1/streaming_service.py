@@ -496,6 +496,7 @@ class StreamingService:
                     "project_uid": project_uid
                 }
             }
+            logger.info("🔚 Final done event sent")
             yield f"data: {json.dumps(final_done_event)}\n\n"
     
     @staticmethod
@@ -604,9 +605,9 @@ class StreamingService:
                 
                 # GitHub integration (non-blocking background)
                 logger.info(f"🌐 Starting GitHub integration for {project_uid}")
-                asyncio.create_task(
-                    StreamingService._github_integration_async(project_uid, project_path, saved_files)
-                )
+                
+                await StreamingService._github_integration_async(project_uid, project_path, saved_files)
+                
             else:
                 logger.error(f"❌ Git commit failed for {project_uid}: {commit_result.get('error')}")
                 
