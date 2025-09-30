@@ -82,26 +82,41 @@ class FileUploadService:
     async def upload_to_cloudinary(self, content: bytes, filename: str, project_uid: str, content_type: str) -> str:
         """Upload file to Cloudinary and return the URL."""
         try:
-            # Generate public_id: vibe/project_uid/files/upload/filename
-            public_id = f"vibe/{project_uid}/files/upload/{filename}"
+            # Clean public_id without file extension for raw files
+            file_name_without_ext = filename.rsplit('.', 1)[0] if '.' in filename else filename
+            public_id = f"vibe/{project_uid}/{file_name_without_ext}"
             
-            # Determine resource type
-            resource_type = "raw"  # For PDFs and other non-image files
+            # Base upload parameters
+            upload_params = {
+                "public_id": public_id,
+                "overwrite": True,
+                "use_filename": True,
+                "unique_filename": False
+            }
+            
+            # Handle different file types with proper resource_type
             if content_type.startswith("image/"):
-                resource_type = "image"
+                upload_params["resource_type"] = "image"
+            elif content_type == "application/pdf":
+                upload_params["resource_type"] = "raw"
+                upload_params["format"] = "pdf"
+                # Don't use attachment flag as it forces download instead of inline view
             elif content_type == "text/plain":
-                resource_type = "raw"
+                upload_params["resource_type"] = "raw"
+                upload_params["format"] = "txt"
+            else:
+                upload_params["resource_type"] = "raw"
             
             # Upload to Cloudinary
-            upload_result = cloudinary.uploader.upload(
-                content,
-                public_id=public_id,
-                resource_type=resource_type,
-                folder=f"vibe/{project_uid}/files/upload",
-                use_filename=True,
-                unique_filename=False,
-                overwrite=True
-            )
+            upload_result = cloudinary.uploader.upload(content, **upload_params)
+            
+            # For raw files, construct the proper URL format
+            if upload_params["resource_type"] == "raw":
+                # Raw files need specific URL format: /raw/upload/v{version}/{public_id}.{format}
+                version = upload_result.get('version')
+                format_ext = upload_params.get('format', 'pdf')
+                raw_url = f"https://res.cloudinary.com/{cloudinary.config().cloud_name}/raw/upload/v{version}/{public_id}.{format_ext}"
+                return raw_url
             
             return upload_result.get('secure_url')
             
@@ -127,7 +142,21 @@ class FileUploadService:
     async def save_file_locally(self, content: bytes, project_uid: str, filename: str, is_public: bool = False) -> str:
         """Save file to local static directory and return the static path."""
         if not is_public:
-            # For private files (permission: false), save to client/public folder
+            # For private files (permission: false), save to files/private folder
+            project_dir = self.static_dir / project_uid / "files" / "private"
+            project_dir.mkdir(parents=True, exist_ok=True)
+            
+            # Full file path
+            file_path = project_dir / filename
+            
+            # Save file
+            async with aiofiles.open(file_path, 'wb') as f:
+                await f.write(content)
+            
+            # Return files/private path for private files
+            return f"static/{project_uid}/files/private/{filename}"
+        else:
+            # For public files (permission: true), save to client/public folder
             project_dir = self.static_dir / project_uid / "client" / "public"
             project_dir.mkdir(parents=True, exist_ok=True)
             
@@ -138,30 +167,8 @@ class FileUploadService:
             async with aiofiles.open(file_path, 'wb') as f:
                 await f.write(content)
             
-            # ALSO save to files folder for URL access
-            files_dir = self.static_dir / project_uid / "files"
-            files_dir.mkdir(parents=True, exist_ok=True)
-            files_path = files_dir / filename
-            
-            async with aiofiles.open(files_path, 'wb') as f:
-                await f.write(content)
-            
-            # Return client/public path for private files
+            # Return client/public path for public files
             return f"static/{project_uid}/client/public/{filename}"
-        else:
-            # For public files (permission: true), save to files folder only
-            project_dir = self.static_dir / project_uid / "files"
-            project_dir.mkdir(parents=True, exist_ok=True)
-            
-            # Full file path
-            file_path = project_dir / filename
-            
-            # Save file
-            async with aiofiles.open(file_path, 'wb') as f:
-                await f.write(content)
-            
-            # Return files path for public files
-            return f"static/{project_uid}/files/{filename}"
 
     async def save_files_locally_batch(self, file_operations: List[Tuple[bytes, str, str, bool]]) -> List[str]:
         """Save multiple files locally concurrently."""
@@ -333,13 +340,19 @@ class FileUploadService:
                 # Add project_id to database record
                 db_record_data["project_id"] = project_id
                 
-                # Handle file storage based on permission
+                # Handle file storage based on permission and file type
                 if permission["public"]:
-                    # Public files: Use Cloudinary
-                    cloudinary_operations.append((content, file.filename, project_uid, content_type))
-                    public_file_indices.append(i)
+                    # For public files: Images go to Cloudinary, PDFs/text files go to client/public
+                    if content_type.startswith("image/"):
+                        # Images: Use Cloudinary
+                        cloudinary_operations.append((content, file.filename, project_uid, content_type))
+                        public_file_indices.append(i)
+                    else:
+                        # PDFs and text files: Save locally to client/public folder
+                        local_save_operations.append((content, project_uid, file.filename, permission["public"]))
+                        private_file_indices.append(i)
                 else:
-                    # Private files: Save locally to client/public folder
+                    # Private files: Save locally to files/private folder
                     local_save_operations.append((content, project_uid, file.filename, permission["public"]))
                     private_file_indices.append(i)
                 
@@ -372,12 +385,21 @@ class FileUploadService:
             
             for i in range(len(db_records_data)):
                 if i in private_file_indices:
-                    # Private files: Set local path
-                    db_records_data[i]["file_path"] = local_paths[local_path_index]
-                    db_records_data[i]["url"] = None  # No public URL for private files
+                    # Check if this is a public PDF/text file or truly private file
+                    is_public_non_image = db_records_data[i]["permission"] and not processed_files[i]["content_type"].startswith("image/")
+                    
+                    if is_public_non_image:
+                        # Public PDFs/text files: Set local path for LLM access
+                        db_records_data[i]["file_path"] = local_paths[local_path_index]
+                        db_records_data[i]["url"] = local_paths[local_path_index]  # LLM can access this path
+                    else:
+                        # Private files: Set local path, no public URL
+                        db_records_data[i]["file_path"] = local_paths[local_path_index]
+                        db_records_data[i]["url"] = None  # No public URL for private files
+                    
                     local_path_index += 1
                 elif i in public_file_indices:
-                    # Public files: Set Cloudinary URL
+                    # Public images: Set Cloudinary URL
                     db_records_data[i]["url"] = cloudinary_urls[cloudinary_url_index]
                     db_records_data[i]["file_path"] = cloudinary_urls[cloudinary_url_index]  # Use Cloudinary URL as file path
                     cloudinary_url_index += 1

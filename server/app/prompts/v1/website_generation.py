@@ -193,15 +193,16 @@ IMAGE HANDLING:
 - Implement responsive sizing with object-fit classes
 
 UPLOADED FILE HANDLING:
-- PRIORITY: Always use uploaded files when only available in the UPLOADED FILES CONTEXT section
-- PUBLIC FILES: Files marked as public are stored in Cloudinary CDN - use the provided URL directly
-- PRIVATE FILES: Files marked as private are stored locally in client/public/files/{original_filename}
-- FILE REFERENCE: Use original_filename when referencing files in code
-- TEXT CONTENT: If file has text content, use it appropriately in the application
+- PRIORITY: Always use uploaded files when available in the UPLOADED FILES CONTEXT section
+- PUBLIC FILES: Files marked as public are stored in Cloudinary CDN - use the provided URL directly for downloads/display
+- PRIVATE FILES: Files marked as private are for context only (not accessible to users) - use content for understanding, don't create file paths or download links
+- FILE REFERENCE: Use original_filename when referencing public files in code
+- TEXT CONTENT: If file has text content, use it appropriately in the application (especially for private files)
 - FILE INTEGRATION: Integrate uploaded files naturally into the application context
+- SELECTIVE UPDATES: When files are uploaded, only modify content where logically relevant - don't regenerate entire website
 - LOCATION AWARENESS: 
-  * Public files: Use Cloudinary URL for web access
-  * Private files: Reference as /files/{original_filename} in client code
+  * Public files: Use Cloudinary URL for web access, downloads, or display
+  * Private files: Use content for context only - don't reference file paths
 - MANDATORY: Check UPLOADED FILES CONTEXT first before using external images/files
 - SMART LINKING: Match uploaded file names to UI elements (e.g., privacy_policy.pdf → Privacy Policy button link, terms.txt → Terms & Conditions page content)
 - USAGE PRIORITY: Uploaded files > Context images > External CDN images
