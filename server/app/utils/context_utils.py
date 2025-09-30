@@ -6,12 +6,8 @@ import re
 import json
 import requests
 import logging
-import os
-import asyncio
-import aiohttp
-from pathlib import Path
-from typing import List, Dict, Optional, Tuple
-from urllib.parse import urlparse, unquote
+from typing import List, Dict, Optional
+from urllib.parse import urlparse
 from ..services.v1.context_logging import get_logger
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
 
@@ -388,86 +384,3 @@ async def scrape_links(links: list) -> dict:
     results = await get_crawler_results(links, max_concurrent=3, timeout=30, max_pages=1)
     logger.info(f"Scraped results: {results}")
     return results
-
-def get_image_filename_from_url(url: str, index: int) -> str:
-    """Generate safe filename from URL"""
-    try:
-        filename = os.path.basename(unquote(urlparse(url).path))
-        if filename and '.' in filename:
-            return re.sub(r'[^\w\-_\.]', '_', filename)
-        # Fallback with extension detection
-        ext = next((e for e in ['.png', '.jpg', '.jpeg', '.gif', '.webp'] if e in url.lower()), '.jpg')
-        return f"image_{index}{ext}"
-    except:
-        return f"image_{index}.jpg"
-
-async def download_single_image(session, url: str, file_path: Path) -> bool:
-    """Download single image"""
-    try:
-        async with session.get(url, headers={'User-Agent': 'Mozilla/5.0'}) as response:
-            if response.status != 200 or not response.headers.get('content-type', '').startswith('image/'):
-                return False
-            file_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(file_path, 'wb') as f:
-                async for chunk in response.content.iter_chunked(8192):
-                    f.write(chunk)
-            return file_path.exists() and file_path.stat().st_size > 0
-    except:
-        return False
-
-async def download_images_to_folder(image_urls: list, images_folder: Path) -> Dict[str, str]:
-    """Download images concurrently to a specified folder
-    
-    Args:
-        image_urls: List of image URLs to download
-        images_folder: Path to the folder where images should be saved
-        
-    Returns:
-        Dict mapping original URLs to relative file paths
-    """
-    if not image_urls:
-        return {}
-    
-    # Remove duplicates while preserving order
-    unique_urls = list(dict.fromkeys(image_urls))
-    
-    images_folder.mkdir(parents=True, exist_ok=True)
-    downloaded = {}
-    
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
-        for i, url in enumerate(unique_urls, 1):
-            try:
-                filename = get_image_filename_from_url(url, i)
-                file_path = images_folder / filename
-                # Handle duplicates
-                counter = 1
-                while file_path.exists():
-                    stem, suffix = file_path.stem, file_path.suffix
-                    file_path = images_folder / f"{stem}_{counter}{suffix}"
-                    counter += 1
-                
-                if await download_single_image(session, url, file_path):
-                    # Use relative path from images_folder instead of hardcoded path
-                    downloaded[url] = str(file_path.relative_to(images_folder.parent.parent.parent))
-            except Exception as e:
-                logger.error(f"Download failed for {url}: {e}")
-    
-    logger.info(f"Downloaded {len(downloaded)}/{len(unique_urls)} images")
-    return downloaded
-
-async def download_images_background(project_uid: str, image_urls: list, crawled_image_urls: list):
-    """Background image download utility"""
-    try:
-        from app.core.constants import STATIC_FILES_PATH
-        images_folder = Path(STATIC_FILES_PATH) / project_uid / "files" / "public" / "images"
-        
-        # Combine and deduplicate URLs before passing to download function
-        all_urls = list(set(image_urls + crawled_image_urls))
-        
-        downloaded = await download_images_to_folder(all_urls, images_folder)
-        logger.info(f"Background download completed: {len(downloaded)} images saved to {project_uid}")
-        return downloaded
-    except Exception as e:
-        logger.error(f"Background download failed for {project_uid}: {e}")
-        return {}
-
