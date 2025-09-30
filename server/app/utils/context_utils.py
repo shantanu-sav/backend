@@ -415,17 +415,27 @@ async def download_single_image(session, url: str, file_path: Path) -> bool:
     except:
         return False
 
-async def download_images_to_folder(image_urls: list, crawled_image_urls: list, images_folder: Path) -> Dict[str, str]:
-    """Download images concurrently"""
-    all_urls = list(set(image_urls + crawled_image_urls))
-    if not all_urls:
+async def download_images_to_folder(image_urls: list, images_folder: Path) -> Dict[str, str]:
+    """Download images concurrently to a specified folder
+    
+    Args:
+        image_urls: List of image URLs to download
+        images_folder: Path to the folder where images should be saved
+        
+    Returns:
+        Dict mapping original URLs to relative file paths
+    """
+    if not image_urls:
         return {}
+    
+    # Remove duplicates while preserving order
+    unique_urls = list(dict.fromkeys(image_urls))
     
     images_folder.mkdir(parents=True, exist_ok=True)
     downloaded = {}
     
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
-        for i, url in enumerate(all_urls, 1):
+        for i, url in enumerate(unique_urls, 1):
             try:
                 filename = get_image_filename_from_url(url, i)
                 file_path = images_folder / filename
@@ -437,11 +447,12 @@ async def download_images_to_folder(image_urls: list, crawled_image_urls: list, 
                     counter += 1
                 
                 if await download_single_image(session, url, file_path):
-                    downloaded[url] = f"files/public/images/{file_path.name}"
+                    # Use relative path from images_folder instead of hardcoded path
+                    downloaded[url] = str(file_path.relative_to(images_folder.parent.parent.parent))
             except Exception as e:
                 logger.error(f"Download failed for {url}: {e}")
     
-    logger.info(f"Downloaded {len(downloaded)}/{len(all_urls)} images")
+    logger.info(f"Downloaded {len(downloaded)}/{len(unique_urls)} images")
     return downloaded
 
 async def download_images_background(project_uid: str, image_urls: list, crawled_image_urls: list):
@@ -449,7 +460,11 @@ async def download_images_background(project_uid: str, image_urls: list, crawled
     try:
         from app.core.constants import STATIC_FILES_PATH
         images_folder = Path(STATIC_FILES_PATH) / project_uid / "files" / "public" / "images"
-        downloaded = await download_images_to_folder(image_urls, crawled_image_urls, images_folder)
+        
+        # Combine and deduplicate URLs before passing to download function
+        all_urls = list(set(image_urls + crawled_image_urls))
+        
+        downloaded = await download_images_to_folder(all_urls, images_folder)
         logger.info(f"Background download completed: {len(downloaded)} images saved to {project_uid}")
         return downloaded
     except Exception as e:
