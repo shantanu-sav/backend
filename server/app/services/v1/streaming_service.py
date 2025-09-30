@@ -479,7 +479,7 @@ class StreamingService:
                 "event": "error2",
                 "data": {
                     "message_id": getattr(parser, 'message_id', 'unknown'),
-                    "content": f"Generation failed: {str(e)}",
+                    "content": f"Generation failed:",
                     "is_done": True,
                     "error": True,
                     "ischat": ischat,
