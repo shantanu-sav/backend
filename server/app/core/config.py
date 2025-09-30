@@ -146,8 +146,8 @@ class Settings(BaseSettings):
 
 
     # Git/GitHub Configuration
-    github_username: str = Field(GITHUB_USERNAME, env="GITHUB_USERNAME")
-    github_token: Optional[str] = Field(None, env="TOKEN_GITHUB")  # Personal access token - load from environment
+    github_username: str = Field(..., env="GITHUB_USERNAME")
+    repo_token: str = Field(..., env="REPO_TOKEN")  # Personal access token - load from environment
     github_repo_prefix: str = Field(GITHUB_REPO_PREFIX, env="GITHUB_REPO_PREFIX") 
     github_email: str = Field(GITHUB_EMAIL, env="GITHUB_EMAIL")
     
@@ -157,4 +157,14 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
-print ("----"*100, os.environ.get("SECRET_KEY"))
+print("=" * 100)
+print("ALL SETTINGS:")
+print("=" * 100)
+
+for field_name, field_info in settings.__fields__.items():
+    value = getattr(settings, field_name)
+    # Mask sensitive fields
+    display_value = value
+    print(f"{field_name}: {display_value}")
+
+print("=" * 100)

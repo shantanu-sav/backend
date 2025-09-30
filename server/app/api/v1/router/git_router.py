@@ -23,8 +23,8 @@ async def test_github_connection():
         config_info = {
             "github_username": settings.github_username,
             "github_repo_prefix": settings.github_repo_prefix,
-            "token_configured": bool(settings.github_token),
-            "token_length": len(settings.github_token) if settings.github_token else 0
+            "token_configured": bool(settings.repo_token),
+            "token_length": len(settings.repo_token) if settings.repo_token else 0
         }
         
         # Test basic GitHub API connectivity
