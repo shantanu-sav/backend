@@ -252,7 +252,7 @@ class StreamingService:
             # Generic streaming loop
             while True:
                 try:
-                    event = await asyncio.wait_for(queue.get(), timeout=1.0)
+                    event = await asyncio.wait_for(queue.get(), timeout=1.5)
                     
                     if event["type"] == "token":
                         # Accumulate AI response content for memory (for both chat and implementation modes)
@@ -274,6 +274,7 @@ class StreamingService:
                     
                     elif event["type"] == "done":
                         # Save conversation to appropriate phase based on mode
+                        logger.info("✅ Generation done - finalizing")
                         if project_uid and ai_response_content.strip():
                             try:
                                 if ischat:
@@ -324,6 +325,7 @@ class StreamingService:
                                 }
                             }
                         else:
+                            logger.info("✅ Generation complete - get_final_result")
                             # Implementation mode - generate and save files
                             final_result = parser.get_final_result()
                             
@@ -332,11 +334,12 @@ class StreamingService:
                             # Save artifact files to project folder (not streamed)
                             files_saved = 0
                             if final_result['artifact'] and project_uid:
-                                logger.info(f"💾 Saving Artifacts {len(final_result['artifact'])} files")
-                                project_path = await StreamingService._save_artifact_files(final_result['artifact'], project_uid)
+                                logger.info(f"💾 Saving Artifacts for {project_uid} {len(final_result['artifact'])} files")
+                                project_path, saved_files = await StreamingService._save_artifact_files(final_result['artifact'], project_uid)
                                 logger.info(f"💾 Saved artifacts to {project_path}")
                                 files_saved = len(final_result['artifact'])
-                            
+                            else:   
+                                logger.error(f"No artifacts to save for {project_uid}")
                             # Send final completion event
                             final_completion_event = parser.get_completion_event(project_uid, files_saved)
                             final_completion_event["data"]["ischat"] = False
@@ -360,13 +363,27 @@ class StreamingService:
                         yield f"data: {json.dumps(error_event)}\n\n"
                         break
                         
-                except asyncio.TimeoutError:
+                except asyncio.TimeoutError as e:
+                    logger.info("✅ Generation task  - EXITING LOOP", exc_info=True)
                     if generation_task.done():
+                        logger.info("✅ Generation task completed BREAKING")
+                        result = generation_task.result()
+                        print("Task finished despite timeout:", result)
                         break
                     continue
             
             await generation_task
-            
+            logger.info("✅ Generation task fully awaited")
+            if project_path and project_uid:
+                logger.info(f"🔚 Generation finished with project path updating GIT: {project_path}")
+                # Future-proof: Non-blocking Git integration (background task)
+                logger.info(f"🔄 Starting background Git operations for {project_uid}")
+                base_dir = Path(STATIC_FILES_PATH) / project_uid
+                
+                await StreamingService._git_integration_async(project_uid, base_dir, saved_files)
+                
+                logger.info(f"🔄 Background Git operations started for {project_uid}")
+
         except Exception as e:
             logger.error(f"💥 Stream generation failed: {e}")
             error_event = {
@@ -419,7 +436,7 @@ class StreamingService:
                     logger.error(f"❌ Deployment failed: {result['error']}")
 
             #update the project table with preview url if deployment successful
-            if project_uid:
+            if project_uid and project_path:
                 try:
                     logger.info(f"Updating project {project_uid} with preview URL with {user_id}")
                     
@@ -443,6 +460,20 @@ class StreamingService:
 
                 finally:
                     db.close()
+            else:
+                logger.info(f"Skipping project update - no valid project_path ")
+                error_event = {
+                "event": "error2",
+                "data": {
+                    "message_id": getattr(parser, 'message_id', 'unknown'),
+                    "content": f"Generation failed: {str(e)}",
+                    "is_done": True,
+                    "error": True,
+                    "ischat": ischat,
+                    "project_uid": project_uid
+                            }
+                        }
+                yield f"data: {json.dumps(error_event)}\n\n"
                                         
             final_done_event = {
                 "event": "done",
@@ -528,15 +559,9 @@ class StreamingService:
                 
                 logger.info(f"🎉 Project created: {base_dir}")
                 
-                # Future-proof: Non-blocking Git integration (background task)
-                logger.info(f"🔄 Starting background Git operations for {project_uid}")
-                asyncio.create_task(
-                    StreamingService._git_integration_async(project_uid, base_dir, saved_files)
-                )
-                
             else:
                 logger.error(f"❌ No files saved for project {project_uid}")
-            return base_dir
+            return base_dir , saved_files
         except Exception as e:
             logger.error(f"Failed to save files: {e}")
             raise e
