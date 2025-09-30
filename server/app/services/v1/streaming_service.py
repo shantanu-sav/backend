@@ -129,20 +129,32 @@ class StreamingService:
             if file_records:
                 files_context = "UPLOADED FILES CONTEXT:\n\n"
                 for file_record in file_records:
-                    # Determine file location and usage based on permission
+                    # Determine file location and usage based on permission and file type
                     if file_record.permission:
-                        # Public file - stored in Cloudinary
-                        location_info = f"LOCATION: Cloudinary CDN (Public Access)\n URL: {file_record.url}\n USAGE: Use this Cloudinary URL for linking in websites and public access"
+                        # Check if it's an image (Cloudinary) or PDF/text (local client/public)
+                        if file_record.url and file_record.url.startswith("https://res.cloudinary.com"):
+                            # Public images via Cloudinary
+                            location_info = f"PUBLIC IMAGE - Available via Cloudinary\n Cloudinary URL: {file_record.url}\n USAGE: Use this URL for displaying images in the app"
+                        else:
+                            # Public PDFs/text files in client/public folder - accessible via local path
+                            local_path = f"/{file_record.original_filename}"
+                            location_info = f"PUBLIC FILE - Available locally\n Local path: {local_path}\n USAGE: Use this path for downloads, links, or access in the app"
                     else:
-                        # Private file - stored locally
-                        location_info = f"LOCATION: Local server at client/public/files/{file_record.original_filename}\n ACCESS: Private file stored in client/public folder\n USAGE: Reference as local asset in project structure"
+                        # Private file - for context only, not accessible
+                        location_info = f"PRIVATE FILE - For context only (not accessible to users)\n USAGE: Use the content below for understanding/context, but don't create download links or display paths"
                     
                     files_context += f"--- FILE: {file_record.original_filename} ---\n"
                     files_context += f"{location_info}\n"
                     
-                    # Add file content if available
-                    if file_record.text:
+                    # Add file content - especially important for private files (context only)
+                    if file_record.text and file_record.text.strip():
                         files_context += f"📝 CONTENT:\n{file_record.text}\n\n"
+                    else:
+                        # For private files, always mention content availability
+                        if not file_record.permission:
+                            files_context += f"📝 CONTENT: No text content extracted (image or binary file)\n\n"
+                        else:
+                            files_context += f"📝 CONTENT: No text content available\n\n"
                 
                 logger.info(f"📄 Loaded {len(file_records)} uploaded files for project {project_uid}")
             else:
