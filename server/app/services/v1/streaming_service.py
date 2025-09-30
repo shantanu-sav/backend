@@ -30,6 +30,9 @@ from app.services.v1.project_service import ProjectService
 from app.models.project import Project
 from app.models.files_upload import FileUpload
 
+# Import database service
+from app.services.v1.project_database_service import project_database_service
+
 
 logger = logging.getLogger(__name__)
 
@@ -600,11 +603,15 @@ class StreamingService:
             
             if github_result['success']:
                 logger.info(f"✅ GitHub integration successful for {project_uid}: {github_result['repo_url']}")
+                
+                # Trigger database setup after successful GitHub repo creation
+                ##asyncio.create_task(project_database_service.setup_after_github_creation(project_uid))
             else:
                 logger.warning(f"⚠️ GitHub integration failed for {project_uid}: {github_result.get('error')}")
                 
         except Exception as e:
             logger.error(f"❌ GitHub integration error for {project_uid}: {e}")
+
 
     @staticmethod
     async def get_conversation_history(memory_key: str, project_uid: str = None) -> dict:
