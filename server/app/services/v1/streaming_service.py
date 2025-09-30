@@ -267,6 +267,7 @@ class StreamingService:
                     event = await asyncio.wait_for(queue.get(), timeout=1.5)
                     
                     if event["type"] == "token":
+                        logger.debug(f"🔹 Token: Event")
                         # Accumulate AI response content for memory (for both chat and implementation modes)
                         ai_response_content += event["content"]
                         
