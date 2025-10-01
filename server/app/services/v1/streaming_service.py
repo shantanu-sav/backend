@@ -538,6 +538,9 @@ class StreamingService:
             files_dir_private = base_dir / "files" / "private" / "images"
             files_dir_private.mkdir(parents=True, exist_ok=True)
 
+            if base_dir is None or not base_dir.exists():
+                logger.error(f"Invalid base directory for saving files: {base_dir}")
+            
             saved_files = []
             
             logger.info(f"💾 Saving {len(files)} files for project {project_uid}")
@@ -579,6 +582,10 @@ class StreamingService:
                 
             else:
                 logger.error(f"❌ No files saved for project {project_uid}")
+                logger.warning("No files were saved")
+            
+            if base_dir is None or not base_dir.exists():
+                logger.error(f"Invalid base directory after saving files: {base_dir}")
             return base_dir , saved_files
         except Exception as e:
             logger.error(f"Failed to save files: {e}")
