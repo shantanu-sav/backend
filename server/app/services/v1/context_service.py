@@ -22,7 +22,6 @@ from app.utils.context_utils import (
     scrape_links
 )
 # logger = logging.getLogger(__name__)
-import logging
 
 # Configure basic logging to a file
 from .context_logging import *
@@ -180,7 +179,7 @@ class ContextService:
 
             # Store questions in memory service (context history is handled automatically)
             memory_service.add_conversation_turn(
-                user_message=formatted_question_prompt,
+                user_message="Generated follow-up questions based on business context.",
                 ai_response=str(parsed_once_questions),
                 project_uid=project_uid,
                 project_id=project_id,
