@@ -191,7 +191,11 @@ async def get_generated_content(
         project_service = ProjectService(db)
         user_id = service.get_user_from_user_info(user_info).id        
         project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
-
+        if not project:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Project not found"
+            )
         #fetch this data from project table
         project_id = project.id
         preview_url = project.preview_url
@@ -219,10 +223,6 @@ async def get_generated_content(
             "created_at": chat_record.created_at.isoformat(),
             "updated_at": chat_record.updated_at.isoformat()
         }
-        
     except Exception as e:
-        logger.error(f"Error fetching project {project_uid}: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to fetch project data"
-        )
+        logger.error(f"Error Processing project {project_uid}: {e} type: {type(e)}")
+        raise e
