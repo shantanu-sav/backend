@@ -117,6 +117,7 @@ class StreamingService:
         chat_mode_content = ""  # Track chat mode content for JSON
         screenshot_service = ScreenshotService()  # Initialize screenshot service
         files_context = ""  # Load files context
+        logger.info(f"Stream: User ID {user_id} | Model: {model} | Project: {project_uid} | Chat: {ischat} | len(files): {len(files)}")
 
         if len(files) > 0:
             project_service = ProjectService(db)
@@ -134,11 +135,13 @@ class StreamingService:
                         # Check if it's an image (Cloudinary) or PDF/text (local client/public)
                         if file_record.url and file_record.url.startswith("https://res.cloudinary.com"):
                             # Public images via Cloudinary
+                            logger.debug(f"File {file_record.original_filename} is a Cloudinary image")
                             location_info = f"PUBLIC IMAGE - Available via Cloudinary\n Cloudinary URL: {file_record.url}\n USAGE: Use this URL for displaying images in the app"
                         else:
                             # Public PDFs/text files in client/public folder - accessible via local path
                             local_path = f"/{file_record.original_filename}"
                             location_info = f"PUBLIC FILE - Available locally\n Local path: {local_path}\n USAGE: Use this path for downloads, links, or access in the app"
+                            logger.debug(f"File {file_record.original_filename} is a public file in client/public")
                     else:
                         # Private file - for context only, not accessible
                         location_info = f"PRIVATE FILE - For context only (not accessible to users)\n USAGE: Use the content below for understanding/context, but don't create download links or display paths"
@@ -161,6 +164,7 @@ class StreamingService:
                 logger.warning(f"⚠️ No file records found for project {project.id} with file IDs: {files}")
 
             # add files context to memory as FILES phase
+            logger.info(f"prompt from the user: {prompt}   | files_context: {files_context}")
             memory_service.add_conversation_turn(
                                         user_message=prompt,
                                         ai_response=files_context,

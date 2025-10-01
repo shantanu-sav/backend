@@ -122,7 +122,7 @@ class ChatHistoryService:
             if record:
                 return record
             else:
-                return {"chat_history": []}
+                return None
         
         except Exception as e:
             logger.error(f"Get chat history error: {e}")

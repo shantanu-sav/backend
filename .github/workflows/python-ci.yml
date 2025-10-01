@@ -68,6 +68,7 @@ jobs:
       INTERNAL_API_KEY : ${{ secrets.INTERNAL_API_KEY }}
       NEON_API_KEY : ${{ secrets.NEON_API_KEY }}
       NEON_ORG_ID : ${{ secrets.NEON_ORG_ID }}
+      REPO_TOKEN : ${{ secrets.REPO_TOKEN }}
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
