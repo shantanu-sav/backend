@@ -359,6 +359,152 @@ class ProjectSnapshotService:
                 "branch": "unknown",
                 "error": str(e)
             }
+    
+    async def delete_snapshot(
+        self,
+        snapshot_uid: str,
+        project_uid: str,
+        user_id: int
+    ) -> Optional[Dict]:
+        """
+        Delete a snapshot - removes both Git branch and database record
+        
+        Args:
+            snapshot_uid: Unique identifier of the snapshot to delete
+            project_uid: Project unique identifier for additional validation
+            user_id: ID of the user requesting deletion (for authorization)
+            
+        Returns:
+            Dict with deletion status or None if failed
+        """
+        try:
+            logger.info(f"🗑️ Deleting snapshot: {snapshot_uid} from project {project_uid}")
+            
+            # Find the snapshot record with project validation
+            snapshot = self.db.query(ProjectSnapshot).filter(
+                ProjectSnapshot.snapshot_uid == snapshot_uid,
+                ProjectSnapshot.project_uid == project_uid
+            ).first()
+            
+            if not snapshot:
+                logger.error(f"❌ Snapshot {snapshot_uid} not found in project {project_uid}")
+                return None
+            
+            # Check if user owns this snapshot (security check)
+            if snapshot.created_by_id != user_id:
+                logger.error(f"❌ User {user_id} not authorized to delete snapshot {snapshot_uid}")
+                return None
+            
+            # Verify project_uid matches (additional security)
+            if snapshot.project_uid != project_uid:
+                logger.error(f"❌ Project UID mismatch: expected {project_uid}, found {snapshot.project_uid}")
+                return None
+            
+            git_branch = snapshot.git_branch
+            git_branch_deleted = False
+            database_record_deleted = False
+            
+            # Delete Git branch if it exists
+            if git_branch:
+                try:
+                    project_path = Path(STATIC_FILES_PATH) / project_uid
+                    if project_path.exists() and (project_path / ".git").exists():
+                        git_branch_deleted = await self._delete_git_branch(project_path, git_branch)
+                    else:
+                        logger.warning(f"⚠️ Git repository not found for project {project_uid}")
+                        git_branch_deleted = True  # Consider as deleted if repo doesn't exist
+                except Exception as e:
+                    logger.error(f"❌ Failed to delete Git branch {git_branch}: {e}")
+                    git_branch_deleted = False
+            else:
+                git_branch_deleted = True  # No branch to delete
+            
+            # Delete database record
+            try:
+                self.db.delete(snapshot)
+                self.db.commit()
+                database_record_deleted = True
+                logger.info(f"✅ Deleted snapshot database record: {snapshot_uid}")
+            except Exception as e:
+                logger.error(f"❌ Failed to delete snapshot database record: {e}")
+                self.db.rollback()
+                database_record_deleted = False
+            
+            success = git_branch_deleted and database_record_deleted
+            
+            logger.info(f"🗑️ Snapshot deletion completed: {snapshot_uid} | Git: {git_branch_deleted} | DB: {database_record_deleted}")
+            
+            return {
+                "success": success,
+                "snapshot_uid": snapshot_uid,
+                "git_branch": git_branch,
+                "git_branch_deleted": git_branch_deleted,
+                "database_record_deleted": database_record_deleted
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to delete snapshot {snapshot_uid}: {e}")
+            try:
+                self.db.rollback()
+            except:
+                pass
+            return None
+    
+    async def _delete_git_branch(self, project_path: Path, branch_name: str) -> bool:
+        """
+        Delete a Git branch from the repository
+        
+        Args:
+            project_path: Path to the project Git repository
+            branch_name: Name of the branch to delete
+            
+        Returns:
+            bool: True if successful, False otherwise
+        """
+        try:
+            result = await asyncio.to_thread(self._delete_git_branch_sync, project_path, branch_name)
+            return result
+        except Exception as e:
+            logger.error(f"❌ Git branch deletion failed: {e}")
+            return False
+    
+    def _delete_git_branch_sync(self, project_path: Path, branch_name: str) -> bool:
+        """
+        Synchronously delete a Git branch
+        """
+        try:
+            from git import Repo
+            
+            repo = Repo(project_path)
+            
+            # Check if branch exists
+            if branch_name not in [b.name for b in repo.heads]:
+                logger.info(f"ℹ️ Branch '{branch_name}' doesn't exist - considering as deleted")
+                return True
+            
+            # Delete the branch reference
+            branch = repo.heads[branch_name]
+            repo.delete_head(branch, force=True)
+            
+            # Also delete the physical reference file
+            ref_path = project_path / ".git" / "refs" / "heads" / branch_name
+            if ref_path.exists():
+                ref_path.unlink()
+            
+            # Delete from remote if it exists there
+            try:
+                repo.remote('origin').push(f":refs/heads/{branch_name}")
+                logger.info(f"🚀 Deleted branch '{branch_name}' from remote")
+            except Exception as push_error:
+                logger.warning(f"⚠️ Failed to delete branch from remote: {push_error}")
+                # Continue - local deletion is more important
+            
+            logger.info(f"✅ Deleted Git branch: {branch_name}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ Git branch deletion error: {e}")
+            return False
 
 
 def get_snapshot_service(db: Session) -> ProjectSnapshotService:

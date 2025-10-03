@@ -47,6 +47,26 @@ class CreateSnapshotResponse(BaseModel):
         }
 
 
+class DeleteSnapshotResponse(BaseModel):
+    """Response model for snapshot deletion"""
+    success: bool = Field(..., description="Whether the snapshot was deleted successfully")
+    message: str = Field(..., description="Human-readable result message")
+    snapshot_uid: str = Field(..., description="Unique identifier of the deleted snapshot")
+    git_branch_deleted: bool = Field(..., description="Whether the Git branch was deleted")
+    database_record_deleted: bool = Field(..., description="Whether the database record was deleted")
+
+    class Config:
+        schema_extra = {
+            "example": {
+                "success": True,
+                "message": "Snapshot 'dev_backup_2' deleted successfully",
+                "snapshot_uid": "a1b2c3d4",
+                "git_branch_deleted": True,
+                "database_record_deleted": True
+            }
+        }
+
+
 class SnapshotHealthResponse(BaseModel):
     """Response model for snapshot service health check"""
     service: str = Field(..., description="Service name")
@@ -62,6 +82,7 @@ class SnapshotHealthResponse(BaseModel):
                 "version": "1.0.0",
                 "features": [
                     "create_snapshots",
+                    "delete_snapshots",
                     "git_backup_branches",
                     "chat_history_capture",
                     "context_capture"
