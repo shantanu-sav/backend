@@ -1,0 +1,366 @@
+"""
+Project Snapshot Service - Clean and reliable snapshot creation
+"""
+import asyncio
+import json
+import logging
+from datetime import datetime
+from typing import Dict, Optional
+from pathlib import Path
+from sqlalchemy.orm import Session
+
+from app.models.snapshot import ProjectSnapshot, SnapshotStatus, SnapshotTrigger
+from app.models.project import Project
+from app.models.chat_history import ChatHistory
+from app.services.v1.git_service import git_service
+from app.core.constants import STATIC_FILES_PATH
+
+logger = logging.getLogger(__name__)
+
+
+class ProjectSnapshotService:
+    """
+    Clean and reliable snapshot creation service
+    """
+    
+    def __init__(self, db: Session):
+        self.db = db
+    
+    async def create_snapshot(
+        self,
+        project_id: int,
+        project_uid: str,
+        workspace_id: int,
+        user_id: int,
+        snapshot_name: str,
+        trigger: SnapshotTrigger = SnapshotTrigger.USER_ACTION
+    ) -> Optional[ProjectSnapshot]:
+        """
+        Create a clean, reliable snapshot with Git branch backup
+        
+        Steps:
+        1. Validate project exists
+        2. Create Git branch (dev_backup_X)
+        3. Capture chat history
+        4. Capture context history  
+        5. Save snapshot record
+        """
+        start_time = datetime.utcnow()
+        
+        try:
+            logger.info(f"🔄 Creating snapshot '{snapshot_name}' for project {project_uid}")
+            
+            # Step 1: Validate project exists
+            project = self.db.query(Project).filter(Project.id == project_id).first()
+            if not project:
+                logger.error(f"❌ Project {project_id} not found")
+                return None
+            
+            # Step 2: Create snapshot record (status: CREATING)
+            snapshot = ProjectSnapshot(
+                project_id=project_id,
+                project_uid=project_uid,
+                workspace_id=workspace_id,
+                snapshot_name=snapshot_name,
+                trigger=trigger,
+                created_by_id=user_id,
+                status=SnapshotStatus.CREATING
+            )
+            
+            self.db.add(snapshot)
+            self.db.flush()  # Get the ID
+            snapshot_id = snapshot.id
+            
+            logger.info(f"📝 Created snapshot record: {snapshot.snapshot_uid}")
+            
+            # Step 3: Create Git backup branch
+            git_branch_name = await self._create_git_backup_branch(project_uid)
+            if git_branch_name:
+                snapshot.git_branch = git_branch_name
+                logger.info(f"🌿 Created Git backup branch: {git_branch_name}")
+            else:
+                logger.warning(f"⚠️ Failed to create Git backup branch for {project_uid}")
+            
+            # Step 4: Capture chat history
+            try:
+                chat_data = await self._capture_chat_history(project_id, user_id, workspace_id)
+                snapshot.chat_history = chat_data
+                logger.info(f"💬 Captured chat history: {len(chat_data.get('messages', []))} messages")
+            except Exception as e:
+                logger.warning(f"⚠️ Failed to capture chat history: {e}")
+                snapshot.chat_history = {"messages": [], "error": str(e)}
+            
+            # Step 5: Capture context history
+            try:
+                context_data = await self._capture_context_history(project_uid)
+                snapshot.context = context_data
+                logger.info(f"🧠 Captured context history")
+            except Exception as e:
+                logger.warning(f"⚠️ Failed to capture context: {e}")
+                snapshot.context = {"context": "", "error": str(e)}
+            
+            # Step 6: Update Git commit info if available
+            try:
+                git_info = await self._get_current_git_info(project_uid)
+                if git_info:
+                    snapshot.git_commit_hash = git_info.get('commit_hash')
+                    logger.info(f"📄 Captured Git commit: {git_info.get('commit_hash', 'unknown')[:8]}")
+            except Exception as e:
+                logger.warning(f"⚠️ Failed to capture Git info: {e}")
+            
+            # Step 7: Mark as completed
+            end_time = datetime.utcnow()
+            duration_ms = int((end_time - start_time).total_seconds() * 1000)
+            
+            snapshot.status = SnapshotStatus.COMPLETED
+            snapshot.is_restorable = True
+            
+            self.db.commit()
+            
+            logger.info(f"✅ Snapshot '{snapshot_name}' created successfully in {duration_ms}ms")
+            logger.info(f"📊 Snapshot ID: {snapshot.snapshot_uid} | Git Branch: {git_branch_name}")
+            
+            return snapshot
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to create snapshot: {e}")
+            
+            # Mark snapshot as failed if it exists
+            try:
+                if 'snapshot' in locals() and snapshot:
+                    snapshot.status = SnapshotStatus.FAILED
+                    self.db.commit()
+            except:
+                pass
+            
+            # Rollback database changes
+            try:
+                self.db.rollback()
+            except:
+                pass
+            
+            return None
+    
+    async def _create_git_backup_branch(self, project_uid: str) -> Optional[str]:
+        """
+        Create a new Git backup branch from development branch
+        Returns branch name like 'dev_backup_1', 'dev_backup_2', etc.
+        """
+        try:
+            project_path = Path(STATIC_FILES_PATH) / project_uid
+            
+            if not project_path.exists() or not (project_path / ".git").exists():
+                logger.warning(f"⚠️ No Git repository found for project {project_uid}")
+                return None
+            
+            # Generate unique backup branch name
+            branch_name = await self._generate_backup_branch_name(project_path)
+            
+            # Create branch from development using git service
+            result = await asyncio.to_thread(self._create_branch_from_development, project_path, branch_name)
+            
+            if result['success']:
+                return branch_name
+            else:
+                logger.error(f"❌ Failed to create backup branch: {result.get('error')}")
+                return None
+                
+        except Exception as e:
+            logger.error(f"❌ Git backup branch creation failed: {e}")
+            return None
+    
+    def _create_branch_from_development(self, project_path: Path, branch_name: str) -> Dict:
+        """
+        Simply create a new branch from development branch - no commits, no switching
+        """
+        try:
+            from git import Repo
+            
+            repo = Repo(project_path)
+            
+            # Ensure development branch exists
+            if 'development' in [h.name for h in repo.heads]:
+                development_branch = repo.heads.development
+                
+                # Create new backup branch from development branch commit
+                backup_branch = repo.create_head(branch_name, development_branch.commit)
+                
+                # Force persist the branch reference to disk (.git/refs/heads/)
+                # This is crucial - GitPython sometimes keeps references in memory only
+                ref_path = project_path / ".git" / "refs" / "heads" / branch_name
+                ref_path.write_text(development_branch.commit.hexsha + "\n", encoding='utf-8')
+                
+                # No cache clearing needed - direct file write is sufficient
+                
+                # Verify branch was written to disk (simple check)
+                if ref_path.exists():
+                    logger.info(f"✅ Created and persisted backup branch '{branch_name}' from development")
+                    logger.info(f"💾 Branch reference written to: {ref_path}")
+                    
+                    # Push to remote for GitHub visibility
+                    try:
+                        repo.remote('origin').push(f"refs/heads/{branch_name}")
+                        logger.info(f"🚀 Pushed to GitHub")
+                    except:
+                        pass
+                    
+                    return {
+                        "success": True,
+                        "branch_name": branch_name,
+                        "commit_hash": development_branch.commit.hexsha
+                    }
+            else:
+                return {"success": False, "error": "Development branch not found"}
+                
+        except ImportError as e:
+            logger.error(f"❌ GitPython not installed: {e}")
+            return {"success": False, "error": "GitPython library not available"}
+        except Exception as e:
+            logger.error(f"❌ Branch creation error: {e}")
+            logger.error(f"🔍 Project path: {project_path}")
+            logger.error(f"🔍 Git repo exists: {(project_path / '.git').exists()}")
+            return {"success": False, "error": str(e)}
+    
+    async def _generate_backup_branch_name(self, project_path: Path) -> str:
+        """
+        Generate unique backup branch name (dev_backup_1, dev_backup_2, etc.)
+        """
+        try:
+            from git import Repo
+            
+            repo = Repo(project_path)
+            existing_branches = [branch.name for branch in repo.branches]
+            
+            # Find highest numbered backup branch
+            backup_num = 1
+            while f"dev_backup_{backup_num}" in existing_branches:
+                backup_num += 1
+            
+            return f"dev_backup_{backup_num}"
+            
+        except Exception as e:
+            logger.error(f"❌ Branch name generation error: {e}")
+            # Fallback to timestamp-based name
+            timestamp = int(datetime.utcnow().timestamp())
+            return f"dev_backup_{timestamp}"
+    
+    async def _capture_chat_history(self, project_id: int, user_id: int, workspace_id: int) -> Dict:
+        """
+        Capture chat history from chat_history table
+        """
+        try:
+            # Query chat history for this project
+            chat_record = self.db.query(ChatHistory).filter(
+                ChatHistory.project_id == project_id,
+                ChatHistory.user_id == user_id,
+                ChatHistory.workspace_id == workspace_id
+            ).first()
+            
+            if chat_record and chat_record.chat_history:
+                chat_data = chat_record.chat_history
+                
+                # Ensure it's a proper dict with messages
+                if isinstance(chat_data, dict):
+                    messages = chat_data.get('chat_history', [])
+                    
+                    return {
+                        "messages": messages,
+                        "total_messages": len(messages),
+                        "captured_at": datetime.utcnow().isoformat(),
+                        "source": "chat_history_table"
+                    }
+            
+            logger.info(f"📝 No chat history found for project {project_id}")
+            return {
+                "messages": [],
+                "total_messages": 0,
+                "captured_at": datetime.utcnow().isoformat(),
+                "source": "empty"
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Chat history capture failed: {e}")
+            return {
+                "messages": [],
+                "error": str(e),
+                "captured_at": datetime.utcnow().isoformat()
+            }
+    
+    async def _capture_context_history(self, project_uid: str) -> Dict:
+        """
+        Capture context from memory service
+        """
+        try:
+            from app.services.v1.memory_service import memory_service
+            
+            # Get all phases memory
+            all_phases_context = memory_service.get_all_phases_memory(project_uid)
+            
+            # Get memory stats
+            memory_stats = memory_service.get_memory_stats()
+            
+            return {
+                "context": all_phases_context,
+                "stats": memory_stats,
+                "captured_at": datetime.utcnow().isoformat(),
+                "source": "memory_service"
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Context capture failed: {e}")
+            return {
+                "context": "",
+                "error": str(e),
+                "captured_at": datetime.utcnow().isoformat()
+            }
+    
+    async def _get_current_git_info(self, project_uid: str) -> Optional[Dict]:
+        """
+        Get current Git commit information
+        """
+        try:
+            project_path = Path(STATIC_FILES_PATH) / project_uid
+            
+            if not (project_path / ".git").exists():
+                return None
+            
+            result = await asyncio.to_thread(self._get_git_info_sync, project_path)
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ Git info capture failed: {e}")
+            return None
+    
+    def _get_git_info_sync(self, project_path: Path) -> Dict:
+        """
+        Synchronously get Git information
+        """
+        try:
+            from git import Repo
+            
+            repo = Repo(project_path)
+            
+            # Get current commit
+            current_commit = repo.head.commit
+            current_branch = repo.active_branch.name
+            
+            return {
+                "commit_hash": current_commit.hexsha,
+                "branch": current_branch,
+                "commit_message": current_commit.message.strip(),
+                "author": str(current_commit.author),
+                "committed_date": current_commit.committed_datetime.isoformat()
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Git info sync failed: {e}")
+            return {
+                "commit_hash": None,
+                "branch": "unknown",
+                "error": str(e)
+            }
+
+
+def get_snapshot_service(db: Session) -> ProjectSnapshotService:
+    """Get snapshot service instance"""
+    return ProjectSnapshotService(db)
