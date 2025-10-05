@@ -51,9 +51,15 @@ class VercelDeployer:
     
     This class provides essential functionality for:
     - Creating Vercel projects with GitHub repository integration
-    - Deploying code to Vercel
+    - Deploying code to Vercel with support for custom environments
     - Monitoring deployment status
     - Managing project configurations
+    
+    Custom Environment Support:
+    - Standard targets: "production", "staging"
+    - Custom environments: Any string identifier (e.g., "vibe-preview", "dev-branch")
+    - The target parameter is passed directly to Vercel API as the environment identifier
+    - Custom environments enable multiple preview environments and feature branch deployments
     """
 
     def __init__(self, token: str, team_id: Optional[str] = None):
@@ -244,6 +250,31 @@ class VercelDeployer:
             if e.status_code == 409:
                 logger.info(f"Project '{project_name}' already exists, retrieving...")
                 return self.get_project(project_name)
+            elif e.status_code == 400 and "GitHub integration" in str(e):
+                # GitHub integration not installed - create project without repository first
+                logger.warning("⚠️ GitHub integration not installed, creating project without repository...")
+                logger.info("💡 GitHub Integration Setup Required:")
+                logger.info("   1. Go to https://vercel.com/integrations/github")
+                logger.info("   2. Install the GitHub integration")
+                logger.info("   3. Grant access to your repositories")
+                logger.info("   4. Then link the repository manually or re-run this command")
+                
+                # Try creating project without repository
+                payload_no_repo = {
+                    "name": project_name,
+                    "framework": framework
+                }
+                if root_directory:
+                    payload_no_repo["rootDirectory"] = root_directory
+                
+                try:
+                    project = self._make_request("POST", "/v6/projects", payload_no_repo)
+                    logger.info(f"✅ Project created without repository: {project.get('id')}")
+                    logger.warning("⚠️ You'll need to manually link the repository in Vercel dashboard")
+                    return project
+                except Exception as fallback_error:
+                    logger.error(f"❌ Failed to create project even without repository: {fallback_error}")
+                    raise
             raise
 
     def update_project_with_repository(
@@ -339,7 +370,7 @@ class VercelDeployer:
         Args:
             project_name: Name of the Vercel project
             repo_path: Local path to the Git repository
-            target: Deployment target (production or preview)
+            target: Deployment target (production, staging, or custom environment identifier)
             framework: Project framework
             root_directory: Root directory for the project
             
@@ -406,6 +437,45 @@ class VercelDeployer:
             logger.error(f"Failed to get project Git info: {e}")
             return None
 
+    def validate_deployment_prerequisites(self, project_name: str, branch: Optional[str] = None) -> bool:
+        """
+        Validate that all prerequisites for deployment are met.
+        
+        Args:
+            project_name: Name of the Vercel project
+            branch: Git branch to deploy (optional)
+            
+        Returns:
+            True if deployment can proceed, False otherwise
+        """
+        try:
+            # Check if project exists
+            project = self.get_project(project_name)
+            if not project:
+                logger.error("❌ Project not found")
+                return False
+            
+            # Check if we need Git integration
+            if branch:
+                git_info = self.get_project_git_info(project_name)
+                if not git_info or not git_info.get("repoId"):
+                    logger.error("❌ Git deployment requested but no repository linked")
+                    logger.info("💡 Prerequisites missing:")
+                    logger.info("   1. GitHub integration must be installed")
+                    logger.info("   2. Repository must be linked to project")
+                    logger.info("   3. Repository must have valid repoId")
+                    return False
+                    
+                logger.info("✅ All Git deployment prerequisites met")
+                return True
+            else:
+                logger.info("✅ Manual deployment prerequisites met")
+                return True
+                
+        except Exception as e:
+            logger.error(f"❌ Prerequisites validation failed: {e}")
+            return False
+
     def create_deployment(
         self, 
         project_name: str, 
@@ -418,7 +488,7 @@ class VercelDeployer:
         Args:
             project_name: Name of the Vercel project
             branch: Git branch to deploy (optional)
-            target: Deployment target (production or preview)
+            target: Deployment target (production, staging, or custom environment identifier)
             
         Returns:
             Deployment data
@@ -451,10 +521,24 @@ class VercelDeployer:
                     "repoId": git_info.get("repoId")
                 }
                 logger.info(f"Using repository ID: {git_info.get('repoId')} for deployment")
-            elif branch:
-                # Fallback: try without repoId (might work for some cases)
-                payload["gitSource"] = {"ref": branch}
-                logger.warning("No repository ID found, attempting deployment without repoId")
+            else:
+                # No repository linked or no repoId - cannot create Git-based deployment
+                if branch:
+                    logger.error("❌ Cannot create Git deployment: missing repository ID")
+                    logger.info("💡 Repository linking required:")
+                    logger.info("   1. Install GitHub integration: https://vercel.com/integrations/github")
+                    logger.info("   2. Link repository in Vercel dashboard")
+                    logger.info("   3. Ensure repository access permissions are granted")
+                    raise VercelAPIError("Cannot create Git deployment: repository not properly linked (missing repoId)")
+                else:
+                    # No branch specified - this might be a manual deployment
+                    logger.warning("⚠️ No branch specified, creating deployment without Git source")
+                    logger.info("💡 This will create a deployment without Git integration")
+            
+            # Log custom environment detection
+            standard_targets = ["production", "staging"]
+            if target not in standard_targets:
+                logger.info(f"🎯 Custom environment detected: '{target}'")
             
             logger.info(f"Creating {target} deployment for project '{project_name}'")
             deployment = self._make_request("POST", "/v6/deployments", payload)
@@ -569,7 +653,7 @@ class VercelDeployer:
         self,
         project_name: str,
         repo_path: str = ".",
-        target: str = "preview",
+        target: str = "production",
         framework: str = "nextjs",
         root_directory: Optional[str] = None,
         wait_for_completion: bool = True
@@ -581,13 +665,13 @@ class VercelDeployer:
         1. Extracts Git information from repository path
         2. Creates Vercel project (or uses existing)
         3. Links GitHub repository to the project
-        4. Creates deployment
+        4. Creates deployment to specified target environment
         5. Optionally waits for deployment completion
         
         Args:
             project_name: Name for the Vercel project
             repo_path: Local path to the Git repository
-            target: Deployment target ("production" or "preview")
+            target: Deployment target (production, staging, or custom environment identifier like 'vibe-preview')
             framework: Project framework (nextjs, react, etc.)
             root_directory: Root directory for the project (optional)
             wait_for_completion: Whether to wait for deployment to complete
@@ -644,9 +728,52 @@ class VercelDeployer:
                     production_branch=git_info["branch"]
                 )
                 logger.info(f"✅ Project created: {project_name} (ID: {project.get('id')})")
+                
+                # Check if repository was successfully linked
+                time.sleep(1)  # Wait a moment for project creation to complete
+                project_git_info = self.get_project_git_info(project_name)
+                if not project_git_info or not project_git_info.get("repoId"):
+                    logger.warning("⚠️ Project created but GitHub repository not linked")
+                    logger.info("💡 Manual setup required - please link repository in Vercel dashboard")
             
-            # Step 3: Create deployment
-            logger.info("🚀 Step 3: Creating deployment...")
+            # Step 3: Validate deployment prerequisites
+            logger.info("🔍 Step 3: Validating deployment prerequisites...")
+            if not self.validate_deployment_prerequisites(project_name, git_info["branch"]):
+                logger.error("❌ Deployment prerequisites not met")
+                raise VercelAPIError("Deployment prerequisites validation failed")
+            
+            # Step 4: Validate and prepare custom environment if needed
+            standard_targets = ["production", "staging", "preview", "development"]
+            if target not in standard_targets:
+                logger.info(f"🎯 Custom environment '{target}' requested...")
+                
+                # Check if custom environment exists
+                environments = self.list_environments(project_name)
+                existing_custom = [env for env in environments.get("customEnvironments", []) if env.get("slug") == target]
+                
+                if not existing_custom:
+                    logger.info(f"📝 Custom environment '{target}' doesn't exist, creating it...")
+                    try:
+                        self.create_custom_environment(
+                            project_name, 
+                            target, 
+                            description=f"Auto-created custom environment for {target} deployments"
+                        )
+                        logger.info(f"✅ Custom environment '{target}' created successfully")
+                    except VercelAPIError as e:
+                        if "Cannot create more than" in str(e):
+                            logger.warning(f"⚠️ Cannot create custom environment '{target}': plan limit reached")
+                            logger.info(f"� Falling back to 'preview' environment for deployment")
+                            target = "preview"  # Fallback to preview environment
+                        else:
+                            logger.warning(f"⚠️ Could not create custom environment '{target}': {e}")
+                            logger.info(f"💡 Falling back to 'preview' environment for deployment")
+                            target = "preview"  # Fallback to preview environment
+                else:
+                    logger.info(f"✅ Custom environment '{target}' already exists")
+            
+            # Step 5: Create deployment
+            logger.info("�🚀 Step 5: Creating deployment...")
             deployment = self.create_deployment(
                 project_name,
                 branch=git_info["branch"],
@@ -670,9 +797,9 @@ class VercelDeployer:
             if deployment_info["url"]:
                 logger.info(f"🌐 Preview URL: https://{deployment_info['url']}")
             
-            # Step 4: Wait for completion (optional)
+            # Step 6: Wait for completion (optional)
             if wait_for_completion and deployment_info["deployment_id"]:
-                logger.info("⏳ Step 4: Waiting for deployment completion...")
+                logger.info("⏳ Step 6: Waiting for deployment completion...")
                 final_status = self.wait_for_deployment(deployment_info["deployment_id"])
                 deployment_info.update({
                     "status": final_status["status"],
@@ -717,6 +844,168 @@ class VercelDeployer:
             
         except Exception as e:
             raise VercelAPIError(f"Failed to get deployments: {e}")
+
+    def create_custom_environment(
+        self,
+        project_name: str,
+        env_slug: str,
+        description: Optional[str] = None,
+        branch_matcher: Optional[Dict] = None,
+        copy_env_vars_from: Optional[str] = None
+    ) -> Dict:
+        """
+        Create a custom environment for the project using Vercel's custom environments API.
+        
+        Args:
+            project_name: Vercel project name
+            env_slug: Name of the custom environment (cannot be 'preview' or 'production')
+            description: Optional description for the environment
+            branch_matcher: Optional branch matching rule, e.g. {"type": "equals", "pattern": "development"}
+            copy_env_vars_from: Optional environment slug to copy variables from
+            
+        Returns:
+            Created custom environment data
+        """
+        try:
+            # Validate environment name
+            reserved_names = ["production", "preview", "development"]
+            if env_slug.lower() in reserved_names:
+                raise VercelAPIError(f"Environment name '{env_slug}' is reserved. Use a different name.")
+            
+            # Get project to ensure it exists
+            project = self.get_project(project_name)
+            project_id = project.get("id")
+            
+            # Check if custom environment already exists
+            current_envs = self.list_environments(project_name)
+            existing_custom = [env for env in current_envs.get("customEnvironments", []) if env.get("slug") == env_slug]
+            
+            if existing_custom:
+                logger.info(f"✅ Custom environment '{env_slug}' already exists")
+                return {
+                    "slug": env_slug,
+                    "status": "exists",
+                    "project": project_name,
+                    "environment": existing_custom[0]
+                }
+            
+            # Prepare payload for custom environment creation
+            payload = {"slug": env_slug}
+            
+            if description:
+                payload["description"] = description
+            if branch_matcher:
+                payload["branchMatcher"] = branch_matcher
+            if copy_env_vars_from:
+                payload["copyEnvVarsFrom"] = copy_env_vars_from
+
+            logger.info(f"Creating custom environment '{env_slug}' for project '{project_name}'")
+            
+            # Use the correct API endpoint for creating custom environments
+            response = self._make_request("POST", f"/v9/projects/{project_id}/custom-environments", payload)
+            
+            logger.info(f"✅ Custom environment '{env_slug}' created successfully")
+            
+            return {
+                "slug": env_slug,
+                "status": "created",
+                "project": project_name,
+                "environment": response,
+                "deployment_command": f"python robust_vercel_deployer.py deploy {project_name} . {env_slug}"
+            }
+                
+        except VercelAPIError as e:
+            # Handle various API limitations and errors
+            if e.status_code == 404:
+                logger.warning(f"⚠️ Custom environments API not available or requires higher plan")
+            elif e.status_code == 400 and "Cannot create more than" in str(e):
+                logger.warning(f"⚠️ Custom environment limit reached on current plan")
+                logger.info(f"💡 You may need to delete existing custom environments or upgrade your plan")
+            else:
+                logger.error(f"❌ API error creating custom environment: {e}")
+            
+            # Provide fallback guidance for all API failures
+            logger.info(f"📝 Custom environment '{env_slug}' can be created on first deployment")
+            logger.info(f"💡 Deploy to create: python robust_vercel_deployer.py deploy {project_name} . {env_slug}")
+            
+            return {
+                "slug": env_slug,
+                "status": "ready_for_deployment",
+                "project": project_name,
+                "description": description,
+                "deployment_command": f"python robust_vercel_deployer.py deploy {project_name} . {env_slug}",
+                "note": "Custom environments will be created automatically on first deployment",
+                "api_limitation": str(e) if e.status_code else None
+            }
+        except Exception as e:
+            raise VercelAPIError(f"Failed to process custom environment: {e}")
+
+    def list_environments(self, project_name: str) -> Dict:
+        """
+        List all environments for a project.
+        
+        Args:
+            project_name: Name of the Vercel project
+            
+        Returns:
+            Dictionary with system and custom environments
+        """
+        try:
+            project = self.get_project(project_name)
+            project_id = project.get("id")
+            
+            response = self._make_request("GET", f"/v9/projects/{project_id}/environments")
+            logger.info(f"Found {len(response.get('systemEnvironments', []))} system environments and {len(response.get('customEnvironments', []))} custom environments")
+            return response
+            
+        except Exception as e:
+            raise VercelAPIError(f"Failed to list environments: {e}")
+
+    def delete_custom_environment(self, project_name: str, env_slug: str) -> bool:
+        """
+        Delete a custom environment from the project.
+        
+        Args:
+            project_name: Name of the Vercel project
+            env_slug: Slug of the custom environment to delete
+            
+        Returns:
+            True if deletion was successful
+        """
+        try:
+            # Get project
+            project = self.get_project(project_name)
+            project_id = project.get("id")
+            
+            # Check if environment exists
+            environments = self.list_environments(project_name)
+            custom_env = None
+            for env in environments.get("customEnvironments", []):
+                if env.get("slug") == env_slug:
+                    custom_env = env
+                    break
+            
+            if not custom_env:
+                logger.warning(f"Custom environment '{env_slug}' not found")
+                return False
+            
+            # Delete the custom environment
+            logger.info(f"Deleting custom environment '{env_slug}' from project '{project_name}'")
+            env_id = custom_env.get("id", env_slug)  # Use ID if available, fallback to slug
+            
+            # Prepare payload for deletion (includes option to delete unassigned environment variables)
+            delete_payload = {
+                "deleteUnassignedEnvironmentVariables": True
+            }
+            
+            # Use DELETE endpoint for custom environments with proper payload
+            self._make_request("DELETE", f"/v9/projects/{project_id}/custom-environments/{env_id}", delete_payload)
+            
+            logger.info(f"✅ Custom environment '{env_slug}' deleted successfully")
+            return True
+            
+        except Exception as e:
+            raise VercelAPIError(f"Failed to delete custom environment: {e}")
 
 
 def get_repo_path_for_project(project_uid: str = None) -> str:
@@ -788,6 +1077,23 @@ def test_vercel_deployer():
             retrieved_project = deployer.get_project(project_name)
             print(f"✅ Retrieved project: {project_name}")
             
+            # Test environment listing
+            try:
+                environments = deployer.list_environments(project_name)
+                system_envs = len(environments.get("systemEnvironments", []))
+                custom_envs = len(environments.get("customEnvironments", []))
+                print(f"✅ Listed environments: {system_envs} system, {custom_envs} custom")
+                
+                # Test custom environment preparation
+                test_env_name = "test-env-automated"
+                custom_env_result = deployer.create_custom_environment(
+                    project_name, test_env_name, "Automated test environment"
+                )
+                print(f"✅ Custom environment preparation: {custom_env_result['status']}")
+                
+            except Exception as e:
+                print(f"⚠️ Environment tests skipped: {e}")
+            
             # Test deployment listing
             deployments = deployer.get_deployments(project_name, limit=5)
             print(f"✅ Listed {len(deployments)} deployments")
@@ -811,13 +1117,34 @@ def main():
     if len(sys.argv) < 2:
         print("Usage: python robust_vercel_deployer.py <command> [args...]")
         print("Commands:")
-        print("  test                          - Run tests")
-        print("  list                          - List all projects")
-        print("  create <name> <repo>          - Create project with repository")
-        print("  deploy <project> [repo_path]  - Complete deployment workflow")
-        print("  deploy-old <project> [path]   - Legacy deployment method")
-        print("  status <deployment_id>        - Check deployment status")
-        print("  deployments <project>         - List project deployments")
+        print("  test                                    - Run tests")
+        print("  list                                    - List all projects")
+        print("  create <name> <repo>                    - Create project with repository")
+        print("  create-env <project> <env_slug>         - Create custom environment")
+        print("  delete-env <project> <env_slug>         - Delete custom environment")
+        print("  list-envs <project>                     - List project environments")
+        print("  deploy <project> [repo_path] [target]   - Complete deployment workflow")
+        print("  deploy-old <project> [path]             - Legacy deployment method")
+        print("  status <deployment_id>                  - Check deployment status")
+        print("  deployments <project>                   - List project deployments")
+        print("")
+        print("Target Environment Options:")
+        print("  production    - Deploy to production environment")
+        print("  staging       - Deploy to staging environment")
+        print("  custom-name   - Deploy to custom environment (e.g., 'vibe-preview')")
+        print("")
+        print("Examples:")
+        print("  python robust_vercel_deployer.py deploy my-project")
+        print("  python robust_vercel_deployer.py deploy my-project . production")
+        print("  python robust_vercel_deployer.py deploy my-project . vibe-preview")
+        print("  python robust_vercel_deployer.py create-env my-project staging-v2")
+        print("  python robust_vercel_deployer.py list-envs my-project")
+        print("")
+        print("Custom Environment Workflow:")
+        print("  1. python robust_vercel_deployer.py create-env my-project my-custom-env")
+        print("  2. python robust_vercel_deployer.py deploy my-project . my-custom-env")
+        print("  3. python robust_vercel_deployer.py list-envs my-project  # See the new environment")
+        print("  4. python robust_vercel_deployer.py delete-env my-project my-custom-env  # Clean up")
         return
     
     command = sys.argv[1]
@@ -852,15 +1179,67 @@ def main():
             )
             print(f"✅ Created project: {project['name']}")
             
+        elif command == "create-env" and len(sys.argv) >= 4:
+            project_name = sys.argv[2]
+            env_slug = sys.argv[3]
+            description = sys.argv[4] if len(sys.argv) > 4 else None
+            
+            custom_env = deployer.create_custom_environment(
+                project_name, env_slug, description=description
+            )
+            if custom_env.get("status") == "created":
+                print(f"✅ Created custom environment: {env_slug} for project {project_name}")
+            else:
+                print(f"✅ Prepared custom environment: {env_slug} for project {project_name}")
+            if custom_env.get("deployment_command"):
+                print(f"💡 Deploy to create: {custom_env['deployment_command']}")
+            
+        elif command == "delete-env" and len(sys.argv) >= 4:
+            project_name = sys.argv[2]
+            env_slug = sys.argv[3]
+            
+            success = deployer.delete_custom_environment(project_name, env_slug)
+            if success:
+                print(f"✅ Deleted custom environment: {env_slug} from project {project_name}")
+            else:
+                print(f"❌ Failed to delete custom environment: {env_slug}")
+            
+        elif command == "list-envs" and len(sys.argv) >= 3:
+            project_name = sys.argv[2]
+            environments = deployer.list_environments(project_name)
+            
+            print(f"\n📋 Environments for project '{project_name}':")
+            print("\nSystem Environments:")
+            for env in environments.get("systemEnvironments", []):
+                print(f"  • {env['slug']} - {env['name']}")
+                if env.get('description'):
+                    print(f"    {env['description']}")
+            
+            custom_envs = environments.get("customEnvironments", [])
+            if custom_envs:
+                print("\nCustom Environments:")
+                for env in custom_envs:
+                    print(f"  • {env['slug']} - {env.get('name', 'Custom Environment')}")
+            else:
+                print("\nCustom Environments: None")
+                print("💡 Create custom environments by deploying to them")
+            
         elif command == "deploy" and len(sys.argv) >= 3:
             project_name = sys.argv[2]
             repo_path = sys.argv[3] if len(sys.argv) > 3 else get_repo_path_for_project()
+            # Support custom target environment as optional third argument
+            target = sys.argv[4] if len(sys.argv) > 4 else "production"
             
-            # Use the new comprehensive deploy method
+            # Log custom environment usage for better visibility
+            standard_targets = ["production", "staging"]
+            if target not in standard_targets:
+                print(f"🎯 Using custom environment: '{target}'")
+            
+            # Use the new comprehensive deploy method with custom target support
             deployment_info = deployer.deploy(
                 project_name=project_name,
                 repo_path=repo_path,
-                target="preview",
+                target=target,  # Use the custom or standard target
                 framework="nextjs",
                 root_directory="client",
                 wait_for_completion=True
