@@ -28,7 +28,7 @@ jobs:
   deploy-staging:
     name: 🧪 Deploy to Staging
     runs-on: ubuntu-latest
-    if: github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'develop'
+    if: github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'staging'
     environment: staging
     
     steps:
