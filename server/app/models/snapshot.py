@@ -21,6 +21,7 @@ class SnapshotStatus(str, Enum):
     CREATING = "creating"
     COMPLETED = "completed"
     FAILED = "failed"
+    DELETED = "deleted"
 
 
 class SnapshotTrigger(str, Enum):
