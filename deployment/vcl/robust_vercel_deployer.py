@@ -691,7 +691,7 @@ class VercelDeployer:
                 domains.append({
                     "name": url,
                     "url": f"https://{url}",
-                    "type": "deployment"
+                    "type": "DEPLOYMENT"
                 })
             
             # Check for alias domains
@@ -700,7 +700,7 @@ class VercelDeployer:
                 domains.append({
                     "name": alias,
                     "url": f"https://{alias}",
-                    "type": "alias"
+                    "type": "ALIAS"
                 })
             
             return {
@@ -949,24 +949,31 @@ class VercelDeployer:
                 target=deployment_target
             )
             
-            # Get deployment domains
+            # Get deployment domains immediately from deployment response
             deployment_url = deployment.get("url")
             domains = []
             if deployment_url:
                 domains.append({
                     "name": deployment_url,
                     "url": f"https://{deployment_url}",
-                    "type": "deployment"
+                    "type": "DEPLOYMENT"
                 })
             
-            # Get project domains
-            project_domains = self.get_project_domains(project_name)
-            domains.extend(project_domains)
+            # Try to get project domains, but don't fail if this doesn't work
+            try:
+                project_domains = self.get_project_domains(project_name)
+                # Filter out domains that are already in the deployment domains list
+                existing_urls = {domain['url'] for domain in domains}
+                for project_domain in project_domains:
+                    if project_domain['url'] not in existing_urls:
+                        domains.append(project_domain)
+            except Exception as e:
+                logger.warning(f"Could not retrieve project domains: {e}")
             
             deployment_info = {
                 "project_name": project_name,
                 "deployment_id": deployment.get("id"),
-                "url": deployment.get("url"),
+                "url": deployment_url,  # Keep the direct deployment URL
                 "domains": domains,
                 "branch": git_info["branch"],
                 "target": target,
@@ -986,16 +993,20 @@ class VercelDeployer:
                 logger.info("⏳ Step 6: Waiting for deployment completion...")
                 final_status = self.wait_for_deployment(deployment_info["deployment_id"])
                 
-                # Update deployment info with final status and domains
+                # Update deployment info with final status
                 deployment_info.update({
                     "status": final_status["status"],
                     "final_url": final_status["url"],
                     "completed_at": final_status.get("created_at")
                 })
                 
-                # Update domains with final deployment domains
+                # Merge domains with final deployment domains if available
                 if final_status.get("domains"):
-                    deployment_info["domains"] = final_status["domains"]
+                    # Merge deployment domains with existing domains
+                    existing_urls = {domain['url'] for domain in deployment_info.get("domains", [])}
+                    for final_domain in final_status["domains"]:
+                        if final_domain['url'] not in existing_urls:
+                            deployment_info["domains"].append(final_domain)
                 
                 if final_status["status"] == "READY":
                     logger.info("🎉 Deployment completed successfully!")
@@ -1183,7 +1194,7 @@ class VercelDeployer:
                     "verified": domain.get("verified", False),
                     "created_at": datetime.fromtimestamp(domain.get("createdAt", 0) / 1000) if domain.get("createdAt") else None,
                     "environment": domain.get("gitBranch") or "production",
-                    "type": "custom" if domain.get("customDomain") else "vercel"
+                    "type": "VERCEL" if not domain.get("customDomain") else "CUSTOM"
                 })
             
             logger.info(f"Found {len(domain_info)} domains for project '{project_name}'")
