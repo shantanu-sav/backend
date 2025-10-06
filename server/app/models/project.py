@@ -100,7 +100,7 @@ class Project(Base):
     deployment = relationship("Deployment", foreign_keys=[deployment_id])
 
     def __repr__(self):
-        return f"<Project(id={self.id}, project_uid='{self.project_uid}', name='{self.name}', workspace_id={self.workspace_id})>"
+        return f"<Project(id={self.id}, project_uid='{self.project_uid}', name='{self.name}', workspace_id={self.workspace_id}, status='{self.status}',thumbnail_base64='{self.thumbnail_base64}')>"
 
 
 # Event listener to auto-generate project_uid before insert
