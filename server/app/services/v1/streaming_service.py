@@ -11,7 +11,9 @@ from langchain_core.messages import HumanMessage
 from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.model_manager import ModelManager
+#deployment imports
 from deployment.deploy import ReactNodeDeployer
+from deployment.vcl.robust_vercel_deployer import VercelDeployer
 
 #import prompts
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
@@ -38,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 # Import constants from shared module
 from app.core.constants import STATIC_FILES_PATH, MAX_FILE_SIZE_BYTES, ALLOWED_FILE_EXTENSIONS
-
+from app.core.config import settings
 
 class SSECallbackHandler(AsyncCallbackHandler):
     """Efficient streaming handler inspired by bolt.diy"""
@@ -178,9 +180,11 @@ class StreamingService:
         # Initialize the deployer with error handling
         try:
             deployer = ReactNodeDeployer()
+            verceldeployer = VercelDeployer(token=settings.vercel_token, team_id=settings.vercel_team_id)
             logger.info("Deployment manager initialized successfully")
         except Exception as e:
             logger.error(f"Failed to initialize deployer: {e}")
+            raise e
             deployer = None
         
         try:
@@ -433,22 +437,48 @@ class StreamingService:
                 yield f"data: {json.dumps(parser.get_preview_event(project_uid, files_saved))}\n\n"
 
                 # Save final done event with project path
-                result = deployer.deploy(
-                        project_path=project_path,
-                        app_name=project_uid,
-                        environment='preview'
-                    )
+                logger.info(f"Deploying project {project_uid} from {project_path}")
+
+                vercel_result = verceldeployer.deploy(
+                            project_name=f"vibe-{project_uid}",
+                            repo_path=project_path,
+                            target="preview",  # Use the custom or standard target
+                            framework="nextjs",
+                            root_directory="client",
+                            wait_for_completion=True
+                        )
+                # result = deployer.deploy(
+                #         project_path=project_path,
+                #         app_name=project_uid,
+                #         environment='preview'
+                #     )
                 import copy
-                if result and result['success']:
+                logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
+                if vercel_result and vercel_result['status'] == 'READY':
                     logger.info(f"✅ Deployment successful for {project_uid}")
-                    app_url = copy.deepcopy(result['urls']['app_url'])
+                    app_url = copy.deepcopy(vercel_result['final_url'])
+                    domains = vercel_result.get('domains', [])
+                    # if domains:
+                    #     app_url = f"https://{domains[0]}"
+                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
+                #FLY CONFIG
+                # if result and result['success']:
+                #     logger.info(f"✅ Deployment successful for {project_uid}")
+                #     app_url = copy.deepcopy(result['urls']['app_url'])
 
-                    logger.info(f"Preview URL for {project_uid}: {app_url}")
+                #     logger.info(f"Preview URL for {project_uid}: {app_url}")
 
-                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': result['urls']['app_url']}})}\n\n"
+                    # yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
 
-                    # Take screenshot silently in background (non-blocking)
-                    asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
+                #     # Take screenshot silently in background (non-blocking)
+                    try:
+                        # app_url = copy.deepcopy(result['urls']['app_url'])
+                        asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
+                    except Exception as e:
+                        logger.error(f"Failed to start background screenshot task for {project_uid}: {e}")
+
+                # else:
+                #     logger.error(f"❌ Deployment failed for {project_uid}: {vercel_result.get('error', 'Unknown error')}")
                 else:
                     logger.error(f"❌ Deployment failed: {result['error']}")
 

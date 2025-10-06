@@ -1,0 +1,17 @@
+# VCL Module Requirements
+# Minimal dependencies for Vercel Auto-Deploy module
+
+# HTTP requests for Vercel API (only required dependency)
+requests>=2.31.0
+
+# Optional dependencies for full VCL module features:
+# flask>=2.3.0              # For webhook handling
+# python-dotenv>=1.0.0       # For environment variable management
+# pydantic>=2.0.0           # For data validation
+# coloredlogs>=15.0         # For enhanced logging
+
+# Development dependencies (optional):
+# pytest>=7.0.0
+# pytest-cov>=4.0.0
+# black>=23.0.0
+# flake8>=6.0.0

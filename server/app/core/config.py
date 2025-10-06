@@ -5,7 +5,7 @@ import logging
 import os
 from dotenv import load_dotenv
 from app.utils.hashicorp_utils import get_hashicorp_oauth_token, get_hashicorp_variables
-from app.core.constants import GITHUB_USERNAME, GITHUB_REPO_PREFIX, GITHUB_EMAIL, GIT_USER_NAME, GIT_USER_EMAIL
+from app.core.constants import GITHUB_USERNAME, GITHUB_REPO_PREFIX, GITHUB_EMAIL, GIT_USER_NAME, GIT_USER_EMAIL, VERCEL_TEAM_ID
 
 
 logger = logging.getLogger(__name__)
@@ -154,6 +154,12 @@ class Settings(BaseSettings):
     # Git user configuration for commits
     git_user_name: str = Field(GIT_USER_NAME, env="GIT_USER_NAME")
     git_user_email: str = Field(GIT_USER_EMAIL, env="GIT_USER_EMAIL")
+
+    #vercel configuration
+    vercel_token: str = Field(..., env="VERCEL_TOKEN")
+    vercel_team_id: str = Field(VERCEL_TEAM_ID, env="VERCEL_TEAM_ID")
+#     VERCEL_TOKEN=Gf6YSknipMPem3lzASXF5MEy
+# VERCEL_TEAM_ID=savvibe
 
 
 settings = Settings()
