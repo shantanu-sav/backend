@@ -56,6 +56,33 @@ class ProjectSnapshotService:
                 logger.error(f"❌ Project {project_id} not found")
                 return None
             
+            # Step 1.1: Check snapshot limit (max 4 per project, excluding deleted ones)
+            existing_snapshots = self.db.query(ProjectSnapshot).filter(
+                ProjectSnapshot.project_id == project_id,
+                ProjectSnapshot.status != SnapshotStatus.DELETED,
+                ProjectSnapshot.status == SnapshotStatus.COMPLETED
+            ).order_by(ProjectSnapshot.created_at.asc()).all()
+            
+            if len(existing_snapshots) >= 4:
+                # Remove the oldest snapshot to make room using soft delete
+                oldest_snapshot = existing_snapshots[0]
+                try:
+                    logger.info(f"🗑️ Soft deleting oldest snapshot '{oldest_snapshot.snapshot_name}' to maintain 4 snapshot limit")
+                    delete_result = await self._delete_snapshot_internal(
+                        snapshot_uid=oldest_snapshot.snapshot_uid,
+                        project_uid=project_uid,
+                        user_id=user_id
+                    )
+                    
+                    if delete_result and delete_result["success"]:
+                        logger.info(f"✅ Successfully soft deleted oldest snapshot (Git branch and DB record)")
+                    else:
+                        logger.warning(f"⚠️ Partial deletion of oldest snapshot - continuing with new snapshot creation")
+                        
+                except Exception as e:
+                    logger.error(f"❌ Failed to soft delete oldest snapshot: {e}")
+                    # Don't return None - continue with snapshot creation even if cleanup fails
+                    logger.warning(f"⚠️ Continuing with snapshot creation despite cleanup failure")
             # Step 2: Create snapshot record (status: CREATING)
             snapshot = ProjectSnapshot(
                 project_id=project_id,
@@ -64,7 +91,8 @@ class ProjectSnapshotService:
                 snapshot_name=snapshot_name,
                 trigger=trigger,
                 created_by_id=user_id,
-                status=SnapshotStatus.CREATING
+                status=SnapshotStatus.CREATING,
+                thumbnail_base64=project.thumbnail_base64
             )
             
             self.db.add(snapshot)
@@ -466,9 +494,95 @@ class ProjectSnapshotService:
         snapshot_uid: str,
         project_uid: str,
         user_id: int
+    ) -> Dict:
+        """
+        Delete snapshot with full validation and business logic
+        
+        Args:
+            snapshot_uid: Unique identifier of the snapshot to delete
+            project_uid: Project unique identifier for additional validation
+            user_id: ID of the user requesting deletion (for authorization)
+            
+        Returns:
+            Dict with validation results and deletion status
+        """
+        try:
+            # Input validation
+            if not project_uid or len(project_uid.strip()) == 0:
+                return {
+                    "success": False,
+                    "error": "Project UID cannot be empty",
+                    "error_code": "INVALID_PROJECT_UID"
+                }
+            
+            if not snapshot_uid or len(snapshot_uid.strip()) == 0:
+                return {
+                    "success": False,
+                    "error": "Snapshot UID cannot be empty",
+                    "error_code": "INVALID_SNAPSHOT_UID"
+                }
+            
+            # Validate project access and ownership
+            from app.services.v1.project_service import ProjectService
+            project_service = ProjectService(self.db)
+            project = project_service.get_project_by_uuid_and_user_id(project_uid.strip(), user_id)
+            if not project:
+                return {
+                    "success": False,
+                    "error": f"Project {project_uid} not found or access denied",
+                    "error_code": "PROJECT_NOT_FOUND"
+                }
+            
+            # Perform the actual deletion
+            result = await self._delete_snapshot_internal(
+                snapshot_uid=snapshot_uid.strip(),
+                project_uid=project_uid.strip(),
+                user_id=user_id
+            )
+            
+            if not result:
+                return {
+                    "success": False,
+                    "error": f"Snapshot {snapshot_uid} not found in project {project_uid} or access denied",
+                    "error_code": "SNAPSHOT_NOT_FOUND"
+                }
+            
+            # Create response message
+            if result["success"]:
+                message = f"Snapshot '{result['git_branch'] or snapshot_uid}' deleted successfully (Git branch removed, database record marked as deleted)"
+            else:
+                failed_parts = []
+                if not result["git_branch_deleted"]:
+                    failed_parts.append("Git branch deletion")
+                if not result["database_record_deleted"]:
+                    failed_parts.append("database soft delete")
+                message = f"Snapshot deletion partially failed: {', '.join(failed_parts)}"
+            
+            return {
+                "success": result["success"],
+                "message": message,
+                "snapshot_uid": snapshot_uid,
+                "git_branch": result.get("git_branch"),
+                "git_branch_deleted": result["git_branch_deleted"],
+                "database_record_deleted": result["database_record_deleted"]
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Unexpected error in delete validation: {e}")
+            return {
+                "success": False,
+                "error": "Internal server error during snapshot deletion",
+                "error_code": "INTERNAL_ERROR"
+            }
+
+    async def _delete_snapshot_internal(
+        self,
+        snapshot_uid: str,
+        project_uid: str,
+        user_id: int
     ) -> Optional[Dict]:
         """
-        Delete a snapshot - removes both Git branch and database record
+        Internal method: Soft delete a snapshot - deletes Git branch but only marks database record as DELETED
         
         Args:
             snapshot_uid: Unique identifier of the snapshot to delete
@@ -520,14 +634,15 @@ class ProjectSnapshotService:
             else:
                 git_branch_deleted = True  # No branch to delete
             
-            # Delete database record
+            # Soft delete: Change status to DELETED instead of actually deleting the record
             try:
-                self.db.delete(snapshot)
+                snapshot.status = SnapshotStatus.DELETED
+                snapshot.is_restorable = False  # Mark as non-restorable
                 self.db.commit()
                 database_record_deleted = True
-                logger.info(f"✅ Deleted snapshot database record: {snapshot_uid}")
+                logger.info(f"✅ Soft deleted snapshot (status changed to DELETED): {snapshot_uid}")
             except Exception as e:
-                logger.error(f"❌ Failed to delete snapshot database record: {e}")
+                logger.error(f"❌ Failed to soft delete snapshot: {e}")
                 self.db.rollback()
                 database_record_deleted = False
             

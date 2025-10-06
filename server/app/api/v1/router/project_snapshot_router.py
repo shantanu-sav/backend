@@ -20,7 +20,7 @@ from app.services.v1.user_service import UserService
 from app.services.v1.project_service import ProjectService
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/snapshots", tags=["Project Snapshots"])
+router = APIRouter(prefix="/vibe/snapshots", tags=["Project Snapshots"])
 
 
 @router.post("/create", response_model=CreateSnapshotResponse)
@@ -231,7 +231,7 @@ async def delete_project_snapshot(
     user_info: dict = Depends(verify_token)
 ):
     """
-    Delete a project snapshot - removes both Git branch and database record
+    Delete a project snapshot - removes Git branch and marks database record as deleted
     
     - **project_uid**: Project unique identifier
     - **snapshot_uid**: Unique identifier of the snapshot to delete
@@ -239,8 +239,11 @@ async def delete_project_snapshot(
     This will:
     1. Validate project access and ownership
     2. Delete the Git backup branch (e.g., dev_backup_2)
-    3. Remove the snapshot record from database
-    4. Clean up any associated data
+    3. Mark the snapshot record as DELETED (soft delete)
+    4. Set snapshot as non-restorable
+    
+    **Note**: This is a soft delete - the snapshot record remains in the database 
+    but is marked as deleted and becomes non-restorable.
     
     **Security**: Only the project owner can delete snapshots from their project
     """
@@ -250,66 +253,27 @@ async def delete_project_snapshot(
         # Get user ID from token
         user_service = UserService(db)
         user_id = user_service.get_user_from_user_info(user_info).id
-        logger.info(f"User ID from token: {user_id}")
         
-        # Validate project_uid
-        if not project_uid or len(project_uid.strip()) == 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Project UID cannot be empty"
-            )
-        
-        # Validate snapshot_uid format
-        if not snapshot_uid or len(snapshot_uid.strip()) == 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Snapshot UID cannot be empty"
-            )
-        
-        # Validate project access and ownership
-        project_service = ProjectService(db)
-        project = project_service.get_project_by_uuid_and_user_id(project_uid.strip(), user_id)
-        if not project:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Project {project_uid} not found or access denied"
-            )
-        
-        # Delete snapshot using service
+        # Call service with validation
         snapshot_service = get_snapshot_service(db)
         result = await snapshot_service.delete_snapshot(
-            snapshot_uid=snapshot_uid.strip(),
-            project_uid=project_uid.strip(),
+            snapshot_uid=snapshot_uid,
+            project_uid=project_uid,
             user_id=user_id
         )
         
-        if not result:
-            logger.error(f"❌ Snapshot deletion failed for {snapshot_uid} in project {project_uid}")
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Snapshot {snapshot_uid} not found in project {project_uid} or access denied"
-            )
-        
+        # Handle failure
         if not result["success"]:
-            logger.warning(f"⚠️ Partial deletion for snapshot {snapshot_uid}")
-            # Still return success but with details about what failed
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=result.get("error", "Failed to delete snapshot")
+            )
         
         logger.info(f"✅ Snapshot deleted: {snapshot_uid}")
         
-        # Create response message
-        if result["success"]:
-            message = f"Snapshot '{result['git_branch'] or snapshot_uid}' deleted successfully"
-        else:
-            failed_parts = []
-            if not result["git_branch_deleted"]:
-                failed_parts.append("Git branch")
-            if not result["database_record_deleted"]:
-                failed_parts.append("database record")
-            message = f"Snapshot partially deleted - failed to delete: {', '.join(failed_parts)}"
-        
         return DeleteSnapshotResponse(
             success=result["success"],
-            message=message,
+            message=result["message"],
             snapshot_uid=snapshot_uid,
             git_branch_deleted=result["git_branch_deleted"],
             database_record_deleted=result["database_record_deleted"]

@@ -21,6 +21,7 @@ class SnapshotStatus(str, Enum):
     CREATING = "creating"
     COMPLETED = "completed"
     FAILED = "failed"
+    DELETED = "deleted"
 
 
 class SnapshotTrigger(str, Enum):
@@ -52,6 +53,9 @@ class ProjectSnapshot(Base):
     # Content snapshots - Core data for restore
     chat_history = Column(JSON, nullable=True)    # Complete chat history at time of snapshot
     context = Column(JSON, nullable=True)         # Memory context and conversation state
+    
+    # Visual snapshot
+    thumbnail_base64 = Column(Text, nullable=True)  # Base64 encoded thumbnail from project
 
     # Git information - Essential tracking
     git_branch = Column(String(255), nullable=True)
