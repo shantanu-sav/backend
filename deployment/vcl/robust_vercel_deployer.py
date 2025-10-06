@@ -201,25 +201,20 @@ class VercelDeployer:
         except Exception as e:
             raise GitRepositoryError(f"Unexpected error getting Git info: {e}")
 
-    def create_project_with_repository(
+    def create_project_simple(
         self, 
         project_name: str, 
-        repo_owner: str, 
-        repo_name: str, 
         framework: str = "nextjs",
-        root_directory: Optional[str] = None,
-        production_branch: str = "main"
+        root_directory: Optional[str] = None
     ) -> Dict:
         """
-        Create Vercel project with GitHub repository integration.
+        Create Vercel project without automatic Git integration.
+        This prevents automatic production deployments during project creation.
         
         Args:
             project_name: Name for the Vercel project
-            repo_owner: GitHub repository owner
-            repo_name: GitHub repository name
             framework: Project framework (nextjs, react, etc.)
             root_directory: Root directory for the project
-            production_branch: Production branch name
             
         Returns:
             Created project data
@@ -229,52 +224,155 @@ class VercelDeployer:
         """
         payload = {
             "name": project_name,
-            "framework": framework,
-            "gitRepository": {
-                "type": "github",
-                "repo": f"{repo_owner}/{repo_name}",
-                "productionBranch": production_branch
-            }
+            "framework": framework
         }
         
         if root_directory:
             payload["rootDirectory"] = root_directory
         
         try:
-            logger.info(f"Creating Vercel project '{project_name}' with repository '{repo_owner}/{repo_name}'")
+            logger.info(f"Creating Vercel project '{project_name}' without automatic Git integration")
             project = self._make_request("POST", "/v6/projects", payload)
             logger.info(f"✅ Project created successfully: {project.get('id')}")
             return project
             
         except VercelAPIError as e:
             if e.status_code == 409:
+                logger.error(f"❌ Project '{project_name}' already exists")
+                raise VercelAPIError(f"Project '{project_name}' already exists")
+            else:
+                logger.error(f"❌ Failed to create project: {e}")
+                raise
+
+    # def create_project_with_repository(
+    #     self, 
+    #     project_name: str, 
+    #     repo_owner: str, 
+    #     repo_name: str, 
+    #     framework: str = "nextjs",
+    #     root_directory: Optional[str] = None,
+    #     production_branch: str = "main"
+    # ) -> Dict:
+    #     """
+    #     Create Vercel project with GitHub repository integration.
+        
+    #     Args:
+    #         project_name: Name for the Vercel project
+    #         repo_owner: GitHub repository owner
+    #         repo_name: GitHub repository name
+    #         framework: Project framework (nextjs, react, etc.)
+    #         root_directory: Root directory for the project
+    #         production_branch: Production branch name
+            
+    #     Returns:
+    #         Created project data
+            
+    #     Raises:
+    #         VercelAPIError: If project creation fails
+    #     """
+    #     payload = {
+    #         "name": project_name,
+    #         "framework": framework,
+    #         "gitRepository": {
+    #             "type": "github",
+    #             "repo": f"{repo_owner}/{repo_name}",
+    #             "productionBranch": production_branch
+    #         }
+    #     }
+        
+    #     if root_directory:
+    #         payload["rootDirectory"] = root_directory
+        
+    #     try:
+    #         logger.info(f"Creating Vercel project '{project_name}' with repository '{repo_owner}/{repo_name}'")
+    #         project = self._make_request("POST", "/v6/projects", payload)
+    #         logger.info(f"✅ Project created successfully: {project.get('id')}")
+    #         return project
+            
+    #     except VercelAPIError as e:
+    #         if e.status_code == 409:
+    #             logger.info(f"Project '{project_name}' already exists, retrieving...")
+    #             return self.get_project(project_name)
+    #         elif e.status_code == 400 and "GitHub integration" in str(e):
+    #             # GitHub integration not installed - create project without repository first
+    #             logger.warning("⚠️ GitHub integration not installed, creating project without repository...")
+    #             logger.info("💡 GitHub Integration Setup Required:")
+    #             logger.info("   1. Go to https://vercel.com/integrations/github")
+    #             logger.info("   2. Install the GitHub integration")
+    #             logger.info("   3. Grant access to your repositories")
+    #             logger.info("   4. Then link the repository manually or re-run this command")
+                
+    #             # Try creating project without repository
+    #             payload_no_repo = {
+    #                 "name": project_name,
+    #                 "framework": framework
+    #             }
+    #             if root_directory:
+    #                 payload_no_repo["rootDirectory"] = root_directory
+                
+    #             try:
+    #                 project = self._make_request("POST", "/v6/projects", payload_no_repo)
+    #                 logger.info(f"✅ Project created without repository: {project.get('id')}")
+    #                 logger.warning("⚠️ You'll need to manually link the repository in Vercel dashboard")
+    #                 return project
+    #             except Exception as fallback_error:
+    #                 logger.error(f"❌ Failed to create project even without repository: {fallback_error}")
+    #                 raise
+    #         raise
+    def create_project_with_repository(
+        self, 
+        project_name: str, 
+        repo_owner: str, 
+        repo_name: str,
+        framework: str = "nextjs",
+        root_directory: Optional[str] = None,
+        allow_production: bool = False
+            ) -> Dict:
+        """
+        Create Vercel project with GitHub repository integration.
+        Preview deployments only; production deployment is disabled unless allow_production=True.
+        """
+        payload = {
+            "name": project_name,
+            "framework": framework,
+            "gitRepository": {
+                "type": "github",
+                "repo": f"{repo_owner}/{repo_name}"
+            }
+        }
+
+        if allow_production:
+            payload["gitRepository"]["productionBranch"] = "main"  # or pass as argument
+
+        if root_directory:
+            payload["rootDirectory"] = root_directory
+
+        try:
+            logger.info(f"Creating Vercel project '{project_name}' with repository '{repo_owner}/{repo_name}'")
+            project = self._make_request("POST", "/v6/projects", payload)
+            logger.info(f"✅ Project created successfully: {project.get('id')}")
+            logger.info("Disabling the vercel auth for preview")
+            # 🔓 Immediately disable preview auth
+            disable_payload = {"passwordProtection": None}
+            self._make_request("PATCH", f"/v9/projects/{project.get('id')}", disable_payload)
+            logger.info("✅ Disabled preview authentication for this project")
+            return project
+        except VercelAPIError as e:
+            if e.status_code == 409:
                 logger.info(f"Project '{project_name}' already exists, retrieving...")
                 return self.get_project(project_name)
             elif e.status_code == 400 and "GitHub integration" in str(e):
-                # GitHub integration not installed - create project without repository first
                 logger.warning("⚠️ GitHub integration not installed, creating project without repository...")
-                logger.info("💡 GitHub Integration Setup Required:")
-                logger.info("   1. Go to https://vercel.com/integrations/github")
-                logger.info("   2. Install the GitHub integration")
-                logger.info("   3. Grant access to your repositories")
-                logger.info("   4. Then link the repository manually or re-run this command")
-                
-                # Try creating project without repository
                 payload_no_repo = {
                     "name": project_name,
                     "framework": framework
                 }
                 if root_directory:
                     payload_no_repo["rootDirectory"] = root_directory
-                
-                try:
-                    project = self._make_request("POST", "/v6/projects", payload_no_repo)
-                    logger.info(f"✅ Project created without repository: {project.get('id')}")
-                    logger.warning("⚠️ You'll need to manually link the repository in Vercel dashboard")
-                    return project
-                except Exception as fallback_error:
-                    logger.error(f"❌ Failed to create project even without repository: {fallback_error}")
-                    raise
+                project = self._make_request("POST", "/v6/projects", payload_no_repo)
+                logger.info(f"✅ Project created without repository: {project.get('id')}")
+                logger.warning("⚠️ You'll need to manually link the repository in Vercel dashboard")
+                return project
             raise
 
     def update_project_with_repository(
@@ -381,20 +479,25 @@ class VercelDeployer:
             # Get Git information from the repository
             git_info = self.get_git_info(repo_path)
             
-            # Create or get project with repository integration
+            # Create or get project 
             try:
                 project = self.get_project(project_name)
                 logger.info(f"Using existing project: {project_name}")
             except VercelAPIError:
-                # Project doesn't exist, create it
+                # Project doesn't exist, create it with repository integration
                 project = self.create_project_with_repository(
                     project_name, 
                     git_info["owner"], 
                     git_info["name"],
                     framework=framework,
                     root_directory=root_directory,
-                    production_branch=git_info["branch"]
+                    # production_branch=git_info["branch"]
                 )
+                
+                # Note about automatic deployments during project creation
+                if target == "preview":
+                    logger.info("💡 Note: Vercel may create automatic production deployment during project setup")
+                    logger.info("💡 Your requested preview deployment will be created separately")
             
             # Create deployment
             deployment = self.create_deployment(
@@ -509,9 +612,12 @@ class VercelDeployer:
             
             # Create deployment payload
             payload = {
-                "name": project_name,
-                "target": target
+                "name": project_name
             }
+            
+            # Add target if specified
+            if target is not None:
+                payload["target"] = target
             
             # Add gitSource with repoId if available
             if branch and git_info and git_info.get("repoId"):
@@ -535,12 +641,14 @@ class VercelDeployer:
                     logger.warning("⚠️ No branch specified, creating deployment without Git source")
                     logger.info("💡 This will create a deployment without Git integration")
             
-            # Log custom environment detection
-            standard_targets = ["production", "staging"]
-            if target not in standard_targets:
-                logger.info(f"🎯 Custom environment detected: '{target}'")
-            
-            logger.info(f"Creating {target} deployment for project '{project_name}'")
+            # Log deployment type
+            if target is None:
+                logger.info(f"🎯 Creating deployment for project '{project_name}' (target omitted → defaults to preview)")
+            else:
+                standard_targets = ["production", "staging"]
+                if target not in standard_targets:
+                    logger.info(f"🎯 Custom environment detected: '{target}'")
+                logger.info(f"Creating {target} deployment for project '{project_name}'")
             deployment = self._make_request("POST", "/v6/deployments", payload)
             
             deployment_id = deployment.get("id")
@@ -577,10 +685,29 @@ class VercelDeployer:
             
             logger.info(f"Deployment {deployment_id}: {status}")
             
+            # Extract domain information
+            domains = []
+            if url:
+                domains.append({
+                    "name": url,
+                    "url": f"https://{url}",
+                    "type": "deployment"
+                })
+            
+            # Check for alias domains
+            aliases = deployment.get("alias", [])
+            for alias in aliases:
+                domains.append({
+                    "name": alias,
+                    "url": f"https://{alias}",
+                    "type": "alias"
+                })
+            
             return {
                 "id": deployment_id,
                 "status": status,
                 "url": f"https://{url}" if url else None,
+                "domains": domains,
                 "created_at": datetime.fromtimestamp(created_at / 1000) if created_at else None,
                 "raw_data": deployment
             }
@@ -625,9 +752,9 @@ class VercelDeployer:
                         logger.error(f"❌ Deployment failed with status: {current_status}")
                     
                     return status_data
-                
-                time.sleep(10)  # Poll every 10 seconds
-                
+
+                time.sleep(5)  # Poll every 5 seconds
+
             except Exception as e:
                 logger.warning(f"Error checking deployment status: {e}")
                 time.sleep(5)
@@ -717,6 +844,7 @@ class VercelDeployer:
                         logger.warning(f"Could not link repository to existing project: {link_error}")
                         
             except VercelAPIError:
+                # Project doesn't exist, create it
                 # Project doesn't exist, create it with repository integration
                 logger.info(f"📦 Creating new project with repository integration...")
                 project = self.create_project_with_repository(
@@ -725,9 +853,26 @@ class VercelDeployer:
                     git_info["name"],
                     framework=framework,
                     root_directory=root_directory,
-                    production_branch=git_info["branch"]
+                    # production_branch=git_info["branch"]
                 )
                 logger.info(f"✅ Project created: {project_name} (ID: {project.get('id')})")
+                
+                # Note: Vercel may automatically create a production deployment when linking repository
+                if target == "preview":
+                    logger.info("💡 Note: Vercel may create automatic production deployment during project setup")
+                    logger.info("💡 Your requested preview deployment will be created separately")
+                else:
+                    # For production/staging, use traditional project creation with Git integration
+                    logger.info(f"📦 Creating new project with repository integration...")
+                    project = self.create_project_with_repository(
+                        project_name,
+                        git_info["owner"],
+                        git_info["name"],
+                        framework=framework,
+                        root_directory=root_directory,
+                        # production_branch=git_info["branch"]
+                    )
+                    logger.info(f"✅ Project created: {project_name} (ID: {project.get('id')})")
                 
                 # Check if repository was successfully linked
                 time.sleep(1)  # Wait a moment for project creation to complete
@@ -743,8 +888,28 @@ class VercelDeployer:
                 raise VercelAPIError("Deployment prerequisites validation failed")
             
             # Step 4: Validate and prepare custom environment if needed
-            standard_targets = ["production", "staging", "preview", "development"]
-            if target not in standard_targets:
+            standard_targets = ["production", "staging"]
+            deployment_target = target  # Keep original target for logging
+            
+            # Handle special cases first
+            if target == "preview":
+                logger.info(f"🎯 Preview deployment requested - creating branch-based preview deployment")
+                logger.info(f"💡 Preview deployments omit target parameter to use API default")
+                logger.info(f"💡 Creating preview deployment for branch '{git_info['branch']}'")
+                deployment_target = None  # Omit target for preview deployments
+            elif target is None:
+                logger.info(f"🎯 No target specified - using default preview deployment")
+                logger.info(f"💡 Per Vercel API: omitted target defaults to preview deployment")
+                deployment_target = None  # Omit target to use API default (preview)
+            elif target == "development":
+                logger.warning(f"⚠️ 'development' is a reserved environment name but not a valid deployment target")
+                logger.info(f"💡 Falling back to 'production' environment for deployment")
+                deployment_target = "production"
+            elif target in standard_targets:
+                logger.info(f"✅ Using standard environment: {target}")
+                deployment_target = target
+            else:
+                # Handle custom environments
                 logger.info(f"🎯 Custom environment '{target}' requested...")
                 
                 # Check if custom environment exists
@@ -760,6 +925,7 @@ class VercelDeployer:
                             description=f"Auto-created custom environment for {target} deployments"
                         )
                         logger.info(f"✅ Custom environment '{target}' created successfully")
+                        deployment_target = target  # Use the created custom environment
                     except VercelAPIError as e:
                         if "Cannot create more than" in str(e):
                             logger.warning(f"⚠️ Cannot create custom environment '{target}': plan limit reached")
@@ -767,23 +933,41 @@ class VercelDeployer:
                             target = "preview"  # Fallback to preview environment
                         else:
                             logger.warning(f"⚠️ Could not create custom environment '{target}': {e}")
-                            logger.info(f"💡 Falling back to 'preview' environment for deployment")
-                            target = "preview"  # Fallback to preview environment
+                            logger.info(f"💡 Falling back to 'production' environment for deployment")
+                            deployment_target = "production"  # Fallback to production environment
                 else:
-                    logger.info(f"✅ Custom environment '{target}' already exists")
+                    # Use the custom environment ID for deployment
+                    custom_env = existing_custom[0]
+                    deployment_target = custom_env.get("id", target)  # Use ID if available, fallback to slug
+                    logger.info(f"✅ Custom environment '{target}' already exists (ID: {deployment_target})")
             
             # Step 5: Create deployment
             logger.info("�🚀 Step 5: Creating deployment...")
             deployment = self.create_deployment(
                 project_name,
                 branch=git_info["branch"],
-                target=target
+                target=deployment_target
             )
+            
+            # Get deployment domains
+            deployment_url = deployment.get("url")
+            domains = []
+            if deployment_url:
+                domains.append({
+                    "name": deployment_url,
+                    "url": f"https://{deployment_url}",
+                    "type": "deployment"
+                })
+            
+            # Get project domains
+            project_domains = self.get_project_domains(project_name)
+            domains.extend(project_domains)
             
             deployment_info = {
                 "project_name": project_name,
                 "deployment_id": deployment.get("id"),
                 "url": deployment.get("url"),
+                "domains": domains,
                 "branch": git_info["branch"],
                 "target": target,
                 "status": "QUEUED",
@@ -801,20 +985,32 @@ class VercelDeployer:
             if wait_for_completion and deployment_info["deployment_id"]:
                 logger.info("⏳ Step 6: Waiting for deployment completion...")
                 final_status = self.wait_for_deployment(deployment_info["deployment_id"])
+                
+                # Update deployment info with final status and domains
                 deployment_info.update({
                     "status": final_status["status"],
                     "final_url": final_status["url"],
                     "completed_at": final_status.get("created_at")
                 })
                 
+                # Update domains with final deployment domains
+                if final_status.get("domains"):
+                    deployment_info["domains"] = final_status["domains"]
+                
                 if final_status["status"] == "READY":
                     logger.info("🎉 Deployment completed successfully!")
                     logger.info(f"🌐 Live URL: {final_status['url']}")
+                    
+                    # Log all available domains
+                    if deployment_info.get("domains"):
+                        logger.info("🌍 Available domains:")
+                        for domain in deployment_info["domains"]:
+                            logger.info(f"   • {domain['url']} ({domain['type']})")
                 else:
                     logger.error(f"❌ Deployment failed with status: {final_status['status']}")
             else:
                 logger.info("⏭️  Skipping deployment completion wait")
-            
+            print ("deployment info"*10, deployment_info)
             return deployment_info
             
         except Exception as e:
@@ -960,6 +1156,42 @@ class VercelDeployer:
             
         except Exception as e:
             raise VercelAPIError(f"Failed to list environments: {e}")
+
+    def get_project_domains(self, project_name: str) -> List[Dict]:
+        """
+        Get all domains associated with a project.
+        
+        Args:
+            project_name: Name of the Vercel project
+            
+        Returns:
+            List of domain information
+        """
+        try:
+            project = self.get_project(project_name)
+            project_id = project.get("id")
+            
+            # Get domains for the project
+            response = self._make_request("GET", f"/v9/projects/{project_id}/domains")
+            domains = response.get("domains", [])
+            
+            domain_info = []
+            for domain in domains:
+                domain_info.append({
+                    "name": domain.get("name"),
+                    "url": f"https://{domain.get('name')}",
+                    "verified": domain.get("verified", False),
+                    "created_at": datetime.fromtimestamp(domain.get("createdAt", 0) / 1000) if domain.get("createdAt") else None,
+                    "environment": domain.get("gitBranch") or "production",
+                    "type": "custom" if domain.get("customDomain") else "vercel"
+                })
+            
+            logger.info(f"Found {len(domain_info)} domains for project '{project_name}'")
+            return domain_info
+            
+        except Exception as e:
+            logger.warning(f"Failed to get project domains: {e}")
+            return []
 
     def delete_custom_environment(self, project_name: str, env_slug: str) -> bool:
         """
@@ -1123,22 +1355,29 @@ def main():
         print("  create-env <project> <env_slug>         - Create custom environment")
         print("  delete-env <project> <env_slug>         - Delete custom environment")
         print("  list-envs <project>                     - List project environments")
+        print("  list-domains <project>                  - List project domains")
         print("  deploy <project> [repo_path] [target]   - Complete deployment workflow")
         print("  deploy-old <project> [path]             - Legacy deployment method")
         print("  status <deployment_id>                  - Check deployment status")
         print("  deployments <project>                   - List project deployments")
         print("")
         print("Target Environment Options:")
+        print("  preview       - Deploy to preview environment (omits target parameter)")
         print("  production    - Deploy to production environment")
-        print("  staging       - Deploy to staging environment")
+        print("  staging       - Deploy to staging environment with staging alias")
         print("  custom-name   - Deploy to custom environment (e.g., 'vibe-preview')")
+        print("")
+        print("Note: 'preview' is handled specially - it omits the target parameter,")
+        print("      allowing Vercel API to use its default preview behavior.")
         print("")
         print("Examples:")
         print("  python robust_vercel_deployer.py deploy my-project")
+        print("  python robust_vercel_deployer.py deploy my-project . preview")
         print("  python robust_vercel_deployer.py deploy my-project . production")
         print("  python robust_vercel_deployer.py deploy my-project . vibe-preview")
         print("  python robust_vercel_deployer.py create-env my-project staging-v2")
         print("  python robust_vercel_deployer.py list-envs my-project")
+        print("  python robust_vercel_deployer.py list-domains my-project")
         print("")
         print("Custom Environment Workflow:")
         print("  1. python robust_vercel_deployer.py create-env my-project my-custom-env")
@@ -1223,6 +1462,27 @@ def main():
             else:
                 print("\nCustom Environments: None")
                 print("💡 Create custom environments by deploying to them")
+                
+        elif command == "list-domains" and len(sys.argv) >= 3:
+            project_name = sys.argv[2]
+            domains = deployer.get_project_domains(project_name)
+            
+            print(f"\n🌍 Domains for project '{project_name}':")
+            if domains:
+                for domain in domains:
+                    status_icon = "✅" if domain.get("verified") else "⏳"
+                    domain_type = domain.get("type", "unknown").upper()
+                    environment = domain.get("environment", "production")
+                    
+                    print(f"  {status_icon} {domain['name']} ({domain_type})")
+                    print(f"     URL: {domain['url']}")
+                    print(f"     Environment: {environment}")
+                    if domain.get("created_at"):
+                        print(f"     Created: {domain['created_at'].strftime('%Y-%m-%d %H:%M')}")
+                    print()
+            else:
+                print("  No custom domains configured")
+                print("  💡 Deployment URLs are automatically generated")
             
         elif command == "deploy" and len(sys.argv) >= 3:
             project_name = sys.argv[2]
@@ -1253,6 +1513,13 @@ def main():
             if deployment_info.get('final_url'):
                 print(f"   Live URL: {deployment_info['final_url']}")
             print(f"   Deployment ID: {deployment_info['deployment_id']}")
+            
+            # Show domains information
+            if deployment_info.get('domains'):
+                print(f"   🌍 Domains ({len(deployment_info['domains'])}):")
+                for domain in deployment_info['domains']:
+                    domain_type = domain.get('type', 'unknown').upper()
+                    print(f"     • {domain['url']} ({domain_type})")
             
         elif command == "deploy-old" and len(sys.argv) >= 3:
             project_name = sys.argv[2]
