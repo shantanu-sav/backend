@@ -161,6 +161,18 @@ class ContextService:
                 workspace_id=workspace_id,
                 phase=MemoryPhase.BUSINESS
             )
+
+            # Generate AI domains from user prompt
+            try:
+                domain_prompt = f"Generate exactly 50 relevant and creative domain names based on the following context: {user_prompt}. Return only the list of domain names (one per line, no numbering, no additional text or explanation)."
+                ai_domains = self.model_manager.query_model_question(
+                    prompt=domain_prompt,
+                    model_type="openai"
+                )
+                logger.info(f"Generated AI domains: {ai_domains}")
+            except Exception as e:
+                logger.error(f"Error generating AI domains: {e}")
+                ai_domains = []
             
             formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)
             logger.info(f"formatted_question_prompt: {formatted_question_prompt}")
@@ -192,6 +204,7 @@ class ContextService:
                 "success": True,
                 "project_uid": project_uid,
                 "questions": parsed_once_questions,
+                "ai_domains": ai_domains,
                 "message": "Context and questions generated successfully",
                 "type": "business_context"
             }
