@@ -3,7 +3,7 @@ name: 🚀 Deploy to Fly.io
 on:
   pull_request:
     types: [closed]
-    branches: [ main, develop, test ]
+    branches: [ main, develop, staging ]
   workflow_dispatch:
     inputs:
       environment:
@@ -14,6 +14,7 @@ on:
         options:
         - production
         - staging
+        - develop
 
 env:
   FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
@@ -28,7 +29,7 @@ jobs:
   deploy-staging:
     name: 🧪 Deploy to Staging
     runs-on: ubuntu-latest
-    if: github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'develop'
+    if: github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'staging'
     environment: staging
     
     steps:
@@ -109,7 +110,90 @@ jobs:
           console.log(`📱 App URL: ${stagingUrl}`);
           console.log(`🏥 Health: ${stagingUrl}/health`);
           console.log(`📚 Docs: ${stagingUrl}/docs`);
+  deploy-develop:
+      name: 🧪 Deploy to Develop
+      runs-on: ubuntu-latest
+      if: github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'develop'
+      environment: develop
 
+      steps:
+      - name: 📦 Checkout code
+        uses: actions/checkout@v4
+
+      - name: 🛠️ Set up Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: 🚀 Deploy to Develop
+        run: |
+          DEVELOP_APP="vibe-coder-backend-develop"
+
+          echo "🔍 Checking if develop app exists..."
+          if ! flyctl apps list | grep -q "$DEVELOP_APP"; then
+            echo "📱 Creating develop app: $DEVELOP_APP"
+            flyctl apps create "$DEVELOP_APP" --org personal
+          else
+            echo "✅ Develop app already exists"
+          fi
+            
+          echo "🔍 Checking existing secrets..."
+          flyctl secrets list --app "$DEVELOP_APP" || echo "No secrets found or app doesn't exist yet"
+          # Always set secrets to ensure they are up-to-date
+          echo "🔐 Setting up Develop secrets... Aka Updating...."
+          flyctl secrets set --app "$DEVELOP_APP" \
+            SECRET_KEY="${{ secrets.SECRET_KEY || secrets.SECRET_KEY }}" \
+            ADMIN_USERNAME="${{ secrets.ADMIN_USERNAME || secrets.ADMIN_USERNAME }}" \
+            ADMIN_PASSWORD="${{ secrets.ADMIN_PASSWORD || secrets.ADMIN_PASSWORD }}" \
+            OPENAI_API_KEY="${{ secrets.OPENAI_API_KEY || secrets.OPENAI_API_KEY }}" \
+            ANTHROPIC_API_KEY="${{ secrets.ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
+            GOOGLE_API_KEY="${{ secrets.GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}" \
+            FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" \
+            DATABASE_URL="${{ secrets.DATABASE_URL || secrets.DATABASE_URL }}"\
+            HASHICORP_ROLE_ID="${{ secrets.HASHICORP_ROLE_ID || secrets.HASHICORP_ROLE_ID }}" \
+            HASHICORP_SECRET_ID="${{ secrets.HASHICORP_SECRET_ID || secrets.HASHICORP_SECRET_ID }}" \
+            ENVIRONMENT="${{ secrets.ENVIRONMENT || secrets.ENVIRONMENT }}"\
+            CLOUDINARY_CLOUD_NAME="${{ secrets.CLOUDINARY_CLOUD_NAME || secrets.CLOUDINARY_CLOUD_NAME }}" \
+            CLOUDINARY_API_KEY="${{ secrets.CLOUDINARY_API_KEY || secrets.CLOUDINARY_API_KEY }}" \
+            CLOUDINARY_API_SECRET="${{ secrets.CLOUDINARY_API_SECRET || secrets.CLOUDINARY_API_SECRET }}" \
+            NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
+            NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"\
+            REPO_TOKEN="${{ secrets.REPO_TOKEN || secrets.REPO_TOKEN }}" 
+          echo "✅ Develop secrets set!"
+          echo "🚀 Deploying to Develop..."
+          flyctl deploy --app "$DEVELOP_APP" --config server/fly.develop.toml --remote-only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+      - name: 🏥 Develop Health Check
+        run: |
+          echo "⏳ Waiting for deployment to be ready..."
+          
+          # Retry health check every 5 seconds for up to 30 seconds
+          for i in {1..6}; do
+            sleep 5
+            echo "🔄 Health check attempt $i/6..."
+            if curl -f https://vibe-coder-backend-develop.fly.dev/health; then
+            echo "✅ Develop deployment ready!"
+            break
+            fi
+            
+            if [ $i -eq 6 ]; then
+            echo "❌ Health check failed after 6 attempts (30 seconds)"
+            echo "📋 Checking logs..."
+            flyctl logs --app "$DEVELOP_APP" --no-tail
+            exit 1
+            fi
+          done
+
+      - name: 💬 Develop Deployment Notification
+        uses: actions/github-script@v7
+        if: success()
+        with:
+          script: |
+            const developUrl = 'https://vibe-coder-backend-develop.fly.dev';
+            console.log(`🎉 Develop deployment successful!`);
+            console.log(`📱 App URL: ${developUrl}`);
+            console.log(`🏥 Health: ${developUrl}/health`);
+            console.log(`📚 Docs: ${developUrl}/docs`);
   deploy-production:
     name: 🚀 Deploy to Production
     runs-on: ubuntu-latest
