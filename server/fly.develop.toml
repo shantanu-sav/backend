@@ -10,7 +10,7 @@ primary_region = 'iad'
   PORT = '8000'
   PYTHONDONTWRITEBYTECODE = '1'
   PYTHONUNBUFFERED = '1'
-  ENVIRONMENT = 'staging'
+  ENVIRONMENT = 'develop'
 
 [http_service]
   internal_port = 8000
