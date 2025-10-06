@@ -458,9 +458,9 @@ class StreamingService:
                     logger.info(f"✅ Deployment successful for {project_uid}")
                     app_url = copy.deepcopy(vercel_result['final_url'])
                     domains = vercel_result.get('domains', [])
-                    if domains:
-                        app_url = f"https://{domains[0]}"
-
+                    # if domains:
+                    #     app_url = f"https://{domains[0]}"
+                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
                 #FLY CONFIG
                 # if result and result['success']:
                 #     logger.info(f"✅ Deployment successful for {project_uid}")
@@ -468,10 +468,11 @@ class StreamingService:
 
                 #     logger.info(f"Preview URL for {project_uid}: {app_url}")
 
-                #     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': result['urls']['app_url']}})}\n\n"
+                    # yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
 
                 #     # Take screenshot silently in background (non-blocking)
                     try:
+                        # app_url = copy.deepcopy(result['urls']['app_url'])
                         asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
                     except Exception as e:
                         logger.error(f"Failed to start background screenshot task for {project_uid}: {e}")

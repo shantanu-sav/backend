@@ -353,7 +353,14 @@ class VercelDeployer:
             logger.info(f"✅ Project created successfully: {project.get('id')}")
             logger.info("Disabling the vercel auth for preview")
             # 🔓 Immediately disable preview auth
-            disable_payload = {"passwordProtection": None}
+            # disable_payload = {"passwordProtection": None}
+            disable_payload = {
+            "passwordProtection": None,  # Remove password protection
+            "ssoProtection": None,       # Remove SSO protection
+            "optionsAllowlist": None,    # Remove IP allowlist
+            "trustedIps": None          # Remove trusted IPs
+        }
+            
             self._make_request("PATCH", f"/v9/projects/{project.get('id')}", disable_payload)
             logger.info("✅ Disabled preview authentication for this project")
             return project
