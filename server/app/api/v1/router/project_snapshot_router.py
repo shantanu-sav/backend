@@ -18,7 +18,7 @@ from app.services.v1.user_service import UserService
 from app.services.v1.project_service import ProjectService
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/snapshots", tags=["Project Snapshots"])
+router = APIRouter(prefix="/vibe/snapshots", tags=["Project Snapshots"])
 
 
 @router.post("/create", response_model=CreateSnapshotResponse)
