@@ -56,6 +56,23 @@ class ProjectSnapshotService:
                 logger.error(f"❌ Project {project_id} not found")
                 return None
             
+            # Step 1.1: Check snapshot limit (max 4 per project)
+            existing_snapshots = self.db.query(ProjectSnapshot).filter(
+                ProjectSnapshot.project_id == project_id
+            ).order_by(ProjectSnapshot.created_at.asc()).all()
+            
+            if len(existing_snapshots) >= 4:
+                # Remove the oldest snapshot to make room
+                oldest_snapshot = existing_snapshots[0]
+                try:
+                    logger.info(f"🗑️ Removing oldest snapshot '{oldest_snapshot.snapshot_name}' to maintain 4 snapshot limit")
+                    self.db.delete(oldest_snapshot)
+                    self.db.flush()
+                    logger.info(f"✅ Successfully removed oldest snapshot")
+                except Exception as e:
+                    logger.error(f"❌ Failed to remove oldest snapshot: {e}")
+                    self.db.rollback()
+                    return None
             # Step 2: Create snapshot record (status: CREATING)
             snapshot = ProjectSnapshot(
                 project_id=project_id,
@@ -64,7 +81,8 @@ class ProjectSnapshotService:
                 snapshot_name=snapshot_name,
                 trigger=trigger,
                 created_by_id=user_id,
-                status=SnapshotStatus.CREATING
+                status=SnapshotStatus.CREATING,
+                thumbnail_base64=project.thumbnail_base64
             )
             
             self.db.add(snapshot)
