@@ -79,6 +79,7 @@ class SnapshotInfo(BaseModel):
     chat_messages_count: Optional[int] = Field(None, description="Number of chat messages captured")
     is_restorable: bool = Field(..., description="Whether this snapshot can be restored")
     restore_count: int = Field(..., description="Number of times this snapshot has been restored")
+    thumbnail_base64: Optional[str] = Field(None, description="Base64 encoded thumbnail image from project")
     created_at: Optional[str] = Field(None, description="ISO timestamp when snapshot was created")
     created_by_id: int = Field(..., description="ID of user who created the snapshot")
 
@@ -99,6 +100,7 @@ class SnapshotInfo(BaseModel):
                 "chat_messages_count": 25,
                 "is_restorable": True,
                 "restore_count": 0,
+                "thumbnail_base64": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB...",
                 "created_at": "2025-10-03T10:30:00.000Z",
                 "created_by_id": 456
             }
@@ -132,6 +134,7 @@ class ListSnapshotsResponse(BaseModel):
                         "chat_messages_count": 25,
                         "is_restorable": True,
                         "restore_count": 0,
+                        "thumbnail_base64": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB...",
                         "created_at": "2025-10-03T10:30:00.000Z",
                         "created_by_id": 456
                     }

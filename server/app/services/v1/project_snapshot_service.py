@@ -461,6 +461,7 @@ class ProjectSnapshotService:
                     "chat_messages_count": chat_messages_count,
                     "is_restorable": snapshot.is_restorable,
                     "restore_count": snapshot.restore_count,
+                    "thumbnail_base64": snapshot.thumbnail_base64,
                     "created_at": snapshot.created_at.isoformat() if snapshot.created_at else None,
                     "created_by_id": snapshot.created_by_id
                 }
