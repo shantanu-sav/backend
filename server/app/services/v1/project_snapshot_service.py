@@ -423,11 +423,12 @@ class ProjectSnapshotService:
                     "total_count": 0
                 }
             
-            # Base query for user's snapshots in this project
+            # Base query for user's completed snapshots in this project
             query = self.db.query(ProjectSnapshot).filter(
                 ProjectSnapshot.project_id == project_id,
                 ProjectSnapshot.project_uid == project_uid,
-                ProjectSnapshot.created_by_id == user_id
+                ProjectSnapshot.created_by_id == user_id,
+                ProjectSnapshot.status == SnapshotStatus.COMPLETED
             ).order_by(ProjectSnapshot.created_at.desc())
             
             # Get total count first (before applying limit/offset)

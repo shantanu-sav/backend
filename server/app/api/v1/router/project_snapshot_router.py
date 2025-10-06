@@ -128,16 +128,17 @@ async def list_project_snapshots(
     user_info: dict = Depends(verify_token)
 ):
     """
-    List all snapshots for a project with optional pagination
+    List all completed snapshots for a project with optional pagination
     
     - **project_uid**: Project unique identifier
     - **limit**: Maximum number of snapshots to return (optional, for pagination)
     - **offset**: Number of snapshots to skip (optional, for pagination)
     
-    Returns a list of all snapshots created by the authenticated user for the specified project.
+    Returns a list of completed snapshots created by the authenticated user for the specified project.
     Snapshots are ordered by creation date (newest first).
     
     **Features**:
+    - Shows only completed snapshots (filters out creating/failed snapshots)
     - Shows snapshot metadata (name, status, trigger type)
     - Includes Git branch and commit information
     - Shows chat message counts captured in each snapshot
