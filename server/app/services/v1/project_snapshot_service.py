@@ -5,7 +5,7 @@ import asyncio
 import json
 import logging
 from datetime import datetime
-from typing import Dict, Optional
+from typing import Dict, Optional, List
 from pathlib import Path
 from sqlalchemy.orm import Session
 
@@ -358,6 +358,107 @@ class ProjectSnapshotService:
                 "commit_hash": None,
                 "branch": "unknown",
                 "error": str(e)
+            }
+    
+    async def list_snapshots(
+        self,
+        project_id: int,
+        project_uid: str,
+        user_id: int,
+        limit: Optional[int] = None,
+        offset: Optional[int] = None
+    ) -> Dict:
+        """
+        List all snapshots for a project with optional pagination
+        
+        Args:
+            project_id: Database ID of the project
+            project_uid: Project unique identifier for validation
+            user_id: ID of the user requesting the list (for authorization)
+            limit: Maximum number of snapshots to return (optional)
+            offset: Number of snapshots to skip for pagination (optional)
+            
+        Returns:
+            Dict with snapshots list and metadata
+        """
+        try:
+            logger.info(f"📋 Listing snapshots for project {project_uid} (user: {user_id})")
+            
+            # Validate project exists and user has access
+            project = self.db.query(Project).filter(Project.id == project_id).first()
+            if not project:
+                logger.error(f"❌ Project {project_id} not found")
+                return {
+                    "success": False,
+                    "message": f"Project {project_uid} not found",
+                    "snapshots": [],
+                    "total_count": 0
+                }
+            
+            # Base query for user's snapshots in this project
+            query = self.db.query(ProjectSnapshot).filter(
+                ProjectSnapshot.project_id == project_id,
+                ProjectSnapshot.project_uid == project_uid,
+                ProjectSnapshot.created_by_id == user_id
+            ).order_by(ProjectSnapshot.created_at.desc())
+            
+            # Get total count first (before applying limit/offset)
+            total_count = query.count()
+            
+            # Apply pagination if provided
+            if offset is not None:
+                query = query.offset(offset)
+            if limit is not None:
+                query = query.limit(limit)
+            
+            # Execute query
+            snapshots = query.all()
+            
+            # Convert to list of dictionaries with chat message counts
+            snapshot_list = []
+            for snapshot in snapshots:
+                # Extract chat message count from snapshot data
+                chat_messages_count = 0
+                if snapshot.chat_history and isinstance(snapshot.chat_history, dict):
+                    chat_messages_count = snapshot.chat_history.get('total_messages', 0)
+                
+                snapshot_data = {
+                    "snapshot_uid": snapshot.snapshot_uid,
+                    "snapshot_id": snapshot.id,
+                    "snapshot_name": snapshot.snapshot_name,
+                    "status": snapshot.status,
+                    "trigger": snapshot.trigger,
+                    "git_branch": snapshot.git_branch,
+                    "git_commit_hash": snapshot.git_commit_hash,
+                    "chat_messages_count": chat_messages_count,
+                    "is_restorable": snapshot.is_restorable,
+                    "restore_count": snapshot.restore_count,
+                    "created_at": snapshot.created_at.isoformat() if snapshot.created_at else None,
+                    "created_by_id": snapshot.created_by_id
+                }
+                snapshot_list.append(snapshot_data)
+            
+            logger.info(f"✅ Found {len(snapshot_list)} snapshots (total: {total_count}) for project {project_uid}")
+            
+            return {
+                "success": True,
+                "message": f"Found {total_count} snapshots for project {project_uid}",
+                "project_uid": project_uid,
+                "snapshots": snapshot_list,
+                "total_count": total_count,
+                "returned_count": len(snapshot_list),
+                "offset": offset or 0,
+                "limit": limit
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to list snapshots for project {project_uid}: {e}")
+            return {
+                "success": False,
+                "message": f"Failed to retrieve snapshots: {str(e)}",
+                "project_uid": project_uid,
+                "snapshots": [],
+                "total_count": 0
             }
     
     async def delete_snapshot(
