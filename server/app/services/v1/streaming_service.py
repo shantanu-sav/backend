@@ -490,7 +490,7 @@ class StreamingService:
                         raise ValueError(f"Project with UID {project_uid} not found for user {user_id}")
                     
                     # Update preview URL in project table
-                    project.preview_url = result['urls']['app_url']
+                    project.preview_url = app_url
                     db.commit()
                     
                     logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
