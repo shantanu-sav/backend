@@ -109,21 +109,36 @@ class ChatHistoryService:
             raise
 
 
-    def get_chat_history(db: Session, project_id: int, user_id: int):
-        """Retrieve chat history for a project and user."""
+    def get_chat_history(db: Session, project_id: int, user_id: int, workspace_id: int):
+        """
+        Retrieve chat history for a project, user, and workspace.
+        
+        Args:
+            db: Database session
+            project_id: Project ID
+            user_id: User ID  
+            workspace_id: Workspace ID
+            
+        Returns:
+            ChatHistory record or None if not found
+        """
         try:
+            # Single query with all three filters combined
             record = db.query(ChatHistory).filter(
                 and_(
                     ChatHistory.project_id == project_id,
-                    ChatHistory.user_id == user_id
+                    ChatHistory.user_id == user_id,
+                    ChatHistory.workspace_id == workspace_id
                 )
             ).first()
             
             if record:
+                logger.info(f"✅ Found chat history: project_id={project_id}, user_id={user_id}, workspace_id={workspace_id}")
                 return record
             else:
+                logger.warning(f"❌ No chat history found: project_id={project_id}, user_id={user_id}, workspace_id={workspace_id}")
                 return None
         
         except Exception as e:
-            logger.error(f"Get chat history error: {e}")
-            return {"chat_history": []}
+            logger.error(f"❌ Database error getting chat history: {e}")
+            return None

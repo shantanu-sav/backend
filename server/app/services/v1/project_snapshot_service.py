@@ -586,42 +586,25 @@ class ProjectSnapshotService:
             logger.info(f"💬 CHECKPOINT 2: Restoring chat history from snapshot")
             
             chat_messages_restored = 0
-            if snapshot.chat_history and isinstance(snapshot.chat_history, dict):
-                try:
-                    # Get or create chat history record
-                    chat_record = self.db.query(ChatHistory).filter(
-                        ChatHistory.project_id == project_id,
-                        ChatHistory.user_id == user_id,
-                        ChatHistory.workspace_id == workspace_id
-                    ).first()
-                    
-                    if not chat_record:
-                        # Create new chat history record
-                        chat_record = ChatHistory(
-                            project_id=project_id,
-                            user_id=user_id,
-                            workspace_id=workspace_id,
-                            chat_history=snapshot.chat_history
-                        )
-                        self.db.add(chat_record)
-                        logger.info(f"💬 Created new chat history record for project {project_uid}")
-                    else:
-                        # Update existing chat history record
-                        chat_record.chat_history = snapshot.chat_history
-                        logger.info(f"💬 Updated existing chat history record for project {project_uid}")
-                    
-                    # Get message count
-                    messages = snapshot.chat_history.get('messages', [])
-                    if not messages:
-                        messages = snapshot.chat_history.get('chat_history', [])
-                    chat_messages_restored = len(messages)
-                    
-                    logger.info(f"✅ CHECKPOINT 2 SUCCESS: Restored {chat_messages_restored} chat messages")
-                    
-                except Exception as e:
-                    logger.warning(f"⚠️ CHECKPOINT 2 WARNING: Failed to restore chat history: {e}")
+            
+            # Direct restore: move snapshot chat_history to chat_history table
+            logger.info(f"snapshot.chat_history: {snapshot.chat_history}")
+            if snapshot.chat_history:
+                logger.info(f"📥 Found chat history in snapshot, attempting to restore")
+                
+                chat_record = self.db.query(ChatHistory).filter(
+                    ChatHistory.project_id == project_id,
+                    ChatHistory.user_id == user_id,
+                    ChatHistory.workspace_id == workspace_id
+                ).first()
+                
+                if chat_record:
+                    chat_record.chat_history = snapshot.chat_history
+                    logger.info(f"✅ CHECKPOINT 2 SUCCESS: Chat history successfully updated from snapshot")
+                else:
+                    logger.info(f"ℹ️ CHECKPOINT 2 SKIPPED: No existing chat history record to update")
             else:
-                logger.info(f"ℹ️ CHECKPOINT 2 SKIPPED: No chat history data in snapshot")
+                logger.info(f"ℹ️ CHECKPOINT 2 SKIPPED: No chat history found in snapshot")
             
             # ===========================
             # CHECKPOINT 3: CONTEXT
@@ -660,8 +643,7 @@ class ProjectSnapshotService:
                     merge_result = await github_service.merge_backup_branch_to_development_async(
                         project_uid=project_uid,
                         project_path=project_path,
-                        backup_branch=snapshot.git_branch,
-                        strategy="backup_priority"  # Backup branch takes priority on conflicts
+                        backup_branch=snapshot.git_branch
                     )
                     
                     if merge_result and merge_result.get('success'):
@@ -715,10 +697,6 @@ class ProjectSnapshotService:
                 try:
                     logger.info(f"🚀 Deploying restored project {project_uid} to Vercel")
                     
-                    # Import Vercel deployer (same as streaming service)
-                    from deployment.vcl.robust_vercel_deployer import VercelDeployer
-                    from app.core.config import settings
-                                        
                     # Initialize Vercel deployer
                     vercel_deployer = VercelDeployer(
                         token=settings.vercel_token, 
@@ -771,7 +749,7 @@ class ProjectSnapshotService:
             
             logger.info(f"✅ CHECKPOINT 7 SUCCESS: Database changes committed")
             logger.info(f"🎉 RESTORE COMPLETED: Snapshot {snapshot_uid} restored successfully")
-            logger.info(f"📊 RESTORE SUMMARY: {chat_messages_restored} messages, context: {context_restored}, git_merged: {git_branch_merged}, static_updated: {static_folder_updated}, deployed: {deployment_successful}")
+            logger.info(f"📊 RESTORE SUMMARY: {chat_messages_restored} messages, context: {context_restored}, git_merged: {git_branch_merged}, static_updated: {deployment_successful}")
             
             return {
                 "success": True,

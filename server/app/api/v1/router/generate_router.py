@@ -204,6 +204,7 @@ async def get_generated_content(
         
         # Extract project data for response
         project_id = project.id
+        workspace_id = project.workspace_id
         preview_url = project.preview_url
         project_name = project.name
         
@@ -211,7 +212,7 @@ async def get_generated_content(
         try:
             sync_result = await asyncio.wait_for(
                 git_service.pull_development_branch_async(project_uid),
-                timeout=10.0  # 10 second timeout
+                timeout=30.0  # 30 second timeout
             )
             
             if not sync_result.get("success"):
@@ -240,8 +241,9 @@ async def get_generated_content(
                 detail="Chat history not found"
             )
 
-        # Single query to get chat history using project ID
-        chat_record = ChatHistoryService.get_chat_history(db, project_id, user_id)
+        # Single query to get chat history using project ID and workspace ID
+        chat_record = ChatHistoryService.get_chat_history(db, project_id, user_id, workspace_id)
+        logger.info(f"Retrieved chat history for project {project_uid}: {chat_record} (project_id={project_id}, workspace_id={workspace_id})")
 
         if not chat_record:
             raise HTTPException(
@@ -249,12 +251,25 @@ async def get_generated_content(
                 detail="Chat history not found"
             )
         
+        # Debug: Log the chat_history data structure
+        logger.info(f"Chat record data structure: {type(chat_record.chat_history)} = {chat_record.chat_history}")
+        
+        # Extract chat history safely - check both 'messages' and 'chat_history' keys
+        chat_history_data = []
+        if chat_record.chat_history:
+            if isinstance(chat_record.chat_history, dict):
+                # Try 'messages' key first (from snapshot service), then 'chat_history' key
+                chat_history_data = chat_record.chat_history.get("messages", []) or chat_record.chat_history.get("chat_history", [])
+            elif isinstance(chat_record.chat_history, list):
+                chat_history_data = chat_record.chat_history
+        
+        logger.info(f"Extracted chat history: {len(chat_history_data)} messages")
         # Return data (from GitHub if synced, otherwise cached)
         return {
             "project_uid": project_uid,
             "preview_url": preview_url,
             "project_name": project_name,
-            "chat_history": chat_record.chat_history.get("chat_history", []),
+            "chat_history": chat_history_data,
             "workspace_id": chat_record.workspace_id,
             "created_at": chat_record.created_at.isoformat(),
             "updated_at": chat_record.updated_at.isoformat()
