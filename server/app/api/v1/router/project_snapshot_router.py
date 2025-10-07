@@ -57,18 +57,6 @@ async def create_project_snapshot(
                 detail=f"Project {request.project_uid} not found or access denied"
             )
         
-        # Validate snapshot name
-        if not request.snapshot_name.strip():
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Snapshot name cannot be empty"
-            )
-        
-        if len(request.snapshot_name) > 255:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Snapshot name too long (max 255 characters)"
-            )
         
         # Create snapshot using service
         snapshot_service = get_snapshot_service(db)
