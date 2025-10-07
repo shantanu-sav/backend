@@ -447,40 +447,37 @@ class StreamingService:
                             root_directory="client",
                             wait_for_completion=True
                         )
-                # result = deployer.deploy(
-                #         project_path=project_path,
-                #         app_name=project_uid,
-                #         environment='preview'
-                #     )
+                # TOD deploy backend when available to FLY
+                    # result = deployer.deploy(
+                    #         project_path=project_path,
+                    #         app_name=project_uid,
+                    #         environment='preview'
+                    #     )
+                    #FLY CONFIG
+                    # if result and result['success']:
+                    #     logger.info(f"✅ Deployment successful for {project_uid}")
+                    #     app_url = copy.deepcopy(result['urls']['app_url'])
+
                 import copy
                 logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
                 if vercel_result and vercel_result['status'] == 'READY':
                     logger.info(f"✅ Deployment successful for {project_uid}")
                     app_url = copy.deepcopy(vercel_result['final_url'])
                     domains = vercel_result.get('domains', [])
-                    # if domains:
-                    #     app_url = f"https://{domains[0]}"
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
-                #FLY CONFIG
-                # if result and result['success']:
-                #     logger.info(f"✅ Deployment successful for {project_uid}")
-                #     app_url = copy.deepcopy(result['urls']['app_url'])
+                    logger.info(f"✅ Preview URL for {project_uid}: {app_url}")
 
-                #     logger.info(f"Preview URL for {project_uid}: {app_url}")
-
-                    # yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
-
-                #     # Take screenshot silently in background (non-blocking)
+                    # Take screenshot silently in background (non-blocking)
                     try:
                         # app_url = copy.deepcopy(result['urls']['app_url'])
                         asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
                     except Exception as e:
                         logger.error(f"Failed to start background screenshot task for {project_uid}: {e}")
 
-                # else:
-                #     logger.error(f"❌ Deployment failed for {project_uid}: {vercel_result.get('error', 'Unknown error')}")
                 else:
-                    logger.error(f"❌ Deployment failed: {result['error']}")
+                    logger.error(f"❌ Deployment failed for {project_uid}: {vercel_result}")
+            else:
+                logger.error(f"❌ Deployment failed: No project Path for {project_uid}")
 
             #update the project table with preview url if deployment successful
             if project_uid and project_path:
