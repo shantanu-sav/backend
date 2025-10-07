@@ -554,31 +554,93 @@ class StreamingService:
     
     @staticmethod
     async def _save_artifact_files(files: dict, project_uid: str):
-        """Save fullstack application files with proper directory structure"""
+        """Save fullstack application files with Git-first approach and static fallback"""
         try:
-            base_dir = Path(STATIC_FILES_PATH) / project_uid
-            base_dir.mkdir(parents=True, exist_ok=True)
+            logger.info(f"🚀 Git-first: Creating repository with {len(files)} files for project {project_uid}")
+            
+            # PRIMARY APPROACH: Git-first via GitHub API
+            try:
+                git_result = await git_service.create_github_repo_with_files_async(
+                    project_uid=project_uid,
+                    project_files=files,
+                    commit_message=f"Initial project generation - {len(files)} files"
+                )
+                
+                if git_result.get("success"):
+                    logger.info(f"✅ Git-first success: {git_result.get('repo_url', 'Repository created')}")
+                    
+                    # Create minimal static reference for backward compatibility
+                    static_dir = Path(STATIC_FILES_PATH) / project_uid
+                    static_dir.mkdir(parents=True, exist_ok=True)
+                    
+                    # Create required directories for file uploads
+                    files_dir_public = static_dir / "files" / "public" / "images"
+                    files_dir_public.mkdir(parents=True, exist_ok=True)
+                    
+                    files_dir_private = static_dir / "files" / "private" / "images"
+                    files_dir_private.mkdir(parents=True, exist_ok=True)
+                    
+                    # Save Git reference manifest
+                    git_manifest = {
+                        "project_uid": project_uid,
+                        "git_first": True,
+                        "repo_url": git_result.get("repo_url"),
+                        "branch": git_result.get("branch", "main"),
+                        "file_count": git_result.get("file_count", len(files)),
+                        "committed_files": git_result.get("committed_files", list(files.keys())),
+                        "created_via": "git_first_api",
+                        "created_at": time.time()
+                    }
+                    
+                    git_reference_path = static_dir / "git_reference.json"
+                    git_reference_path.write_text(json.dumps(git_manifest, indent=2), encoding="utf-8")
+                    
+                    logger.info(f"🎉 Git-first project created with {git_result.get('file_count', len(files))} files")
+                    return static_dir, git_result.get("committed_files", list(files.keys()))
+                else:
+                    logger.warning(f"⚠️ Git-first approach failed: {git_result.get('error')}")
+                    raise Exception(f"Git-first failed: {git_result.get('error')}")
+                    
+            except Exception as git_error:
+                logger.error(f"❌ Git-first approach failed: {git_error}")
+                logger.info("🔄 Falling back to static approach...")
+                
+                # FALLBACK APPROACH: Traditional static folder
+                return await StreamingService._save_files_static_fallback(files, project_uid)
+                
+        except Exception as e:
+            logger.error(f"❌ All approaches failed for {project_uid}: {e}")
+            # Last resort: empty directory
+            fallback_dir = Path(STATIC_FILES_PATH) / project_uid
+            fallback_dir.mkdir(parents=True, exist_ok=True)
+            return fallback_dir, []
 
-            files_dir_public = base_dir / "files" / "public" / "images"
+    @staticmethod
+    async def _save_files_static_fallback(files: dict, project_uid: str):
+        """Fallback: Save files to static directory (traditional approach)"""
+        try:
+            logger.info(f"� Static fallback: Saving {len(files)} files for project {project_uid}")
+            
+            static_dir = Path(STATIC_FILES_PATH) / project_uid
+            static_dir.mkdir(parents=True, exist_ok=True)
+
+            # Create required directories
+            files_dir_public = static_dir / "files" / "public" / "images"
             files_dir_public.mkdir(parents=True, exist_ok=True)
 
-            files_dir_private = base_dir / "files" / "private" / "images"
+            files_dir_private = static_dir / "files" / "private" / "images"
             files_dir_private.mkdir(parents=True, exist_ok=True)
 
-            if base_dir is None or not base_dir.exists():
-                logger.error(f"Invalid base directory for saving files: {base_dir}")
-            
             saved_files = []
             
-            logger.info(f"💾 Saving {len(files)} files for project {project_uid}")
-            
+            # Save all files to static directory
             for relative_path, content in files.items():
                 if not content or not relative_path:
                     logger.warning(f"Skipping empty file: {relative_path}")
                     continue
                     
                 # Create full file path
-                file_path = base_dir / relative_path
+                file_path = static_dir / relative_path
                 
                 # Create parent directories
                 file_path.parent.mkdir(parents=True, exist_ok=True)
@@ -586,12 +648,13 @@ class StreamingService:
                 # Write file content
                 file_path.write_text(content, encoding="utf-8")
                 saved_files.append(relative_path)
-                logger.info(f"✅ Saved: {relative_path}")
+                logger.debug(f"✅ Static saved: {relative_path}")
             
             if saved_files:
-                # Create a simple manifest
-                manifest = {
+                # Create static manifest
+                static_manifest = {
                     "project_uid": project_uid,
+                    "git_first": False,
                     "type": "fullstack",
                     "files": saved_files,
                     "structure": {
@@ -599,23 +662,22 @@ class StreamingService:
                         "server": [f for f in saved_files if f.startswith('server/')],
                         "root": [f for f in saved_files if '/' not in f]
                     },
-                    "file_count": len(saved_files)
+                    "file_count": len(saved_files),
+                    "created_via": "static_fallback",
+                    "created_at": time.time()
                 }
                 
-                manifest_path = base_dir / "project.json"
-                manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+                manifest_path = static_dir / "project.json"
+                manifest_path.write_text(json.dumps(static_manifest, indent=2), encoding="utf-8")
                 
-                logger.info(f"🎉 Project created: {base_dir}")
-                
+                logger.info(f"📁 Static fallback completed: {static_dir} with {len(saved_files)} files")
+                return static_dir, saved_files
             else:
-                logger.error(f"❌ No files saved for project {project_uid}")
-                logger.warning("No files were saved")
-            
-            if base_dir is None or not base_dir.exists():
-                logger.error(f"Invalid base directory after saving files: {base_dir}")
-            return base_dir , saved_files
+                logger.error(f"❌ No files saved in static fallback for project {project_uid}")
+                return static_dir, []
+                
         except Exception as e:
-            logger.error(f"Failed to save files: {e}")
+            logger.error(f"❌ Static fallback failed for {project_uid}: {e}")
             raise e
 
     @staticmethod
