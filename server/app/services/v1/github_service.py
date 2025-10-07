@@ -2,8 +2,10 @@ import asyncio
 import logging
 import requests
 import base64
-from typing import Dict, List
+import re
+from typing import Dict, List, Optional
 from pathlib import Path
+from datetime import datetime
 from app.core.config import settings
 from app.core.constants import GITHUB_API_BASE_URL
 
@@ -259,6 +261,240 @@ class GitHubService:
                 
         except Exception as e:
             return {"success": False, "error": str(e), "exists": False}
+
+    # Git Branch Management Methods
+    async def create_git_backup_branch_async(self, project_uid: str, project_path: Path) -> Optional[str]:
+        """
+        Create a new Git backup branch from development branch (non-blocking)
+        Returns branch name like 'dev_backup_1', 'dev_backup_2', etc.
+        
+        Args:
+            project_uid: Unique identifier of the project
+            project_path: Path to the project Git repository
+            
+        Returns:
+            str: Branch name if successful, None otherwise
+        """
+        try:
+            if not project_path.exists() or not (project_path / ".git").exists():
+                logger.warning(f"⚠️ No Git repository found for project {project_uid}")
+                return None
+            
+            # Generate unique backup branch name
+            branch_name = await self._generate_backup_branch_name_async(project_path)
+            
+            # Create branch from development
+            result = await asyncio.to_thread(
+                self._create_branch_from_development_sync,
+                project_path,
+                branch_name
+            )
+            
+            if result['success']:
+                logger.info(f"✅ Created backup branch: {branch_name}")
+                return branch_name
+            else:
+                logger.error(f"❌ Failed to create backup branch: {result.get('error')}")
+                return None
+                
+        except Exception as e:
+            logger.error(f"❌ Git backup branch creation failed for {project_uid}: {e}")
+            return None
+    
+    def _create_branch_from_development_sync(self, project_path: Path, branch_name: str) -> Dict:
+        """
+        Create a new branch from development branch - no commits, no switching
+        
+        Args:
+            project_path: Path to the project Git repository
+            branch_name: Name of the new backup branch
+            
+        Returns:
+            Dict with success status and branch information
+        """
+        try:
+            from git import Repo
+            
+            repo = Repo(project_path)
+            
+            # Ensure development branch exists
+            if 'development' not in [h.name for h in repo.heads]:
+                return {"success": False, "error": "Development branch not found"}
+            
+            development_branch = repo.heads.development
+            
+            # Validate commit SHA before using it
+            commit_sha = development_branch.commit.hexsha
+            if not self._is_valid_git_sha(commit_sha):
+                logger.error(f"❌ Invalid Git SHA detected: {commit_sha}")
+                return {"success": False, "error": "Invalid Git commit SHA"}
+            
+            # Create new backup branch from development branch commit
+            backup_branch = repo.create_head(branch_name, development_branch.commit)
+            
+            # Force persist the branch reference to disk (.git/refs/heads/)
+            ref_path = project_path / ".git" / "refs" / "heads" / branch_name
+            
+            # Write validated SHA to file
+            ref_path.write_text(commit_sha + "\n", encoding='utf-8')
+            
+            # Verify branch was written to disk
+            if not ref_path.exists():
+                return {"success": False, "error": "Failed to persist branch reference to disk"}
+            
+            logger.info(f"✅ Created and persisted backup branch '{branch_name}' from development")
+            logger.info(f"💾 Branch reference written to: {ref_path}")
+            
+            # Push to remote for GitHub visibility
+            try:
+                repo.remote('origin').push(f"refs/heads/{branch_name}")
+                logger.info(f"🚀 Pushed branch '{branch_name}' to GitHub")
+            except Exception as push_error:
+                logger.warning(f"⚠️ Failed to push branch to remote: {push_error}")
+                # Continue - local branch creation is successful
+            
+            return {
+                "success": True,
+                "branch_name": branch_name,
+                "commit_hash": commit_sha
+            }
+                
+        except ImportError as e:
+            logger.error(f"❌ GitPython not installed: {e}")
+            return {"success": False, "error": "GitPython library not available"}
+        except Exception as e:
+            logger.error(f"❌ Branch creation error: {e}")
+            return {"success": False, "error": str(e)}
+    
+    def _is_valid_git_sha(self, sha: str) -> bool:
+        """
+        Validate that a string is a valid Git SHA-1 hash
+        
+        Args:
+            sha: String to validate
+            
+        Returns:
+            bool: True if valid Git SHA, False otherwise
+        """
+        if not sha or not isinstance(sha, str):
+            return False
+        
+        # Git SHA-1 hashes are exactly 40 hexadecimal characters
+        git_sha_pattern = re.compile(r'^[a-fA-F0-9]{40}$')
+        
+        return bool(git_sha_pattern.match(sha))
+    
+    async def _generate_backup_branch_name_async(self, project_path: Path) -> str:
+        """
+        Generate unique backup branch name (dev_backup_1, dev_backup_2, etc.)
+        
+        Args:
+            project_path: Path to the project Git repository
+            
+        Returns:
+            str: Unique backup branch name
+        """
+        try:
+            result = await asyncio.to_thread(
+                self._generate_backup_branch_name_sync,
+                project_path
+            )
+            return result
+        except Exception as e:
+            logger.error(f"❌ Branch name generation error: {e}")
+            # Fallback to timestamp-based name
+            timestamp = int(datetime.utcnow().timestamp())
+            return f"dev_backup_{timestamp}"
+    
+    def _generate_backup_branch_name_sync(self, project_path: Path) -> str:
+        """
+        Synchronously generate unique backup branch name
+        """
+        try:
+            from git import Repo
+            
+            repo = Repo(project_path)
+            existing_branches = [branch.name for branch in repo.branches]
+            
+            # Find highest numbered backup branch
+            backup_num = 1
+            while f"dev_backup_{backup_num}" in existing_branches:
+                backup_num += 1
+            
+            return f"dev_backup_{backup_num}"
+            
+        except Exception as e:
+            logger.error(f"❌ Branch name generation sync error: {e}")
+            # Fallback to timestamp-based name
+            timestamp = int(datetime.utcnow().timestamp())
+            return f"dev_backup_{timestamp}"
+
+    async def delete_git_branch_async(self, project_path: Path, branch_name: str) -> bool:
+        """
+        Delete a Git branch from the repository (non-blocking)
+        
+        Args:
+            project_path: Path to the project Git repository
+            branch_name: Name of the branch to delete
+            
+        Returns:
+            bool: True if successful, False otherwise
+        """
+        try:
+            result = await asyncio.to_thread(
+                self._delete_git_branch_sync,
+                project_path,
+                branch_name
+            )
+            return result
+        except Exception as e:
+            logger.error(f"❌ Git branch deletion failed: {e}")
+            return False
+    
+    def _delete_git_branch_sync(self, project_path: Path, branch_name: str) -> bool:
+        """
+        Synchronously delete a Git branch
+        
+        Args:
+            project_path: Path to the project Git repository
+            branch_name: Name of the branch to delete
+            
+        Returns:
+            bool: True if successful, False otherwise
+        """
+        try:
+            from git import Repo
+            
+            repo = Repo(project_path)
+            
+            # Check if branch exists
+            if branch_name not in [b.name for b in repo.heads]:
+                logger.info(f"ℹ️ Branch '{branch_name}' doesn't exist - considering as deleted")
+                return True
+            
+            # Delete the branch reference
+            branch = repo.heads[branch_name]
+            repo.delete_head(branch, force=True)
+            
+            # Also delete the physical reference file
+            ref_path = project_path / ".git" / "refs" / "heads" / branch_name
+            if ref_path.exists():
+                ref_path.unlink()
+            
+            # Delete from remote if it exists there
+            try:
+                repo.remote('origin').push(f":refs/heads/{branch_name}")
+                logger.info(f"🚀 Deleted branch '{branch_name}' from remote")
+            except Exception as push_error:
+                logger.warning(f"⚠️ Failed to delete branch from remote: {push_error}")
+                # Continue - local deletion is more important
+            
+            logger.info(f"✅ Deleted Git branch: {branch_name}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ Git branch deletion error: {e}")
+            return False
 
     # GitHub Secrets Management Methods
     async def create_repository_secrets_async(self, project_uid: str, secrets: Dict[str, str]) -> Dict:
