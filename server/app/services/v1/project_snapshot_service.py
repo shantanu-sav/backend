@@ -244,52 +244,6 @@ class ProjectSnapshotService:
                 "captured_at": datetime.utcnow().isoformat()
             }
     
-    async def _get_current_git_info(self, project_uid: str) -> Optional[Dict]:
-        """
-        Get current Git commit information
-        """
-        try:
-            project_path = Path(STATIC_FILES_PATH) / project_uid
-            
-            if not (project_path / ".git").exists():
-                return None
-            
-            result = await asyncio.to_thread(self._get_git_info_sync, project_path)
-            return result
-            
-        except Exception as e:
-            logger.error(f"❌ Git info capture failed: {e}")
-            return None
-    
-    def _get_git_info_sync(self, project_path: Path) -> Dict:
-        """
-        Synchronously get Git information
-        """
-        try:
-            from git import Repo
-            
-            repo = Repo(project_path)
-            
-            # Get current commit
-            current_commit = repo.head.commit
-            current_branch = repo.active_branch.name
-            
-            return {
-                "commit_hash": current_commit.hexsha,
-                "branch": current_branch,
-                "commit_message": current_commit.message.strip(),
-                "author": str(current_commit.author),
-                "committed_date": current_commit.committed_datetime.isoformat()
-            }
-            
-        except Exception as e:
-            logger.error(f"❌ Git info sync failed: {e}")
-            return {
-                "commit_hash": None,
-                "branch": "unknown",
-                "error": str(e)
-            }
-    
     async def list_snapshots(
         self,
         project_id: int,
