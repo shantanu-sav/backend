@@ -266,7 +266,7 @@ class GitHubService:
     async def create_git_backup_branch_async(self, project_uid: str, project_path: Path) -> Optional[str]:
         """
         Create a new Git backup branch from development branch (non-blocking)
-        Returns branch name like 'dev_backup_1', 'dev_backup_2', etc.
+        Returns branch name like 'dev_backup_20240115_143022'
         
         Args:
             project_uid: Unique identifier of the project
@@ -408,27 +408,25 @@ class GitHubService:
     
     def _generate_backup_branch_name_sync(self, project_path: Path) -> str:
         """
-        Synchronously generate unique backup branch name
+        Synchronously generate unique backup branch name with timestamp
+        Format: dev_backup_{timestamp}
+        Example: dev_backup_20240115_143022
         """
         try:
-            from git import Repo
+            # Generate timestamp in format YYYYMMDD_HHMMSS
+            timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
             
-            repo = Repo(project_path)
-            existing_branches = [branch.name for branch in repo.branches]
+            branch_name = f"dev_backup_{timestamp}"
+            logger.info(f"📝 Generated backup branch name: {branch_name}")
             
-            # Find highest numbered backup branch
-            backup_num = 1
-            while f"dev_backup_{backup_num}" in existing_branches:
-                backup_num += 1
-            
-            return f"dev_backup_{backup_num}"
+            return branch_name
             
         except Exception as e:
             logger.error(f"❌ Branch name generation sync error: {e}")
             # Fallback to timestamp-based name
-            timestamp = int(datetime.utcnow().timestamp())
+            timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
             return f"dev_backup_{timestamp}"
-
+    
     async def delete_git_branch_async(self, project_path: Path, branch_name: str) -> bool:
         """
         Delete a Git branch from the repository (non-blocking)
@@ -495,6 +493,62 @@ class GitHubService:
         except Exception as e:
             logger.error(f"❌ Git branch deletion error: {e}")
             return False
+
+    async def get_git_info_async(self, project_path: Path) -> Optional[Dict]:
+        """
+        Get current Git commit information (non-blocking)
+        
+        Args:
+            project_path: Path to the project Git repository
+            
+        Returns:
+            Dict with Git info or None if failed
+        """
+        try:
+            if not (project_path / ".git").exists():
+                return None
+            
+            result = await asyncio.to_thread(self._get_git_info_sync, project_path)
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ Git info capture failed: {e}")
+            return None
+    
+    def _get_git_info_sync(self, project_path: Path) -> Dict:
+        """
+        Synchronously get Git information
+        
+        Args:
+            project_path: Path to the project Git repository
+            
+        Returns:
+            Dict with Git commit information
+        """
+        try:
+            from git import Repo
+            
+            repo = Repo(project_path)
+            
+            # Get current commit
+            current_commit = repo.head.commit
+            current_branch = repo.active_branch.name
+            
+            return {
+                "commit_hash": current_commit.hexsha,
+                "branch": current_branch,
+                "commit_message": current_commit.message.strip(),
+                "author": str(current_commit.author),
+                "committed_date": current_commit.committed_datetime.isoformat()
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Git info sync failed: {e}")
+            return {
+                "commit_hash": None,
+                "branch": "unknown",
+                "error": str(e)
+            }
 
     # GitHub Secrets Management Methods
     async def create_repository_secrets_async(self, project_uid: str, secrets: Dict[str, str]) -> Dict:

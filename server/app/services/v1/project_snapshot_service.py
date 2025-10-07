@@ -9,11 +9,15 @@ from typing import Dict, Optional
 from pathlib import Path
 from sqlalchemy.orm import Session
 
+#import models
 from app.models.snapshot import ProjectSnapshot, SnapshotStatus, SnapshotTrigger
 from app.models.project import Project
 from app.models.chat_history import ChatHistory
-from app.services.v1.git_service import git_service
+
+#import services
 from app.services.v1.github_service import github_service
+from app.services.v1.memory_service import memory_service
+
 from app.core.constants import STATIC_FILES_PATH
 
 logger = logging.getLogger(__name__)
@@ -131,7 +135,8 @@ class ProjectSnapshotService:
             
             # Step 6: Update Git commit info if available
             try:
-                git_info = await self._get_current_git_info(project_uid)
+                project_path = Path(STATIC_FILES_PATH) / project_uid
+                git_info = await github_service.get_git_info_async(project_path)
                 if git_info:
                     snapshot.git_commit_hash = git_info.get('commit_hash')
                     logger.info(f"📄 Captured Git commit: {git_info.get('commit_hash', 'unknown')[:8]}")
@@ -218,8 +223,6 @@ class ProjectSnapshotService:
         Capture context from memory service
         """
         try:
-            from app.services.v1.memory_service import memory_service
-            
             # Get all phases memory
             all_phases_context = memory_service.get_all_phases_memory(project_uid)
             
@@ -239,52 +242,6 @@ class ProjectSnapshotService:
                 "context": "",
                 "error": str(e),
                 "captured_at": datetime.utcnow().isoformat()
-            }
-    
-    async def _get_current_git_info(self, project_uid: str) -> Optional[Dict]:
-        """
-        Get current Git commit information
-        """
-        try:
-            project_path = Path(STATIC_FILES_PATH) / project_uid
-            
-            if not (project_path / ".git").exists():
-                return None
-            
-            result = await asyncio.to_thread(self._get_git_info_sync, project_path)
-            return result
-            
-        except Exception as e:
-            logger.error(f"❌ Git info capture failed: {e}")
-            return None
-    
-    def _get_git_info_sync(self, project_path: Path) -> Dict:
-        """
-        Synchronously get Git information
-        """
-        try:
-            from git import Repo
-            
-            repo = Repo(project_path)
-            
-            # Get current commit
-            current_commit = repo.head.commit
-            current_branch = repo.active_branch.name
-            
-            return {
-                "commit_hash": current_commit.hexsha,
-                "branch": current_branch,
-                "commit_message": current_commit.message.strip(),
-                "author": str(current_commit.author),
-                "committed_date": current_commit.committed_datetime.isoformat()
-            }
-            
-        except Exception as e:
-            logger.error(f"❌ Git info sync failed: {e}")
-            return {
-                "commit_hash": None,
-                "branch": "unknown",
-                "error": str(e)
             }
     
     async def delete_snapshot(
