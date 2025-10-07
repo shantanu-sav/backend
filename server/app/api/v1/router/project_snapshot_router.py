@@ -3,6 +3,7 @@ Project Snapshot Router - Clean and reliable snapshot creation API
 """
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
+from typing import Optional
 import logging
 
 from app.core.security import verify_token
@@ -11,6 +12,7 @@ from app.schemas.v1.snapshot import (
     CreateSnapshotRequest,
     CreateSnapshotResponse,
     DeleteSnapshotResponse,
+    ListSnapshotsResponse,
     SnapshotHealthResponse
 )
 from app.services.v1.project_snapshot_service import get_snapshot_service
@@ -105,6 +107,111 @@ async def create_project_snapshot(
         )
 
 
+@router.get("/{project_uid}", response_model=ListSnapshotsResponse)
+async def list_project_snapshots(
+    project_uid: str,
+    limit: Optional[int] = None,
+    offset: Optional[int] = None,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    List all completed snapshots for a project with optional pagination
+    
+    - **project_uid**: Project unique identifier
+    - **limit**: Maximum number of snapshots to return (optional, for pagination)
+    - **offset**: Number of snapshots to skip (optional, for pagination)
+    
+    Returns a list of completed snapshots created by the authenticated user for the specified project.
+    Snapshots are ordered by creation date (newest first).
+    
+    **Features**:
+    - Shows only completed snapshots (filters out creating/failed snapshots)
+    - Shows snapshot metadata (name, status, trigger type)
+    - Includes Git branch and commit information
+    - Shows chat message counts captured in each snapshot
+    - Indicates which snapshots are restorable
+    - Tracks restore usage count
+    - Optional pagination support
+    
+    **Security**: Only returns snapshots created by the authenticated user
+    """
+    try:
+        logger.info(f"📋 List snapshots request for project: {project_uid}")
+        
+        # Get user ID from token
+        user_service = UserService(db)
+        user_id = user_service.get_user_from_user_info(user_info).id
+        logger.info(f"User ID from token: {user_id}")
+        
+        # Validate project_uid
+        if not project_uid or len(project_uid) == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Project UID cannot be empty"
+            )
+        
+        # Validate pagination parameters
+        if limit is not None and limit <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Limit must be greater than 0"
+            )
+        
+        if offset is not None and offset < 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Offset cannot be negative"
+            )
+        
+        # Get project and validate access
+        project_service = ProjectService(db)
+        project = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
+        if not project:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Project {project_uid} not found or access denied"
+            )
+        
+        # List snapshots using service
+        snapshot_service = get_snapshot_service(db)
+        result = await snapshot_service.list_snapshots(
+            project_id=project.id,
+            project_uid=project_uid,
+            user_id=user_id,
+            limit=limit,
+            offset=offset
+        )
+        
+        if not result["success"]:
+            logger.error(f"❌ Failed to list snapshots for project {project_uid}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=result["message"]
+            )
+        
+        logger.info(f"✅ Listed {result['returned_count']} snapshots (total: {result['total_count']}) for project {project_uid}")
+        
+        return ListSnapshotsResponse(
+            success=True,
+            message=result["message"],
+            project_uid=project_uid,
+            total_count=result["total_count"],
+            snapshots=result["snapshots"]
+        )
+        
+    except HTTPException:
+        # Re-raise HTTP exceptions as-is
+        raise
+        
+    except Exception as e:
+        logger.error(f"❌ Unexpected error listing snapshots: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Internal server error during snapshot listing"
+        )
+
+
 @router.delete("/{project_uid}/{snapshot_uid}", response_model=DeleteSnapshotResponse)
 async def delete_project_snapshot(
     project_uid: str,
@@ -184,6 +291,7 @@ async def snapshot_service_health():
         version="1.0.0",
         features=[
             "create_snapshots",
+            "list_snapshots",
             "delete_snapshots",
             "git_backup_branches", 
             "chat_history_capture",
