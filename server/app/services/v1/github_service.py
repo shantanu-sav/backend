@@ -3,7 +3,7 @@ import logging
 import requests
 import base64
 import re
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Callable, Any
 from pathlib import Path
 from datetime import datetime
 from app.core.config import settings
@@ -32,6 +32,76 @@ class GitHubService:
         if self.token:
             self.headers["Authorization"] = f"token {self.token}"
     
+    async def _call_github_api_with_retry(
+        self, 
+        api_call: Callable, 
+        max_retries: int = 3
+    ) -> Any:
+        """
+        Execute GitHub API call with retry logic and exponential backoff
+        
+        Args:
+            api_call: Async callable that performs the API operation
+            max_retries: Maximum number of retry attempts (default: 3)
+            
+        Returns:
+            Result from the API call
+            
+        Raises:
+            Exception: If all retries fail
+            
+        Note:
+            Individual API methods have timeout=10 hardcoded in their requests calls
+        """
+        last_exception = None
+        
+        for attempt in range(max_retries):
+            try:
+                # Execute the API call
+                result = await api_call()
+                
+                # Log successful retry if not first attempt
+                if attempt > 0:
+                    logger.info(f"✅ API call succeeded on attempt {attempt + 1}/{max_retries}")
+                
+                return result
+                
+            except requests.exceptions.Timeout as e:
+                last_exception = e
+                logger.warning(f"⏱️ API call timeout on attempt {attempt + 1}/{max_retries}: {e}")
+                
+            except requests.exceptions.ConnectionError as e:
+                last_exception = e
+                logger.warning(f"🔌 Connection error on attempt {attempt + 1}/{max_retries}: {e}")
+                
+            except requests.exceptions.HTTPError as e:
+                last_exception = e
+                # Don't retry on client errors (4xx), only server errors (5xx)
+                if hasattr(e.response, 'status_code') and 400 <= e.response.status_code < 500:
+                    logger.error(f"❌ Client error (won't retry): {e}")
+                    raise
+                logger.warning(f"🌐 HTTP error on attempt {attempt + 1}/{max_retries}: {e}")
+                
+            except requests.exceptions.RequestException as e:
+                last_exception = e
+                logger.warning(f"⚠️ Request error on attempt {attempt + 1}/{max_retries}: {e}")
+                
+            except Exception as e:
+                last_exception = e
+                logger.error(f"❌ Unexpected error on attempt {attempt + 1}/{max_retries}: {e}")
+                # Don't retry on unexpected errors
+                raise
+            
+            # Don't sleep after the last failed attempt
+            if attempt < max_retries - 1:
+                wait_time = 2 ** attempt  # Exponential backoff: 1s, 2s, 4s
+                logger.info(f"⏳ Waiting {wait_time}s before retry...")
+                await asyncio.sleep(wait_time)
+        
+        # All retries failed
+        logger.error(f"❌ All {max_retries} attempts failed. Last error: {last_exception}")
+        raise last_exception
+    
     def _get_repo_name(self, project_uid: str) -> str:
         """Generate repository name from project UID"""
         return f"{self.repo_prefix}{project_uid}"
@@ -41,7 +111,7 @@ class GitHubService:
         return self.org if self.org else self.username
     
     async def create_repository_async(self, project_uid: str, description: str = None) -> Dict:
-        """Create GitHub repository (non-blocking)"""
+        """Create GitHub repository with retry logic (non-blocking)"""
         try:
             if not self.token:
                 return {"success": False, "error": "GitHub token not configured"}
@@ -51,11 +121,15 @@ class GitHubService:
             
             logger.info(f"🔧 Creating GitHub repository: {owner}/{repo_name}")
             
-            result = await asyncio.to_thread(
-                self._create_repository_sync, 
-                repo_name, 
-                description or f"VibeBuilder project: {project_uid}"
-            )
+            # Wrap the sync call in an async function for retry logic
+            async def api_call():
+                return await asyncio.to_thread(
+                    self._create_repository_sync, 
+                    repo_name, 
+                    description or f"VibeBuilder project: {project_uid}"
+                )
+            
+            result = await self._call_github_api_with_retry(api_call, max_retries=3)
             
             if result['success']:
                 logger.info(f"✅ GitHub repository created: {result['repo_url']}")
@@ -69,11 +143,11 @@ class GitHubService:
             return {"success": False, "error": str(e)}
     
     def _create_repository_sync(self, repo_name: str, description: str) -> Dict:
-        """Synchronous GitHub repository creation"""
+        """Synchronous GitHub repository creation with timeout"""
         try:
-            # Check if repository already exists
+            # Check if repository already exists (with timeout)
             check_url = f"{self.base_url}/repos/{self._get_repo_owner()}/{repo_name}"
-            check_response = requests.get(check_url, headers=self.headers)
+            check_response = requests.get(check_url, headers=self.headers, timeout=10)
             
             if check_response.status_code == 200:
                 repo_data = check_response.json()
@@ -86,23 +160,22 @@ class GitHubService:
                     "exists": True
                 }
             
-            # Create new repository
+            # Create new repository (with timeout)
             create_data = {
                 "name": repo_name,
                 "description": description,
-                "private": True,  # Create private repositories by default
-                "auto_init": False,  # We'll push our own initial commit
+                "private": True,
+                "auto_init": False,
                 "gitignore_template": None,
                 "license_template": None
             }
             
-            # Use different endpoint for organization repos
             if self.org:
                 create_url = f"{self.base_url}/orgs/{self.org}/repos"
             else:
                 create_url = f"{self.base_url}/user/repos"
             
-            response = requests.post(create_url, headers=self.headers, json=create_data)
+            response = requests.post(create_url, headers=self.headers, json=create_data, timeout=10)
             
             if response.status_code == 201:
                 repo_data = response.json()
@@ -122,19 +195,23 @@ class GitHubService:
             return {"success": False, "error": str(e)}
     
     async def add_remote_and_push_async(self, project_uid: str, project_path: Path) -> Dict:
-        """Add GitHub remote and push to repository (non-blocking)"""
+        """Add GitHub remote and push with retry logic (non-blocking)"""
         try:
             repo_name = self._get_repo_name(project_uid)
             owner = self._get_repo_owner()
             
             logger.info(f"🔄 Adding remote and pushing to GitHub: {owner}/{repo_name}")
             
-            result = await asyncio.to_thread(
-                self._add_remote_and_push_sync,
-                project_path,
-                owner,
-                repo_name
-            )
+            # Wrap in retry logic
+            async def api_call():
+                return await asyncio.to_thread(
+                    self._add_remote_and_push_sync,
+                    project_path,
+                    owner,
+                    repo_name
+                )
+            
+            result = await self._call_github_api_with_retry(api_call, max_retries=3)
             
             if result['success']:
                 logger.info(f"✅ Successfully pushed to GitHub: {result['repo_url']}")
@@ -215,12 +292,16 @@ class GitHubService:
             return {"success": False, "error": str(e)}
     
     async def check_repository_exists_async(self, project_uid: str) -> Dict:
-        """Check if GitHub repository exists (non-blocking)"""
+        """Check if GitHub repository exists with retry logic (non-blocking)"""
         try:
             repo_name = self._get_repo_name(project_uid)
             owner = self._get_repo_owner()
             
-            result = await asyncio.to_thread(self._check_repository_exists_sync, owner, repo_name)
+            # Wrap in retry logic
+            async def api_call():
+                return await asyncio.to_thread(self._check_repository_exists_sync, owner, repo_name)
+            
+            result = await self._call_github_api_with_retry(api_call, max_retries=3)
             return result
             
         except Exception as e:
@@ -228,13 +309,13 @@ class GitHubService:
             return {"success": False, "error": str(e), "exists": False}
     
     def _check_repository_exists_sync(self, owner: str, repo_name: str) -> Dict:
-        """Synchronous GitHub repository existence check"""
+        """Synchronous GitHub repository existence check with timeout"""
         try:
             if not self.token:
                 return {"success": False, "error": "GitHub token not configured", "exists": False}
             
             check_url = f"{self.base_url}/repos/{owner}/{repo_name}"
-            response = requests.get(check_url, headers=self.headers)
+            response = requests.get(check_url, headers=self.headers, timeout=10)
             
             if response.status_code == 200:
                 repo_data = response.json()
@@ -261,6 +342,82 @@ class GitHubService:
                 
         except Exception as e:
             return {"success": False, "error": str(e), "exists": False}
+
+    def get_repository_tree(self, project_uid: str, branch: str = "development") -> Dict:
+        """
+        Get repository tree/files from GitHub branch (synchronous)
+        
+        Args:
+            project_uid: Unique identifier of the project
+            branch: Branch name to fetch from (default: development)
+            
+        Returns:
+            Dict with success status and files
+        """
+        try:
+            if not self.token:
+                return {"success": False, "error": "GitHub token not configured"}
+
+            repo_name = self._get_repo_name(project_uid)
+            owner = self._get_repo_owner()
+            
+            logger.info(f"📥 Fetching repository tree from {owner}/{repo_name} branch: {branch}")
+            
+            # Get the tree recursively from the specified branch
+            tree_url = f"{self.base_url}/repos/{owner}/{repo_name}/git/trees/{branch}?recursive=1"
+            tree_response = requests.get(tree_url, headers=self.headers, timeout=10)
+            
+            if tree_response.status_code != 200:
+                error_msg = tree_response.json().get("message", "Unknown error") if tree_response.content else f"HTTP {tree_response.status_code}"
+                return {"success": False, "error": f"Failed to fetch tree: {error_msg}"}
+            
+            tree_data = tree_response.json()
+            files = {}
+            
+            # Filter for files only (not directories) and fetch their content
+            for item in tree_data.get("tree", []):
+                if item["type"] == "blob":  # Only files, not directories
+                    file_path = item["path"]
+                    
+                    # Skip certain files
+                    if file_path.startswith('.git/') or file_path in ['.gitignore']:
+                        continue
+                    
+                    # Get file content
+                    content_url = f"{self.base_url}/repos/{owner}/{repo_name}/contents/{file_path}?ref={branch}"
+                    content_response = requests.get(content_url, headers=self.headers, timeout=10)
+                    
+                    if content_response.status_code == 200:
+                        content_data = content_response.json()
+                        if content_data.get("encoding") == "base64":
+                            try:
+                                # Decode base64 content
+                                file_content = base64.b64decode(content_data["content"]).decode('utf-8')
+                                files[file_path] = file_content
+                                logger.debug(f"✅ Fetched file: {file_path}")
+                            except UnicodeDecodeError:
+                                logger.warning(f"⚠️ Skipping binary file: {file_path}")
+                                continue
+                            except Exception as decode_error:
+                                logger.warning(f"⚠️ Failed to decode file {file_path}: {decode_error}")
+                                continue
+                    else:
+                        logger.warning(f"⚠️ Failed to fetch content for {file_path}: {content_response.status_code}")
+                        continue
+            
+            logger.info(f"✅ Successfully fetched {len(files)} files from {owner}/{repo_name}:{branch}")
+            
+            return {
+                "success": True,
+                "files": files,
+                "branch": branch,
+                "repo_name": repo_name,
+                "source": "github_api"
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to get repository tree for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
 
     # Git Branch Management Methods
     async def create_git_backup_branch_async(self, project_uid: str, project_path: Path) -> Optional[str]:
@@ -552,19 +709,23 @@ class GitHubService:
 
     # GitHub Secrets Management Methods
     async def create_repository_secrets_async(self, project_uid: str, secrets: Dict[str, str]) -> Dict:
-        """Create multiple secrets in GitHub repository (non-blocking)"""
+        """Create multiple secrets in GitHub repository with retry logic (non-blocking)"""
         try:
             repo_name = self._get_repo_name(project_uid)
             owner = self._get_repo_owner()
             
             logger.info(f"🔐 Creating {len(secrets)} secrets for repository: {owner}/{repo_name}")
             
-            result = await asyncio.to_thread(
-                self._create_repository_secrets_sync,
-                owner,
-                repo_name,
-                secrets
-            )
+            # Wrap in retry logic
+            async def api_call():
+                return await asyncio.to_thread(
+                    self._create_repository_secrets_sync,
+                    owner,
+                    repo_name,
+                    secrets
+                )
+            
+            result = await self._call_github_api_with_retry(api_call, max_retries=3)
             
             if result['success']:
                 logger.info(f"✅ Successfully created {result['created_count']} secrets in GitHub repository")
@@ -635,10 +796,10 @@ class GitHubService:
             return {"success": False, "error": str(e)}
 
     def _get_repository_public_key_sync(self, owner: str, repo_name: str) -> Dict:
-        """Get repository public key for secrets encryption"""
+        """Get repository public key for secrets encryption with timeout"""
         try:
             url = f"{self.base_url}/repos/{owner}/{repo_name}/actions/secrets/public-key"
-            response = requests.get(url, headers=self.headers)
+            response = requests.get(url, headers=self.headers, timeout=10)
 
             if response.status_code == 200:
                 data = response.json()
@@ -673,7 +834,7 @@ class GitHubService:
             return base64.b64encode(secret_value.encode('utf-8')).decode('utf-8')
 
     def _create_single_secret_sync(self, owner: str, repo_name: str, secret_name: str, encrypted_value: str, key_id: str) -> Dict:
-        """Create/update a single repository secret"""
+        """Create/update a single repository secret with timeout"""
         try:
             url = f"{self.base_url}/repos/{owner}/{repo_name}/actions/secrets/{secret_name}"
             
@@ -682,9 +843,9 @@ class GitHubService:
                 "key_id": key_id
             }
             
-            response = requests.put(url, headers=self.headers, json=payload)
+            response = requests.put(url, headers=self.headers, json=payload, timeout=10)
             
-            if response.status_code in [201, 204]:  # 201 for created, 204 for updated
+            if response.status_code in [201, 204]:
                 return {
                     "success": True,
                     "message": f"Secret {secret_name} created/updated successfully"

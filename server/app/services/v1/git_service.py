@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import shutil
 from pathlib import Path
 from typing import Dict, List
 from git import Repo, GitCommandError
@@ -10,6 +11,11 @@ from app.core.constants import STATIC_FILES_PATH, GIT_USER_NAME, GIT_USER_EMAIL
 from app.services.v1.github_service import github_service
 from app.models.project import Project
 from app.models.deployment import Deployment, DeploymentStatus
+from app.services.v1.project_service import ProjectService
+from app.services.v1.user_service import UserService
+        
+import json
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -390,11 +396,7 @@ class GitService:
         """Update deployment table with Git information (non-blocking)"""
         try:
             if not self.db:
-                return
-                
-            from app.services.v1.project_service import ProjectService
-            from app.services.v1.user_service import UserService
-            
+                return              
             # This would require user context - for now just log
             logger.info(f"📊 Git info available for deployment {project_uid}: {git_result.get('commit_hash', 'unknown')[:8]}")
             
@@ -450,6 +452,139 @@ class GitService:
             
         except Exception as e:
             return {"success": False, "error": str(e), "status": "error"}
+
+    async def pull_development_branch_async(self, project_uid: str, max_retries: int = 3) -> Dict:
+        """
+        Pull development branch from GitHub and update static folder (non-blocking)
+        
+        Args:
+            project_uid: Unique identifier of the project
+            max_retries: Maximum number of retry attempts (default: 3)
+            
+        Returns:
+            Dict with success status and pull information
+        """
+        last_error = None
+        
+        for attempt in range(max_retries):
+            try:
+                if attempt > 0:
+                    logger.info(f"🔄 Retry attempt {attempt + 1}/{max_retries} for pulling {project_uid}")
+                else:
+                    logger.info(f"🔄 Pulling development branch for project {project_uid}")
+                
+                # Run the pull operation in a thread pool to avoid blocking
+                result = await asyncio.to_thread(
+                    self._pull_development_branch_sync,
+                    project_uid
+                )
+                
+                if result.get("success"):
+                    if attempt > 0:
+                        logger.info(f"✅ Development branch pulled successfully on attempt {attempt + 1}/{max_retries}")
+                    else:
+                        logger.info(f"✅ Development branch pulled successfully for {project_uid}")
+                    return result
+                else:
+                    last_error = result.get('error', 'Unknown error')
+                    logger.warning(f"⚠️ Pull attempt {attempt + 1}/{max_retries} failed: {last_error}")
+                    
+            except Exception as e:
+                last_error = str(e)
+                logger.warning(f"⚠️ Pull attempt {attempt + 1}/{max_retries} error: {e}")
+            
+            # Don't sleep after the last failed attempt
+            if attempt < max_retries - 1:
+                wait_time = 2 ** attempt  # Exponential backoff: 1s, 2s, 4s
+                logger.info(f"⏳ Waiting {wait_time}s before retry...")
+                await asyncio.sleep(wait_time)
+        
+        # All retries failed
+        logger.error(f"❌ All {max_retries} attempts failed for {project_uid}. Last error: {last_error}")
+        return {"success": False, "error": f"Failed after {max_retries} attempts: {last_error}"}
+
+    def _pull_development_branch_sync(self, project_uid: str) -> Dict:
+        """Synchronous method to pull development branch and update static folder"""
+        try:
+            from .github_service import github_service
+            
+            logger.info(f"📥 Fetching files from GitHub development branch for {project_uid}")
+            
+            # Get repository tree from development branch
+            github_result = github_service.get_repository_tree(project_uid, branch="development")
+            
+            if not github_result.get("success"):
+                logger.warning(f"⚠️ GitHub API failed, trying main branch for {project_uid}")
+                # Fallback to main branch
+                github_result = github_service.get_repository_tree(project_uid, branch="main")
+                
+            if not github_result.get("success"):
+                return {"success": False, "error": f"Failed to fetch repository: {github_result.get('error')}"}
+            
+            files = github_result.get("files", {})
+            if not files:
+                return {"success": False, "error": "No files found in repository"}
+            
+            # Step 2: Override/Add files to static/{project_uid} folder (fastest approach)
+            static_dir = Path(self.static_dir) / project_uid
+            
+            # Simply ensure directory exists - no clearing needed
+            static_dir.mkdir(parents=True, exist_ok=True)
+            logger.debug(f"� Using project directory: {project_uid}")
+            
+            # Step 3: Write files to static folder
+            updated_files = []
+            
+            for relative_path, content in files.items():
+                if not content or not relative_path:
+                    continue
+                    
+                try:
+                    file_path = static_dir / relative_path
+                    file_path.parent.mkdir(parents=True, exist_ok=True)
+                    file_path.write_text(content, encoding="utf-8")
+                    updated_files.append(relative_path)
+                    logger.debug(f"✅ Updated: {relative_path}")
+                    
+                except Exception as file_error:
+                    logger.warning(f"⚠️ Failed to update file {relative_path}: {file_error}")
+                    continue
+            
+            # Step 4: Create/update manifest
+            if updated_files:
+                manifest = {
+                    "project_uid": project_uid,
+                    "type": "fullstack",
+                    "files": updated_files,
+                    "structure": {
+                        "client": [f for f in updated_files if f.startswith('client/')],
+                        "server": [f for f in updated_files if f.startswith('server/')],
+                        "root": [f for f in updated_files if '/' not in f]
+                    },
+                    "file_count": len(updated_files),
+                    "updated_from": "development_branch",
+                    "updated_at": time.time(),
+                    "source": github_result.get("source", "github_api")
+                }
+                
+                manifest_path = static_dir / "project.json"
+                manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+                
+                logger.info(f"✅ Successfully updated {len(updated_files)} files in static folder for {project_uid}")
+                
+                return {
+                    "success": True,
+                    "message": f"Development branch pulled and static/{project_uid} updated",
+                    "files_updated": len(updated_files),
+                    "updated_files": updated_files,
+                    "static_dir": str(static_dir)
+                }
+            else:
+                return {"success": False, "error": "No files were updated"}
+                
+        except Exception as e:
+            logger.error(f"❌ Pull development branch sync failed for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
 
 # Singleton instance for easy import
 git_service = GitService()
