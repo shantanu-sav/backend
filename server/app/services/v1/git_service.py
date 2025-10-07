@@ -661,7 +661,8 @@ class GitService:
             
             # Store original branch
             original_branch = repo.active_branch.name
-            
+            #this can be something like backup1
+
             try:
                 # Switch to target branch
                 logger.info(f"Switching to branch '{target_branch}'")
@@ -679,8 +680,8 @@ class GitService:
                 # Get commit info before merge
                 pre_merge_commit = repo.head.commit
                 
-                # Perform the merge
-                logger.info(f"Merging '{source_branch}' into '{target_branch}'")
+                # Perform the merge - ONLY KEEP DEVELOPMENT CHANGES
+                logger.info(f"Merging '{source_branch}' into '{target_branch}' (keeping only {source_branch} changes)")
                 merge_base = repo.merge_base(target_ref, source_ref)
                 
                 if merge_base and merge_base[0] == source_ref.commit:
@@ -694,8 +695,25 @@ class GitService:
                         "changes": "none"
                     }
                 
-                # Perform the actual merge
-                repo.git.merge(source_branch)
+                # Use "theirs" strategy merge to keep only development changes
+                # This will overwrite main with development content
+                logger.info(f"Performing 'theirs' strategy merge - keeping only {source_branch} changes")
+                try:
+                    # Method 1: Try merge with theirs strategy (preferred)
+                    repo.git.merge(source_branch, strategy='ours', X='theirs')
+                    logger.info(f"✅ Successfully merged using 'theirs' strategy")
+                except git.exc.GitCommandError as strategy_error:
+                    logger.warning(f"Strategy merge failed, trying hard reset approach: {strategy_error}")
+                    
+                    # Method 2: Hard reset to source branch (fallback)
+                    source_commit = source_ref.commit
+                    repo.git.reset('--hard', source_commit.hexsha)
+                    
+                    # Create a merge commit to preserve history
+                    merge_message = f"Merge {source_branch} into {target_branch} (keeping only {source_branch} changes)"
+                    repo.git.commit('--allow-empty', '-m', merge_message)
+                    
+                    logger.info(f"✅ Successfully merged using hard reset + commit approach")
                 
                 # Get post-merge commit info
                 post_merge_commit = repo.head.commit
@@ -708,16 +726,18 @@ class GitService:
                 except Exception as push_error:
                     logger.warning(f"Could not push to remote: {push_error}")
                     pushed_to_remote = False
-                
+
                 return {
                     "success": True,
-                    "message": f"Successfully merged '{source_branch}' into '{target_branch}'",
+                    "message": f"Successfully merged '{source_branch}' into '{target_branch}' (kept only {source_branch} changes)",
                     "commit_hash": str(post_merge_commit.hexsha),
                     "commit_message": post_merge_commit.message.strip(),
                     "source_branch": source_branch,
                     "target_branch": target_branch,
-                    "changes": "merged" if pre_merge_commit != post_merge_commit else "none",
-                    "pushed_to_remote": pushed_to_remote
+                    "merge_strategy": "theirs_only",
+                    "changes": "overwritten" if pre_merge_commit != post_merge_commit else "none",
+                    "pushed_to_remote": pushed_to_remote,
+                    "original_branch": original_branch
                 }
                 
             except git.exc.GitCommandError as merge_error:

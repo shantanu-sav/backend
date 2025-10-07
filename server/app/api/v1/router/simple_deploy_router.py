@@ -46,7 +46,7 @@ async def publish_to_production(
     4. Update project and deployment tracking in database
     """
     logger = logging.getLogger(__name__)
-    
+    logger.info("Starting publish to production workflow")
     if not vercel_deployer:
         raise HTTPException(status_code=500, detail="Vercel deployer not available")
     
@@ -56,7 +56,7 @@ async def publish_to_production(
         project_service = ProjectService(db)
         user_service = UserService(db)
         user_id = user_service.get_user_from_user_info(user_info).id
-        
+        logger.info(f"User {user_id} initiating publish for project {project_uid} {user_info}")
         project = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
         if not project:
             raise HTTPException(status_code=404, detail="Project not found")
@@ -91,7 +91,10 @@ async def publish_to_production(
                 root_directory="client",
                 wait_for_completion=True
             )
-            
+        # TOD O:
+        #we need to change back to original branch for the repo
+        #                repo.heads[original_branch].checkout()
+
             logger.info(f"Vercel deployment result for project {project_uid}: {result.get('status')}")
             
         except Exception as deploy_error:
