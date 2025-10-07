@@ -35,6 +35,8 @@ from app.models.files_upload import FileUpload
 # Import database service
 from app.services.v1.project_database_service import project_database_service
 
+#
+from deployment.code_utils import copy_inspector_js
 
 logger = logging.getLogger(__name__)
 
@@ -400,6 +402,8 @@ class StreamingService:
                 # Future-proof: Non-blocking Git integration (background task)
                 logger.info(f"🔄 Starting background Git operations for {project_uid}")
                 base_dir = Path(STATIC_FILES_PATH) / project_uid
+                #todo put the static project files in generated project/website
+                copy_inspector_js(project_path)
                 
                 await StreamingService._git_integration_async(project_uid, base_dir, saved_files)
                 
