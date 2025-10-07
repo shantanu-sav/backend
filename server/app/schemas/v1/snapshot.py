@@ -11,7 +11,7 @@ from app.models.snapshot import SnapshotTrigger, SnapshotStatus
 class CreateSnapshotRequest(BaseModel):
     """Request model for creating snapshots"""
     project_uid: str = Field(..., description="Project unique identifier")
-    snapshot_name: str = Field(..., min_length=1, max_length=255, description="Human-readable name for the snapshot")
+    snapshot_name: str = Field(..., min_length=3, max_length=255, description="Human-readable name for the snapshot")
     trigger: Optional[SnapshotTrigger] = Field(
         default=SnapshotTrigger.USER_ACTION,
         description="What triggered this snapshot (USER_ACTION, SYSTEM_AUTO, DEPLOYMENT)"

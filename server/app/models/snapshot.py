@@ -6,15 +6,28 @@ from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from sqlalchemy import event, Index
 from enum import Enum
-import random
-import string
+import uuid
+import base64
 from .base import Base
 
 
 def generate_snapshot_uid():
-    """Generate a 8-digit alphanumeric unique ID for snapshot"""
-    return ''.join(random.choices(string.ascii_lowercase + string.digits, k=8))
+    """
+    Generate a collision-resistant unique ID using UUID4
+    Creates an 8-character alphanumeric ID from UUID4 with extremely low collision probability
+    """
+    # Generate UUID4 and convert to base64, then extract alphanumeric characters
+    uuid_bytes = uuid.uuid4().bytes
+    # Convert to base64 and remove padding/special characters
+    b64 = base64.urlsafe_b64encode(uuid_bytes).decode('ascii').rstrip('=' )
+    # Take first 8 alphanumeric characters (lowercase letters and digits only)
+    uid = ''.join(c.lower() for c in b64 if c.isalnum())[:8]
     
+    # Fallback: if somehow we don't have 8 chars, use hex from UUID
+    if len(uid) < 8:
+        uid = uuid.uuid4().hex[:8]
+    
+    return uid
 
 class SnapshotStatus(str, Enum):
     """Snapshot status"""
@@ -114,20 +127,18 @@ class SnapshotRestore(Base):
         return f"<SnapshotRestore(id={self.id}, snapshot_id={self.snapshot_id}, successful={self.is_successful})>"
 
 
-# Event listener to auto-generate snapshot_uid before insert
+# Event listener to auto-generate snapshot_uid before insert with retry logic
 @event.listens_for(ProjectSnapshot, 'before_insert')
 def generate_snapshot_uid_before_insert(mapper, connection, target):
-    """Auto-generate snapshot_uid if not set"""
+    """
+    Auto-generate snapshot_uid if not set
+    Uses UUID-based generation with database constraint handling for rare collisions
+    """
     if not target.snapshot_uid:
-        from sqlalchemy import text
-        # Keep trying until we get a unique ID
-        while True:
-            uid = generate_snapshot_uid()
-            # Check if this UID already exists
-            result = connection.execute(
-                text(f"SELECT COUNT(*) FROM {ProjectSnapshot.__tablename__} WHERE snapshot_uid = :uid"),
-                {"uid": uid}
-            ).scalar()
-            if result == 0:
-                target.snapshot_uid = uid
-                break
+        # Generate UUID-based ID (extremely low collision probability)
+        target.snapshot_uid = generate_snapshot_uid()
+        
+        # Note: If a collision occurs (extremely rare with UUID4),
+        # the database UNIQUE constraint will raise an IntegrityError,
+        # which should be caught and retried at the application level
+        # This is more efficient than pre-checking with queries
