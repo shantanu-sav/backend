@@ -145,7 +145,7 @@ async def list_project_snapshots(
         logger.info(f"User ID from token: {user_id}")
         
         # Validate project_uid
-        if not project_uid or len(project_uid.strip()) == 0:
+        if not project_uid or len(project_uid) == 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Project UID cannot be empty"
@@ -166,7 +166,7 @@ async def list_project_snapshots(
         
         # Get project and validate access
         project_service = ProjectService(db)
-        project = project_service.get_project_by_uuid_and_user_id(project_uid.strip(), user_id)
+        project = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
         if not project:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -177,7 +177,7 @@ async def list_project_snapshots(
         snapshot_service = get_snapshot_service(db)
         result = await snapshot_service.list_snapshots(
             project_id=project.id,
-            project_uid=project_uid.strip(),
+            project_uid=project_uid,
             user_id=user_id,
             limit=limit,
             offset=offset
