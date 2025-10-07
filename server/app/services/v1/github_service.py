@@ -9,6 +9,8 @@ from datetime import datetime
 from app.core.config import settings
 from app.core.constants import GITHUB_API_BASE_URL
 
+from git import Repo, GitCommandError, InvalidGitRepositoryError
+
 logger = logging.getLogger(__name__)
 
 class GitHubService:
@@ -227,7 +229,6 @@ class GitHubService:
     def _add_remote_and_push_sync(self, project_path: Path, owner: str, repo_name: str) -> Dict:
         """Synchronous GitHub remote add and push"""
         try:
-            from git import Repo
             
             repo = Repo(project_path)
             
@@ -469,9 +470,7 @@ class GitHubService:
         Returns:
             Dict with success status and branch information
         """
-        try:
-            from git import Repo
-            
+        try:            
             repo = Repo(project_path)
             
             # Ensure development branch exists
@@ -617,9 +616,7 @@ class GitHubService:
         Returns:
             bool: True if successful, False otherwise
         """
-        try:
-            from git import Repo
-            
+        try:            
             repo = Repo(project_path)
             
             # Check if branch exists
@@ -682,9 +679,7 @@ class GitHubService:
         Returns:
             Dict with Git commit information
         """
-        try:
-            from git import Repo
-            
+        try:            
             repo = Repo(project_path)
             
             # Get current commit
@@ -909,6 +904,153 @@ class GitHubService:
         except Exception as e:
             logger.error(f"Failed to parse database URI: {e}")
             return {}
+    
+    async def merge_backup_branch_to_development_async(
+        self,
+        project_uid: str,
+        project_path: Path,
+        backup_branch: str,
+        strategy: str = "backup_priority"
+    ) -> Dict:
+        """
+        Merge backup branch to development branch with conflict resolution using GitPython
+        
+        Args:
+            project_uid: Project unique identifier
+            project_path: Path to the project repository
+            backup_branch: Name of the backup branch to merge
+            strategy: Merge strategy ('backup_priority' gives priority to backup branch)
+            
+        Returns:
+            Dict with merge results
+        """
+        try:
+            logger.info(f"🔀 Merging backup branch {backup_branch} to development for project {project_uid}")
+            
+            if not project_path.exists():
+                logger.error(f"❌ Project path does not exist: {project_path}")
+                return {"success": False, "error": "Project path not found"}
+            
+    
+            
+            # Initialize repository
+            try:
+                repo = Repo(str(project_path))
+            except InvalidGitRepositoryError:
+                logger.error(f"❌ Not a git repository: {project_path}")
+                return {"success": False, "error": "Not a git repository"}
+            
+            # Fetch all branches to ensure we have the latest
+            logger.info(f"📥 Fetching all branches for {project_uid}")
+            try:
+                repo.remotes.origin.fetch()
+            except Exception as e:
+                logger.warning(f"⚠️ Failed to fetch branches: {e}")
+            
+            # Check if backup branch exists
+            branch_names = [ref.name for ref in repo.refs]
+            backup_branch_found = False
+            
+            for branch_name in branch_names:
+                if backup_branch in branch_name:
+                    backup_branch_found = True
+                    break
+            
+            if not backup_branch_found:
+                logger.error(f"❌ Backup branch {backup_branch} not found")
+                return {"success": False, "error": f"Backup branch {backup_branch} not found"}
+            
+            # Get or create development branch
+            development_branch = None
+            try:
+                # Try to checkout existing development branch
+                development_branch = repo.heads.development
+                development_branch.checkout()
+                logger.info(f"🌿 Switched to existing development branch")
+            except:
+                try:
+                    # Create development branch if it doesn't exist
+                    development_branch = repo.create_head('development')
+                    development_branch.checkout()
+                    logger.info(f"🌿 Created and switched to new development branch")
+                except Exception as e:
+                    logger.error(f"❌ Failed to create development branch: {e}")
+                    return {"success": False, "error": "Failed to create development branch"}
+            
+            # Pull latest changes for development (if remote exists)
+            try:
+                logger.info(f"📥 Pulling latest development changes")
+                repo.remotes.origin.pull('development')
+            except Exception as e:
+                logger.info(f"ℹ️ No remote development branch to pull: {e}")
+            
+            # Get backup branch reference
+            backup_branch_ref = None
+            try:
+                # Try local branch first
+                backup_branch_ref = repo.heads[backup_branch]
+            except:
+                try:
+                    # Try remote branch
+                    backup_branch_ref = repo.remotes.origin.refs[backup_branch]
+                except Exception as e:
+                    logger.error(f"❌ Cannot find backup branch {backup_branch}: {e}")
+                    return {"success": False, "error": f"Cannot find backup branch {backup_branch}"}
+            
+            # Perform merge with conflict resolution
+            logger.info(f"🔀 Merging {backup_branch} into development with {strategy} strategy")
+            
+            try:
+                # Attempt the merge
+                repo.git.merge(backup_branch_ref, m=f"Restore from snapshot: merge {backup_branch} to development")
+                logger.info(f"✅ Clean merge completed successfully")
+                
+            except GitCommandError as e:
+                logger.warning(f"⚠️ Merge had conflicts, resolving with backup priority")
+                
+                if "conflict" in str(e).lower():
+                    try:
+                        # Resolve conflicts by accepting backup branch changes
+                        if strategy == "backup_priority":
+                            repo.git.checkout('--theirs', '.')
+                            repo.git.add('.')
+                            repo.git.commit(m=f"Restore from snapshot: resolved conflicts with {backup_branch} priority")
+                            logger.info(f"✅ Conflicts resolved with backup branch priority")
+                        else:
+                            logger.error(f"❌ Merge conflicts detected but no resolution strategy provided")
+                            return {"success": False, "error": "Merge conflicts require manual resolution"}
+                            
+                    except Exception as resolve_error:
+                        logger.error(f"❌ Failed to resolve conflicts: {resolve_error}")
+                        return {"success": False, "error": f"Failed to resolve conflicts: {resolve_error}"}
+                else:
+                    logger.error(f"❌ Merge failed: {e}")
+                    return {"success": False, "error": f"Merge failed: {e}"}
+            
+            # Push merged changes to development
+            try:
+                logger.info(f"📤 Pushing merged changes to development")
+                repo.remotes.origin.push('development')
+            except Exception as e:
+                logger.warning(f"⚠️ Failed to push to remote: {e}")
+                # Don't fail the operation if push fails (local merge succeeded)
+            
+            logger.info(f"✅ Successfully merged {backup_branch} to development for project {project_uid}")
+            
+            return {
+                "success": True,
+                "message": f"Successfully merged backup branch {backup_branch} to development",
+                "backup_branch": backup_branch,
+                "target_branch": "development",
+                "strategy": strategy
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to merge backup branch for project {project_uid}: {e}")
+            return {
+                "success": False,
+                "error": f"Failed to merge backup branch: {str(e)}"
+            }
 
 # Singleton instance
 github_service = GitHubService()

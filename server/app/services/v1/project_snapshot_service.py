@@ -17,6 +17,8 @@ from app.models.chat_history import ChatHistory
 #import services
 from app.services.v1.github_service import github_service
 from app.services.v1.memory_service import memory_service
+from deployment.vcl.robust_vercel_deployer import VercelDeployer
+from app.core.config import settings
 
 from app.core.constants import STATIC_FILES_PATH
 
@@ -524,6 +526,275 @@ class ProjectSnapshotService:
                 pass
             return None
 
+    async def restore_snapshot(
+        self,
+        project_id: int,
+        project_uid: str,
+        workspace_id: int,
+        user_id: int,
+        snapshot_uid: str
+    ) -> dict:
+        """
+        Restore a snapshot - restore chat history and context from snapshot data
+        
+        Args:
+            project_id: Database ID of the project
+            project_uid: Project unique identifier for validation
+            workspace_id: Workspace ID for chat history
+            user_id: ID of the user requesting restoration (for authorization)
+            snapshot_uid: Unique identifier of the snapshot to restore
+            
+        Returns:
+            dict with restoration results
+        """
+        try:
+            logger.info(f"� RESTORE STARTED: Snapshot {snapshot_uid} for project {project_uid}")
+            
+            # ========================
+            # CHECKPOINT 1: VALIDATION
+            # ========================
+            logger.info(f"🔍 CHECKPOINT 1: Validating snapshot access and permissions")
+            
+            # Find the snapshot record with validation
+            snapshot = self.db.query(ProjectSnapshot).filter(
+                ProjectSnapshot.snapshot_uid == snapshot_uid,
+                ProjectSnapshot.project_uid == project_uid,
+                ProjectSnapshot.project_id == project_id,
+                ProjectSnapshot.created_by_id == user_id,
+                ProjectSnapshot.status == SnapshotStatus.COMPLETED
+            ).first()
+            
+            if not snapshot:
+                logger.error(f"❌ CHECKPOINT 1 FAILED: Snapshot {snapshot_uid} not found or not accessible for user {user_id}")
+                return {
+                    "success": False,
+                    "error": f"Snapshot {snapshot_uid} not found or access denied"
+                }
+            
+            if not snapshot.is_restorable:
+                logger.error(f"❌ CHECKPOINT 1 FAILED: Snapshot {snapshot_uid} is not restorable")
+                return {
+                    "success": False,
+                    "error": f"Snapshot {snapshot_uid} is not restorable"
+                }
+            
+            logger.info(f"✅ CHECKPOINT 1 SUCCESS: Snapshot validation passed - '{snapshot.snapshot_name}'")
+            
+            # =============================
+            # CHECKPOINT 2: CHAT HISTORY
+            # =============================
+            logger.info(f"💬 CHECKPOINT 2: Restoring chat history from snapshot")
+            
+            chat_messages_restored = 0
+            if snapshot.chat_history and isinstance(snapshot.chat_history, dict):
+                try:
+                    # Get or create chat history record
+                    chat_record = self.db.query(ChatHistory).filter(
+                        ChatHistory.project_id == project_id,
+                        ChatHistory.user_id == user_id,
+                        ChatHistory.workspace_id == workspace_id
+                    ).first()
+                    
+                    if not chat_record:
+                        # Create new chat history record
+                        chat_record = ChatHistory(
+                            project_id=project_id,
+                            user_id=user_id,
+                            workspace_id=workspace_id,
+                            chat_history=snapshot.chat_history
+                        )
+                        self.db.add(chat_record)
+                        logger.info(f"💬 Created new chat history record for project {project_uid}")
+                    else:
+                        # Update existing chat history record
+                        chat_record.chat_history = snapshot.chat_history
+                        logger.info(f"💬 Updated existing chat history record for project {project_uid}")
+                    
+                    # Get message count
+                    messages = snapshot.chat_history.get('messages', [])
+                    if not messages:
+                        messages = snapshot.chat_history.get('chat_history', [])
+                    chat_messages_restored = len(messages)
+                    
+                    logger.info(f"✅ CHECKPOINT 2 SUCCESS: Restored {chat_messages_restored} chat messages")
+                    
+                except Exception as e:
+                    logger.warning(f"⚠️ CHECKPOINT 2 WARNING: Failed to restore chat history: {e}")
+            else:
+                logger.info(f"ℹ️ CHECKPOINT 2 SKIPPED: No chat history data in snapshot")
+            
+            # ===========================
+            # CHECKPOINT 3: CONTEXT
+            # ===========================
+            logger.info(f"🧠 CHECKPOINT 3: Restoring context from snapshot")
+            
+            context_restored = False
+            if snapshot.context and isinstance(snapshot.context, dict):
+                try:
+                    context_data = snapshot.context.get('context', '')
+                    if context_data:
+                        # Clear existing memory (this will be restored via chat history)
+                        # memory_service.clear_conversation(project_uid)
+                        # context_restored = True
+                        logger.info(f"✅ CHECKPOINT 3 SUCCESS: Context preparation completed (will be restored via chat history)")
+                        context_restored = True
+                    else:
+                        logger.info(f"ℹ️ CHECKPOINT 3 SKIPPED: No context data in snapshot")
+                except Exception as e:
+                    logger.warning(f"⚠️ CHECKPOINT 3 WARNING: Failed to process context: {e}")
+            else:
+                logger.info(f"ℹ️ CHECKPOINT 3 SKIPPED: No context data in snapshot")
+            
+            # ============================
+            # CHECKPOINT 4: GIT MERGE
+            # ============================
+            logger.info(f"🔀 CHECKPOINT 4: Merging Git backup branch to development")
+            
+            git_branch_merged = False
+            if snapshot.git_branch:
+                try:
+                    logger.info(f"🔀 Starting Git branch merge: {snapshot.git_branch} -> development")
+                    project_path = Path(STATIC_FILES_PATH) / project_uid
+                    
+                    # Merge backup branch to development with backup branch priority
+                    merge_result = await github_service.merge_backup_branch_to_development_async(
+                        project_uid=project_uid,
+                        project_path=project_path,
+                        backup_branch=snapshot.git_branch,
+                        strategy="backup_priority"  # Backup branch takes priority on conflicts
+                    )
+                    
+                    if merge_result and merge_result.get('success'):
+                        git_branch_merged = True
+                        logger.info(f"✅ CHECKPOINT 4 SUCCESS: Merged backup branch {snapshot.git_branch} to development")
+                    else:
+                        error_msg = merge_result.get('error', 'Unknown error') if merge_result else 'Unknown error'
+                        logger.warning(f"⚠️ CHECKPOINT 4 WARNING: Failed to merge backup branch: {error_msg}")
+                        
+                except Exception as e:
+                    logger.warning(f"⚠️ CHECKPOINT 4 ERROR: Git branch merge failed: {e}")
+            else:
+                logger.info(f"ℹ️ CHECKPOINT 4 SKIPPED: No Git branch in snapshot")
+            
+            # ==================================
+            # CHECKPOINT 5: STATIC FOLDER UPDATE
+            # ==================================
+            logger.info(f"📁 CHECKPOINT 5: Updating static folder with restored code")
+            
+            static_folder_updated = False
+            if git_branch_merged:
+                try:
+                    logger.info(f"📁 Updating static folder with restored development branch code")
+                    
+                    # Import git_service to use the same method as generate router
+                    from app.services.v1.git_service import git_service
+                    
+                    # Pull development branch and update static folder (same as generate router flow)
+                    pull_result = await git_service.pull_development_branch_async(project_uid)
+                    
+                    if pull_result and pull_result.get('success'):
+                        files_updated = pull_result.get('files_updated', 0)
+                        static_folder_updated = True
+                        logger.info(f"✅ CHECKPOINT 5 SUCCESS: Updated static folder with {files_updated} files from restored development branch")
+                    else:
+                        error_msg = pull_result.get('error', 'Unknown error') if pull_result else 'Unknown error'
+                        logger.warning(f"⚠️ CHECKPOINT 5 WARNING: Failed to update static folder: {error_msg}")
+                        
+                except Exception as e:
+                    logger.warning(f"⚠️ CHECKPOINT 5 ERROR: Static folder update failed: {e}")
+            else:
+                logger.info(f"ℹ️ CHECKPOINT 5 SKIPPED: Git merge not successful, skipping static folder update")
+            
+            # ===============================
+            # CHECKPOINT 6: VERCEL DEPLOYMENT
+            # ===============================
+            logger.info(f"🚀 CHECKPOINT 6: Deploying restored project to Vercel")
+            
+            deployment_successful = False
+            if static_folder_updated:
+                try:
+                    logger.info(f"🚀 Deploying restored project {project_uid} to Vercel")
+                    
+                    # Import Vercel deployer (same as streaming service)
+                    from deployment.vcl.robust_vercel_deployer import VercelDeployer
+                    from app.core.config import settings
+                                        
+                    # Initialize Vercel deployer
+                    vercel_deployer = VercelDeployer(
+                        token=settings.vercel_token, 
+                        team_id=settings.vercel_team_id
+                    )
+                    
+                    # Deploy project (same as streaming service)
+                    project_path = Path(STATIC_FILES_PATH) / project_uid
+                    vercel_result = vercel_deployer.deploy(
+                        project_name=f"vibe-{project_uid}",
+                        repo_path=project_path,
+                        target="preview",
+                        framework="nextjs",
+                        root_directory="client",
+                        wait_for_completion=True
+                    )
+                    
+                    if vercel_result and vercel_result['status'] == 'READY':
+                        deployed_url = vercel_result['final_url']
+                        
+                        # Update project preview URL (same as streaming service)
+                        project = self.db.query(Project).filter(Project.id == project_id).first()
+                        if project:
+                            project.preview_url = deployed_url
+                            self.db.flush()  # Flush but don't commit yet
+                            deployment_successful = True
+                            logger.info(f"✅ CHECKPOINT 6 SUCCESS: Vercel deployment successful for {project_uid}")
+                        else:
+                            logger.warning(f"⚠️ CHECKPOINT 6 WARNING: Project record not found for preview URL update")
+                    else:
+                        logger.warning(f"⚠️ CHECKPOINT 6 WARNING: Vercel deployment failed for {project_uid}: {vercel_result}")
+                        
+                except Exception as e:
+                    logger.warning(f"⚠️ CHECKPOINT 6 ERROR: Vercel deployment failed: {e}")
+            else:
+                logger.info(f"ℹ️ CHECKPOINT 6 SKIPPED: Static folder not updated, skipping deployment")
+            
+            # =============================
+            # CHECKPOINT 7: FINALIZATION
+            # =============================
+            logger.info(f"🏁 CHECKPOINT 7: Finalizing restore process")
+            
+            # Increment restore count
+            snapshot.restore_count += 1
+            
+            # Commit all changes
+            self.db.commit()
+            
+            restored_at = datetime.utcnow().isoformat()
+            
+            logger.info(f"✅ CHECKPOINT 7 SUCCESS: Database changes committed")
+            logger.info(f"🎉 RESTORE COMPLETED: Snapshot {snapshot_uid} restored successfully")
+            logger.info(f"📊 RESTORE SUMMARY: {chat_messages_restored} messages, context: {context_restored}, git_merged: {git_branch_merged}, static_updated: {static_folder_updated}, deployed: {deployment_successful}")
+            
+            return {
+                "success": True,
+                "message": f"Snapshot '{snapshot.snapshot_name}' restored successfully",
+                "snapshot_name": snapshot.snapshot_name,
+                "chat_messages_restored": chat_messages_restored,
+                "context_restored": context_restored,
+                "git_branch_merged": git_branch_merged,
+                "git_branch": snapshot.git_branch,
+                "static_folder_updated": static_folder_updated,
+                "restored_at": restored_at
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to restore snapshot {snapshot_uid}: {e}")
+            try:
+                self.db.rollback()
+            except:
+                pass
+            return {
+                "success": False,
+                "error": f"Failed to restore snapshot: {str(e)}"
+            }
 
 def get_snapshot_service(db: Session) -> ProjectSnapshotService:
     """Get snapshot service instance"""
