@@ -1028,7 +1028,6 @@ class VercelDeployer:
                     logger.error(f"❌ Deployment failed with status: {final_status['status']}")
             else:
                 logger.info("⏭️  Skipping deployment completion wait")
-            print ("deployment info"*10, deployment_info)
             return deployment_info
             
         except Exception as e:

@@ -158,9 +158,6 @@ class Settings(BaseSettings):
     #vercel configuration
     vercel_token: str = Field(..., env="VERCEL_TOKEN")
     vercel_team_id: str = Field(VERCEL_TEAM_ID, env="VERCEL_TEAM_ID")
-#     VERCEL_TOKEN=Gf6YSknipMPem3lzASXF5MEy
-# VERCEL_TEAM_ID=savvibe
-
 
 settings = Settings()
 print("=" * 100)
