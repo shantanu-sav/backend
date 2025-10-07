@@ -41,6 +41,7 @@ class ProjectUpdate(BaseModel):
     project_metadata: Optional[Dict[str, Any]] = None
     is_published: Optional[bool] = None
     published_url: Optional[str] = None
+    thumbnail_base64: Optional[str] = None
 
 
 class ProjectResponse(ProjectBase):
@@ -57,6 +58,7 @@ class ProjectResponse(ProjectBase):
     updated_at: datetime
     published_at: Optional[datetime]
     project_uid: str
+    thumbnail_base64: Optional[str] = None
     
     # Relationships
     workspace_name: Optional[str] = None
@@ -137,6 +139,7 @@ class ProjectSummary(BaseModel):
     is_published: bool
     created_at: datetime
     updated_at: datetime
+    thumbnail_base64: Optional[str] = None
 
     class Config:
         from_attributes = True
