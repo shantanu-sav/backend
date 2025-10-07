@@ -1,0 +1,427 @@
+"""
+Project Snapshot Service - Clean and reliable snapshot creation
+"""
+import asyncio
+import json
+import logging
+from datetime import datetime
+from typing import Dict, Optional
+from pathlib import Path
+from sqlalchemy.orm import Session
+
+#import models
+from app.models.snapshot import ProjectSnapshot, SnapshotStatus, SnapshotTrigger
+from app.models.project import Project
+from app.models.chat_history import ChatHistory
+
+#import services
+from app.services.v1.github_service import github_service
+from app.services.v1.memory_service import memory_service
+
+from app.core.constants import STATIC_FILES_PATH
+
+logger = logging.getLogger(__name__)
+
+
+class ProjectSnapshotService:
+    """
+    Clean and reliable snapshot creation service
+    """
+    
+    def __init__(self, db: Session):
+        self.db = db
+    
+    async def create_snapshot(
+        self,
+        project_id: int,
+        project_uid: str,
+        workspace_id: int,
+        user_id: int,
+        snapshot_name: str,
+        trigger: SnapshotTrigger = SnapshotTrigger.USER_ACTION
+    ) -> Optional[ProjectSnapshot]:
+        """
+        Create a clean, reliable snapshot with Git branch backup
+        
+        Steps:
+        1. Validate project exists
+        2. Create Git branch (dev_backup_X)
+        3. Capture chat history
+        4. Capture context history  
+        5. Save snapshot record
+        """
+        start_time = datetime.utcnow()
+        
+        try:
+            logger.info(f"🔄 Creating snapshot '{snapshot_name}' for project {project_uid}")
+            
+            # Step 1: Validate project exists
+            project = self.db.query(Project).filter(Project.id == project_id).first()
+            if not project:
+                logger.error(f"❌ Project {project_id} not found")
+                return None
+            
+            # Step 1.1: Check snapshot limit (max 4 per project, excluding deleted ones)
+            existing_snapshots = self.db.query(ProjectSnapshot).filter(
+                ProjectSnapshot.project_id == project_id,
+                ProjectSnapshot.status != SnapshotStatus.DELETED,
+                ProjectSnapshot.status == SnapshotStatus.COMPLETED
+            ).order_by(ProjectSnapshot.created_at.asc()).all()
+            
+            if len(existing_snapshots) >= 4:
+                # Remove the oldest snapshot to make room using soft delete
+                oldest_snapshot = existing_snapshots[0]
+                try:
+                    logger.info(f"🗑️ Soft deleting oldest snapshot '{oldest_snapshot.snapshot_name}' to maintain 4 snapshot limit")
+                    delete_result = await self._delete_snapshot_internal(
+                        snapshot_uid=oldest_snapshot.snapshot_uid,
+                        project_uid=project_uid,
+                        user_id=user_id
+                    )
+                    
+                    if delete_result and delete_result["success"]:
+                        logger.info(f"✅ Successfully soft deleted oldest snapshot (Git branch and DB record)")
+                    else:
+                        logger.warning(f"⚠️ Partial deletion of oldest snapshot - continuing with new snapshot creation")
+                        
+                except Exception as e:
+                    logger.error(f"❌ Failed to soft delete oldest snapshot: {e}")
+                    # Don't return None - continue with snapshot creation even if cleanup fails
+                    logger.warning(f"⚠️ Continuing with snapshot creation despite cleanup failure")
+            # Step 2: Create snapshot record (status: CREATING)
+            snapshot = ProjectSnapshot(
+                project_id=project_id,
+                project_uid=project_uid,
+                workspace_id=workspace_id,
+                snapshot_name=snapshot_name,
+                trigger=trigger,
+                created_by_id=user_id,
+                status=SnapshotStatus.CREATING,
+                thumbnail_base64=project.thumbnail_base64
+            )
+            
+            self.db.add(snapshot)
+            self.db.flush()  # Get the ID
+            snapshot_id = snapshot.id
+            
+            logger.info(f"📝 Created snapshot record: {snapshot.snapshot_uid}")
+            
+            # Step 3: Create Git backup branch using GitHub service
+            project_path = Path(STATIC_FILES_PATH) / project_uid
+            git_branch_name = await github_service.create_git_backup_branch_async(project_uid, project_path)
+            if git_branch_name:
+                snapshot.git_branch = git_branch_name
+                logger.info(f"🌿 Created Git backup branch: {git_branch_name}")
+            else:
+                logger.warning(f"⚠️ Failed to create Git backup branch for {project_uid}")
+            
+            # Step 4: Capture chat history
+            try:
+                chat_data = await self._capture_chat_history(project_id, user_id, workspace_id)
+                snapshot.chat_history = chat_data
+                logger.info(f"💬 Captured chat history: {len(chat_data.get('messages', []))} messages")
+            except Exception as e:
+                logger.warning(f"⚠️ Failed to capture chat history: {e}")
+                snapshot.chat_history = {"messages": [], "error": str(e)}
+            
+            # Step 5: Capture context history
+            try:
+                context_data = await self._capture_context_history(project_uid)
+                snapshot.context = context_data
+                logger.info(f"🧠 Captured context history")
+            except Exception as e:
+                logger.warning(f"⚠️ Failed to capture context: {e}")
+                snapshot.context = {"context": "", "error": str(e)}
+            
+            # Step 6: Update Git commit info if available
+            try:
+                project_path = Path(STATIC_FILES_PATH) / project_uid
+                git_info = await github_service.get_git_info_async(project_path)
+                if git_info:
+                    snapshot.git_commit_hash = git_info.get('commit_hash')
+                    logger.info(f"📄 Captured Git commit: {git_info.get('commit_hash', 'unknown')[:8]}")
+            except Exception as e:
+                logger.warning(f"⚠️ Failed to capture Git info: {e}")
+            
+            # Step 7: Mark as completed
+            end_time = datetime.utcnow()
+            duration_ms = int((end_time - start_time).total_seconds() * 1000)
+            
+            snapshot.status = SnapshotStatus.COMPLETED
+            snapshot.is_restorable = True
+            
+            self.db.commit()
+            
+            logger.info(f"✅ Snapshot '{snapshot_name}' created successfully in {duration_ms}ms")
+            logger.info(f"📊 Snapshot ID: {snapshot.snapshot_uid} | Git Branch: {git_branch_name}")
+            
+            return snapshot
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to create snapshot: {e}")
+            
+            # Mark snapshot as failed if it exists
+            try:
+                if 'snapshot' in locals() and snapshot:
+                    snapshot.status = SnapshotStatus.FAILED
+                    self.db.commit()
+            except Exception as e:
+                logger.error(f"❌ Failed to mark snapshot as failed: {e}")
+            
+            # Rollback database changes
+            try:
+                self.db.rollback()
+            except Exception as e:
+                logger.error(f"❌ Failed to rollback database changes: {e}")
+            
+            return None
+    
+    async def _capture_chat_history(self, project_id: int, user_id: int, workspace_id: int) -> Dict:
+        """
+        Capture chat history from chat_history table
+        """
+        try:
+            # Query chat history for this project
+            chat_record = self.db.query(ChatHistory).filter(
+                ChatHistory.project_id == project_id,
+                ChatHistory.user_id == user_id,
+                ChatHistory.workspace_id == workspace_id
+            ).first()
+            
+            if chat_record and chat_record.chat_history:
+                chat_data = chat_record.chat_history
+                
+                # Ensure it's a proper dict with messages
+                if isinstance(chat_data, dict):
+                    messages = chat_data.get('chat_history', [])
+                    
+                    return {
+                        "messages": messages,
+                        "total_messages": len(messages),
+                        "captured_at": datetime.utcnow().isoformat(),
+                        "source": "chat_history_table"
+                    }
+            
+            logger.info(f"📝 No chat history found for project {project_id}")
+            return {
+                "messages": [],
+                "total_messages": 0,
+                "captured_at": datetime.utcnow().isoformat(),
+                "source": "empty"
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Chat history capture failed: {e}")
+            return {
+                "messages": [],
+                "error": str(e),
+                "captured_at": datetime.utcnow().isoformat()
+            }
+    
+    async def _capture_context_history(self, project_uid: str) -> Dict:
+        """
+        Capture context from memory service
+        """
+        try:
+            # Get all phases memory
+            all_phases_context = memory_service.get_all_phases_memory(project_uid)
+            
+            # Get memory stats
+            memory_stats = memory_service.get_memory_stats()
+            
+            return {
+                "context": all_phases_context,
+                "stats": memory_stats,
+                "captured_at": datetime.utcnow().isoformat(),
+                "source": "memory_service"
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Context capture failed: {e}")
+            return {
+                "context": "",
+                "error": str(e),
+                "captured_at": datetime.utcnow().isoformat()
+            }
+    
+    async def delete_snapshot(
+        self,
+        snapshot_uid: str,
+        project_uid: str,
+        user_id: int
+    ) -> Dict:
+        """
+        Delete snapshot with full validation and business logic
+        
+        Args:
+            snapshot_uid: Unique identifier of the snapshot to delete
+            project_uid: Project unique identifier for additional validation
+            user_id: ID of the user requesting deletion (for authorization)
+            
+        Returns:
+            Dict with validation results and deletion status
+        """
+        try:
+            # Input validation
+            if not project_uid or len(project_uid.strip()) == 0:
+                return {
+                    "success": False,
+                    "error": "Project UID cannot be empty",
+                    "error_code": "INVALID_PROJECT_UID"
+                }
+            
+            if not snapshot_uid or len(snapshot_uid.strip()) == 0:
+                return {
+                    "success": False,
+                    "error": "Snapshot UID cannot be empty",
+                    "error_code": "INVALID_SNAPSHOT_UID"
+                }
+            
+            # Validate project access and ownership
+            from app.services.v1.project_service import ProjectService
+            project_service = ProjectService(self.db)
+            project = project_service.get_project_by_uuid_and_user_id(project_uid.strip(), user_id)
+            if not project:
+                return {
+                    "success": False,
+                    "error": f"Project {project_uid} not found or access denied",
+                    "error_code": "PROJECT_NOT_FOUND"
+                }
+            
+            # Perform the actual deletion
+            result = await self._delete_snapshot_internal(
+                snapshot_uid=snapshot_uid.strip(),
+                project_uid=project_uid.strip(),
+                user_id=user_id
+            )
+            
+            if not result:
+                return {
+                    "success": False,
+                    "error": f"Snapshot {snapshot_uid} not found in project {project_uid} or access denied",
+                    "error_code": "SNAPSHOT_NOT_FOUND"
+                }
+            
+            # Create response message
+            if result["success"]:
+                message = f"Snapshot '{result['git_branch'] or snapshot_uid}' deleted successfully (Git branch removed, database record marked as deleted)"
+            else:
+                failed_parts = []
+                if not result["git_branch_deleted"]:
+                    failed_parts.append("Git branch deletion")
+                if not result["database_record_deleted"]:
+                    failed_parts.append("database soft delete")
+                message = f"Snapshot deletion partially failed: {', '.join(failed_parts)}"
+            
+            return {
+                "success": result["success"],
+                "message": message,
+                "snapshot_uid": snapshot_uid,
+                "git_branch": result.get("git_branch"),
+                "git_branch_deleted": result["git_branch_deleted"],
+                "database_record_deleted": result["database_record_deleted"]
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Unexpected error in delete validation: {e}")
+            return {
+                "success": False,
+                "error": "Internal server error during snapshot deletion",
+                "error_code": "INTERNAL_ERROR"
+            }
+
+    async def _delete_snapshot_internal(
+        self,
+        snapshot_uid: str,
+        project_uid: str,
+        user_id: int
+    ) -> Optional[Dict]:
+        """
+        Internal method: Soft delete a snapshot - deletes Git branch but only marks database record as DELETED
+        
+        Args:
+            snapshot_uid: Unique identifier of the snapshot to delete
+            project_uid: Project unique identifier for additional validation
+            user_id: ID of the user requesting deletion (for authorization)
+            
+        Returns:
+            Dict with deletion status or None if failed
+        """
+        try:
+            logger.info(f"🗑️ Deleting snapshot: {snapshot_uid} from project {project_uid}")
+            
+            # Find the snapshot record with project validation
+            snapshot = self.db.query(ProjectSnapshot).filter(
+                ProjectSnapshot.snapshot_uid == snapshot_uid,
+                ProjectSnapshot.project_uid == project_uid
+            ).first()
+            
+            if not snapshot:
+                logger.error(f"❌ Snapshot {snapshot_uid} not found in project {project_uid}")
+                return None
+            
+            # Check if user owns this snapshot (security check)
+            if snapshot.created_by_id != user_id:
+                logger.error(f"❌ User {user_id} not authorized to delete snapshot {snapshot_uid}")
+                return None
+            
+            # Verify project_uid matches (additional security)
+            if snapshot.project_uid != project_uid:
+                logger.error(f"❌ Project UID mismatch: expected {project_uid}, found {snapshot.project_uid}")
+                return None
+            
+            git_branch = snapshot.git_branch
+            git_branch_deleted = False
+            database_record_deleted = False
+            
+            # Delete Git branch if it exists using GitHub service
+            if git_branch:
+                try:
+                    project_path = Path(STATIC_FILES_PATH) / project_uid
+                    if project_path.exists() and (project_path / ".git").exists():
+                        git_branch_deleted = await github_service.delete_git_branch_async(project_path, git_branch)
+                    else:
+                        logger.warning(f"⚠️ Git repository not found for project {project_uid}")
+                        git_branch_deleted = True  # Consider as deleted if repo doesn't exist
+                except Exception as e:
+                    logger.error(f"❌ Failed to delete Git branch {git_branch}: {e}")
+                    git_branch_deleted = False
+            else:
+                git_branch_deleted = True  # No branch to delete
+            
+            # Soft delete: Change status to DELETED instead of actually deleting the record
+            try:
+                snapshot.status = SnapshotStatus.DELETED
+                snapshot.is_restorable = False  # Mark as non-restorable
+                self.db.commit()
+                database_record_deleted = True
+                logger.info(f"✅ Soft deleted snapshot (status changed to DELETED): {snapshot_uid}")
+            except Exception as e:
+                logger.error(f"❌ Failed to soft delete snapshot: {e}")
+                self.db.rollback()
+                database_record_deleted = False
+            
+            success = git_branch_deleted and database_record_deleted
+            
+            logger.info(f"🗑️ Snapshot deletion completed: {snapshot_uid} | Git: {git_branch_deleted} | DB: {database_record_deleted}")
+            
+            return {
+                "success": success,
+                "snapshot_uid": snapshot_uid,
+                "git_branch": git_branch,
+                "git_branch_deleted": git_branch_deleted,
+                "database_record_deleted": database_record_deleted
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to delete snapshot {snapshot_uid}: {e}")
+            try:
+                self.db.rollback()
+            except:
+                pass
+            return None
+
+
+def get_snapshot_service(db: Session) -> ProjectSnapshotService:
+    """Get snapshot service instance"""
+    return ProjectSnapshotService(db)
