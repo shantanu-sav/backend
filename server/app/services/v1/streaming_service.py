@@ -11,7 +11,9 @@ from langchain_core.messages import HumanMessage
 from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.model_manager import ModelManager
+#deployment imports
 from deployment.deploy import ReactNodeDeployer
+from deployment.vcl.robust_vercel_deployer import VercelDeployer
 
 #import prompts
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
@@ -33,12 +35,14 @@ from app.models.files_upload import FileUpload
 # Import database service
 from app.services.v1.project_database_service import project_database_service
 
+#
+from deployment.code_utils import copy_inspector_js
 
 logger = logging.getLogger(__name__)
 
 # Import constants from shared module
 from app.core.constants import STATIC_FILES_PATH, MAX_FILE_SIZE_BYTES, ALLOWED_FILE_EXTENSIONS
-
+from app.core.config import settings
 
 class SSECallbackHandler(AsyncCallbackHandler):
     """Efficient streaming handler inspired by bolt.diy"""
@@ -178,9 +182,11 @@ class StreamingService:
         # Initialize the deployer with error handling
         try:
             deployer = ReactNodeDeployer()
+            verceldeployer = VercelDeployer(token=settings.vercel_token, team_id=settings.vercel_team_id)
             logger.info("Deployment manager initialized successfully")
         except Exception as e:
             logger.error(f"Failed to initialize deployer: {e}")
+            raise e
             deployer = None
         
         try:
@@ -396,6 +402,8 @@ class StreamingService:
                 # Future-proof: Non-blocking Git integration (background task)
                 logger.info(f"🔄 Starting background Git operations for {project_uid}")
                 base_dir = Path(STATIC_FILES_PATH) / project_uid
+                #todo put the static project files in generated project/website
+                copy_inspector_js(project_path)
                 
                 await StreamingService._git_integration_async(project_uid, base_dir, saved_files)
                 
@@ -433,24 +441,47 @@ class StreamingService:
                 yield f"data: {json.dumps(parser.get_preview_event(project_uid, files_saved))}\n\n"
 
                 # Save final done event with project path
-                result = deployer.deploy(
-                        project_path=project_path,
-                        app_name=project_uid,
-                        environment='preview'
-                    )
+                logger.info(f"Deploying project {project_uid} from {project_path}")
+
+                vercel_result = verceldeployer.deploy(
+                            project_name=f"vibe-{project_uid}",
+                            repo_path=project_path,
+                            target="preview",  # Use the custom or standard target
+                            framework="nextjs",
+                            root_directory="client",
+                            wait_for_completion=True
+                        )
+                # TOD deploy backend when available to FLY
+                    # result = deployer.deploy(
+                    #         project_path=project_path,
+                    #         app_name=project_uid,
+                    #         environment='preview'
+                    #     )
+                    #FLY CONFIG
+                    # if result and result['success']:
+                    #     logger.info(f"✅ Deployment successful for {project_uid}")
+                    #     app_url = copy.deepcopy(result['urls']['app_url'])
+
                 import copy
-                if result and result['success']:
+                logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
+                if vercel_result and vercel_result['status'] == 'READY':
                     logger.info(f"✅ Deployment successful for {project_uid}")
-                    app_url = copy.deepcopy(result['urls']['app_url'])
-
-                    logger.info(f"Preview URL for {project_uid}: {app_url}")
-
-                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': result['urls']['app_url']}})}\n\n"
+                    app_url = copy.deepcopy(vercel_result['final_url'])
+                    domains = vercel_result.get('domains', [])
+                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
+                    logger.info(f"✅ Preview URL for {project_uid}: {app_url}")
 
                     # Take screenshot silently in background (non-blocking)
-                    asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
+                    try:
+                        # app_url = copy.deepcopy(result['urls']['app_url'])
+                        asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
+                    except Exception as e:
+                        logger.error(f"Failed to start background screenshot task for {project_uid}: {e}")
+
                 else:
-                    logger.error(f"❌ Deployment failed: {result['error']}")
+                    logger.error(f"❌ Deployment failed for {project_uid}: {vercel_result}")
+            else:
+                logger.error(f"❌ Deployment failed: No project Path for {project_uid}")
 
             #update the project table with preview url if deployment successful
             if project_uid and project_path:
@@ -463,7 +494,7 @@ class StreamingService:
                         raise ValueError(f"Project with UID {project_uid} not found for user {user_id}")
                     
                     # Update preview URL in project table
-                    project.preview_url = result['urls']['app_url']
+                    project.preview_url = app_url
                     db.commit()
                     
                     logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
@@ -527,31 +558,93 @@ class StreamingService:
     
     @staticmethod
     async def _save_artifact_files(files: dict, project_uid: str):
-        """Save fullstack application files with proper directory structure"""
+        """Save fullstack application files with Git-first approach and static fallback"""
         try:
-            base_dir = Path(STATIC_FILES_PATH) / project_uid
-            base_dir.mkdir(parents=True, exist_ok=True)
+            logger.info(f"🚀 Git-first: Creating repository with {len(files)} files for project {project_uid}")
+            
+            # PRIMARY APPROACH: Git-first via GitHub API
+            try:
+                git_result = await git_service.create_github_repo_with_files_async(
+                    project_uid=project_uid,
+                    project_files=files,
+                    commit_message=f"Initial project generation - {len(files)} files"
+                )
+                
+                if git_result.get("success"):
+                    logger.info(f"✅ Git-first success: {git_result.get('repo_url', 'Repository created')}")
+                    
+                    # Create minimal static reference for backward compatibility
+                    static_dir = Path(STATIC_FILES_PATH) / project_uid
+                    static_dir.mkdir(parents=True, exist_ok=True)
+                    
+                    # Create required directories for file uploads
+                    files_dir_public = static_dir / "files" / "public" / "images"
+                    files_dir_public.mkdir(parents=True, exist_ok=True)
+                    
+                    files_dir_private = static_dir / "files" / "private" / "images"
+                    files_dir_private.mkdir(parents=True, exist_ok=True)
+                    
+                    # Save Git reference manifest
+                    git_manifest = {
+                        "project_uid": project_uid,
+                        "git_first": True,
+                        "repo_url": git_result.get("repo_url"),
+                        "branch": git_result.get("branch", "main"),
+                        "file_count": git_result.get("file_count", len(files)),
+                        "committed_files": git_result.get("committed_files", list(files.keys())),
+                        "created_via": "git_first_api",
+                        "created_at": time.time()
+                    }
+                    
+                    git_reference_path = static_dir / "git_reference.json"
+                    git_reference_path.write_text(json.dumps(git_manifest, indent=2), encoding="utf-8")
+                    
+                    logger.info(f"🎉 Git-first project created with {git_result.get('file_count', len(files))} files")
+                    return static_dir, git_result.get("committed_files", list(files.keys()))
+                else:
+                    logger.warning(f"⚠️ Git-first approach failed: {git_result.get('error')}")
+                    raise Exception(f"Git-first failed: {git_result.get('error')}")
+                    
+            except Exception as git_error:
+                logger.error(f"❌ Git-first approach failed: {git_error}")
+                logger.info("🔄 Falling back to static approach...")
+                
+                # FALLBACK APPROACH: Traditional static folder
+                return await StreamingService._save_files_static_fallback(files, project_uid)
+                
+        except Exception as e:
+            logger.error(f"❌ All approaches failed for {project_uid}: {e}")
+            # Last resort: empty directory
+            fallback_dir = Path(STATIC_FILES_PATH) / project_uid
+            fallback_dir.mkdir(parents=True, exist_ok=True)
+            return fallback_dir, []
 
-            files_dir_public = base_dir / "files" / "public" / "images"
+    @staticmethod
+    async def _save_files_static_fallback(files: dict, project_uid: str):
+        """Fallback: Save files to static directory (traditional approach)"""
+        try:
+            logger.info(f"� Static fallback: Saving {len(files)} files for project {project_uid}")
+            
+            static_dir = Path(STATIC_FILES_PATH) / project_uid
+            static_dir.mkdir(parents=True, exist_ok=True)
+
+            # Create required directories
+            files_dir_public = static_dir / "files" / "public" / "images"
             files_dir_public.mkdir(parents=True, exist_ok=True)
 
-            files_dir_private = base_dir / "files" / "private" / "images"
+            files_dir_private = static_dir / "files" / "private" / "images"
             files_dir_private.mkdir(parents=True, exist_ok=True)
 
-            if base_dir is None or not base_dir.exists():
-                logger.error(f"Invalid base directory for saving files: {base_dir}")
-            
             saved_files = []
             
-            logger.info(f"💾 Saving {len(files)} files for project {project_uid}")
-            
+            # Save all files to static directory
             for relative_path, content in files.items():
                 if not content or not relative_path:
                     logger.warning(f"Skipping empty file: {relative_path}")
                     continue
                     
                 # Create full file path
-                file_path = base_dir / relative_path
+                file_path = static_dir / relative_path
                 
                 # Create parent directories
                 file_path.parent.mkdir(parents=True, exist_ok=True)
@@ -559,12 +652,13 @@ class StreamingService:
                 # Write file content
                 file_path.write_text(content, encoding="utf-8")
                 saved_files.append(relative_path)
-                logger.info(f"✅ Saved: {relative_path}")
+                logger.debug(f"✅ Static saved: {relative_path}")
             
             if saved_files:
-                # Create a simple manifest
-                manifest = {
+                # Create static manifest
+                static_manifest = {
                     "project_uid": project_uid,
+                    "git_first": False,
                     "type": "fullstack",
                     "files": saved_files,
                     "structure": {
@@ -572,23 +666,22 @@ class StreamingService:
                         "server": [f for f in saved_files if f.startswith('server/')],
                         "root": [f for f in saved_files if '/' not in f]
                     },
-                    "file_count": len(saved_files)
+                    "file_count": len(saved_files),
+                    "created_via": "static_fallback",
+                    "created_at": time.time()
                 }
                 
-                manifest_path = base_dir / "project.json"
-                manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+                manifest_path = static_dir / "project.json"
+                manifest_path.write_text(json.dumps(static_manifest, indent=2), encoding="utf-8")
                 
-                logger.info(f"🎉 Project created: {base_dir}")
-                
+                logger.info(f"📁 Static fallback completed: {static_dir} with {len(saved_files)} files")
+                return static_dir, saved_files
             else:
-                logger.error(f"❌ No files saved for project {project_uid}")
-                logger.warning("No files were saved")
-            
-            if base_dir is None or not base_dir.exists():
-                logger.error(f"Invalid base directory after saving files: {base_dir}")
-            return base_dir , saved_files
+                logger.error(f"❌ No files saved in static fallback for project {project_uid}")
+                return static_dir, []
+                
         except Exception as e:
-            logger.error(f"Failed to save files: {e}")
+            logger.error(f"❌ Static fallback failed for {project_uid}: {e}")
             raise e
 
     @staticmethod

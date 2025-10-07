@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse, StreamingResponse
+from app.services.v1.git_service import git_service
 from app.core.security import verify_token
 from app.utils.model_manager import ModelManager
 from app.schemas.v1.generate import (
@@ -9,6 +10,8 @@ from app.schemas.v1.generate import (
 )
 import logging
 import uuid
+import asyncio
+from asyncio import TimeoutError as AsyncTimeoutError
 
 from app.core.exceptions import AppException
 from sqlalchemy.orm import Session
@@ -184,25 +187,60 @@ async def get_generated_content(
 ):
     """
     Get generated content and chat history for a project.
+    Auto-syncs with GitHub development branch before fetching data.
     """
     try:
-        # Get user ID efficiently
+        # Get user ID and project efficiently
         service = UserService(db)
         project_service = ProjectService(db)
         user_id = service.get_user_from_user_info(user_info).id        
-        project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
+        project = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
+        
         if not project:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="Project not found"
+                detail="Project not found or access denied"
             )
-        #fetch this data from project table
+        
+        # Extract project data for response
         project_id = project.id
         preview_url = project.preview_url
         project_name = project.name
+        
+        # Automatically sync with GitHub development branch with timeout
+        try:
+            sync_result = await asyncio.wait_for(
+                git_service.pull_development_branch_async(project_uid),
+                timeout=10.0  # 10 second timeout
+            )
+            
+            if not sync_result.get("success"):
+                error_msg = sync_result.get('error', 'Unknown error')
+                logger.error(f"❌ GitHub sync failed for {project_uid}: {error_msg}")
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Chat history not found"
+                )
+            
+            logger.info(f"✅ Auto-synced {sync_result.get('files_updated', 0)} files for project {project_uid}")
+                
+        except AsyncTimeoutError:
+            logger.error(f"⏱️ GitHub sync timeout for project {project_uid}")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Chat history not found"
+            )
+        except HTTPException:
+            # Re-raise HTTP exceptions
+            raise
+        except Exception as sync_error:
+            logger.error(f"❌ GitHub sync error for {project_uid}: {sync_error}")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Chat history not found"
+            )
 
         # Single query to get chat history using project ID
-
         chat_record = ChatHistoryService.get_chat_history(db, project_id, user_id)
 
         if not chat_record:
@@ -211,9 +249,7 @@ async def get_generated_content(
                 detail="Chat history not found"
             )
         
-        
-        
-        # Return data directly from database
+        # Return data (from GitHub if synced, otherwise cached)
         return {
             "project_uid": project_uid,
             "preview_url": preview_url,
@@ -223,6 +259,13 @@ async def get_generated_content(
             "created_at": chat_record.created_at.isoformat(),
             "updated_at": chat_record.updated_at.isoformat()
         }
+        
+    except HTTPException:
+        # Re-raise HTTP exceptions as-is
+        raise
     except Exception as e:
         logger.error(f"Error Processing project {project_uid}: {e} type: {type(e)}")
-        raise e
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Internal server error: {str(e)}"
+        )
