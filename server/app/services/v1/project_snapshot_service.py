@@ -548,7 +548,7 @@ class ProjectSnapshotService:
             dict with restoration results
         """
         try:
-            logger.info(f"� RESTORE STARTED: Snapshot {snapshot_uid} for project {project_uid}")
+            logger.info(f"🔄 RESTORE STARTED: Snapshot {snapshot_uid} for project {project_uid}")
             
             # ========================
             # CHECKPOINT 1: VALIDATION
