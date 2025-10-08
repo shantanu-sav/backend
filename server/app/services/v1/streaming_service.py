@@ -19,6 +19,7 @@ from deployment.vcl.robust_vercel_deployer import VercelDeployer
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
 from app.prompts.v1.inspector_prompt import InspectorPrompt
+from app.prompts.v1.static_website_generation import Static_SystemPrompts
 
 # import service
 from .memory_service import memory_service
@@ -246,7 +247,7 @@ class StreamingService:
                 if files_context:
                     combined_context = f"{combined_context}\n\n{files_context}" if combined_context else files_context
                 
-                full_prompt = SystemPrompts.get_system_prompt(prompt, context=combined_context)
+                full_prompt = Static_SystemPrompts.get_system_prompt(prompt, context=combined_context)
                 logger.info(f"🚀 Using implementation mode for project {project_uid} with context, existing files, and uploaded files")
             
             logger.info(f"🚀 Starting generation for project {project_uid} | Chat: {ischat}")
