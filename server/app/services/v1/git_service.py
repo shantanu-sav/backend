@@ -3,6 +3,7 @@ import logging
 import shutil
 from pathlib import Path
 from typing import Dict, List
+import git
 from git import Repo, GitCommandError
 from datetime import datetime
 from sqlalchemy.orm import Session
@@ -585,6 +586,189 @@ class GitService:
         except Exception as e:
             logger.error(f"❌ Pull development branch sync failed for {project_uid}: {e}")
             return {"success": False, "error": str(e)}
+
+    async def merge_branch_async(
+        self, 
+        project_uid: str, 
+        source_branch: str = "development", 
+        target_branch: str = "main"
+    ) -> Dict:
+        """
+        Merge source branch into target branch (async)
+        
+        This is essential for the publish workflow:
+        1. Switches to target branch
+        2. Pulls latest changes
+        3. Merges source branch
+        4. Pushes merged changes
+        
+        Args:
+            project_uid: Project unique identifier
+            source_branch: Branch to merge from (e.g., "dev")
+            target_branch: Branch to merge into (e.g., "main")
+            
+        Returns:
+            Dict with success status and merge details
+        """
+        try:
+            project_path = self.static_dir / project_uid
+            
+            if not (project_path / ".git").exists():
+                return {"success": False, "error": "Not a Git repository"}
+            
+            logger.info(f"🔀 Merging {source_branch} → {target_branch} for project {project_uid}")
+            
+            result = await asyncio.to_thread(
+                self._merge_branch_sync, 
+                project_path, 
+                source_branch, 
+                target_branch
+            )
+            
+            # Log result for debugging
+            if result.get("success"):
+                logger.info(f"✅ Successfully merged {source_branch} → {target_branch}")
+            else:
+                logger.error(f"❌ Merge failed: {result.get('error')}")
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ Merge branch error for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
+
+    def _merge_branch_sync(self, project_path: Path, source_branch: str, target_branch: str) -> Dict:
+        """Synchronous branch merge operation"""
+        try:
+            repo = Repo(project_path)
+            
+            # Check if source branch exists
+            try:
+                source_ref = repo.heads[source_branch]
+            except IndexError:
+                return {
+                    "success": False, 
+                    "error": f"Source branch '{source_branch}' does not exist"
+                }
+            
+            # Check if target branch exists, create if it doesn't
+            try:
+                target_ref = repo.heads[target_branch]
+            except IndexError:
+                # Create target branch from current HEAD
+                logger.info(f"Creating target branch '{target_branch}'")
+                target_ref = repo.create_head(target_branch)
+            
+            # Store original branch
+            original_branch = repo.active_branch.name
+            #this can be something like backup1
+
+            try:
+                # Switch to target branch
+                logger.info(f"Switching to branch '{target_branch}'")
+                repo.heads[target_branch].checkout()
+                
+                # Pull latest changes for target branch (if it has a remote)
+                try:
+                    if target_branch in [str(ref).split('/')[-1] for ref in repo.remote().refs]:
+                        logger.info(f"Pulling latest changes for '{target_branch}'")
+                        repo.remote().pull(target_branch)
+                except Exception as pull_error:
+                    logger.warning(f"Could not pull latest changes: {pull_error}")
+                    # Continue with merge even if pull fails
+                
+                # Get commit info before merge
+                pre_merge_commit = repo.head.commit
+                
+                # Perform the merge - ONLY KEEP DEVELOPMENT CHANGES
+                logger.info(f"Merging '{source_branch}' into '{target_branch}' (keeping only {source_branch} changes)")
+                merge_base = repo.merge_base(target_ref, source_ref)
+                
+                if merge_base and merge_base[0] == source_ref.commit:
+                    # Source is already merged into target
+                    logger.info(f"Branch '{source_branch}' is already up to date with '{target_branch}'")
+                    return {
+                        "success": True,
+                        "message": f"Branch '{source_branch}' is already up to date",
+                        "commit_hash": str(target_ref.commit.hexsha),
+                        "commit_message": target_ref.commit.message.strip(),
+                        "changes": "none"
+                    }
+                
+                # Use "theirs" strategy merge to keep only development changes
+                # This will overwrite main with development content
+                logger.info(f"Performing 'theirs' strategy merge - keeping only {source_branch} changes")
+                try:
+                    # Method 1: Try merge with theirs strategy (preferred)
+                    repo.git.merge(source_branch, strategy='ours', X='theirs')
+                    logger.info(f"✅ Successfully merged using 'theirs' strategy")
+                except git.exc.GitCommandError as strategy_error:
+                    logger.warning(f"Strategy merge failed, trying hard reset approach: {strategy_error}")
+                    
+                    # Method 2: Hard reset to source branch (fallback)
+                    source_commit = source_ref.commit
+                    repo.git.reset('--hard', source_commit.hexsha)
+                    
+                    # Create a merge commit to preserve history
+                    merge_message = f"Merge {source_branch} into {target_branch} (keeping only {source_branch} changes)"
+                    repo.git.commit('--allow-empty', '-m', merge_message)
+                    
+                    logger.info(f"✅ Successfully merged using hard reset + commit approach")
+                
+                # Get post-merge commit info
+                post_merge_commit = repo.head.commit
+                
+                # Push changes to remote (if remote exists)
+                try:
+                    logger.info(f"Pushing merged changes to remote")
+                    repo.remote().push(target_branch)
+                    pushed_to_remote = True
+                except Exception as push_error:
+                    logger.warning(f"Could not push to remote: {push_error}")
+                    pushed_to_remote = False
+
+                return {
+                    "success": True,
+                    "message": f"Successfully merged '{source_branch}' into '{target_branch}' (kept only {source_branch} changes)",
+                    "commit_hash": str(post_merge_commit.hexsha),
+                    "commit_message": post_merge_commit.message.strip(),
+                    "source_branch": source_branch,
+                    "target_branch": target_branch,
+                    "merge_strategy": "theirs_only",
+                    "changes": "overwritten" if pre_merge_commit != post_merge_commit else "none",
+                    "pushed_to_remote": pushed_to_remote,
+                    "original_branch": original_branch
+                }
+                
+            except git.exc.GitCommandError as merge_error:
+                # Handle merge conflicts or other Git errors
+                logger.error(f"Git merge failed: {merge_error}")
+                
+                # Try to reset to clean state
+                try:
+                    repo.git.merge("--abort")
+                    logger.info("Aborted merge due to conflicts")
+                except:
+                    pass
+                
+                return {
+                    "success": False,
+                    "error": f"Merge failed: {str(merge_error)}",
+                    "conflict": "merge_conflict" in str(merge_error).lower(),
+                    "suggestion": "Please resolve conflicts manually or ensure branches can be merged cleanly"
+                }
+                
+            finally:
+                # Stay on target branch after merge (don't switch back)
+                # This is important for deployment workflows where we want to stay on main/production branch
+                logger.info(f"Merge complete, staying on target branch '{target_branch}'")
+                
+        except Exception as e:
+            logger.error(f"Merge operation failed: {e}")
+            return {
+                "success": False,
+                "error": f"Merge operation failed: {str(e)}"
+            }
 
 # Singleton instance for easy import
 git_service = GitService()
