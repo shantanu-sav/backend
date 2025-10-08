@@ -92,6 +92,7 @@ async def create_project_snapshot(
             snapshot_id=snapshot.id,
             git_branch=snapshot.git_branch,
             chat_messages_count=chat_messages_count,
+            thumbnail_base64=snapshot.thumbnail_base64,
             created_at=snapshot.created_at.isoformat() if snapshot.created_at else None
         )
         
