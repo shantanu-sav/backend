@@ -243,17 +243,13 @@ async def get_generated_content(
 
         # Single query to get chat history using project ID and workspace ID
         chat_record = ChatHistoryService.get_chat_history(db, project_id, user_id, workspace_id)
-        logger.info(f"Retrieved chat history for project {project_uid}: {chat_record} (project_id={project_id}, workspace_id={workspace_id})")
 
         if not chat_record:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Chat history not found"
             )
-        
-        # Debug: Log the chat_history data structure
-        logger.info(f"Chat record data structure: {type(chat_record.chat_history)} = {chat_record.chat_history}")
-        
+            
         # Extract chat history safely - check both 'messages' and 'chat_history' keys
         chat_history_data = []
         if chat_record.chat_history:
