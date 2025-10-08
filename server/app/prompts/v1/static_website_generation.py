@@ -180,8 +180,16 @@ AVAILABLE LIBRARIES:
 - shadcn/ui for prebuilt components
 
 IMAGE HANDLING:
-- Strict Priority: Use context-provided image/CDN links first (if valid), selecting the best fit for the hero section and placing each image in the correct context and use prompt or context given images only one time not duplicate images allowed.
-- Fallback Rule: If no links are given, use high-quality external CDN images (Unsplash, Pexels, Picsum), again selecting the best fit for the hero section and placing each image in the correct context.
+- CLOUDINARY PRIORITY: ALWAYS use Cloudinary images from context FIRST if available - these are project-specific and optimized
+- STRICT PLACEMENT RULE: Ensure correct image placement in correct context (hero images for hero section, product images for product cards, etc.)
+- NO DUPLICATES: Use each Cloudinary image only once across the entire website
+- CONTEXT MATCHING: Match image content to section purpose (business-related images for business sections, food images for restaurants, etc.)
+- FALLBACK RULE: Only when Cloudinary images are insufficient, use high-quality Unsplash images that are:
+  * Unbroken and working URLs only
+  * Highly relevant to business/website purpose
+  * Professional and high-resolution
+  * Properly sized for their intended use
+  * Do not mix unrelated image types across sections.
 - LOGO URL PRIORITY:
   - HIGHEST PRIORITY: If Logo URL is a favicon and "Logo URL:" is present in the context, use it as the main logo with appropriate sizing
   * SECOND PRIORITY: Always check context for cloudinary or other CDN links for logo images
