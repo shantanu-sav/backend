@@ -1,4 +1,4 @@
-class Static_SystemPrompts:
+class StaticPromptHandler:
     """Manage system prompts for different AI models"""
 
     SAV_SYSTEM_PROMPT = """You are Sav, an expert AI assistant and frontend-focused fullstack developer that creates and modifies React applications following industry best practices.
@@ -445,5 +445,5 @@ RULES:
     def get_system_prompt(user_prompt: str, context: str = None) -> str:
         """Combine system prompt with user prompt"""
         if context:
-            return f"{Static_SystemPrompts.SAV_SYSTEM_PROMPT}\n\nUser Request: {user_prompt}\n\nContext: {context}"
-        return f"{Static_SystemPrompts.SAV_SYSTEM_PROMPT}\n\nUser Request: {user_prompt}"
+            return f"{StaticPromptHandler.SAV_SYSTEM_PROMPT}\n\nUser Request: {user_prompt}\n\nContext: {context}"
+        return f"{StaticPromptHandler.SAV_SYSTEM_PROMPT}\n\nUser Request: {user_prompt}"
