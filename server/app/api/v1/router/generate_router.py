@@ -211,7 +211,7 @@ async def get_generated_content(
         try:
             sync_result = await asyncio.wait_for(
                 git_service.pull_development_branch_async(project_uid),
-                timeout=10.0  # 10 second timeout
+                timeout=30.0  # 10 second timeout
             )
             
             if not sync_result.get("success"):
