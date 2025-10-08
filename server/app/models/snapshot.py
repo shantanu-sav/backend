@@ -95,7 +95,7 @@ class ProjectSnapshot(Base):
     )
 
     def __repr__(self):
-        return f"<ProjectSnapshot(id={self.id}, snapshot_uid='{self.snapshot_uid}', name='{self.snapshot_name}', project_id={self.project_id})>"
+        return f"<ProjectSnapshot(id={self.id}, snapshot_uid='{self.snapshot_uid}', name='{self.snapshot_name}', project_id={self.project_id}, thumbnail={self.thumbnail_base64 })>"
 
 
 class SnapshotRestore(Base):
