@@ -722,6 +722,46 @@ class VercelDeployer:
         except Exception as e:
             raise VercelAPIError(f"Failed to get deployment status: {e}")
 
+    def get_build_logs(self, deployment_id: str) -> List[str]:
+        """
+        Fetch build logs from Vercel for failed deployments (simple version).
+        """
+        try:
+            logger.info(f"Fetching build logs for deployment {deployment_id}")
+            events = self._make_request("GET", f"/v2/deployments/{deployment_id}/events")
+            
+            logs = []
+            
+            # Handle both list and dict response formats
+            if isinstance(events, list):
+                # Direct list of events
+                events_list = events
+            elif isinstance(events, dict):
+                # Dict with "events" key
+                events_list = events.get("events", [])
+            else:
+                logger.warning(f"Unexpected events format: {type(events)}")
+                events_list = []
+            
+            for event in events_list:
+                if not isinstance(event, dict):
+                    continue
+                    
+                event_type = event.get("type", "")
+                payload = event.get("payload", {})
+                
+                if event_type in ["stdout", "stderr", "build-log"]:
+                    text = payload.get("text", "")
+                    if text:
+                        logs.append(f"[{event_type}] {text.strip()}")
+                elif event_type == "error":
+                    logs.append(f"[ERROR] {payload.get('message', str(payload))}")
+            
+            return logs
+        except Exception as e:
+            logger.error(f"Failed to fetch build logs: {e}")
+            return [f"[ERROR] Could not fetch logs: {e}"]
+
     def wait_for_deployment(self, deployment_id: str, timeout: int = 600) -> Dict:
         """
         Wait for deployment to complete.
@@ -755,8 +795,25 @@ class VercelDeployer:
                         logger.info(f"✅ Deployment completed successfully!")
                         if status_data["url"]:
                             logger.info(f"🌐 Live at: {status_data['url']}")
-                    else:
+                    elif current_status == "ERROR":
                         logger.error(f"❌ Deployment failed with status: {current_status}")
+                        
+                        # Fetch and print build logs on failure
+                        print("\n" + "="*50)
+                        print("🚨 BUILD FAILED - FETCHING LOGS")
+                        print("="*50)
+                        
+                        build_logs = self.get_build_logs(deployment_id)
+                        if build_logs:
+                            for log in build_logs:
+                                print(log)
+                            status_data["build_logs"] = build_logs
+                        else:
+                            print("No build logs available")
+                        
+                        print("="*50)
+                    else:
+                        logger.warning(f"⚠️ Deployment status: {current_status}")
                     
                     return status_data
 
@@ -999,6 +1056,7 @@ class VercelDeployer:
             if wait_for_completion and deployment_info["deployment_id"]:
                 logger.info("⏳ Step 6: Waiting for deployment completion...")
                 final_status = self.wait_for_deployment(deployment_info["deployment_id"])
+                logger.info(f"✅ ------Deployment status-------: {final_status}")
                 
                 # Update deployment info with final status
                 deployment_info.update({
