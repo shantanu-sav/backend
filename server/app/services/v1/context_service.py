@@ -113,7 +113,17 @@ class ContextService:
             
             links = extract_links(generated_content)
             logger.info(f"Links: {links}")
-            extra_context = await scrape_links(links)
+            
+            # Safely limit to only 5 links for scraping
+            if links and isinstance(links, list):
+                links_to_scrape = links[:5]
+                logger.info(f"Links to scrape (limited to 5): {links_to_scrape}")
+                extra_context = await scrape_links(links_to_scrape)
+            else:
+                logger.info("No valid links found to scrape")
+                links_to_scrape = []
+                extra_context = {}
+            
             logger.info(f"Extra Context: {extra_context}")
 
             # Extract crawled image URLs from extra_context
