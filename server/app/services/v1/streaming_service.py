@@ -11,7 +11,9 @@ from langchain_core.messages import HumanMessage
 from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.model_manager import ModelManager
+#deployment imports
 from deployment.deploy import ReactNodeDeployer
+from deployment.vcl.robust_vercel_deployer import VercelDeployer
 
 #import prompts
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
@@ -33,12 +35,14 @@ from app.models.files_upload import FileUpload
 # Import database service
 from app.services.v1.project_database_service import project_database_service
 
+#
+from deployment.code_utils import copy_inspector_js
 
 logger = logging.getLogger(__name__)
 
 # Import constants from shared module
 from app.core.constants import STATIC_FILES_PATH, MAX_FILE_SIZE_BYTES, ALLOWED_FILE_EXTENSIONS
-
+from app.core.config import settings
 
 class SSECallbackHandler(AsyncCallbackHandler):
     """Efficient streaming handler inspired by bolt.diy"""
@@ -178,9 +182,11 @@ class StreamingService:
         # Initialize the deployer with error handling
         try:
             deployer = ReactNodeDeployer()
+            verceldeployer = VercelDeployer(token=settings.vercel_token, team_id=settings.vercel_team_id)
             logger.info("Deployment manager initialized successfully")
         except Exception as e:
             logger.error(f"Failed to initialize deployer: {e}")
+            raise e
             deployer = None
         
         try:
@@ -396,6 +402,8 @@ class StreamingService:
                 # Future-proof: Non-blocking Git integration (background task)
                 logger.info(f"🔄 Starting background Git operations for {project_uid}")
                 base_dir = Path(STATIC_FILES_PATH) / project_uid
+                #todo put the static project files in generated project/website
+                copy_inspector_js(project_path)
                 
                 await StreamingService._git_integration_async(project_uid, base_dir, saved_files)
                 
@@ -433,24 +441,47 @@ class StreamingService:
                 yield f"data: {json.dumps(parser.get_preview_event(project_uid, files_saved))}\n\n"
 
                 # Save final done event with project path
-                result = deployer.deploy(
-                        project_path=project_path,
-                        app_name=project_uid,
-                        environment='preview'
-                    )
+                logger.info(f"Deploying project {project_uid} from {project_path}")
+
+                vercel_result = verceldeployer.deploy(
+                            project_name=f"vibe-{project_uid}",
+                            repo_path=project_path,
+                            target="preview",  # Use the custom or standard target
+                            framework="nextjs",
+                            root_directory="client",
+                            wait_for_completion=True
+                        )
+                # TOD deploy backend when available to FLY
+                    # result = deployer.deploy(
+                    #         project_path=project_path,
+                    #         app_name=project_uid,
+                    #         environment='preview'
+                    #     )
+                    #FLY CONFIG
+                    # if result and result['success']:
+                    #     logger.info(f"✅ Deployment successful for {project_uid}")
+                    #     app_url = copy.deepcopy(result['urls']['app_url'])
+
                 import copy
-                if result and result['success']:
+                logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
+                if vercel_result and vercel_result['status'] == 'READY':
                     logger.info(f"✅ Deployment successful for {project_uid}")
-                    app_url = copy.deepcopy(result['urls']['app_url'])
-
-                    logger.info(f"Preview URL for {project_uid}: {app_url}")
-
-                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': result['urls']['app_url']}})}\n\n"
+                    app_url = copy.deepcopy(vercel_result['final_url'])
+                    domains = vercel_result.get('domains', [])
+                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
+                    logger.info(f"✅ Preview URL for {project_uid}: {app_url}")
 
                     # Take screenshot silently in background (non-blocking)
-                    asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
+                    try:
+                        # app_url = copy.deepcopy(result['urls']['app_url'])
+                        asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
+                    except Exception as e:
+                        logger.error(f"Failed to start background screenshot task for {project_uid}: {e}")
+
                 else:
-                    logger.error(f"❌ Deployment failed: {result['error']}")
+                    logger.error(f"❌ Deployment failed for {project_uid}: {vercel_result}")
+            else:
+                logger.error(f"❌ Deployment failed: No project Path for {project_uid}")
 
             #update the project table with preview url if deployment successful
             if project_uid and project_path:
@@ -463,7 +494,7 @@ class StreamingService:
                         raise ValueError(f"Project with UID {project_uid} not found for user {user_id}")
                     
                     # Update preview URL in project table
-                    project.preview_url = result['urls']['app_url']
+                    project.preview_url = app_url
                     db.commit()
                     
                     logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")

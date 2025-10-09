@@ -186,8 +186,11 @@ AVAILABLE LIBRARIES:
 IMAGE HANDLING:
 - Strict Priority: Use context-provided image/CDN links first (if valid), selecting the best fit for the hero section and placing each image in the correct context and use prompt or context given images only one time not duplicate images allowed.
 - Fallback Rule: If no links are given, use high-quality external CDN images (Unsplash, Pexels, Picsum), again selecting the best fit for the hero section and placing each image in the correct context.
-- Logo Rule: If a logo image URL or file path is available (e.g., any file containing logo in its name such as example_logo.png, logo.jpg, site_logo.svg), use it as the website logo. Otherwise, use a generic placeholder logo.
-- MANDATORY fallback handling with onError
+- LOGO URL PRIORITY:
+  - HIGHEST PRIORITY: If Logo URL is a favicon and "Logo URL:" is present in the context, use it as the main logo with appropriate sizing
+  * SECOND PRIORITY: Always check context for cloudinary or other CDN links for logo images
+  * FALLBACK: Use generic placeholder logo with proper business name
+- MANDATORY fallback handling with onError for all images including logos
 - Use lazy loading with loading="lazy" attribute
 - Include descriptive alt text for accessibility
 - Implement responsive sizing with object-fit classes
