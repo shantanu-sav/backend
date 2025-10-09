@@ -145,6 +145,52 @@ class ListSnapshotsResponse(BaseModel):
         }
 
 
+class RestoreSnapshotRequest(BaseModel):
+    """Request model for restoring snapshots"""
+    project_uid: str = Field(..., description="Project unique identifier")
+    snapshot_uid: str = Field(..., description="Snapshot unique identifier to restore")
+
+    class Config:
+        schema_extra = {
+            "example": {
+                "project_uid": "abc123",
+                "snapshot_uid": "a1b2c3d4"
+            }
+        }
+
+
+class RestoreSnapshotResponse(BaseModel):
+    """Response model for snapshot restoration"""
+    success: bool = Field(..., description="Whether the snapshot was restored successfully")
+    message: str = Field(..., description="Human-readable result message")
+    project_uid: str = Field(..., description="Project unique identifier")
+    snapshot_uid: str = Field(..., description="Snapshot unique identifier that was restored")
+    snapshot_name: Optional[str] = Field(None, description="Name of the restored snapshot")
+    chat_messages_restored: Optional[int] = Field(None, description="Number of chat messages restored")
+    context_restored: bool = Field(False, description="Whether context was restored")
+    git_branch_merged: bool = Field(False, description="Whether backup Git branch was merged to development")
+    git_branch: Optional[str] = Field(None, description="Git backup branch name that was merged")
+    static_folder_updated: bool = Field(False, description="Whether static folder was updated with restored code")
+    restored_at: Optional[str] = Field(None, description="ISO timestamp when restoration completed")
+
+    class Config:
+        schema_extra = {
+            "example": {
+                "success": True,
+                "message": "Snapshot 'Before major refactor' restored successfully",
+                "project_uid": "abc123",
+                "snapshot_uid": "a1b2c3d4",
+                "snapshot_name": "Before major refactor",
+                "chat_messages_restored": 25,
+                "context_restored": True,
+                "git_branch_merged": True,
+                "git_branch": "dev_backup_3",
+                "static_folder_updated": True,
+                "restored_at": "2025-10-07T10:30:00.000Z"
+            }
+        }
+
+
 class SnapshotHealthResponse(BaseModel):
     """Response model for snapshot service health check"""
     service: str = Field(..., description="Service name")
@@ -162,6 +208,7 @@ class SnapshotHealthResponse(BaseModel):
                     "create_snapshots",
                     "delete_snapshots",
                     "list_snapshots",
+                    "restore_snapshots",
                     "git_backup_branches",
                     "chat_history_capture",
                     "context_capture"

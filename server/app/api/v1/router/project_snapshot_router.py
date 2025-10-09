@@ -13,7 +13,9 @@ from app.schemas.v1.snapshot import (
     CreateSnapshotResponse,
     DeleteSnapshotResponse,
     ListSnapshotsResponse,
-    SnapshotHealthResponse
+    SnapshotHealthResponse,
+    RestoreSnapshotRequest,
+    RestoreSnapshotResponse
 )
 from app.services.v1.project_snapshot_service import get_snapshot_service
 from app.services.v1.user_service import UserService
@@ -281,6 +283,110 @@ async def delete_project_snapshot(
         )
 
 
+@router.post("/restore", response_model=RestoreSnapshotResponse)
+async def restore_project_snapshot(
+    request: RestoreSnapshotRequest,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Restore a project snapshot - complete restoration with deployment
+    
+    - **project_uid**: Project unique identifier
+    - **snapshot_uid**: Snapshot unique identifier to restore
+    
+    This will:
+    1. Validate project access and snapshot ownership
+    2. Fetch snapshot data (chat_history and context)
+    3. Update chat_history table with restored data
+    4. Update memory service with restored context
+    5. Merge backup Git branch to development (backup branch takes priority on conflicts)
+    6. Update static folder with restored development branch code (same as generate router)
+    7. Deploy to Vercel and update preview URL (same as streaming service)
+    8. Increment restore count
+    
+    **Complete Restore Flow**: 
+    - Restores chat history and context from snapshot
+    - Merges backup Git branch to development branch
+    - Updates static folder with latest development branch code
+    - Deploys restored project to Vercel preview environment
+    - Updates project preview URL for immediate access
+    - Provides complete end-to-end restoration experience
+    
+    **Git Merge Strategy**: 
+    - Merges backup branch from snapshot to development branch
+    - In case of conflicts, backup branch changes take priority
+    - Automatically resolves conflicts and commits the merge
+    
+    **Deployment**: 
+    - Uses Vercel deployer (same as streaming service)
+    - Deploys to preview environment
+    - Updates project preview URL in database
+    - Provides immediate access to restored project
+    
+    **Security**: Only the project owner can restore snapshots from their project
+    """
+    try:
+        logger.info(f"🔄 Restore snapshot request: {request.snapshot_uid} for project {request.project_uid}")
+        
+        # Get user ID from token
+        user_service = UserService(db)
+        user_id = user_service.get_user_from_user_info(user_info).id
+        
+        # Get project and validate access
+        project_service = ProjectService(db)
+        project = project_service.get_project_by_uuid_and_user_id(request.project_uid, user_id)
+        if not project:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Project {request.project_uid} not found or access denied"
+            )
+        
+        # Restore snapshot using service
+        snapshot_service = get_snapshot_service(db)
+        result = await snapshot_service.restore_snapshot(
+            project_id=project.id,
+            project_uid=request.project_uid,
+            workspace_id=project.workspace_id,
+            user_id=user_id,
+            snapshot_uid=request.snapshot_uid
+        )
+        
+        if not result or not result["success"]:
+            error_message = result.get("error", "Failed to restore snapshot") if result else "Failed to restore snapshot"
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=error_message
+            )
+        
+        logger.info(f"✅ Snapshot restored successfully: {request.snapshot_uid}")
+        
+        return RestoreSnapshotResponse(
+            success=result["success"],
+            message=result["message"],
+            project_uid=request.project_uid,
+            snapshot_uid=request.snapshot_uid,
+            snapshot_name=result.get("snapshot_name"),
+            chat_messages_restored=result.get("chat_messages_restored"),
+            context_restored=result.get("context_restored", False),
+            git_branch_merged=result.get("git_branch_merged", False),
+            git_branch=result.get("git_branch"),
+            static_folder_updated=result.get("static_folder_updated", False),
+            restored_at=result.get("restored_at")
+        )
+        
+    except HTTPException:
+        # Re-raise HTTP exceptions as-is
+        raise
+        
+    except Exception as e:
+        logger.error(f"❌ Unexpected error restoring snapshot: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Internal server error during snapshot restoration"
+        )
+
+
 @router.get("/health", response_model=SnapshotHealthResponse)
 async def snapshot_service_health():
     """
@@ -294,6 +400,7 @@ async def snapshot_service_health():
             "create_snapshots",
             "list_snapshots",
             "delete_snapshots",
+            "restore_snapshots",
             "git_backup_branches", 
             "chat_history_capture",
             "context_capture"
