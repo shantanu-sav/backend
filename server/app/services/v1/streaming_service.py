@@ -352,8 +352,8 @@ class StreamingService:
                             logger.info("✅ Generation complete - get_final_result")
                             # Implementation mode - generate and save files
                             final_result = parser.get_final_result()
-                            
-                            logger.info("✅ Generation complete - processing artifacts")
+
+                            logger.info(f"✅ Generation complete - processing artifacts: {final_result}")
                             
                             # Save artifact files to project folder (not streamed)
                             files_saved = 0
@@ -728,9 +728,15 @@ class StreamingService:
             # Get all files recursively
             for file_path in project_path.rglob("*"):
                 if file_path.is_file() and not file_path.name.startswith('.'):
-                    try:
-                        relative_path = file_path.relative_to(project_path)
+                    relative_path = file_path.relative_to(project_path)
+                    
+                    # Skip files in the 'files' directory
+                    if str(relative_path).startswith('files' + ('\\' if '\\' in str(relative_path) else '/')):
+                        logger.info(f"Skipping file in files directory: {relative_path}")
+                        continue
                         
+                    logger.info(f"Processing file: {relative_path}")
+                    try:
                         # Read text files only (excluding binaries and large files)
                         if file_path.suffix in ALLOWED_FILE_EXTENSIONS:
                             # Skip large files
