@@ -31,6 +31,7 @@ class CreateSnapshotResponse(BaseModel):
     snapshot_id: Optional[int] = Field(None, description="Database ID of the created snapshot")
     git_branch: Optional[str] = Field(None, description="Git backup branch name (e.g., dev_backup_1)")
     chat_messages_count: Optional[int] = Field(None, description="Number of chat messages captured")
+    thumbnail_base64: Optional[str] = Field(None, description="Base64 encoded thumbnail image from project")
     created_at: Optional[str] = Field(None, description="ISO timestamp when snapshot was created")
 
     class Config:
@@ -42,6 +43,7 @@ class CreateSnapshotResponse(BaseModel):
                 "snapshot_id": 123,
                 "git_branch": "dev_backup_3",
                 "chat_messages_count": 25,
+                "thumbnail_base64": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB...",
                 "created_at": "2025-10-03T10:30:00.000Z"
             }
         }
