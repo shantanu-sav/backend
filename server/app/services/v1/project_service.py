@@ -211,7 +211,7 @@ class ProjectService:
         projects = query.all()
         return projects, total
     
-    def update_project(self, project_id: int, project_data: ProjectUpdate, user_info: dict = None, internal_update: bool = False) -> Optional[Project]:
+    def update_project(self, project_id, project_data: ProjectUpdate, user_info: dict = None, internal_update: bool = False) -> Optional[Project]:
         """Update a project"""
         
         if internal_update:
@@ -235,7 +235,7 @@ class ProjectService:
                     and_(
                         Project.name == value,
                         Project.workspace_id == project.workspace_id,
-                        Project.id != project_id  # Exclude current project
+                        Project.id != project.id  # Exclude current project using actual project.id
                     )
                 ).first()
                 
