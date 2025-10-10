@@ -9,6 +9,8 @@ from datetime import datetime
 from app.core.config import settings
 from app.core.constants import GITHUB_API_BASE_URL
 
+from git import Repo, GitCommandError, InvalidGitRepositoryError
+
 logger = logging.getLogger(__name__)
 
 class GitHubService:
@@ -227,7 +229,6 @@ class GitHubService:
     def _add_remote_and_push_sync(self, project_path: Path, owner: str, repo_name: str) -> Dict:
         """Synchronous GitHub remote add and push"""
         try:
-            from git import Repo
             
             repo = Repo(project_path)
             
@@ -469,9 +470,7 @@ class GitHubService:
         Returns:
             Dict with success status and branch information
         """
-        try:
-            from git import Repo
-            
+        try:            
             repo = Repo(project_path)
             
             # Ensure development branch exists
@@ -617,9 +616,7 @@ class GitHubService:
         Returns:
             bool: True if successful, False otherwise
         """
-        try:
-            from git import Repo
-            
+        try:            
             repo = Repo(project_path)
             
             # Check if branch exists
@@ -682,9 +679,7 @@ class GitHubService:
         Returns:
             Dict with Git commit information
         """
-        try:
-            from git import Repo
-            
+        try:            
             repo = Repo(project_path)
             
             # Get current commit
@@ -909,6 +904,90 @@ class GitHubService:
         except Exception as e:
             logger.error(f"Failed to parse database URI: {e}")
             return {}
+    
+    async def merge_backup_branch_to_development_async(
+        self,
+        project_uid: str,
+        backup_branch: str,
+        project_path: Path = None  # Accept but ignore this parameter
+    ) -> Dict:
+        """
+        Restore development branch to backup branch state using hard reset
+        
+        Args:
+            project_uid: Project unique identifier
+            backup_branch: Name of the backup branch to restore from
+            project_path: Path to project (ignored - using GitHub API instead)
+            
+        Returns:
+            Dict with restore results
+        """
+        try:
+            logger.info(f"Restoring development branch from backup: {backup_branch} for project {project_uid}")
+            
+            repo_name = self._get_repo_name(project_uid)
+            owner = self._get_repo_owner()
+            
+            # Use GitHub API to reset development branch to backup branch state
+            async def api_call():
+                return await asyncio.to_thread(
+                    self._reset_branch_via_github_api,
+                    owner,
+                    repo_name,
+                    backup_branch
+                )
+            
+            result = await self._call_github_api_with_retry(api_call, max_retries=3)
+            
+            if result['success']:
+                logger.info(f"✅ Successfully restored development from backup: {backup_branch}")
+            else:
+                logger.error(f"❌ Failed to restore development: {result.get('error')}")
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"Failed to restore development from backup for project {project_uid}: {e}")
+            return {
+                "success": False,
+                "error": f"Failed to restore: {str(e)}"
+            }
+
+    def _reset_branch_via_github_api(self, owner: str, repo_name: str, backup_branch: str) -> Dict:
+        """Reset development branch to backup branch state via GitHub API"""
+        try:
+            # Get backup branch reference
+            backup_ref_url = f"{self.base_url}/repos/{owner}/{repo_name}/git/refs/heads/{backup_branch}"
+            backup_response = requests.get(backup_ref_url, headers=self.headers, timeout=10)
+            
+            if backup_response.status_code != 200:
+                return {"success": False, "error": f"Backup branch {backup_branch} not found"}
+            
+            backup_sha = backup_response.json()["object"]["sha"]
+            
+            # Update development branch reference to point to backup branch SHA
+            dev_ref_url = f"{self.base_url}/repos/{owner}/{repo_name}/git/refs/heads/development"
+            update_data = {
+                "sha": backup_sha,
+                "force": True
+            }
+            
+            dev_response = requests.patch(dev_ref_url, headers=self.headers, json=update_data, timeout=10)
+            
+            if dev_response.status_code == 200:
+                return {
+                    "success": True,
+                    "message": f"Successfully restored development from backup: {backup_branch}",
+                    "backup_branch": backup_branch,
+                    "target_branch": "development",
+                    "commit_sha": backup_sha
+                }
+            else:
+                error_msg = dev_response.json().get("message", "Unknown error")
+                return {"success": False, "error": f"GitHub API error: {error_msg}"}
+                
+        except Exception as e:
+            return {"success": False, "error": str(e)}
 
 # Singleton instance
 github_service = GitHubService()
