@@ -95,7 +95,7 @@ class ProjectService:
         ).filter(
             and_(
                 Project.id == project_id,
-                Project.is_deleted == False  # Exclude deleted projects
+                Project.is_deleted is False  # Exclude deleted projects
             )
         ).first()
         
@@ -116,7 +116,7 @@ class ProjectService:
         ).filter(
             and_(
                 Project.project_uid == project_uid,
-                Project.is_deleted == False  # Exclude deleted projects
+                Project.is_deleted is False  # Exclude deleted projects
             )
         ).first()
         
@@ -137,7 +137,7 @@ class ProjectService:
         ).filter(
             and_(
                 Project.project_uid == project_uid,
-                Project.is_deleted == False  # Exclude deleted projects
+                Project.is_deleted is False  # Exclude deleted projects
             )
         ).first()
         
@@ -167,7 +167,7 @@ class ProjectService:
         logging.info(f"user_id only: {user_id}")
         
         # Filter out deleted projects (soft delete)
-        query = query.filter(Project.is_deleted == False)
+        query = query.filter(Project.is_deleted is False)
         
         # Base access filter - user can see projects they created or from workspaces they have access to
         query = query.join(Workspace).filter(
@@ -421,7 +421,7 @@ class ProjectService:
         """Get project statistics for user"""
         total_projects = self.db.query(func.count(Project.id)).join(Workspace).filter(
             and_(
-                Project.is_deleted == False,  # Exclude deleted projects
+                Project.is_deleted is False,  # Exclude deleted projects
                 or_(
                     Project.creator_id == user_id,
                     Workspace.owner_id == user_id
@@ -431,8 +431,8 @@ class ProjectService:
         
         published_projects = self.db.query(func.count(Project.id)).join(Workspace).filter(
             and_(
-                Project.is_deleted == False,  # Exclude deleted projects
-                Project.is_published == True,
+                Project.is_deleted is False,  # Exclude deleted projects
+                Project.is_published is True,
                 or_(
                     Project.creator_id == user_id,
                     Workspace.owner_id == user_id
@@ -442,7 +442,7 @@ class ProjectService:
         
         draft_projects = self.db.query(func.count(Project.id)).join(Workspace).filter(
             and_(
-                Project.is_deleted == False,  # Exclude deleted projects
+                Project.is_deleted is False,  # Exclude deleted projects
                 Project.status == ProjectStatus.DRAFT,
                 or_(
                     Project.creator_id == user_id,
