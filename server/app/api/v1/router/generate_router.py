@@ -159,7 +159,8 @@ async def generate_website_stream(
                 ischat=isChat,
                 selected_element=request.selected_element,
                 db=db,
-                files=files
+                files=files,
+                errors=request.errors
             ),
             media_type="text/event-stream",
             headers={

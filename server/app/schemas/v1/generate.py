@@ -40,6 +40,10 @@ class GenerateRequest(BaseModel):
         description="List of file paths to include in the generation context"
     )
 
+    errors: Optional[dict] = Field(
+        None, description="Error dict: {'message': str, 'retry_count': int}"
+    )
+
     @validator('prompt')
     def validate_prompt(cls, v):
         if not v.strip():

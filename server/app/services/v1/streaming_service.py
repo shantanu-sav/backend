@@ -1,10 +1,12 @@
 import asyncio
 import json
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import AsyncGenerator, List
 import time
+import copy
 
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage
@@ -107,7 +109,8 @@ class StreamingService:
         selected_element: dict = None,
         workspace_id: int = None,
         db = None,
-        files = None
+        files = None,
+        errors = None  # dict: {"message": str, "retry_count": int}
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
         
@@ -246,6 +249,35 @@ class StreamingService:
                     combined_context = f"{context}\n\n{existing_files_context}" if context else existing_files_context
                 if files_context:
                     combined_context = f"{combined_context}\n\n{files_context}" if combined_context else files_context
+                
+                # Add user-reported errors to context if provided
+                if errors and isinstance(errors, dict):
+                    error_message = errors.get("message", "").strip()
+                    retry_count = errors.get("retry_count", 0)
+                    
+                    # Validate retry count (max 3 retries)
+                    if retry_count > 3:
+                        logger.warning(f"⚠️ Retry count {retry_count} exceeds maximum of 3 for project {project_uid}")
+                        error_event = {
+                            "event": "max_retries_exceeded",
+                            "data": {
+                                "project_uid": project_uid,
+                                "error": "Maximum retry attempts (3) exceeded",
+                                "retry_count": retry_count,
+                                "is_done": True
+                            }
+                        }
+                        yield f"data: {json.dumps(error_event)}\n\n"
+                        return
+                    
+                    if error_message:
+                        retry_info = f" (Retry {retry_count}/3)" if retry_count > 0 else ""
+                        error_section = f"IMMEDIATE ISSUES TO RESOLVE{retry_info}:\n{error_message}\nAND UPDATE REQUIRED FILES ONLY"
+                        
+                        if combined_context:
+                            combined_context = f"{combined_context}\n\n{error_section}"
+                        else:
+                            combined_context = error_section
                 
                 full_prompt = StaticPromptHandler.get_system_prompt(prompt, context=combined_context)
                 logger.info(f"🚀 Using implementation mode for project {project_uid} with context, existing files, and uploaded files")
@@ -463,7 +495,6 @@ class StreamingService:
                     #     logger.info(f"✅ Deployment successful for {project_uid}")
                     #     app_url = copy.deepcopy(result['urls']['app_url'])
 
-                import copy
                 logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
                 if vercel_result and vercel_result['status'] == 'READY':
                     logger.info(f"✅ Deployment successful for {project_uid}")
@@ -763,15 +794,15 @@ class StreamingService:
                 return ""
             
             files_context = "EXISTING PROJECT FILES (for reference and updates):\n\n"
-            
+            files_folder = "files"
+    
             # Get all files recursively
             for file_path in project_path.rglob("*"):
                 if file_path.is_file() and not file_path.name.startswith('.'):
                     relative_path = file_path.relative_to(project_path)
                     
-                    # Skip files in the 'files' directory
-                    if str(relative_path).startswith('files' + ('\\' if '\\' in str(relative_path) else '/')):
-                        logger.info(f"Skipping file in files directory: {relative_path}")
+                    # Skip all files in the 'files' directory completely
+                    if relative_path.parts[0] == files_folder:
                         continue
                         
                     logger.info(f"Processing file: {relative_path}")
