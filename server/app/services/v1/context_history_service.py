@@ -10,6 +10,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy import and_, text
 from app.models.context_history import ContextHistory
 from app.models.database import get_db
+from app.models.project import Project
 
 logger = logging.getLogger(__name__)
 
@@ -252,9 +253,18 @@ class ContextHistoryService:
             return {}
     
     @staticmethod
-    def get_specific_phases_direct(db: Session, project_id: int, user_id: int, phases: list) -> dict:
+    def get_specific_phases_direct(db: Session, project_uid: str, user_id: int, phases: list) -> dict:
         """Direct JSON query for specific phases - most efficient approach"""
         try:
+            # First get project_id from project_uid
+            
+            project = db.query(Project).filter(Project.project_uid == project_uid).first()
+            if not project:
+                logger.warning(f"Project not found for project_uid: {project_uid}")
+                return {}
+            
+            project_id = project.id
+            
             # Build dynamic JSON extraction for multiple phases
             json_extracts = []
             for phase in phases:
@@ -288,5 +298,45 @@ class ContextHistoryService:
         except Exception as e:
             logger.error(f"Error with direct JSON query for phases {phases}: {e}")
             return {}
+
+    @staticmethod
+    async def restore_context_from_snapshot(project_uid: str, project_id: int, user_id: int, workspace_id: int, snapshot_context: dict):
+        """Fast, minimal context restoration from snapshot"""
+        try:
+            # Quick validation and restore
+            phases = ['business', 'qa', 'web', 'chat', 'files']
+            if not any(p in snapshot_context for p in phases):
+                return False
+            
+            # Direct DB restore
+            await asyncio.get_event_loop().run_in_executor(
+                None, ContextHistoryService._restore_snapshot_sync, 
+                project_id, user_id, workspace_id, snapshot_context
+            )
+            return True
+        except Exception as e:
+            logger.error(f"Context restore failed {project_uid}: {e}")
+            return False
+    
+    @staticmethod
+    def _restore_snapshot_sync(project_id: int, user_id: int, workspace_id: int, snapshot_context: dict):
+        """Minimal DB restore operation"""
+        db = next(get_db())
+        try:
+            # Get record and update phases
+            record = ContextHistoryService._get_or_create_context_record(db, project_id, user_id, workspace_id)
+            if record.context is None:
+                record.context = {}
+            
+            # Update phases from snapshot
+            for phase in ['business', 'qa', 'web', 'chat', 'files']:
+                if phase in snapshot_context and snapshot_context[phase]:
+                    record.context[phase] = snapshot_context[phase]
+            
+            # Save changes
+            flag_modified(record, 'context')
+            db.commit()
+        finally:
+            db.close()
 
 context_history_service = ContextHistoryService()

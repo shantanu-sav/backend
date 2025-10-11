@@ -112,6 +112,74 @@ class ConversationMemoryService:
         
         return memory
 
+    def load_context_json_to_memory(self, project_uid: str, context_json: dict) -> bool:
+        """
+        Ultra-fast, reliable method to load context history JSON directly into LangChain memory.
+        Priority-ordered loading with minimal overhead and maximum reliability.
+        
+        Args:
+            project_uid: Project identifier for memory key generation
+            context_json: Context history JSON with phases data
+            
+        Returns:
+            bool: Success status of loading operation
+        """
+        # FAST VALIDATION: Fail fast on invalid input
+        if not project_uid or not context_json:
+            return False
+        
+        try:
+            memory_key = self._sanitize_memory_key(project_uid)
+            
+            # PRE-VALIDATE: Check for any valid phase data before cleanup (no ordering needed)
+            valid_phases = []
+            for phase, phase_data in context_json.items():
+                if (phase_data and isinstance(phase_data, dict) and 
+                    phase_data.get('user_message') and phase_data.get('ai_response')):
+                    valid_phases.append((phase, phase_data))
+            
+            if not valid_phases:
+                return False  # No valid data to load
+            
+            # ATOMIC MEMORY REPLACEMENT: Single lock operation for speed
+            with self._memory_lock:
+                # Clean existing memory for this project only
+                if memory_key in self.langchain_memories:
+                    self.langchain_memories[memory_key].clear()
+                    del self.langchain_memories[memory_key]
+                
+                # Create fresh memory instance
+                langchain_memory = ConversationBufferWindowMemory(
+                    k=8, return_messages=True, memory_key="chat_history"
+                )
+                self.langchain_memories[memory_key] = langchain_memory
+            
+            # ATOMIC CACHE REPLACEMENT: Single lock operation for speed  
+            with self._cache_lock:
+                self._phase_cache[memory_key] = {}
+                
+                # Direct batch loading - no individual lock operations
+                for phase, phase_data in valid_phases:
+                    user_message = phase_data['user_message']
+                    ai_response = phase_data['ai_response']
+                    
+                    # Direct memory loading with phase prefix
+                    langchain_memory.chat_memory.add_user_message(f"[PHASE:{phase}] {user_message}")
+                    langchain_memory.chat_memory.add_ai_message(f"[PHASE:{phase}] {ai_response}")
+                    
+                    # Direct cache population (already in lock)
+                    self._phase_cache[memory_key][phase] = f"User: {user_message}\nAssistant: {ai_response}"
+            
+            # FINALIZE: Mark as loaded to prevent auto-loading overhead
+            langchain_memory._loaded = True
+            
+            logger.info(f"⚡ Priority JSON load: {len(valid_phases)} phases for {memory_key}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"Fast JSON loading failed for {project_uid}: {e}")
+            return False
+
     def _load_existing_into_langchain_from_db(self, project_uid=None, memory_key: str=None):
         """Load existing conversation from database using context history service"""
         try:
