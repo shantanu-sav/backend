@@ -7,6 +7,7 @@ from typing import Dict, Optional, List
 from dataclasses import dataclass, field
 from enum import Enum
 from app.services.v1.chat_history_service import ChatHistoryService
+from .memory_service import memory_service, MemoryPhase
 
 logger = logging.getLogger(__name__)
 
@@ -348,6 +349,37 @@ class StreamingContentParser:
         
         if self.user_id and self.project_id and self.workspace_id:
             logger.info(f"Finalizing chat history for user_id={self.user_id}, project_id={self.project_id}, workspace_id={self.workspace_id}")
+            
+            # Save to LangChain memory with chat phase
+            if self.project_uid:
+                # Prepare the AI response with only thoughts and reasoning
+                ai_response_parts = []
+                
+                if self.accumulated_chat_data["thought"].strip():
+                    ai_response_parts.append(f"Thought: {self.accumulated_chat_data['thought'].strip()}")
+                
+                if self.accumulated_chat_data["reasoning"].strip():
+                    ai_response_parts.append(f"Reasoning: {self.accumulated_chat_data['reasoning'].strip()}")
+                
+                # Combine only thoughts and reasoning into AI response
+                full_ai_response = "\n\n".join(ai_response_parts) if ai_response_parts else "No thought or reasoning content generated."
+                
+                # Add to LangChain memory with CHAT phase
+                try:
+                    memory_service.add_conversation_turn(
+                        user_message=self.user_prompt,
+                        ai_response=full_ai_response,
+                        project_uid=self.project_uid,
+                        project_id=self.project_id,
+                        user_id=self.user_id,
+                        workspace_id=self.workspace_id,
+                        phase=MemoryPhase.CHAT
+                    )
+                    logger.info(f"💾 Added thoughts and reasoning to LangChain memory with CHAT phase for project {self.project_uid}")
+                except Exception as e:
+                    logger.error(f"Failed to add to LangChain memory: {e}")
+            
+            # Also save to chat history service as before
             asyncio.create_task(
                 ChatHistoryService.save_final_accumulated_data(
                     self.project_id,

@@ -197,13 +197,20 @@ class StreamingService:
                 try:                   
                     # Fast single check: WEB phase first
                     web_context = memory_service.get_phase_memory(project_uid, MemoryPhase.WEB)
+                    chat_context = memory_service.get_phase_memory(project_uid, MemoryPhase.CHAT)
 
-                    if web_context.strip():
-                        # WEB exists - use it (fastest path)
-                        context = web_context
-                        logger.info(f"🌐 Using WEB context for {project_uid}")
+                    if web_context.strip() or chat_context.strip():
+                        # WEB or CHAT exists - combine them (fastest path)
+                        context_parts = []
+                        if web_context.strip():
+                            context_parts.append(f"[WEB CONTEXT]\n{web_context}")
+                        if chat_context.strip():
+                            context_parts.append(f"[CHAT CONTEXT]\n{chat_context}")
+                        
+                        context = "\n\n".join(context_parts)
+                        logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
-                        # WEB doesn't exist - get all phases at once
+                        # Neither WEB nor CHAT exists - get all phases at once
                         context = memory_service.get_all_phases_memory(project_uid)
                         logger.info(f"🔄 Using all phases for {project_uid}")
 

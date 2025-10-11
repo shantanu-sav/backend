@@ -6,6 +6,7 @@ import asyncio
 import logging
 import threading
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy import and_, text
 from app.models.context_history import ContextHistory
 from app.models.database import get_db
@@ -18,57 +19,87 @@ class ContextHistoryService:
     _pending_saves = set()
     _pending_lock = threading.Lock()
     
-    
+    @staticmethod
+    def _get_or_create_context_record(db: Session, project_id: str, user_id: int, workspace_id: int) -> ContextHistory:
+        """Get existing context record or create new one. Ensures only ONE record per project."""
+        # Try to get existing record first
+        existing_record = db.query(ContextHistory).filter(
+            and_(
+                ContextHistory.project_id == project_id,
+                ContextHistory.user_id == user_id,
+                ContextHistory.workspace_id == workspace_id
+            )
+        ).first()
+        
+        if existing_record:
+            return existing_record
+        
+        # Create new record with empty context if none exists
+        new_record = ContextHistory(
+            project_id=project_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            context={}  # Initialize with empty dict for phases
+        )
+        db.add(new_record)
+        db.flush()  # Get the ID without committing
+        return new_record
     
     @staticmethod
     def _save_final_to_db_sync(project_id: str, user_id: int, workspace_id: int, final_context_data: dict):
-        """Synchronous DB save for final accumulated context data."""
+        """Synchronous DB save for final accumulated context data. Updates single record with all data."""
+        db = None
         try:
-            db = next(get_db())
-
-            logger.debug(f"Saving final context history for project_id: {project_id}, user_id: {user_id} with data: {final_context_data}")
-                        
-            # Check if record exists
-            existing_record = db.query(ContextHistory).filter(
-                and_(
-                    ContextHistory.project_id == project_id,
-                    ContextHistory.user_id == user_id
-                )
-            ).first()
+            # Input validation
+            if not project_id or not user_id or not workspace_id:
+                raise ValueError("project_id, user_id, and workspace_id are required")
             
-            if existing_record:
-                # Merge with existing context data
-                existing_context = existing_record.context or {}
-                
-                # If both have context_history arrays, combine them
-                if "context_history" in existing_context and "context_history" in final_context_data:
-                    existing_context_history = existing_context.get("context_history", [])
-                    new_context_history = final_context_data.get("context_history", [])
-                    combined_context_history = existing_context_history + new_context_history
-                    existing_context["context_history"] = combined_context_history
-                
-                # Merge other context fields
-                for key, value in final_context_data.items():
-                    if key != "context_history":
-                        existing_context[key] = value
-                
-                existing_record.context = existing_context
-            else:
-                # Create new record
-                context_history = ContextHistory(
-                    project_id=project_id,
-                    workspace_id=workspace_id,
-                    user_id=user_id,
-                    context=final_context_data
-                )
-                db.add(context_history)
+            if not final_context_data:
+                logger.warning(f"Empty context data for project_id: {project_id}, user_id: {user_id}")
+                return
+
+            db = next(get_db())
+            logger.debug(f"Saving final context history for project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}")
+            
+            # Get or create the single context record for this project
+            context_record = ContextHistoryService._get_or_create_context_record(db, project_id, user_id, workspace_id)
+            
+            # Initialize context if None
+            if context_record.context is None:
+                context_record.context = {}
+            
+            # Merge final context data into the single record
+            for key, value in final_context_data.items():
+                if key == "context_history" and key in context_record.context:
+                    # Special handling for context_history arrays - combine them
+                    existing_history = context_record.context.get("context_history", [])
+                    new_history = final_context_data.get("context_history", [])
+                    context_record.context["context_history"] = existing_history + new_history
+                else:
+                    # For phases and other data, update/add directly
+                    context_record.context[key] = value
+            
+            # Force SQLAlchemy to detect the JSON change
+            flag_modified(context_record, 'context')
             
             db.commit()
-            db.close()
+            logger.info(f"Successfully saved final context to single record for project_id: {project_id}")
+            logger.debug(f"Current keys in record: {list(context_record.context.keys())}")
             
         except Exception as e:
-            logger.error(f"Final context DB save error: {e}")
+            logger.error(f"Final context DB save error for project_id: {project_id}, user_id: {user_id}: {e}")
+            if db:
+                try:
+                    db.rollback()
+                except Exception as rollback_error:
+                    logger.error(f"Failed to rollback transaction: {rollback_error}")
             raise
+        finally:
+            if db:
+                try:
+                    db.close()
+                except Exception as close_error:
+                    logger.error(f"Failed to close database connection: {close_error}")
     
     @staticmethod
     async def save_context_phase(project_uid: str, project_id: int, user_id: int, workspace_id: int, phase: str, phase_data: dict):
@@ -106,41 +137,84 @@ class ContextHistoryService:
     
     @staticmethod
     def _save_phase_to_db_sync(project_id: str, user_id: int, workspace_id: int, phase: str, phase_data: dict):
-        """Synchronous DB save for phase-specific context data."""
+        """Synchronous DB save for phase-specific context data. Updates single record with all phases."""
+        db = None
         try:
-            db = next(get_db())
+            # Input validation
+            if not project_id or not user_id or not workspace_id or not phase:
+                raise ValueError("project_id, user_id, workspace_id, and phase are required")
             
-            # Check if record exists
-            existing_record = db.query(ContextHistory).filter(
+            if not phase_data:
+                logger.warning(f"Empty phase data for project_id: {project_id}, phase: {phase}")
+                return
+
+            db = next(get_db())
+            logger.debug(f"Saving phase '{phase}' for project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}")
+            
+            # Get or create the single context record for this project
+            context_record = ContextHistoryService._get_or_create_context_record(db, project_id, user_id, workspace_id)
+            
+            # Update the specific phase in the context JSON
+            if context_record.context is None:
+                context_record.context = {}
+            
+            # Add/update the phase data in the same record
+            context_record.context[phase] = phase_data
+            
+            # Force SQLAlchemy to detect the JSON change
+            flag_modified(context_record, 'context')
+            
+            db.commit()
+            logger.info(f"Successfully saved phase '{phase}' to single record for project_id: {project_id}")
+            logger.debug(f"Current phases in record: {list(context_record.context.keys())}")
+            
+        except Exception as e:
+            logger.error(f"Phase context DB save error for project_id: {project_id}, phase: {phase}: {e}")
+            if db:
+                try:
+                    db.rollback()
+                except Exception as rollback_error:
+                    logger.error(f"Failed to rollback transaction: {rollback_error}")
+            raise
+        finally:
+            if db:
+                try:
+                    db.close()
+                except Exception as close_error:
+                    logger.error(f"Failed to close database connection: {close_error}")
+    
+    @staticmethod
+    def get_project_context_summary(db: Session, project_id: int, user_id: int, workspace_id: int) -> dict:
+        """Get a summary of all phases and data in the single context record."""
+        try:
+            record = db.query(ContextHistory).filter(
                 and_(
                     ContextHistory.project_id == project_id,
-                    ContextHistory.user_id == user_id
+                    ContextHistory.user_id == user_id,
+                    ContextHistory.workspace_id == workspace_id
                 )
             ).first()
             
-            if existing_record:
-                # Update existing record with phase data
-                existing_context = existing_record.context or {}
-                existing_context[phase] = phase_data
-                existing_record.context = existing_context
-            else:
-                # Create new record with phase data
-                context_data = {phase: phase_data}
-                context_history = ContextHistory(
-                    project_id=project_id,
-                    workspace_id=workspace_id,
-                    user_id=user_id,
-                    context=context_data
-                )
-                db.add(context_history)
+            if record and record.context:
+                phases = [key for key in record.context.keys() if key != "context_history"]
+                context_history_count = len(record.context.get("context_history", []))
+                
+                return {
+                    "project_id": project_id,
+                    "phases": phases,
+                    "context_history_entries": context_history_count,
+                    "total_keys": len(record.context.keys()),
+                    "record_id": record.id,
+                    "created_at": record.created_at.isoformat() if record.created_at else None,
+                    "updated_at": record.updated_at.isoformat() if record.updated_at else None
+                }
             
-            db.commit()
-            db.close()
+            return {"project_id": project_id, "phases": [], "context_history_entries": 0, "total_keys": 0}
             
         except Exception as e:
-            logger.error(f"Phase context DB save error: {e}")
-            raise
-    
+            logger.error(f"Error getting project context summary: {e}")
+            return {"project_id": project_id, "error": str(e)}
+
     @staticmethod
     def get_context_history(db: Session, project_id: int, user_id: int) -> dict:
         """Retrieve context history for a project and user."""
