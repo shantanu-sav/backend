@@ -22,8 +22,8 @@ class ContextHistoryService:
     
     @staticmethod
     def _get_or_create_context_record(db: Session, project_id: str, user_id: int, workspace_id: int) -> ContextHistory:
-        """Get existing context record or create new one. Ensures only ONE record per project."""
-        # Try to get existing record first
+        """Get existing context record only. Does not create new records."""
+        # Get existing record only
         existing_record = db.query(ContextHistory).filter(
             and_(
                 ContextHistory.project_id == project_id,
@@ -32,19 +32,7 @@ class ContextHistoryService:
             )
         ).first()
         
-        if existing_record:
-            return existing_record
-        
-        # Create new record with empty context if none exists
-        new_record = ContextHistory(
-            project_id=project_id,
-            workspace_id=workspace_id,
-            user_id=user_id,
-            context={}  # Initialize with empty dict for phases
-        )
-        db.add(new_record)
-        db.flush()  # Get the ID without committing
-        return new_record
+        return existing_record
     
     @staticmethod
     def _save_final_to_db_sync(project_id: str, user_id: int, workspace_id: int, final_context_data: dict):
