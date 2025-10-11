@@ -152,7 +152,7 @@ jobs:
             DATABASE_URL="${{ secrets.DEV_DATABASE_URL || secrets.DEV_DATABASE_URL }}"\
             HASHICORP_ROLE_ID="${{ secrets.DEV_HASHICORP_ROLE_ID || secrets.DEV_HASHICORP_ROLE_ID }}" \
             HASHICORP_SECRET_ID="${{ secrets.DEV_HASHICORP_SECRET_ID || secrets.DEV_HASHICORP_SECRET_ID }}" \
-            ENVIRONMENT="${{ secrets.ENVIRONMENT || secrets.ENVIRONMENT }}"\
+            ENVIRONMENT="DEV"\
             CLOUDINARY_CLOUD_NAME="${{ secrets.CLOUDINARY_CLOUD_NAME || secrets.CLOUDINARY_CLOUD_NAME }}" \
             CLOUDINARY_API_KEY="${{ secrets.CLOUDINARY_API_KEY || secrets.CLOUDINARY_API_KEY }}" \
             CLOUDINARY_API_SECRET="${{ secrets.CLOUDINARY_API_SECRET || secrets.CLOUDINARY_API_SECRET }}" \
