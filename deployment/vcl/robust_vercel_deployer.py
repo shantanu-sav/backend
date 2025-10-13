@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Dict, Optional, List, Tuple
 from urllib.parse import urlparse
 import requests
+import re
 
 
 # Configure logging
@@ -722,183 +723,118 @@ class VercelDeployer:
         except Exception as e:
             raise VercelAPIError(f"Failed to get deployment status: {e}")
 
-    def get_build_logs(self, deployment_id: str) -> List[str]:
-        """
-        Fetch build logs from Vercel for failed deployments (simple version).
-        """
-        try:
-            logger.info(f"Fetching build logs for deployment {deployment_id}")
-            events = self._make_request("GET", f"/v2/deployments/{deployment_id}/events")
-            
-            logs = []
-            
-            # Handle both list and dict response formats
-            if isinstance(events, list):
-                # Direct list of events
-                events_list = events
-            elif isinstance(events, dict):
-                # Dict with "events" key
-                events_list = events.get("events", [])
-            else:
-                logger.warning(f"Unexpected events format: {type(events)}")
-                events_list = []
-            
-            for event in events_list:
-                if not isinstance(event, dict):
-                    continue
-                    
-                event_type = event.get("type", "")
-                payload = event.get("payload", {})
-                
-                if event_type in ["stdout", "stderr", "build-log"]:
-                    text = payload.get("text", "")
-                    if text:
-                        logs.append(f"[{event_type}] {text.strip()}")
-                elif event_type == "error":
-                    logs.append(f"[ERROR] {payload.get('message', str(payload))}")
-            
-            return logs
-        except Exception as e:
-            logger.error(f"Failed to fetch build logs: {e}")
-            return [f"[ERROR] Could not fetch logs: {e}"]
-
     def get_essential_build_errors(self, deployment_id: str) -> Dict[str, any]:
         """
         Fetch and filter build logs to return only essential error information.
         Returns a structured response with key error details instead of full logs.
         """
         try:
-            logger.info(f"Fetching essential build errors for deployment {deployment_id}")
-            events = self._make_request("GET", f"/v2/deployments/{deployment_id}/events")
+            # Initialize variables
+            all_error_lines = []
             
-            # Handle both list and dict response formats
-            if isinstance(events, list):
-                events_list = events
-            elif isinstance(events, dict):
-                events_list = events.get("events", [])
+            # Fetch deployment events
+            logs_response = self._make_request("GET", f"/v2/deployments/{deployment_id}/events")
+            print(f"logs_response: {logs_response}")
+          
+            # Extract text lines from the log entries
+            all_error_lines = []
+            important_error_lines = []
+            for jsonline in logs_response:
+                logger.info(f"jsonline: {jsonline}, type: {jsonline.get('payload').get('type', '')}, {type(jsonline)}")
+                payload = jsonline.get("payload", {})
+                text = payload.get("text", "")
+                if jsonline.get("type") == "stderr":
+                    all_error_lines.append(text)
+        
+            # Get error lines from the extracted text
+            logger.info(f"all_error_lines: {all_error_lines}")
+            important_error_lines = self._get_error_lines(all_error_lines)
+            
+            # Generate summary
+            if not important_error_lines:
+                summary = "Build failed but no specific error patterns detected"
             else:
-                logger.warning(f"Unexpected events format: {type(events)}")
-                events_list = []
+                # Create a concise summary from the first few important error lines
+                key_errors = [line.strip() for line in important_error_lines if line.strip()]
+                if key_errors:
+                    # Get the main error message (usually the first non-empty line after "error during build:")
+                    main_error = next((line for line in key_errors if not line.startswith("error during build:")), "Build error detected")
+                    summary = f"Build error: {main_error}"
+                else:
+                    summary = "Build failed with unspecified errors"
             
-            # Essential error patterns to identify key issues
-            error_patterns = [
-                r"error|Error|ERROR",
-                r"failed|Failed|FAILED", 
-                r"missing|Missing|not found|Not found",
-                r"syntax|Syntax|SyntaxError",
-                r"module.*resolve|Cannot resolve|Module not found",
-                r"dependency|dependencies|npm.*error|yarn.*error",
-                r"build.*fail|compilation.*fail|webpack.*error",
-                r"typescript.*error|ts\(\d+\)",
-                r"eslint.*error|lint.*error",
-                r"permission.*denied|EACCES|EPERM"
-            ]
-            
-            essential_errors = []
-            error_summary = {
-                "has_errors": False,
-                "error_count": 0,
-                "main_issues": [],
-                "file_issues": [],
-                "dependency_issues": [],
-                "build_phase": "unknown",
-                "essential_logs": []
+            return {
+                "summary": summary,
+                "essential_logs": important_error_lines[:10],  # Use filtered important error lines
+                "build_count": 1,  # Single deployment analyzed
+                "total_error_lines": len(all_error_lines),
+                "source": "deployment_events"
             }
-            
-            import re
-            combined_pattern = "|".join(error_patterns)
-            
-            for event in events_list:
-                if not isinstance(event, dict):
-                    continue
-                    
-                event_type = event.get("type", "")
-                payload = event.get("payload", {})
-                timestamp = event.get("created", "")
-                
-                # Track build phase
-                if event_type == "stdout":
-                    text = payload.get("text", "").lower()
-                    if "installing" in text or "npm install" in text or "yarn install" in text:
-                        error_summary["build_phase"] = "dependency_installation"
-                    elif "building" in text or "compiling" in text or "webpack" in text:
-                        error_summary["build_phase"] = "compilation"
-                    elif "linting" in text or "eslint" in text:
-                        error_summary["build_phase"] = "linting"
-                
-                # Capture error events
-                if event_type == "error":
-                    error_summary["has_errors"] = True
-                    error_summary["error_count"] += 1
-                    error_msg = payload.get('message', str(payload))
-                    error_summary["main_issues"].append({
-                        "type": "deployment_error",
-                        "message": error_msg,
-                        "timestamp": timestamp
-                    })
-                    error_summary["essential_logs"].append(f"[DEPLOYMENT ERROR] {error_msg}")
-                
-                # Check stderr and stdout for error patterns
-                elif event_type in ["stderr", "stdout"]:
-                    text = payload.get("text", "")
-                    if text and re.search(combined_pattern, text, re.IGNORECASE):
-                        error_summary["has_errors"] = True
-                        error_summary["error_count"] += 1
-                        
-                        # Categorize the error
-                        if re.search(r"module.*resolve|Cannot resolve|Module not found", text, re.IGNORECASE):
-                            error_summary["dependency_issues"].append({
-                                "type": "module_resolution",
-                                "message": text.strip(),
-                                "timestamp": timestamp
-                            })
-                        elif re.search(r"\.tsx?|\.jsx?|\.ts|\.js", text):
-                            error_summary["file_issues"].append({
-                                "type": "file_error", 
-                                "message": text.strip(),
-                                "timestamp": timestamp
-                            })
-                        else:
-                            error_summary["main_issues"].append({
-                                "type": "build_error",
-                                "message": text.strip(), 
-                                "timestamp": timestamp
-                            })
-                        
-                        # Add to essential logs (limit to avoid overwhelming output)
-                        if len(error_summary["essential_logs"]) < 20:
-                            error_summary["essential_logs"].append(f"[{event_type.upper()}] {text.strip()}")
-            
-            # Summary message for user-friendly display
-            if error_summary["has_errors"]:
-                summary_msg = f"Build failed with {error_summary['error_count']} error(s)"
-                if error_summary["build_phase"] != "unknown":
-                    summary_msg += f" during {error_summary['build_phase']}"
-                    
-                if error_summary["dependency_issues"]:
-                    summary_msg += f". {len(error_summary['dependency_issues'])} dependency issue(s) found"
-                if error_summary["file_issues"]:
-                    summary_msg += f". {len(error_summary['file_issues'])} file error(s) found"
-                    
-                error_summary["summary"] = summary_msg
-            else:
-                error_summary["summary"] = "No specific build errors detected in logs"
-            
-            logger.info(f"Essential errors extracted: {error_summary['error_count']} errors, phase: {error_summary['build_phase']}")
-            return error_summary
             
         except Exception as e:
             logger.error(f"Failed to fetch essential build errors: {e}")
             return {
-                "has_errors": True,
-                "error_count": 1,
-                "main_issues": [{"type": "log_fetch_error", "message": f"Could not fetch logs: {e}"}],
-                "file_issues": [],
-                "dependency_issues": [],
-                "build_phase": "log_retrieval",
-                "essential_logs": [f"[ERROR] Could not fetch logs: {e}"],
-                "summary": f"Failed to retrieve build logs: {e}"
+                "summary": f"Could not fetch build errors: {str(e)}",
+                "essential_logs": [],
+                "build_count": 0,
+                "total_error_lines": 0,
+                "error": str(e)
             }
+    
+    def _get_star_line(self, line: str) -> bool:
+        """Check if a line indicates the start of an error section."""
+        # Handle ANSI escape sequences in error lines
+        # Remove ANSI escape sequences to check for "error during build:"
+        clean_line = re.sub(r'\x1b\[[0-9;]*m', '', line)
+        if "error during build:" in clean_line.lower():
+            return True
+        return False
+    
+    def _get_error_lines(self, lines: List[str]) -> List[str]:
+        """Extract error lines from build logs using the provided pattern matching."""
+        # Patterns to detect end of error section (check both raw and clean versions)
+        end_patterns = [
+            re.compile(r'^\s*at '),  # Stack trace lines starting with "at"
+            re.compile(r'^npm error'),  # npm error lines
+            re.compile(r'^Error: Command'),  # Command error lines
+        ]
+        
+        def clean_ansi(text):
+            """Remove ANSI escape sequences from text."""
+            return re.sub(r'\x1b\[[0-9;]*m', '', text)
+        
+        def should_end_error_section(line):
+            """Check if this line should end the error section."""
+            clean_line = clean_ansi(line)
+            return any(pattern.match(clean_line) for pattern in end_patterns)
+        
+        start = False
+        errorlines = []
+        
+        for line in lines:
+            # Check if this line starts an error section
+            if self._get_star_line(line):
+                start = True
+                # Clean the error start line and add it
+                clean_line = clean_ansi(line)
+                errorlines.append(clean_line)
+                continue
+            
+            # Check if this line ends the error section
+            if start and should_end_error_section(line):
+                start = False
+                continue
+            
+            # If we're in an error section and this line doesn't end it, include it
+            if start:
+                clean_line = clean_ansi(line)
+                # Skip empty lines and lines that are just whitespace
+                if clean_line.strip():
+                    errorlines.append(clean_line)
+        
+        return errorlines
+
+
 
     def wait_for_deployment(self, deployment_id: str, timeout: int = 600) -> Dict:
         """
@@ -941,14 +877,30 @@ class VercelDeployer:
                         print("🚨 BUILD FAILED - FETCHING ESSENTIAL ERRORS")
                         print("="*50)
                         
-                        error_summary = self.get_essential_build_errors(deployment_id)
-                        status_data["build_errors"] = error_summary
+                        # Try the new events API first for better error reporting
+                        try:
+                            error_summary = self.get_essential_build_errors(deployment_id)
+                            print(f"error_summary: {error_summary}")
+                            status_data["build_errors"] = error_summary
+                            
+                            print(f"Error Summary: {error_summary.get('summary', 'No summary available.')}")
+                            if error_summary.get("essential_logs"):
+                                print("Essential Logs:")
+                                for log in error_summary["essential_logs"]:
+                                    print(log)
                         
-                        print(f"Error Summary: {error_summary.get('summary', 'No summary available.')}")
-                        if error_summary.get("essential_logs"):
-                            print("Essential Logs:")
-                            for log in error_summary["essential_logs"]:
-                                print(log)
+                        except Exception as events_error:
+                            logger.warning(f"Events API failed: {events_error}")
+                            # Fallback to original build logs approach
+                            error_summary = self.get_essential_build_errors(deployment_id)
+                            print(f"error_summary: {error_summary}")
+                            status_data["build_errors"] = error_summary
+                            
+                            print(f"Error Summary: {error_summary.get('summary', 'No summary available.')}")
+                            if error_summary.get("essential_logs"):
+                                print("Essential Logs:")
+                                for log in error_summary["essential_logs"]:
+                                    print(log)
                         
                         print("="*50)
                     else:
