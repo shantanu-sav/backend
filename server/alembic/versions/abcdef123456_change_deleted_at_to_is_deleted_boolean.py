@@ -11,7 +11,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-# revision identifiers, used by Alembic.
+# revision identifiers switched, used by Alembic.
 revision: str = 'abcdef123456'
 down_revision: Union[str, None] = 'a016fd2776f1'
 branch_labels: Union[str, Sequence[str], None] = None
@@ -20,7 +20,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     
-    # Add is_deleted Boolean column with default False
+    # Add is_deleted Boolean column with default False 
     op.add_column('projects', sa.Column('is_deleted', sa.Boolean(), nullable=False, server_default='false'))
 
 
