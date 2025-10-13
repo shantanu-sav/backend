@@ -21,7 +21,10 @@ async def transcribe_audio(
     """
     Transcribe audio file to text using OpenAI Whisper.
     
-    Upload an audio file and receive accurate text transcription.
+    Upload an audio file and receive accurate text transcription in English only.
+    The API automatically converts all audio content to English text, regardless 
+    of the original spoken language.
+    
     Supports: MP3, MP4, WAV, WebM, FLAC, AAC, OGG, OPUS, M4A
     Max file size: 25MB
     
@@ -30,7 +33,7 @@ async def transcribe_audio(
         response_format: Output format (text, json, srt, verbose_json, vtt)
         
     Returns:
-        TranscriptionResponse with transcribed text and metadata
+        TranscriptionResponse with English transcribed text and metadata
         
     Raises:
         400: Invalid file, unsupported format, or file too large
@@ -77,7 +80,8 @@ async def transcription_health():
             "api_key_configured": bool(transcription_service.client),
             "supported_formats": ["mp3", "mp4", "wav", "webm", "flac", "aac", "ogg", "opus", "m4a"],
             "max_file_size": "25MB",
-            "message": "Transcription service is ready"
+            "transcription_language": "English only",
+            "message": "Transcription service is ready - English transcription only"
         }
     except Exception as e:
         logger.error(f"Health check failed: {e}")

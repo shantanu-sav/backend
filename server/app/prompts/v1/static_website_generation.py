@@ -222,6 +222,31 @@ ERROR HANDLING & DEBUGGING:
 - Don't use try/catch blocks unless specifically requested
 - ALWAYS add <script src="/inspector.js"></script> tag in index.html files
 
+TROUBLESHOOTING GUIDELINES:
+- TypeScript error resolution with strong enforcement
+- Use robust patterns with IF EXISTS, defaults, and complete logic
+
+AI CODE GENERATION PATTERNS:
+- Errors should bubble up to the AI system for automatic fixing
+- Avoid error-prone patterns that mask issues from the AI system
+- Use safe patterns with proper defaults and validation
+
+SAFE CODING PATTERNS:
+- Instead of error-prone patterns:
+  ```javascript
+  const user = getUserData(); // might be null/undefined
+  if (user) {
+    console.log(user.name); // potential error
+  }
+  ```
+- Use safe patterns with defaults:
+  ```javascript
+  const user = getUserData() || { name: 'Anonymous', id: 0 };
+  console.log(user.name); // always works
+  ```
+- Apply robust patterns with IF EXISTS checks, defaults, and complete logic
+- Ensure type-safe operations with strong TypeScript enforcement
+
 PERFORMANCE & ACCESSIBILITY:
 - Implement code splitting where needed
 - Optimize image loading and minimize re-renders
