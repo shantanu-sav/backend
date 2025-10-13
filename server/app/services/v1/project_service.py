@@ -542,3 +542,23 @@ class ProjectService:
             cleaned_name = cleaned_name[:100].rsplit(' ', 1)[0]  # Cut at word boundary
         
         return cleaned_name if cleaned_name else "Generated Project"
+    
+    def get_project_domains(self, project_uid: str, user_info: dict) -> Optional[list]:
+        """Get domains for a project by UID with access control"""
+        user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
+        
+        project = self.db.query(Project).filter(
+            and_(
+                Project.project_uid == project_uid,
+                Project.is_deleted == False  # Exclude deleted projects
+            )
+        ).first()
+        
+        if not project:
+            return None
+        
+        # Check access - creator, workspace owner, or workspace member
+        if not self._check_project_access(project, user_id):
+            raise HTTPException(status_code=403, detail="Access denied")
+        
+        return project.domains if project.domains else []

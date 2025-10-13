@@ -145,6 +145,27 @@ async def delete_project(
     return {"message": "Project deleted successfully"}
 
 
+@router.get("/{project_uid}/domains")
+async def get_project_domains(
+    project_uid: str,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Get domains for a project by UID"""
+    service = ProjectService(db)
+    domains = service.get_project_domains(project_uid, user_info)
+    
+    if domains is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    return {
+        "success": True,
+        "project_uid": project_uid,
+        "domains": domains,
+        "count": len(domains)
+    }
+
+
 @router.post("/{project_identifier}/clone", response_model=ProjectResponse)
 async def clone_project(
     project_identifier: str,

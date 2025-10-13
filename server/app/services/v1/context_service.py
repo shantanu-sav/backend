@@ -4,6 +4,7 @@ from app.utils.model_manager import ModelManager
 from app.prompts.v1.question_prompt import question_prompt
 from app.prompts.v1.web_search import web_search
 from app.prompts.v1.fallback_business_prompt import fallback_business_prompt
+from app.prompts.v1.ai_domains import get_ai_domains_prompt
 from app.core.exceptions import AppException
 from app.services.v1.memory_service import memory_service, MemoryPhase
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
@@ -181,12 +182,20 @@ class ContextService:
 
             # Generate AI domains from user prompt
             try:
-                domain_prompt = f"Generate exactly 50 relevant and creative domain names based on the following context: {user_prompt}. Return only the list of domain names (one per line, no numbering, no additional text or explanation)."
-                ai_domains = self.model_manager.query_model_question(
+                domain_prompt = get_ai_domains_prompt(user_prompt)
+                ai_domains_raw = self.model_manager.query_model_question(
                     prompt=domain_prompt,
                     model_type="openai"
                 )
-                logger.info(f"Generated AI domains: {ai_domains}")
+                
+                # Use raw domains directly
+                ai_domains = ai_domains_raw.strip().split('\n') if ai_domains_raw else []
+                logger.info(f"Generated AI domains: {len(ai_domains)} domains")
+                
+                # Save domains to project if project_id provided
+                if project_id and ai_domains:
+                    self._save_domains_to_project(project_id, ai_domains)
+                    
             except Exception as e:
                 logger.error(f"Error generating AI domains: {e}")
                 ai_domains = []
@@ -221,7 +230,6 @@ class ContextService:
                 "success": True,
                 "project_uid": project_uid,
                 "questions": parsed_once_questions,
-                "ai_domains": ai_domains,
                 "message": "Context and questions generated successfully",
                 "type": "business_context"
             }
@@ -321,6 +329,29 @@ class ContextService:
         except Exception as e:
             logger.error(f"Error getting logo for {url}: {e}")
             return None
+
+    def _save_domains_to_project(self, project_id: int, domains: list):
+        """Save domains list to project table"""
+        try:
+            from app.models.database import get_db
+            from app.models.project import Project
+            
+            # Get database session
+            db = next(get_db())
+            try:
+                # Find and update project
+                project = db.query(Project).filter(Project.id == project_id).first()
+                if project:
+                    project.domains = domains
+                    db.commit()
+                    logger.info(f"✅ Saved {len(domains)} domains to project {project_id}")
+                else:
+                    logger.warning(f"⚠️ Project {project_id} not found for domain save")
+            finally:
+                db.close()
+                
+        except Exception as e:
+            logger.error(f"Error saving domains to project: {e}")
 
     def get_project_context(self, project_uid: str, phase: str) -> str:
         """Get context for specific phase"""
