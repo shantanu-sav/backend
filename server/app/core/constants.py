@@ -26,3 +26,7 @@ GITHUB_REPO_PREFIX = "vibe-"
 GITHUB_EMAIL = "vibe@sav.com"
 GIT_USER_NAME = "vibesav"
 GIT_USER_EMAIL = "vibe@sav.com"
+
+
+#DEPLOYMENT CONSTANTS
+VERCEL_TEAM_ID="savvibe"

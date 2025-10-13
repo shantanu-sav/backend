@@ -2,7 +2,7 @@ name: Vibe Coder Backend CI/CD
 
 on:
   pull_request:
-    branches: [ "main", "develop" ]  # Run on PRs to main and develop
+    branches: [ "main", "develop" , "staging"]  # Run on PRs to main and develop
 
 env:
   PYTHON_VERSION: "3.12"
@@ -69,6 +69,7 @@ jobs:
       NEON_API_KEY : ${{ secrets.NEON_API_KEY }}
       NEON_ORG_ID : ${{ secrets.NEON_ORG_ID }}
       REPO_TOKEN : ${{ secrets.REPO_TOKEN }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
     steps:
     - name: Checkout code
       uses: actions/checkout@v4

@@ -19,7 +19,8 @@ from app.utils.context_utils import (
     clean_json_string,
     fetch_official_site,
     fetch_logo,
-    scrape_links
+    scrape_links,
+    download_images_background
 )
 # logger = logging.getLogger(__name__)
 
@@ -112,7 +113,17 @@ class ContextService:
             
             links = extract_links(generated_content)
             logger.info(f"Links: {links}")
-            extra_context = await scrape_links(links)
+            
+            # Safely limit to only 5 links for scraping
+            if links and isinstance(links, list):
+                links_to_scrape = links[:5]
+                logger.info(f"Links to scrape (limited to 5): {links_to_scrape}")
+                extra_context = await scrape_links(links_to_scrape)
+            else:
+                logger.info("No valid links found to scrape")
+                links_to_scrape = []
+                extra_context = {}
+            
             logger.info(f"Extra Context: {extra_context}")
 
             # Extract crawled image URLs from extra_context
@@ -123,6 +134,12 @@ class ContextService:
             logger.info("=" * 60)
             logger.info("🚀 STARTING CLOUDINARY INTEGRATION FLOW")
             logger.info("=" * 60)
+            
+            # BACKGROUND IMAGE DOWNLOAD (non-blocking)
+            if project_uid and (image_urls or crawled_image_urls):
+                import asyncio
+                asyncio.create_task(download_images_background(project_uid, image_urls, crawled_image_urls))
+                logger.info(f"Started background download of {len(image_urls + crawled_image_urls)} images")
             
             # Complete Cloudinary flow: Extract → Upload → Get CDN URLs → Create useimg tags
             cloudinary_useimg_tags = await upload_images_to_cloudinary(image_urls, crawled_image_urls, cloudinary_service, project_uid)

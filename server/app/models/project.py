@@ -90,6 +90,9 @@ class Project(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
     published_at = Column(DateTime(timezone=True), nullable=True)
     
+    # Soft delete flag
+    is_deleted = Column(Boolean, default=False, nullable=False)  # Soft delete boolean flag
+    
     # Relationships
     workspace = relationship("Workspace", back_populates="projects")
     creator = relationship("User", back_populates="projects")
@@ -100,7 +103,7 @@ class Project(Base):
     deployment = relationship("Deployment", foreign_keys=[deployment_id])
 
     def __repr__(self):
-        return f"<Project(id={self.id}, project_uid='{self.project_uid}', name='{self.name}', workspace_id={self.workspace_id})>"
+        return f"<Project(id={self.id}, project_uid='{self.project_uid}', name='{self.name}', workspace_id={self.workspace_id}, status='{self.status}',thumbnail_base64='{self.thumbnail_base64}')>"
 
 
 # Event listener to auto-generate project_uid before insert
