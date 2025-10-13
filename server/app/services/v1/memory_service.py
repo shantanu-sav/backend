@@ -309,7 +309,12 @@ class ConversationMemoryService:
             
             # Save to context history service (non-blocking)
             if phase and project_uid:
-                try:                    
+                try:
+                    # Validate required parameters
+                    if project_id is None or user_id is None or workspace_id is None:
+                        logger.error(f"Missing required parameters for context history save - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
+                        return
+                    
                     context_data = {
                         "user_message": user_message,
                         "ai_response": ai_response,
@@ -318,11 +323,13 @@ class ConversationMemoryService:
                         "project_uid": project_uid
                     }
                     
+                    logger.debug(f"Saving context phase to history - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
+                    
                     # Get event loop and schedule the async save
                     loop = asyncio.get_event_loop()
                     loop.create_task(
                         context_history_service.save_context_phase(
-                            project_uid, project_id, user_id, workspace_id, phase, context_data  # Using default user_id=1, workspace_id=1
+                            project_uid, project_id, user_id, workspace_id, phase, context_data
                         )
                     )
                 except Exception as e:
