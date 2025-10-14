@@ -103,44 +103,137 @@ class ConversationMemoryService:
         
         # Load existing conversation after lock release (outside lock to avoid deadlock)
         if not hasattr(memory, '_loaded'):
-            self._load_existing_into_langchain_from_file(memory_key)
+            # Try loading from database first, then fallback to file if needed
+            db_loaded = self._load_existing_into_langchain_from_db(project_uid=memory_key, memory_key=memory_key)
+            if not db_loaded:
+                # Fallback to file loading if database loading fails
+                self._load_existing_into_langchain_from_file(memory_key)
             memory._loaded = True
         
         return memory
 
-    def _load_existing_into_langchain_from_db(self, project_uid=None, memory_key: str=None):
-        """Direct JSON query loader - most efficient for specific phases"""
-        try:
-            project_uid = memory_key
-            phases = ['web', 'chat', 'files']
+    def load_context_json_to_memory(self, project_uid: str, context_json: dict) -> bool:
+        """
+        Ultra-fast, reliable method to load context history JSON directly into LangChain memory.
+        Priority-ordered loading with minimal overhead and maximum reliability.
+        
+        Args:
+            project_uid: Project identifier for memory key generation
+            context_json: Context history JSON with phases data
             
+        Returns:
+            bool: Success status of loading operation
+        """
+        # FAST VALIDATION: Fail fast on invalid input
+        if not project_uid or not context_json:
+            return False
+        
+        try:
+            memory_key = self._sanitize_memory_key(project_uid)
+            
+            # PRE-VALIDATE: Check for any valid phase data before cleanup (no ordering needed)
+            valid_phases = []
+            for phase, phase_data in context_json.items():
+                if (phase_data and isinstance(phase_data, dict) and 
+                    phase_data.get('user_message') and phase_data.get('ai_response')):
+                    valid_phases.append((phase, phase_data))
+            
+            if not valid_phases:
+                return False  # No valid data to load
+            
+            # ATOMIC MEMORY REPLACEMENT: Single lock operation for speed
+            with self._memory_lock:
+                # Clean existing memory for this project only
+                if memory_key in self.langchain_memories:
+                    self.langchain_memories[memory_key].clear()
+                    del self.langchain_memories[memory_key]
+                
+                # Create fresh memory instance
+                langchain_memory = ConversationBufferWindowMemory(
+                    k=8, return_messages=True, memory_key="chat_history"
+                )
+                self.langchain_memories[memory_key] = langchain_memory
+            
+            # ATOMIC CACHE REPLACEMENT: Single lock operation for speed  
+            with self._cache_lock:
+                self._phase_cache[memory_key] = {}
+                
+                # Direct batch loading - no individual lock operations
+                for phase, phase_data in valid_phases:
+                    user_message = phase_data['user_message']
+                    ai_response = phase_data['ai_response']
+                    
+                    # Direct memory loading with phase prefix
+                    langchain_memory.chat_memory.add_user_message(f"[PHASE:{phase}] {user_message}")
+                    langchain_memory.chat_memory.add_ai_message(f"[PHASE:{phase}] {ai_response}")
+                    
+                    # Direct cache population (already in lock)
+                    self._phase_cache[memory_key][phase] = f"User: {user_message}\nAssistant: {ai_response}"
+            
+            # FINALIZE: Mark as loaded to prevent auto-loading overhead
+            langchain_memory._loaded = True
+            
+            logger.info(f"⚡ Priority JSON load: {len(valid_phases)} phases for {memory_key}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"Fast JSON loading failed for {project_uid}: {e}")
+            return False
+
+    def _load_existing_into_langchain_from_db(self, project_uid=None, memory_key: str=None):
+        """Load existing conversation from database using context history service"""
+        try:
+            if not project_uid and not memory_key:
+                logger.warning("No project_uid or memory_key provided for DB loading")
+                return False
+            
+            # Use memory_key as project_uid if project_uid not provided
+            project_uid = project_uid or memory_key
+            
+            # Define all phases we want to load
+            phases = [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB, MemoryPhase.CHAT, MemoryPhase.FILES]
             
             db = next(get_db())
             try:
-                # Direct JSON query - most efficient
+                # Get all phase data from the single context record
                 phases_data = context_history_service.get_specific_phases_direct(db, project_uid, 1, phases)
                 
                 if phases_data:
                     langchain_memory = self.langchain_memories[memory_key]
                     loaded_count = 0
                     
-                    for phase, phase_data in phases_data.items():
-                        if phase_data and 'user_message' in phase_data and 'ai_response' in phase_data:
-                            langchain_memory.chat_memory.add_user_message(f"[PHASE:{phase}] {phase_data['user_message']}")
-                            langchain_memory.chat_memory.add_ai_message(f"[PHASE:{phase}] {phase_data['ai_response']}")
-                            self._replace_phase_cache(memory_key, phase, phase_data['user_message'], phase_data['ai_response'])
-                            loaded_count += 1
+                    # Load phases in specific order for better context flow
+                    for phase in phases:
+                        phase_data = phases_data.get(phase)
+                        if phase_data and isinstance(phase_data, dict):
+                            # Handle different data structures
+                            user_message = phase_data.get('user_message', '')
+                            ai_response = phase_data.get('ai_response', '')
+                            
+                            if user_message and ai_response:
+                                # Add to LangChain memory with phase prefix
+                                langchain_memory.chat_memory.add_user_message(f"[PHASE:{phase}] {user_message}")
+                                langchain_memory.chat_memory.add_ai_message(f"[PHASE:{phase}] {ai_response}")
+                                
+                                # Update phase cache
+                                self._replace_phase_cache(memory_key, phase, user_message, ai_response)
+                                loaded_count += 1
+                                
+                                logger.debug(f"Loaded phase '{phase}' for {memory_key}")
                     
                     if loaded_count > 0:
-                        logger.info(f"⚡ Direct JSON query loaded {loaded_count} phases for {memory_key}")
+                        logger.info(f"🗄️ Database loaded {loaded_count} phases for {memory_key}")
                         return True
+                    else:
+                        logger.info(f"📭 No valid phase data found in database for {memory_key}")
                         
             finally:
                 db.close()
             
             return False
+            
         except Exception as e:
-            logger.error(f"Direct JSON query failed for {memory_key}: {e}")
+            logger.error(f"Database loading failed for {memory_key}: {e}")
             return False
 
     def _load_existing_into_langchain_from_file(self, memory_key: str):
@@ -216,7 +309,12 @@ class ConversationMemoryService:
             
             # Save to context history service (non-blocking)
             if phase and project_uid:
-                try:                    
+                try:
+                    # Validate required parameters
+                    if project_id is None or user_id is None or workspace_id is None:
+                        logger.error(f"Missing required parameters for context history save - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
+                        return
+                    
                     context_data = {
                         "user_message": user_message,
                         "ai_response": ai_response,
@@ -225,11 +323,13 @@ class ConversationMemoryService:
                         "project_uid": project_uid
                     }
                     
+                    logger.debug(f"Saving context phase to history - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
+                    
                     # Get event loop and schedule the async save
                     loop = asyncio.get_event_loop()
                     loop.create_task(
                         context_history_service.save_context_phase(
-                            project_uid, project_id, user_id, workspace_id, phase, context_data  # Using default user_id=1, workspace_id=1
+                            project_uid, project_id, user_id, workspace_id, phase, context_data
                         )
                     )
                 except Exception as e:

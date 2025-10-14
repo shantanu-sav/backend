@@ -8,6 +8,8 @@ from datetime import datetime
 from typing import Dict, Optional, List
 from pathlib import Path
 from sqlalchemy.orm import Session
+from app.core.config import settings
+from deployment.vcl.robust_vercel_deployer import VercelDeployer
 
 #import models
 from app.models.snapshot import ProjectSnapshot, SnapshotStatus, SnapshotTrigger
@@ -18,8 +20,7 @@ from app.models.deployment import Deployment, DeploymentStatus
 #import services
 from app.services.v1.github_service import github_service
 from app.services.v1.memory_service import memory_service
-from deployment.vcl.robust_vercel_deployer import VercelDeployer
-from app.core.config import settings
+from app.services.v1.context_history_service import context_history_service
 
 from app.core.constants import STATIC_FILES_PATH
 
@@ -617,11 +618,23 @@ class ProjectSnapshotService:
                 try:
                     context_data = snapshot.context.get('context', '')
                     if context_data:
-                        # Clear existing memory (this will be restored via chat history)
-                        # memory_service.clear_conversation(project_uid)
-                        # context_restored = True
-                        logger.info(f"✅ CHECKPOINT 3 SUCCESS: Context preparation completed (will be restored via chat history)")
-                        context_restored = True
+                        # 1. Load context directly into LangChain memory using new method
+                        context_restored = memory_service.load_context_json_to_memory(project_uid, snapshot.context)
+
+                        # Save context phases to database
+                        try:
+                            await context_history_service.restore_context_from_snapshot(
+                                project_uid=project_uid,
+                                project_id=project_id,
+                                user_id=user_id,
+                                workspace_id=workspace_id,
+                                snapshot_context=snapshot.context
+                            )
+                            logger.info(f"📦 CHECKPOINT 3 DATABASE: Context phases restored to context_history table")
+                        except Exception as db_error:
+                            logger.warning(f"⚠️ CHECKPOINT 3 DATABASE WARNING: Failed to restore context to database: {db_error}")
+                        
+                        logger.info(f"✅ CHECKPOINT 3 SUCCESS: Context restored to LangChain memory and database: {context_restored}")
                     else:
                         logger.info(f"ℹ️ CHECKPOINT 3 SKIPPED: No context data in snapshot")
                 except Exception as e:

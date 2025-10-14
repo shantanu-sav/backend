@@ -125,6 +125,10 @@ class StreamingService:
         files_context = ""  # Load files context
         logger.info(f"Stream: User ID {user_id} | Model: {model} | Project: {project_uid} | Chat: {ischat} | len(files): {len(files)}")
 
+        # Load or create context memory
+        memory_service._get_or_create_langchain_memory(project_uid)
+        logger.info(f"Memory initialized for project {project_uid}")
+
         if len(files) > 0:
             project_service = ProjectService(db)
             project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
@@ -166,21 +170,20 @@ class StreamingService:
                             files_context += f"📝 CONTENT: No text content available\n\n"
                 
                 logger.info(f"📄 Loaded {len(file_records)} uploaded files for project {project_uid}")
+                # add files context to memory as FILES phase
+                logger.info(f"prompt from the user: {prompt}   | files_context: {files_context}")
+                memory_service.add_conversation_turn(
+                                            user_message=prompt,
+                                            ai_response=files_context,
+                                            project_uid=project_uid,
+                                            project_id=project.id,
+                                            user_id=user_id,
+                                            workspace_id=workspace_id,
+                                            phase=MemoryPhase.FILES
+                                        )
+                logger.info(f"💾 Added FILES context for {project_uid} - uploaded files auto-saved")
             else:
-                logger.warning(f"⚠️ No file records found for project {project.id} with file IDs: {files}")
-
-            # add files context to memory as FILES phase
-            logger.info(f"prompt from the user: {prompt}   | files_context: {files_context}")
-            memory_service.add_conversation_turn(
-                                        user_message=prompt,
-                                        ai_response=files_context,
-                                        project_uid=project_uid,
-                                        project_id=project.id,
-                                        user_id=user_id,
-                                        workspace_id=workspace_id,
-                                        phase=MemoryPhase.FILES
-                                    )
-            logger.info(f"💾 Added FILES context for {project_uid} - uploaded files auto-saved")
+                logger.warning(f"⚠️ No file records found for project {project.id} with file IDs: {files}") 
         # Initialize the deployer with error handling
         try:
             deployer = ReactNodeDeployer()
@@ -198,13 +201,20 @@ class StreamingService:
                 try:                   
                     # Fast single check: WEB phase first
                     web_context = memory_service.get_phase_memory(project_uid, MemoryPhase.WEB)
+                    chat_context = memory_service.get_phase_memory(project_uid, MemoryPhase.CHAT)
 
-                    if web_context.strip():
-                        # WEB exists - use it (fastest path)
-                        context = web_context
-                        logger.info(f"🌐 Using WEB context for {project_uid}")
+                    if web_context.strip() or chat_context.strip():
+                        # WEB or CHAT exists - combine them (fastest path)
+                        context_parts = []
+                        if web_context.strip():
+                            context_parts.append(f"[WEB CONTEXT]\n{web_context}")
+                        if chat_context.strip():
+                            context_parts.append(f"[CHAT CONTEXT]\n{chat_context}")
+                        
+                        context = "\n\n".join(context_parts)
+                        logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
-                        # WEB doesn't exist - get all phases at once
+                        # Neither WEB nor CHAT exists - get all phases at once
                         context = memory_service.get_all_phases_memory(project_uid)
                         logger.info(f"🔄 Using all phases for {project_uid}")
 
