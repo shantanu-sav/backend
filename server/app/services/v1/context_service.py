@@ -23,6 +23,8 @@ from app.utils.context_utils import (
     scrape_links,
     download_images_background
 )
+from app.models.database import get_db
+from app.models.project import Project
 # logger = logging.getLogger(__name__)
 
 # Configure basic logging to a file
@@ -332,10 +334,7 @@ class ContextService:
 
     def _save_domains_to_project(self, project_id: int, domains: list):
         """Save domains list to project table"""
-        try:
-            from app.models.database import get_db
-            from app.models.project import Project
-            
+        try:            
             # Get database session
             db = next(get_db())
             try:
