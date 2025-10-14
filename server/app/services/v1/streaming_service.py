@@ -506,7 +506,8 @@ class StreamingService:
                     else:
                         if deployment:
                             deployment.status = DeploymentStatus.FAILED
-                    
+                            
+                    logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
                     db.commit()
 
                 except Exception as e:
