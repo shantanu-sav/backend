@@ -514,27 +514,18 @@ class StreamingService:
                     logger.error(f"❌ Vercel deployment failed for {project_uid}: {vercel_result}")
                     
                     # Use build errors that are already included in vercel_result by wait_for_deployment
-                    error_summary = vercel_result.get("build_errors") if vercel_result else None
+                    error_logs = vercel_result.get("build_errors") if vercel_result else None
                     
-                    # If no build errors in vercel_result, create a basic error summary
-                    if not error_summary:
+                    # If no build errors in vercel_result, create a basic error message
+                    if not error_logs:
                         status = vercel_result.get('status', 'UNKNOWN') if vercel_result else 'NO_RESULT'
-                        error_summary = {
-                            "summary": f"Deployment failed with status: {status}",
-                            "essential_logs": [f"Final deployment status: {status}"],
-                            "build_phase": "deployment",
-                            "error_count": 1
-                        }
+                        error_logs = f"Final deployment status: {status}"
                     
                     # Send detailed failure event with actual build errors
                     failure_event = {
                         "event": "deployment_failed", 
                         "data": {
-                            "project_uid": project_uid,
-                            "error_summary": error_summary.get("summary", "Deployment failed"),
-                            "error_logs": error_summary.get("essential_logs", ["No detailed logs available"])[:10],  # Limit logs
-                            "build_phase": error_summary.get("build_phase", "unknown"),
-                            "error_count": error_summary.get("error_count", 1)
+                            "error_logs": error_logs
                         }
                     }
                     yield f"data: {json.dumps(failure_event)}\n\n"
@@ -545,11 +536,7 @@ class StreamingService:
                 failure_event = {
                     "event": "deployment_failed",
                     "data": {
-                        "project_uid": project_uid,
-                        "error_summary": "No project files generated",
-                        "error_logs": ["Project path is missing - no files were created"],
-                        "build_phase": "file_generation",
-                        "error_count": 1
+                        "error_logs": "deployment_failed - no error logs available"
                     }
                 }
                 yield f"data: {json.dumps(failure_event)}\n\n"

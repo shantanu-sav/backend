@@ -723,10 +723,10 @@ class VercelDeployer:
         except Exception as e:
             raise VercelAPIError(f"Failed to get deployment status: {e}")
 
-    def get_essential_build_errors(self, deployment_id: str) -> Dict[str, any]:
+    def get_essential_build_errors(self, deployment_id: str) -> str:
         """
         Fetch and filter build logs to return only essential error information.
-        Returns a structured response with key error details instead of full logs.
+        Returns essential error logs as a string.
         """
         try:
             # Initialize variables
@@ -750,36 +750,12 @@ class VercelDeployer:
             logger.info(f"all_error_lines: {all_error_lines}")
             important_error_lines = self._get_error_lines(all_error_lines)
             
-            # Generate summary
-            if not important_error_lines:
-                summary = "Build failed but no specific error patterns detected"
-            else:
-                # Create a concise summary from the first few important error lines
-                key_errors = [line.strip() for line in important_error_lines if line.strip()]
-                if key_errors:
-                    # Get the main error message (usually the first non-empty line after "error during build:")
-                    main_error = next((line for line in key_errors if not line.startswith("error during build:")), "Build error detected")
-                    summary = f"Build error: {main_error}"
-                else:
-                    summary = "Build failed with unspecified errors"
-            
-            return {
-                "summary": summary,
-                "essential_logs": important_error_lines[:10],  # Use filtered important error lines
-                "build_count": 1,  # Single deployment analyzed
-                "total_error_lines": len(all_error_lines),
-                "source": "deployment_events"
-            }
+            # Return just the essential error logs as a string
+            return '\n'.join(important_error_lines) if important_error_lines else "Build failed but no specific error patterns detected"
             
         except Exception as e:
             logger.error(f"Failed to fetch essential build errors: {e}")
-            return {
-                "summary": f"Could not fetch build errors: {str(e)}",
-                "essential_logs": [],
-                "build_count": 0,
-                "total_error_lines": 0,
-                "error": str(e)
-            }
+            return f"Could not fetch build errors: {str(e)}"
     
     def _get_star_line(self, line: str) -> bool:
         """Check if a line indicates the start of an error section."""
@@ -871,38 +847,17 @@ class VercelDeployer:
                             logger.info(f"🌐 Live at: {status_data['url']}")
                     elif current_status == "ERROR":
                         logger.error(f"❌ Deployment failed with status: {current_status}")
-                        
-                        # Fetch and print essential build errors on failure
-                        print("\n" + "="*50)
-                        print("🚨 BUILD FAILED - FETCHING ESSENTIAL ERRORS")
-                        print("="*50)
-                        
+                    
                         # Try the new events API first for better error reporting
                         try:
-                            error_summary = self.get_essential_build_errors(deployment_id)
-                            print(f"error_summary: {error_summary}")
-                            status_data["build_errors"] = error_summary
-                            
-                            print(f"Error Summary: {error_summary.get('summary', 'No summary available.')}")
-                            if error_summary.get("essential_logs"):
-                                print("Essential Logs:")
-                                for log in error_summary["essential_logs"]:
-                                    print(log)
+                            error_logs = self.get_essential_build_errors(deployment_id)
+                            status_data["build_errors"] = error_logs
                         
                         except Exception as events_error:
                             logger.warning(f"Events API failed: {events_error}")
                             # Fallback to original build logs approach
-                            error_summary = self.get_essential_build_errors(deployment_id)
-                            print(f"error_summary: {error_summary}")
-                            status_data["build_errors"] = error_summary
-                            
-                            print(f"Error Summary: {error_summary.get('summary', 'No summary available.')}")
-                            if error_summary.get("essential_logs"):
-                                print("Essential Logs:")
-                                for log in error_summary["essential_logs"]:
-                                    print(log)
-                        
-                        print("="*50)
+                            error_logs = self.get_essential_build_errors(deployment_id)
+                            status_data["build_errors"] = error_logs
                     else:
                         logger.warning(f"⚠️ Deployment status: {current_status}")
                     
