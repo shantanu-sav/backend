@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from app.models.project import Project, ProjectGeneration, ProjectStatus, GenerationStatus
 from app.models.workspace import Workspace
 from app.models.user import User
+from app.models.deployment import Deployment
 from app.services.v1.user_service import UserService
 from app.schemas.v1.project import (
     ProjectCreate, 
@@ -161,7 +162,8 @@ class ProjectService:
         
         query = self.db.query(Project).options(
             joinedload(Project.workspace),
-            joinedload(Project.creator)
+            joinedload(Project.creator),
+            joinedload(Project.deployments)
         )
         user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
         logging.info(f"user_id only: {user_id}")
@@ -178,6 +180,9 @@ class ProjectService:
                 # we need to list projects of Member as well.
             )
         )
+        
+        # Always join with deployments table to include deployment status
+        query = query.outerjoin(Deployment, Project.id == Deployment.project_id)
         
         # Apply filters
         if filters:
@@ -215,6 +220,9 @@ class ProjectService:
             if filters.tags:
                 for tag in filters.tags:
                     query = query.filter(Project.tags.contains([tag]))
+            
+            # Always filter to show only deployed projects
+            query = query.filter(Deployment.status == 'deployed')
         
         # Order by updated_at desc BEFORE pagination
         query = query.order_by(Project.updated_at.desc())

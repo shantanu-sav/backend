@@ -32,6 +32,7 @@ from app.services.v1.project_service import ProjectService
 #import models
 from app.models.project import Project
 from app.models.files_upload import FileUpload
+from app.models.deployment import Deployment, DeploymentStatus
 
 # Import database service
 from app.services.v1.project_database_service import project_database_service
@@ -494,11 +495,19 @@ class StreamingService:
                     if project is None:
                         raise ValueError(f"Project with UID {project_uid} not found for user {user_id}")
                     
-                    # Update preview URL in project table
-                    project.preview_url = app_url
-                    db.commit()
+                    # Update preview URL and deployment status
+                    deployment = db.query(Deployment).filter(Deployment.project_id == project.id).first()
+                    if vercel_result and vercel_result['status'] == 'READY':
+                        project.preview_url = app_url
+                        if deployment:
+                            deployment.status = DeploymentStatus.DEPLOYED
+                            deployment.deployed_url = app_url
+                        logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
+                    else:
+                        if deployment:
+                            deployment.status = DeploymentStatus.FAILED
                     
-                    logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
+                    db.commit()
 
                 except Exception as e:
                     logger.error(f"Failed to update project for preview URL update: {e}")

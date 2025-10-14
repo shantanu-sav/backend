@@ -86,6 +86,7 @@ class ProjectFilter(BaseModel):
     creator_id: Optional[int] = None
     is_published: Optional[bool] = None
     tags: Optional[List[str]] = None
+    deployment_status: Optional[str] = Field(None, description="Filter by deployment status (pending, building, deployed, failed, inactive)")
     page: int = Field(1, ge=1, description="Page number")
     size: int = Field(10, ge=1, le=100, description="Page size")
 
