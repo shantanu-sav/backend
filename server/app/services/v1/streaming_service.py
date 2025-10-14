@@ -352,8 +352,6 @@ class StreamingService:
                             logger.info("✅ Generation complete - get_final_result")
                             # Implementation mode - generate and save files
                             final_result = parser.get_final_result()
-
-                            logger.info(f"✅ Generation complete - processing artifacts: {final_result}")
                             
                             # Save artifact files to project folder (not streamed)
                             files_saved = 0
@@ -432,7 +430,27 @@ class StreamingService:
             parser.finalize_chat_history()
             
             logger.info("🔚 Stream generation finished")
-            logger.info(f"Preview process started for project {project_uid} {project_path}")
+            
+            # Skip all deployment/preview logic in chat mode
+            if ischat:
+                # Send final done event for chat mode
+                final_done_event = {
+                    "event": "done",
+                    "data": {
+                        "message": "Chat consultation completed",
+                        "is_done": True,
+                        "ischat": True,
+                        "project_uid": project_uid
+                    }
+                }
+                yield f"data: {json.dumps(final_done_event)}\n\n"
+                return  # Exit early, skip all deployment logic
+            
+            # Only proceed with preview/deployment if we have a valid project path (i.e., files were generated)
+            if project_path:
+                logger.info(f"🚀 Preview process started for project {project_uid} {project_path}")
+            else:
+                logger.info(f"⚠️ No project path available for {project_uid} - skipping preview/deployment (no artifacts generated)")
 
             result = None  # Initialize result variable
             app_url = None  # Initialize app_url variable
@@ -484,8 +502,8 @@ class StreamingService:
             else:
                 logger.error(f"❌ Deployment failed: No project Path for {project_uid}")
 
-            #update the project table with preview url if deployment successful
-            if project_uid and project_path:
+            # Update the project table with preview URL if deployment successful
+            if project_uid and project_path and app_url:
                 try:
                     logger.info(f"Updating project {project_uid} with preview URL with {user_id}")
                     
