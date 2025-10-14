@@ -57,12 +57,12 @@ async def get_projects(
     # Validate user_info
     if not user_info:
         logging.error("Authentication required - no user_info provided for get_projects")
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail="Project User not found")
     
     # Additional validation for user_info structure
     if not isinstance(user_info, dict) or not user_info.get('sub'):
         logging.error(f"Authentication required - invalid user_info structure: {user_info}")
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail="Project User not found")
     
     service = ProjectService(db)
     
@@ -104,7 +104,7 @@ async def get_project(
     # Validate user_info
     if not user_info:
         logging.error("Authentication required - no user_info provided for get_project")
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail="Project User not found")
     
     # Validate project_identifier
     if not project_identifier or not project_identifier.strip():
@@ -154,7 +154,7 @@ async def delete_project(
     # Validate user_info
     if not user_info:
         logging.error("Authentication required - no user_info provided for delete_project")
-        raise HTTPException(status_code=404, detail="Project not found")
+        raise HTTPException(status_code=404, detail="Project User not found")
     
     # Validate project_identifier
     if not project_identifier or not project_identifier.strip():
