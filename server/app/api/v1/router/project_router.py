@@ -47,12 +47,24 @@ async def get_projects(
     status: Optional[str] = Query(None, description="Filter by status"),
     search: Optional[str] = Query(None, description="Search in name and description"),
     owner_only: bool = Query(False, description="Show only projects owned by current user"),
+    deployment_status: Optional[str] = Query(None, description="Filter by deployment status (pending, building, deployed, failed, inactive)"),
     page: int = Query(1, ge=1, description="Page number"),
     size: int = Query(10, ge=1, le=100, description="Page size"),
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
     """Get projects with filtering and pagination"""
+    
+    # Validate user_info
+    if not user_info:
+        logging.error("Authentication required - no user_info provided for get_projects")
+        raise HTTPException(status_code=404, detail="Project User not found")
+    
+    # Additional validation for user_info structure
+    if not isinstance(user_info, dict) or not user_info.get('sub'):
+        logging.error(f"Authentication required - invalid user_info structure: {user_info}")
+        raise HTTPException(status_code=404, detail="Project User not found")
+    
     service = ProjectService(db)
     
     # Create filter object
@@ -62,6 +74,7 @@ async def get_projects(
         status=status,
         search=search,
         owner_id=999 if owner_only else None,
+        deployment_status=deployment_status,
         page=page,
         size=size
     )
@@ -90,6 +103,16 @@ async def get_project(
     user_info: dict = Depends(verify_token)
 ):
     """Get a project by ID or UID"""
+    # Validate user_info
+    if not user_info:
+        logging.error("Authentication required - no user_info provided for get_project")
+        raise HTTPException(status_code=404, detail="Project User not found")
+    
+    # Validate project_identifier
+    if not project_identifier or not project_identifier.strip():
+        logging.error("Empty project_identifier provided")
+        raise HTTPException(status_code=400, detail="Project identifier is required")
+    
     service = ProjectService(db)
     project_id = service.resolve_project_id(project_identifier, user_info)
     project, user_id = service.get_project_user_info(project_id, user_info=user_info)
@@ -130,6 +153,16 @@ async def delete_project(
     user_info: dict = Depends(verify_token)
 ):
     """Delete a project"""
+    # Validate user_info
+    if not user_info:
+        logging.error("Authentication required - no user_info provided for delete_project")
+        raise HTTPException(status_code=404, detail="Project User not found")
+    
+    # Validate project_identifier
+    if not project_identifier or not project_identifier.strip():
+        logging.error("Empty project_identifier provided")
+        raise HTTPException(status_code=400, detail="Project identifier is required")
+    
     service = ProjectService(db)
     project_id = service.resolve_project_id(project_identifier, user_info)
 

@@ -32,6 +32,7 @@ from app.services.v1.project_service import ProjectService
 #import models
 from app.models.project import Project
 from app.models.files_upload import FileUpload
+from app.models.deployment import Deployment, DeploymentStatus
 
 # Import database service
 from app.services.v1.project_database_service import project_database_service
@@ -352,8 +353,6 @@ class StreamingService:
                             logger.info("✅ Generation complete - get_final_result")
                             # Implementation mode - generate and save files
                             final_result = parser.get_final_result()
-
-                            logger.info(f"✅ Generation complete - processing artifacts: {final_result}")
                             
                             # Save artifact files to project folder (not streamed)
                             files_saved = 0
@@ -432,7 +431,27 @@ class StreamingService:
             parser.finalize_chat_history()
             
             logger.info("🔚 Stream generation finished")
-            logger.info(f"Preview process started for project {project_uid} {project_path}")
+            
+            # Skip all deployment/preview logic in chat mode
+            if ischat:
+                # Send final done event for chat mode
+                final_done_event = {
+                    "event": "done",
+                    "data": {
+                        "message": "Chat consultation completed",
+                        "is_done": True,
+                        "ischat": True,
+                        "project_uid": project_uid
+                    }
+                }
+                yield f"data: {json.dumps(final_done_event)}\n\n"
+                return  # Exit early, skip all deployment logic
+            
+            # Only proceed with preview/deployment if we have a valid project path (i.e., files were generated)
+            if project_path:
+                logger.info(f"🚀 Preview process started for project {project_uid} {project_path}")
+            else:
+                logger.info(f"⚠️ No project path available for {project_uid} - skipping preview/deployment (no artifacts generated)")
 
             result = None  # Initialize result variable
             app_url = None  # Initialize app_url variable
@@ -484,8 +503,8 @@ class StreamingService:
             else:
                 logger.error(f"❌ Deployment failed: No project Path for {project_uid}")
 
-            #update the project table with preview url if deployment successful
-            if project_uid and project_path:
+            # Update the project table with preview URL if deployment successful
+            if project_uid and project_path and app_url:
                 try:
                     logger.info(f"Updating project {project_uid} with preview URL with {user_id}")
                     
@@ -494,11 +513,20 @@ class StreamingService:
                     if project is None:
                         raise ValueError(f"Project with UID {project_uid} not found for user {user_id}")
                     
-                    # Update preview URL in project table
-                    project.preview_url = app_url
-                    db.commit()
-                    
+                    # Update preview URL and deployment status
+                    deployment = db.query(Deployment).filter(Deployment.project_id == project.id).first()
+                    if vercel_result and vercel_result['status'] == 'READY':
+                        project.preview_url = app_url
+                        if deployment:
+                            deployment.status = DeploymentStatus.DEPLOYED
+                            deployment.deployed_url = app_url
+                        logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
+                    else:
+                        if deployment:
+                            deployment.status = DeploymentStatus.FAILED
+                            
                     logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
+                    db.commit()
 
                 except Exception as e:
                     logger.error(f"Failed to update project for preview URL update: {e}")

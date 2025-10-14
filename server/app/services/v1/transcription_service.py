@@ -33,13 +33,17 @@ class TranscriptionService:
         """
         Transcribe audio file content to text using OpenAI Whisper.
         
+        The transcription is forced to English language only, regardless of the 
+        original spoken language in the audio. This ensures consistent English 
+        text output for all audio inputs.
+        
         Args:
             audio_file_content: Binary content of the audio file
             filename: Name of the audio file (for format detection)
             response_format: Response format (text, json, srt, verbose_json, vtt)
             
         Returns:
-            Transcribed text as string
+            Transcribed text as string in English
             
         Raises:
             AppException: If transcription fails
@@ -61,10 +65,12 @@ class TranscriptionService:
                     logger.info("Sending audio file to OpenAI for transcription")
                     
                     # Create transcription using OpenAI Whisper
+                    # Force English language to ensure only English text is returned
                     transcription = self.client.audio.transcriptions.create(
                         model="whisper-1",  # Use the standard Whisper model
                         file=audio_file,
-                        response_format=response_format
+                        response_format=response_format,
+                        language="en"  # Force English transcription only
                     )
                     
                     # Extract text based on response format

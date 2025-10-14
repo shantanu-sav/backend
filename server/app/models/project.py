@@ -90,6 +90,9 @@ class Project(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
     published_at = Column(DateTime(timezone=True), nullable=True)
     
+    # Soft delete flag
+    is_deleted = Column(Boolean, default=False, nullable=False)  # Soft delete boolean flag
+    
     # Relationships
     workspace = relationship("Workspace", back_populates="projects")
     creator = relationship("User", back_populates="projects")
