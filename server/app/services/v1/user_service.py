@@ -69,21 +69,56 @@ class UserService:
             return None
         return user.id if user else None
     
-    def get_user_from_user_info(self, user_info: dict) -> Optional[User]:
+    def get_user_from_user_info(self, user_info: dict) -> User:
         """
         Get a user from the database using user_info dict.
         Extracts parent_user_id from 'sub' field.
         Assumes 'sub' format: 'user:<parent_user_id>:...'
+        Raises HTTPException if user not found or invalid data.
         """
+        # Validate input parameter
+        if not user_info or not isinstance(user_info, dict):
+            logging.warning("Invalid user_info provided: not a dict or None")
+            raise HTTPException(status_code=401, detail="Invalid authentication token format")
+            
         sub = user_info.get('sub')
+        logging.debug(f"Extracting user from sub field: {sub}")
         
-        if not sub or not sub.startswith('user:'):
-            return None
+        # Validate sub field exists and has correct format
+        if not sub:
+            logging.warning("No 'sub' field found in user_info")
+            raise HTTPException(status_code=401, detail="Invalid authentication token: missing sub field")
+            
+        if not isinstance(sub, str):
+            logging.warning(f"Invalid 'sub' field type: {type(sub)}, expected string")
+            raise HTTPException(status_code=401, detail="Invalid authentication token: malformed sub field")
+            
+        if not sub.startswith('user:'):
+            logging.warning(f"Invalid 'sub' format: {sub}, expected format 'user:...'")
+            raise HTTPException(status_code=401, detail="Invalid authentication token: incorrect sub format")
+            
+        # Parse parent_user_id from sub field
         parts = sub.split(':')
         if len(parts) < 2:
-            return None
-        parent_user_id = parts[1]
-        return self.get_user_by_parent_id(parent_user_id)
+            logging.warning(f"Invalid 'sub' structure: {sub}, insufficient parts after split")
+            raise HTTPException(status_code=401, detail="Invalid authentication token: malformed sub structure")
+            
+        parent_user_id = parts[1].strip()
+        if not parent_user_id:
+            logging.warning("Empty parent_user_id extracted from sub field")
+            raise HTTPException(status_code=401, detail="Invalid authentication token: empty user identifier")
+            
+        logging.info(f"Looking up user with parent_user_id: {parent_user_id}")
+        
+        # Get user from database
+        user = self.get_user_by_parent_id(parent_user_id)
+        
+        if user:
+            logging.info(f"✅ User found: ID={user.id}, parent_user_id={parent_user_id}")
+            return user
+        else:
+            logging.warning(f"❌ No user found with parent_user_id: {parent_user_id}")
+            raise HTTPException(status_code=401, detail="User not found or access denied")
 
     def get_user(self, user_id: int) -> Optional[User]:
         """Get a user by ID"""
