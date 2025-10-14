@@ -22,7 +22,4 @@ Requirements:
 - Include various TLD extensions (.com, .io, .ai, .co, etc.)
 - Be creative but professional
 - Ensure domains are brandable and memorable
-
-Context: {user_prompt}
-
 Domain names:"""
