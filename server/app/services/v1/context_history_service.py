@@ -58,11 +58,37 @@ class ContextHistoryService:
                 db.flush()
                 logger.info(f"Created new context record for {project_uid}")
             
-            # Simple update - just set the phase data
+            # Handle phase data similar to memory service _persist_to_file
             if record.context is None:
                 record.context = {}
             
-            record.context[phase] = phase_data
+            # For web phase, replace completely; for other phases, append/add to existing
+            if phase == "web":
+                # Web phase: replace completely (like memory service replace_phase_memory)
+                record.context[phase] = phase_data
+            else:
+                # Other phases: append to existing data (like memory service _persist_to_file)
+                if phase not in record.context:
+                    # First time for this phase - create with messages list
+                    record.context[phase] = {
+                        "messages": [],
+                        "last_updated": "",
+                        "message_count": 0
+                    }
+                
+                # Add single conversation turn (user + AI as one unit)
+                timestamp = phase_data.get("timestamp", datetime.now().isoformat())
+                conversation_turn = {
+                    "user_message": phase_data.get("user_message", ""),
+                    "ai_response": phase_data.get("ai_response", ""),
+                    "timestamp": timestamp,
+                    "phase": phase
+                }
+                
+                # Append single conversation turn to existing ones
+                record.context[phase]["messages"].append(conversation_turn)
+                record.context[phase]["last_updated"] = timestamp
+                record.context[phase]["message_count"] = len(record.context[phase]["messages"])
             
             # Mark as modified and save
             flag_modified(record, 'context')

@@ -165,21 +165,20 @@ class StreamingService:
                             files_context += f"📝 CONTENT: No text content available\n\n"
                 
                 logger.info(f"📄 Loaded {len(file_records)} uploaded files for project {project_uid}")
+                # add files context to memory as FILES phase
+                logger.info(f"prompt from the user: {prompt}   | files_context: {files_context}")
+                memory_service.add_conversation_turn(
+                                            user_message=prompt,
+                                            ai_response=files_context,
+                                            project_uid=project_uid,
+                                            project_id=project.id,
+                                            user_id=user_id,
+                                            workspace_id=workspace_id,
+                                            phase=MemoryPhase.FILES
+                                        )
+                logger.info(f"💾 Added FILES context for {project_uid} - uploaded files auto-saved")
             else:
-                logger.warning(f"⚠️ No file records found for project {project.id} with file IDs: {files}")
-
-            # add files context to memory as FILES phase
-            logger.info(f"prompt from the user: {prompt}   | files_context: {files_context}")
-            memory_service.add_conversation_turn(
-                                        user_message=prompt,
-                                        ai_response=files_context,
-                                        project_uid=project_uid,
-                                        project_id=project.id,
-                                        user_id=user_id,
-                                        workspace_id=workspace_id,
-                                        phase=MemoryPhase.FILES
-                                    )
-            logger.info(f"💾 Added FILES context for {project_uid} - uploaded files auto-saved")
+                logger.warning(f"⚠️ No file records found for project {project.id} with file IDs: {files}") 
         # Initialize the deployer with error handling
         try:
             deployer = ReactNodeDeployer()
