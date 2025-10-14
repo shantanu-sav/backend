@@ -47,6 +47,7 @@ async def get_projects(
     status: Optional[str] = Query(None, description="Filter by status"),
     search: Optional[str] = Query(None, description="Search in name and description"),
     owner_only: bool = Query(False, description="Show only projects owned by current user"),
+    deployment_status: Optional[str] = Query(None, description="Filter by deployment status (pending, building, deployed, failed, inactive)"),
     page: int = Query(1, ge=1, description="Page number"),
     size: int = Query(10, ge=1, le=100, description="Page size"),
     db: Session = Depends(get_db),
@@ -73,6 +74,7 @@ async def get_projects(
         status=status,
         search=search,
         owner_id=999 if owner_only else None,
+        deployment_status=deployment_status,
         page=page,
         size=size
     )
