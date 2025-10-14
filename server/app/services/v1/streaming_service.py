@@ -124,6 +124,10 @@ class StreamingService:
         files_context = ""  # Load files context
         logger.info(f"Stream: User ID {user_id} | Model: {model} | Project: {project_uid} | Chat: {ischat} | len(files): {len(files)}")
 
+        # Load or create context memory
+        memory_service._get_or_create_langchain_memory(project_uid)
+        logger.info(f"Memory initialized for project {project_uid}")
+
         if len(files) > 0:
             project_service = ProjectService(db)
             project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
