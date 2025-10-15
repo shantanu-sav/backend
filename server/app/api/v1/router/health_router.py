@@ -1,5 +1,7 @@
 from fastapi import APIRouter
 from app.core.config import settings
+import httpx
+import os
 
 router = APIRouter(tags=["Health"])
 
@@ -7,7 +9,9 @@ router = APIRouter(tags=["Health"])
 @router.get("/health")
 async def health_check():
     """Health check endpoint - excluded from JWT authentication."""
-    return {"status": "healthy", "service": settings.app_name}
+    ip = httpx.get("https://api.ipify.org").text
+    instance_id = os.getenv("FLY_MACHINE_ID", "unknown")
+    return {"status": "healthy", "service": settings.app_name, "ip": ip, "instance_id": instance_id}
 
 
 @router.get("/health/database")
