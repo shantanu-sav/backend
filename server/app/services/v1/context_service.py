@@ -6,6 +6,7 @@ from app.prompts.v1.web_search import web_search
 from app.prompts.v1.fallback_business_prompt import fallback_business_prompt
 from app.core.exceptions import AppException
 from app.services.v1.memory_service import memory_service, MemoryPhase
+from app.core.constants import MAX_PROMPT_WORDS
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
 import json
 import requests
@@ -46,6 +47,22 @@ class ContextService:
     ) -> dict:
         """Generate business context and follow-up questions"""
         try:
+            # Validation: Check prompt length (max words/characters)
+            if user_prompt:
+                word_count = len(user_prompt.split())
+                
+                if word_count > MAX_PROMPT_WORDS:
+                    raise AppException(400, f"Prompt too long: {word_count} words. Maximum allowed is {MAX_PROMPT_WORDS} words.", "PROMPT_TOO_LONG")
+
+                logger.info(f"Prompt validation passed: {word_count} words")
+            
+            # Validation: Check questions content length if provided
+            if questions:
+                questions_word_count = len(str(questions).split())
+                
+                if questions_word_count > MAX_PROMPT_WORDS:
+                    raise AppException(400, f"Questions content too long: {questions_word_count} words. Maximum allowed is {MAX_PROMPT_WORDS} words.", "QUESTIONS_TOO_LONG")
+                
             
             if isqa:
                 # Store QA answers in memory service (context history is handled automatically)

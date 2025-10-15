@@ -45,7 +45,13 @@ from deployment.code_utils import copy_inspector_js
 logger = logging.getLogger(__name__)
 
 # Import constants from shared module
-from app.core.constants import STATIC_FILES_PATH, MAX_FILE_SIZE_BYTES, ALLOWED_FILE_EXTENSIONS
+from app.core.constants import (
+    STATIC_FILES_PATH, 
+    MAX_FILE_SIZE_BYTES, 
+    ALLOWED_FILE_EXTENSIONS,
+    MAX_UPLOADED_FILE_SIZE_BYTES,
+    MAX_PROMPT_WORDS
+)
 from app.core.config import settings
 
 class SSECallbackHandler(AsyncCallbackHandler):
@@ -115,6 +121,28 @@ class StreamingService:
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
         
+        # Validation: Check prompt length (max words/characters)
+        if prompt:
+            word_count = len(prompt.split())
+            char_count = len(prompt)
+            
+            if word_count > MAX_PROMPT_WORDS:
+                error_event = {
+                    "event": "error",
+                    "data": {
+                        "message_id": "validation_error",
+                        "content": f"Prompt too long: {word_count} words. Maximum allowed is {MAX_PROMPT_WORDS} words.",
+                        "is_done": True,
+                        "error": True,
+                        "ischat": ischat,
+                        "project_uid": project_uid
+                    }
+                }
+                yield f"data: {json.dumps(error_event)}\n\n"
+                return
+                     
+            logger.info(f"Prompt validation passed: {word_count} words, {char_count} characters")
+        
         # Track session and do simple cleanup
         if project_uid:
             StreamingService._track_session(project_uid)
@@ -143,6 +171,25 @@ class StreamingService:
             # Get file records using project_id and file_ids
             file_records = FileUpload.get_files_by_project_and_file_ids(db, project.id, files)
             logger.info(f"Loading {len(file_records)} uploaded files for project {project_uid}")
+
+            # Validation: Check file sizes (1MB max per file)
+            for file_record in file_records:
+                if file_record.file_size and file_record.file_size > MAX_UPLOADED_FILE_SIZE_BYTES:
+                    error_event = {
+                        "event": "error",
+                        "data": {
+                            "message_id": "file_validation_error",
+                            "content": f"File '{file_record.original_filename}' is too large: {file_record.file_size / (1024*1024):.2f}MB. Maximum allowed is {MAX_UPLOADED_FILE_SIZE_BYTES / (1024*1024):.0f}MB per file.",
+                            "is_done": True,
+                            "error": True,
+                            "ischat": ischat,
+                            "project_uid": project_uid
+                        }
+                    }
+                    yield f"data: {json.dumps(error_event)}\n\n"
+                    return
+                    
+            logger.info(f"File size validation passed for {len(file_records)} files")
 
             if file_records:
                 files_context = "UPLOADED FILES CONTEXT:\n\n"

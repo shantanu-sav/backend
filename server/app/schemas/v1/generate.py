@@ -19,8 +19,8 @@ class GenerateRequest(BaseModel):
     prompt: str = Field(
         ..., 
         min_length=1, 
-        max_length=settings.max_prompt_length, 
-        description="Description of the website to generate"
+        max_length=1000,  # Max 1000 words (~8000 characters)
+        description="Description of the website to generate (max 1000 words or ~8000 characters)"
     )
     model: Optional[ModelType] = Field(ModelType.CLAUDE, description="AI model to use for generation")
     use_fallback: Optional[bool] = Field(True, description="Whether to use fallback models if primary fails")
@@ -48,6 +48,12 @@ class GenerateRequest(BaseModel):
     def validate_prompt(cls, v):
         if not v.strip():
             raise ValueError('Prompt cannot be empty or contain only whitespace')
+        
+        # Check word count (max 1000 words)
+        word_count = len(v.split())
+        if word_count > 1000:
+            raise ValueError(f'Prompt too long: {word_count} words. Maximum allowed is 1000 words.')
+                
         return v.strip()
 
 
