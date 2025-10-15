@@ -480,6 +480,12 @@ class StreamingService:
             
             # Skip all deployment/preview logic in chat mode
             if ischat:
+                try:
+                    logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
+                    memory_service.clear_conversation(project_uid=project_uid)
+                    logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
+                except Exception as e:
+                    logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
                 # Send final done event for chat mode
                 final_done_event = {
                     "event": "done",
@@ -535,6 +541,14 @@ class StreamingService:
                     domains = vercel_result.get('domains', [])
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
                     logger.info(f"✅ Preview URL for {project_uid}: {app_url}")
+
+                    # Clear LangChain memory after successful deployment
+                    try:
+                        logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
+                        memory_service.clear_conversation(project_uid=project_uid)
+                        logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
+                    except Exception as e:
+                        logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
 
                     # Take screenshot silently in background (non-blocking)
                     try:

@@ -43,6 +43,10 @@ class ConversationMemoryService:
         self._phase_cache: Dict[str, Dict[str, str]] = {}  # {memory_key: {phase: content}}
         self._cache_lock = threading.Lock()  # Thread safety for phase cache
         
+        # Track loaded memories to prevent repeated database calls
+        self._loaded_memories: set = set()
+        self._loaded_lock = threading.Lock()  # Thread safety for loaded tracking
+        
         # File persistence
         self.memory_dir = Path(CONVERSATIONS_DATA_DIR)
         self.memory_dir.mkdir(parents=True, exist_ok=True)
@@ -101,8 +105,12 @@ class ConversationMemoryService:
             # Get memory reference while still holding the lock
             memory = self.langchain_memories[memory_key]
                                     
-        # Simple check: only load from database if memory is empty
-        if not memory.chat_memory.messages:
+        # Check if this memory has already been loaded to prevent repeated calls
+        with self._loaded_lock:
+            already_loaded = memory_key in self._loaded_memories
+            
+        # Only load from database if memory is empty AND not already attempted
+        if not memory.chat_memory.messages and not already_loaded:
             logger.info(f"🔄 Memory is empty for {memory_key}, loading from database")
             try:
                 db_loaded = self._load_existing_into_langchain_from_db(
@@ -118,6 +126,12 @@ class ConversationMemoryService:
             except Exception as e:
                 logger.error(f"❌ Loading failed for {memory_key}: {e}")
                 # Ensure memory is still usable even if loading fails
+            finally:
+                # Mark as loaded to prevent repeated attempts
+                with self._loaded_lock:
+                    self._loaded_memories.add(memory_key)
+        elif already_loaded:
+            logger.debug(f"✅ Memory loading already attempted for {memory_key}, skipping")
         else:
             logger.debug(f"✅ Memory already loaded for {memory_key} with {len(memory.chat_memory.messages)} messages, skipping database load")
             
@@ -429,6 +443,10 @@ class ConversationMemoryService:
                     self.langchain_memories[memory_key].clear()
                     del self.langchain_memories[memory_key]
             
+            # Clear loaded flag to allow fresh loading next time
+            with self._loaded_lock:
+                self._loaded_memories.discard(memory_key)
+            
             # Remove file
             file_path = self._get_memory_file_path(memory_key)
             if file_path.exists():
@@ -711,6 +729,10 @@ class ConversationMemoryService:
                         memory_instance = self.langchain_memories[memory_key] 
                         memory_instance.clear()
                         logger.info(f"🔄 Cleared memory for {memory_key} after full cache clear")
+                
+                # Clear loaded flag to allow fresh loading
+                with self._loaded_lock:
+                    self._loaded_memories.discard(memory_key)
                         
         except Exception as e:
             logger.error(f"Failed to clear phase cache: {e}")
