@@ -128,9 +128,13 @@ class StreamingService:
         files_context = ""  # Load files context
         logger.info(f"Stream: User ID {user_id} | Model: {model} | Project: {project_uid} | Chat: {ischat} | len(files): {len(files)}")
 
-        # Load or create context memory
-        memory_service._get_or_create_langchain_memory(project_uid)
-        logger.info(f"Memory initialized for project {project_uid}")
+        # Load or create context memory - properly initialize with memory key
+        if project_uid:
+            memory_key = memory_service._sanitize_memory_key(project_uid)
+            langchain_memory = memory_service._get_or_create_langchain_memory(memory_key)
+            logger.info(f"✅ Memory initialized for project {project_uid} with {len(langchain_memory.chat_memory.messages)} existing messages")
+        else:
+            logger.warning("⚠️ No project_uid provided for memory initialization")
 
         if len(files) > 0:
             project_service = ProjectService(db)

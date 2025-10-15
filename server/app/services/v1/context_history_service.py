@@ -145,6 +145,43 @@ class ContextHistoryService:
             return {}
 
     @staticmethod
+    def get_specific_phases_direct(db: Session, project_uid: str, user_id: int, phases: list, workspace_id: int = 1) -> dict:
+        """Get specific phases data directly with provided db session - for memory_service integration"""
+        try:
+            # Get project_id
+            project = db.query(Project).filter(Project.project_uid == project_uid).first()
+            if not project:
+                logger.warning(f"No project found with project_uid: {project_uid}")
+                return {}
+            
+            # Get context record
+            record = db.query(ContextHistory).filter(
+                and_(
+                    ContextHistory.project_id == project.id,
+                    ContextHistory.user_id == user_id,
+                    ContextHistory.workspace_id == workspace_id
+                )
+            ).first()
+            
+            if not record or not record.context:
+                logger.info(f"No context record found for project {project_uid}")
+                return {}
+            
+            # Extract requested phases data
+            phases_data = {}
+            for phase in phases:
+                phase_data = record.context.get(phase)
+                if phase_data:
+                    phases_data[phase] = phase_data
+
+            logger.info(f"Retrieved {len(phases_data)} phases for project {project_uid}")
+            return phases_data
+            
+        except Exception as e:
+            logger.error(f"Error getting specific phases for project {project_uid}: {e}")
+            return {}
+
+    @staticmethod
     async def restore_context_from_snapshot(project_uid: str, project_id: int, user_id: int, workspace_id: int, snapshot_context: dict):
         """Simple context restoration from snapshot - restore as-is"""
         try:
