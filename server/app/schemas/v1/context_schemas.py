@@ -1,6 +1,9 @@
 from pydantic import BaseModel, Field, validator
 from typing import Optional
 
+# Constants for validation limits
+MAX_WORDS_LIMIT = 1000
+PROJECT_UID_MAX_LENGTH = 50
 class ContextGenerationRequest(BaseModel):
     """Request schema for generating business context and follow-up questions"""
     
@@ -8,14 +11,14 @@ class ContextGenerationRequest(BaseModel):
         ...,
         description="Business description or prompt for context generation",
         min_length=0,
-        max_length=1000,
+        max_length=MAX_WORDS_LIMIT,
         example="I want to build a website for a local restaurant in Chicago"
     )
 
     project_uid: str = Field(
         None,
         description="Optional project UID for session management",
-        max_length=50,
+        max_length=PROJECT_UID_MAX_LENGTH,
         example="ABC123XY"
     )
     
@@ -27,8 +30,8 @@ class ContextGenerationRequest(BaseModel):
 
     qa: Optional[str] = Field(
         None,
-        description="Optional QA context for question generation (max 1000 words or ~8000 characters)",
-        max_length=1000,
+        description=f"Optional QA context for question generation (max {MAX_WORDS_LIMIT} words or ~8000 characters)",
+        max_length=MAX_WORDS_LIMIT,
         example={"questions": ["What is the restaurant's cuisine?", "What is the target audience?"]}
     )
 
@@ -37,8 +40,8 @@ class ContextGenerationRequest(BaseModel):
         if v is not None:
             # Check word count (max 1000 words)
             word_count = len(v.split())
-            if word_count > 1000:
-                raise ValueError(f'Prompt too long: {word_count} words. Maximum allowed is 1000 words.')
+            if word_count > MAX_WORDS_LIMIT:
+                raise ValueError(f'Prompt too long: {word_count} words. Maximum allowed is {MAX_WORDS_LIMIT} words.')
             
         return v
 
@@ -48,8 +51,8 @@ class ContextGenerationRequest(BaseModel):
             qa_str = str(v)
             # Check word count (max 1000 words)
             word_count = len(qa_str.split())
-            if word_count > 1000:
-                raise ValueError(f'QA content too long: {word_count} words. Maximum allowed is 1000 words.')        
+            if word_count > MAX_WORDS_LIMIT:
+                raise ValueError(f'QA content too long: {word_count} words. Maximum allowed is {MAX_WORDS_LIMIT} words.')        
         return v
 
     class Config:
