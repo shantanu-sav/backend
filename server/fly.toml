@@ -2,7 +2,7 @@
 # Production configuration: 2 machines with 4 CPU and 8GB memory each
 # See https://fly.io/docs/reference/configuration/ for information about how to use this file.
 
-app = 'vibe-coder-backend'
+app = 'vibe-coder-backend-prod'
 primary_region = 'iad'
 
 [build]

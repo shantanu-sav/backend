@@ -214,7 +214,7 @@ jobs:
 
     - name:   Deploy to Production
       run: |
-        PRODUCTION_APP="vibe-coder-backend"
+        PRODUCTION_APP="vibe-coder-backend-prod"
         
         echo "🔍 Checking if production app exists..."
         if ! flyctl apps list | grep -q "$PRODUCTION_APP"; then
@@ -262,7 +262,7 @@ jobs:
         for i in {1..6}; do
           sleep 5
           echo "🔄 Health check attempt $i/6..."
-          if curl -f https://vibe-coder-backend.fly.dev/health; then
+          if curl -f https://vibe-coder-backend-prod.fly.dev/health; then
           echo "✅ Production deployment ready!"
           break
           fi
@@ -270,7 +270,7 @@ jobs:
           if [ $i -eq 6 ]; then
           echo "❌ Health check failed after 6 attempts (30 seconds)"
           echo "📋 Checking logs..."
-          flyctl logs --app "vibe-coder-backend" --no-tail
+          flyctl logs --app "vibe-coder-backend-prod" --no-tail
           exit 1
           fi
         done
@@ -280,7 +280,7 @@ jobs:
       if: success()
       with:
         script: |
-          const productionUrl = 'https://vibe-coder-backend.fly.dev';
+          const productionUrl = 'https://vibe-coder-backend-prod.fly.dev';
           console.log(`🎉 Production deployment successful!`);
           console.log(`🌐 Live URL: ${productionUrl}`);
           console.log(`🏥 Health: ${productionUrl}/health`);
