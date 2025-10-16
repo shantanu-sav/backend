@@ -7,10 +7,6 @@ from sqlalchemy.sql import func
 from enum import Enum
 from .base import Base
 
-# User quota constants
-MAX_PROJECTS_PER_USER = 20
-MAX_REQUESTS_PER_PROJECT = 100
-
 class VibeRole(str, Enum):
     """Vibe Coder specific roles"""
     ADMIN = "admin"

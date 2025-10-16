@@ -12,7 +12,7 @@ from app.models.workspace import Workspace
 from app.models.user import User
 from app.models.deployment import Deployment, DeploymentStatus
 from app.services.v1.user_service import UserService
-from app.models.user import MAX_PROJECTS_PER_USER
+from app.core.constants import MAX_PROJECTS_PER_USER, MAX_REQUESTS_PER_PROJECT
 from app.schemas.v1.project import (
     ProjectCreate, 
     ProjectCreateInitialize,
@@ -24,7 +24,6 @@ from app.utils.model_manager import ModelManager
 from app.prompts.v1.name_generation import get_project_name_generation_prompt
 import logging
 import random
-from app.models.user import MAX_REQUESTS_PER_PROJECT
 
 class ProjectService:
     """Service class for project operations"""

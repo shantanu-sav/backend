@@ -28,5 +28,9 @@ GIT_USER_NAME = "vibesav"
 GIT_USER_EMAIL = "vibe@sav.com"
 
 
+# User and Project Quota Constants
+MAX_PROJECTS_PER_USER = 20
+MAX_REQUESTS_PER_PROJECT = 100
+
 #DEPLOYMENT CONSTANTS
 VERCEL_TEAM_ID="savvibe"
