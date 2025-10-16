@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Dict, Optional, List, Tuple
 from urllib.parse import urlparse
 import requests
+import re
 
 
 # Configure logging
@@ -722,6 +723,95 @@ class VercelDeployer:
         except Exception as e:
             raise VercelAPIError(f"Failed to get deployment status: {e}")
 
+    def get_essential_build_errors(self, deployment_id: str) -> str:
+        """
+        Fetch and filter build logs to return only essential error information.
+        Returns essential error logs as a string.
+        """
+        try:
+            # Initialize variables
+            all_error_lines = []
+            
+            # Fetch deployment events
+            logs_response = self._make_request("GET", f"/v2/deployments/{deployment_id}/events")
+            print(f"logs_response: {logs_response}")
+          
+            # Extract text lines from the log entries
+            all_error_lines = []
+            important_error_lines = []
+            for jsonline in logs_response:
+                logger.info(f"jsonline: {jsonline}, type: {jsonline.get('payload').get('type', '')}, {type(jsonline)}")
+                payload = jsonline.get("payload", {})
+                text = payload.get("text", "")
+                if jsonline.get("type") == "stderr":
+                    all_error_lines.append(text)
+        
+            # Get error lines from the extracted text
+            logger.info(f"all_error_lines: {all_error_lines}")
+            important_error_lines = self._get_error_lines(all_error_lines)
+            
+            # Return just the essential error logs as a string
+            return '\n'.join(important_error_lines) if important_error_lines else "Build failed but no specific error patterns detected"
+            
+        except Exception as e:
+            logger.error(f"Failed to fetch essential build errors: {e}")
+            return f"Could not fetch build errors: {str(e)}"
+    
+    def _get_star_line(self, line: str) -> bool:
+        """Check if a line indicates the start of an error section."""
+        # Handle ANSI escape sequences in error lines
+        # Remove ANSI escape sequences to check for "error during build:"
+        clean_line = re.sub(r'\x1b\[[0-9;]*m', '', line)
+        if "error during build:" in clean_line.lower():
+            return True
+        return False
+    
+    def _get_error_lines(self, lines: List[str]) -> List[str]:
+        """Extract error lines from build logs using the provided pattern matching."""
+        # Patterns to detect end of error section (check both raw and clean versions)
+        end_patterns = [
+            re.compile(r'^\s*at '),  # Stack trace lines starting with "at"
+            re.compile(r'^npm error'),  # npm error lines
+            re.compile(r'^Error: Command'),  # Command error lines
+        ]
+        
+        def clean_ansi(text):
+            """Remove ANSI escape sequences from text."""
+            return re.sub(r'\x1b\[[0-9;]*m', '', text)
+        
+        def should_end_error_section(line):
+            """Check if this line should end the error section."""
+            clean_line = clean_ansi(line)
+            return any(pattern.match(clean_line) for pattern in end_patterns)
+        
+        start = False
+        errorlines = []
+        
+        for line in lines:
+            # Check if this line starts an error section
+            if self._get_star_line(line):
+                start = True
+                # Clean the error start line and add it
+                clean_line = clean_ansi(line)
+                errorlines.append(clean_line)
+                continue
+            
+            # Check if this line ends the error section
+            if start and should_end_error_section(line):
+                start = False
+                continue
+            
+            # If we're in an error section and this line doesn't end it, include it
+            if start:
+                clean_line = clean_ansi(line)
+                # Skip empty lines and lines that are just whitespace
+                if clean_line.strip():
+                    errorlines.append(clean_line)
+        
+        return errorlines
+
+
+
     def wait_for_deployment(self, deployment_id: str, timeout: int = 600) -> Dict:
         """
         Wait for deployment to complete.
@@ -755,8 +845,21 @@ class VercelDeployer:
                         logger.info(f"✅ Deployment completed successfully!")
                         if status_data["url"]:
                             logger.info(f"🌐 Live at: {status_data['url']}")
-                    else:
+                    elif current_status == "ERROR":
                         logger.error(f"❌ Deployment failed with status: {current_status}")
+                    
+                        # Try the new events API first for better error reporting
+                        try:
+                            error_logs = self.get_essential_build_errors(deployment_id)
+                            status_data["build_errors"] = error_logs
+                        
+                        except Exception as events_error:
+                            logger.warning(f"Events API failed: {events_error}")
+                            # Fallback to original build logs approach
+                            error_logs = self.get_essential_build_errors(deployment_id)
+                            status_data["build_errors"] = error_logs
+                    else:
+                        logger.warning(f"⚠️ Deployment status: {current_status}")
                     
                     return status_data
 
@@ -999,6 +1102,7 @@ class VercelDeployer:
             if wait_for_completion and deployment_info["deployment_id"]:
                 logger.info("⏳ Step 6: Waiting for deployment completion...")
                 final_status = self.wait_for_deployment(deployment_info["deployment_id"])
+                logger.info(f"✅ ------Deployment status-------: {final_status}")
                 
                 # Update deployment info with final status
                 deployment_info.update({
@@ -1006,6 +1110,10 @@ class VercelDeployer:
                     "final_url": final_status["url"],
                     "completed_at": final_status.get("created_at")
                 })
+                
+                # Include build errors if present (for failed deployments)
+                if final_status.get("build_errors"):
+                    deployment_info["build_errors"] = final_status["build_errors"]
                 
                 # Merge domains with final deployment domains if available
                 if final_status.get("domains"):

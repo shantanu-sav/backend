@@ -7,6 +7,7 @@ from typing import Dict, Optional, List
 from dataclasses import dataclass, field
 from enum import Enum
 from app.services.v1.chat_history_service import ChatHistoryService
+from .memory_service import memory_service, MemoryPhase
 
 logger = logging.getLogger(__name__)
 
