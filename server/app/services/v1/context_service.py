@@ -46,24 +46,7 @@ class ContextService:
         questions: str = None
     ) -> dict:
         """Generate business context and follow-up questions"""
-        try:
-            # Validation: Check prompt length (max words/characters)
-            if user_prompt:
-                word_count = len(user_prompt.split())
-                
-                if word_count > MAX_PROMPT_WORDS:
-                    raise AppException(400, f"Prompt too long: {word_count} words. Maximum allowed is {MAX_PROMPT_WORDS} words.", "PROMPT_TOO_LONG")
-
-                logger.info(f"Prompt validation passed: {word_count} words")
-            
-            # Validation: Check questions content length if provided
-            if questions:
-                questions_word_count = len(str(questions).split())
-                
-                if questions_word_count > MAX_PROMPT_WORDS:
-                    raise AppException(400, f"Questions content too long: {questions_word_count} words. Maximum allowed is {MAX_PROMPT_WORDS} words.", "QUESTIONS_TOO_LONG")
-                
-            
+        try:           
             if isqa:
                 # Store QA answers in memory service (context history is handled automatically)
                 memory_service.add_conversation_turn(

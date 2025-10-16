@@ -3,7 +3,7 @@ from typing import Optional, List, Dict, Any
 from enum import Enum
 from app.core.config import settings
 
-MAX_LENGTH = 1000  # Max 1000 words (~8000 characters)
+MAX_CHARACTERS = 8000  # Maximum characters allowed
 
 class ModelType(str, Enum):
     """Available AI model types."""
@@ -20,8 +20,8 @@ class GenerateRequest(BaseModel):
     prompt: str = Field(
         ..., 
         min_length=1, 
-        max_length=MAX_LENGTH,  # Max 1000 words (~8000 characters)
-        description="Description of the website to generate (max 1000 words or ~8000 characters)"
+        max_length=MAX_CHARACTERS,  # Max characters allowed
+        description=f"Description of the website to generate (max ~{MAX_CHARACTERS} characters)"
     )
     model: Optional[ModelType] = Field(ModelType.CLAUDE, description="AI model to use for generation")
     use_fallback: Optional[bool] = Field(True, description="Whether to use fallback models if primary fails")
@@ -44,17 +44,6 @@ class GenerateRequest(BaseModel):
     errors: Optional[dict] = Field(
         None, description="Error dict: {'message': str, 'retry_count': int}"
     )
-
-    @validator('prompt')
-    def validate_prompt(cls, v):
-        if not v.strip():
-            raise ValueError('Prompt cannot be empty or contain only whitespace')
-        
-        # Check word count (max 1000 words)
-        word_count = len(v.split())
-        if word_count > MAX_LENGTH:
-            raise ValueError(f'Prompt too long: {word_count} words. Maximum allowed is {MAX_LENGTH} words.')
-        return v.strip()
 
 
 class GenerateResponse(BaseModel):

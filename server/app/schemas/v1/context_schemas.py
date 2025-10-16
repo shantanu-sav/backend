@@ -2,8 +2,9 @@ from pydantic import BaseModel, Field, validator
 from typing import Optional
 
 # Constants for validation limits
-MAX_WORDS_LIMIT = 1000
+MAX_CHARACTERS_LIMIT = 8000  # Maximum characters allowed
 PROJECT_UID_MAX_LENGTH = 50
+MAX_CHARACTERS_QUESTIONS = 8000  # Maximum characters allowed for questions
 class ContextGenerationRequest(BaseModel):
     """Request schema for generating business context and follow-up questions"""
     
@@ -11,7 +12,7 @@ class ContextGenerationRequest(BaseModel):
         ...,
         description="Business description or prompt for context generation",
         min_length=0,
-        max_length=MAX_WORDS_LIMIT,
+        max_length=MAX_CHARACTERS_LIMIT,
         example="I want to build a website for a local restaurant in Chicago"
     )
 
@@ -30,30 +31,10 @@ class ContextGenerationRequest(BaseModel):
 
     qa: Optional[str] = Field(
         None,
-        description=f"Optional QA context for question generation (max {MAX_WORDS_LIMIT} words or ~8000 characters)",
-        max_length=MAX_WORDS_LIMIT,
+        description=f"Optional QA context for question generation (max {MAX_CHARACTERS_QUESTIONS} ~8000 characters)",
+        max_length=MAX_CHARACTERS_QUESTIONS,
         example={"questions": ["What is the restaurant's cuisine?", "What is the target audience?"]}
     )
-
-    @validator('prompt')
-    def validate_prompt(cls, v):
-        if v is not None:
-            # Check word count (max 1000 words)
-            word_count = len(v.split())
-            if word_count > MAX_WORDS_LIMIT:
-                raise ValueError(f'Prompt too long: {word_count} words. Maximum allowed is {MAX_WORDS_LIMIT} words.')
-            
-        return v
-
-    @validator('qa')
-    def validate_qa(cls, v):
-        if v is not None:
-            qa_str = str(v)
-            # Check word count (max 1000 words)
-            word_count = len(qa_str.split())
-            if word_count > MAX_WORDS_LIMIT:
-                raise ValueError(f'QA content too long: {word_count} words. Maximum allowed is {MAX_WORDS_LIMIT} words.')        
-        return v
 
     class Config:
         extra = "forbid"  # This prevents any additional parameters from being accepted

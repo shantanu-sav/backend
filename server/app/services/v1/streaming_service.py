@@ -120,29 +120,7 @@ class StreamingService:
         errors = None  # dict: {"message": str, "retry_count": int}
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
-        
-        # Validation: Check prompt length (max words/characters)
-        if prompt:
-            word_count = len(prompt.split())
-            char_count = len(prompt)
-            
-            if word_count > MAX_PROMPT_WORDS:
-                error_event = {
-                    "event": "error",
-                    "data": {
-                        "message_id": "validation_error",
-                        "content": f"Prompt too long: {word_count} words. Maximum allowed is {MAX_PROMPT_WORDS} words.",
-                        "is_done": True,
-                        "error": True,
-                        "ischat": ischat,
-                        "project_uid": project_uid
-                    }
-                }
-                yield f"data: {json.dumps(error_event)}\n\n"
-                return
-                     
-            logger.info(f"Prompt validation passed: {word_count} words, {char_count} characters")
-        
+                
         # Track session and do simple cleanup
         if project_uid:
             StreamingService._track_session(project_uid)
