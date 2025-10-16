@@ -572,23 +572,59 @@ class ProjectService:
         return cleaned_name if cleaned_name else "Generated Project"
     
     def check_and_increment_request_count(self, project_uid: str, user_id: int) -> Project:
-        """Check if project has reached request limit and increment count if allowed"""
+        """Check if project has reached request limit and increment count if allowed - OPTIMIZED VERSION"""
         
-        # Get project with user access check
-        project = self.get_project_by_uuid_and_user_id(project_uid, user_id)
-        if not project:
-            raise HTTPException(status_code=404, detail="Project not found or access denied")
+        # Single atomic operation with all checks combined - FASTEST approach
+        result = self.db.execute(
+            """
+            UPDATE projects p
+            SET requests_count = requests_count + 1,
+                updated_at = CURRENT_TIMESTAMP
+            FROM workspaces w
+            WHERE p.project_uid = :project_uid 
+            AND p.workspace_id = w.id
+            AND p.is_deleted = false
+            AND p.requests_count < :max_requests
+            AND (p.creator_id = :user_id OR w.owner_id = :user_id)
+            RETURNING p.id, p.name, p.requests_count, p.project_uid, p.workspace_id, p.creator_id
+            """,
+            {
+                "project_uid": project_uid,
+                "user_id": user_id,
+                "max_requests": MAX_REQUESTS_PER_PROJECT
+            }
+        )
         
-        # Check request limit
-        if project.requests_count >= MAX_REQUESTS_PER_PROJECT:
-            raise HTTPException(
-                status_code=429,
-                detail=f"Request limit exceeded. Maximum {MAX_REQUESTS_PER_PROJECT} requests allowed per project."
-            )
+        row = result.fetchone()
         
-        # Increment request count
-        project.requests_count += 1
+        if not row:
+            # Determine specific failure reason with minimal queries
+            project_check = self.db.execute(
+                """
+                SELECT p.requests_count, p.creator_id, w.owner_id, p.is_deleted
+                FROM projects p
+                LEFT JOIN workspaces w ON p.workspace_id = w.id
+                WHERE p.project_uid = :project_uid
+                """,
+                {"project_uid": project_uid}
+            ).fetchone()
+            
+            if not project_check:
+                raise HTTPException(status_code=404, detail="Project not found")
+            
+            if project_check.is_deleted:
+                raise HTTPException(status_code=404, detail="Project not found")
+                
+            if project_check.creator_id != user_id and project_check.owner_id != user_id:
+                raise HTTPException(status_code=403, detail="Access denied")
+                
+            if project_check.requests_count >= MAX_REQUESTS_PER_PROJECT:
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Request limit exceeded. Maximum {MAX_REQUESTS_PER_PROJECT} requests allowed per project."
+                )
+        
         self.db.commit()
-        self.db.refresh(project)
         
-        return project
+        # Return updated project object (fetch minimal data)
+        return self.get_project_by_uuid_and_user_id(project_uid, user_id)
