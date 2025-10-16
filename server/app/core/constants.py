@@ -19,6 +19,10 @@ except Exception:
 MAX_FILE_SIZE_BYTES = 50000  # 50KB limit for file content loading
 ALLOWED_FILE_EXTENSIONS = ['.html', '.css', '.js', '.jsx', '.ts', '.tsx', '.json', '.md', '.txt', '.py']
 
+# Request validation constants
+MAX_UPLOADED_FILE_SIZE_BYTES = 1024 * 1024  # 1MB limit for uploaded files
+MAX_PROMPT_WORDS = 1000  # Maximum words allowed in prompts/content
+
 # Git/GitHub Configuration Constants
 GITHUB_API_BASE_URL = "https://api.github.com"
 GITHUB_USERNAME = "vibesav"

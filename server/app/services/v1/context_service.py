@@ -6,6 +6,7 @@ from app.prompts.v1.web_search import web_search
 from app.prompts.v1.fallback_business_prompt import fallback_business_prompt
 from app.core.exceptions import AppException
 from app.services.v1.memory_service import memory_service, MemoryPhase
+from app.core.constants import MAX_PROMPT_WORDS
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
 import json
 import requests
@@ -45,8 +46,7 @@ class ContextService:
         questions: str = None
     ) -> dict:
         """Generate business context and follow-up questions"""
-        try:
-            
+        try:           
             if isqa:
                 # Store QA answers in memory service (context history is handled automatically)
                 memory_service.add_conversation_turn(
