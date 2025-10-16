@@ -63,13 +63,13 @@ jobs:
           ANTHROPIC_API_KEY="${{ secrets.STAGING_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
           GOOGLE_API_KEY="${{ secrets.STAGING_GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}" \
           FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" \
-          DATABASE_URL="${{ secrets.STAGING_DATABASE_URL || secrets.DATABASE_URL }}"\
+          DATABASE_URL="${{ secrets.STAGING_DATABASE_URL || secrets.STAGING_DATABASE_URL }}"\
           HASHICORP_ROLE_ID="${{ secrets.DEV_HASHICORP_ROLE_ID || secrets.DEV_HASHICORP_ROLE_ID }}" \
           HASHICORP_SECRET_ID="${{ secrets.DEV_HASHICORP_SECRET_ID || secrets.DEV_HASHICORP_SECRET_ID }}" \
           ENVIRONMENT="DEV"\
-          CLOUDINARY_CLOUD_NAME="${{ secrets.CLOUDINARY_CLOUD_NAME || secrets.CLOUDINARY_CLOUD_NAME }}" \
-          CLOUDINARY_API_KEY="${{ secrets.CLOUDINARY_API_KEY || secrets.CLOUDINARY_API_KEY }}" \
-          CLOUDINARY_API_SECRET="${{ secrets.CLOUDINARY_API_SECRET || secrets.CLOUDINARY_API_SECRET }}" \
+          CLOUDINARY_CLOUD_NAME="${{ secrets.DEV_CLOUDINARY_CLOUD_NAME || secrets.DEV_CLOUDINARY_CLOUD_NAME }}" \
+          CLOUDINARY_API_KEY="${{ secrets.DEV_CLOUDINARY_API_KEY || secrets.DEV_CLOUDINARY_API_KEY }}" \
+          CLOUDINARY_API_SECRET="${{ secrets.DEV_CLOUDINARY_API_SECRET || secrets.DEV_CLOUDINARY_API_SECRET }}" \
           NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
           NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"\
           REPO_TOKEN="${{ secrets.REPO_TOKEN || secrets.REPO_TOKEN }}" \
@@ -153,9 +153,9 @@ jobs:
             HASHICORP_ROLE_ID="${{ secrets.DEV_HASHICORP_ROLE_ID || secrets.DEV_HASHICORP_ROLE_ID }}" \
             HASHICORP_SECRET_ID="${{ secrets.DEV_HASHICORP_SECRET_ID || secrets.DEV_HASHICORP_SECRET_ID }}" \
             ENVIRONMENT="DEV"\
-            CLOUDINARY_CLOUD_NAME="${{ secrets.CLOUDINARY_CLOUD_NAME || secrets.CLOUDINARY_CLOUD_NAME }}" \
-            CLOUDINARY_API_KEY="${{ secrets.CLOUDINARY_API_KEY || secrets.CLOUDINARY_API_KEY }}" \
-            CLOUDINARY_API_SECRET="${{ secrets.CLOUDINARY_API_SECRET || secrets.CLOUDINARY_API_SECRET }}" \
+            CLOUDINARY_CLOUD_NAME="${{ secrets.DEV_CLOUDINARY_CLOUD_NAME || secrets.DEV_CLOUDINARY_CLOUD_NAME }}" \
+            CLOUDINARY_API_KEY="${{ secrets.DEV_CLOUDINARY_API_KEY || secrets.DEV_CLOUDINARY_API_KEY }}" \
+            CLOUDINARY_API_SECRET="${{ secrets.DEV_CLOUDINARY_API_SECRET || secrets.DEV_CLOUDINARY_API_SECRET }}" \
             NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
             NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"\
             REPO_TOKEN="${{ secrets.REPO_TOKEN || secrets.REPO_TOKEN }}" \
@@ -212,44 +212,68 @@ jobs:
     - name: 🛠️ Set up Fly CLI
       uses: superfly/flyctl-actions/setup-flyctl@master
 
-    - name: 🔍 Verify Production App
+    - name:   Deploy to Production
       run: |
-        if ! flyctl apps list | grep -q "vibe-coder-backend"; then
-          echo "❌ Production app 'vibe-coder-backend' not found!"
-          echo "🔧 Please create the app first:"
-          echo "   flyctl apps create vibe-coder-backend --org personal"
-          exit 1
+        PRODUCTION_APP="vibe-coder-backend"
+        
+        echo "🔍 Checking if production app exists..."
+        if ! flyctl apps list | grep -q "$PRODUCTION_APP"; then
+          echo "📱 Creating production app: $PRODUCTION_APP"
+          flyctl apps create "$PRODUCTION_APP" --org personal
+        else
+          echo "✅ Production app already exists"
         fi
-        echo "✅ Production app verified"
+          
+        echo "🔍 Checking existing secrets..."
+        flyctl secrets list --app "$PRODUCTION_APP" || echo "No secrets found or app doesn't exist yet"
+        
+        echo "🔐 Setting up production secrets... Aka Updating...."
+        flyctl secrets set --app "$PRODUCTION_APP" \
+          SECRET_KEY="${{ secrets.SECRET_KEY || secrets.SECRET_KEY }}" \
+          ADMIN_USERNAME="${{ secrets.ADMIN_USERNAME || secrets.ADMIN_USERNAME }}" \
+          ADMIN_PASSWORD="${{ secrets.ADMIN_PASSWORD || secrets.ADMIN_PASSWORD }}" \
+          OPENAI_API_KEY="${{ secrets.OPENAI_API_KEY || secrets.OPENAI_API_KEY }}" \
+          ANTHROPIC_API_KEY="${{ secrets.ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
+          GOOGLE_API_KEY="${{ secrets.GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}" \
+          FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" \
+          DATABASE_URL="${{ secrets.DATABASE_URL || secrets.DATABASE_URL }}"\
+          HASHICORP_ROLE_ID="${{ secrets.HASHICORP_ROLE_ID || secrets.PROD_HASHICORP_ROLE_ID }}" \
+          HASHICORP_SECRET_ID="${{ secrets.HASHICORP_SECRET_ID || secrets.PROD_HASHICORP_SECRET_ID }}" \
+          ENVIRONMENT="PROD"\
+          CLOUDINARY_CLOUD_NAME="${{ secrets.CLOUDINARY_CLOUD_NAME || secrets.CLOUDINARY_CLOUD_NAME }}" \
+          CLOUDINARY_API_KEY="${{ secrets.CLOUDINARY_API_KEY || secrets.CLOUDINARY_API_KEY }}" \
+          CLOUDINARY_API_SECRET="${{ secrets.CLOUDINARY_API_SECRET || secrets.CLOUDINARY_API_SECRET }}" \
+          NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
+          NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"\
+          REPO_TOKEN="${{ secrets.REPO_TOKEN || secrets.REPO_TOKEN }}" \
+          VERCEL_TOKEN="${{ secrets.VERCEL_TOKEN || secrets.VERCEL_TOKEN }}"
 
-    - name: 🔐 Ensure FLY_API_TOKEN in Production Secrets
-      run: |
-        echo "🔐 Setting FLY_API_TOKEN as Fly secret for runtime access..."
-        flyctl secrets set FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" --app vibe-coder-backend
-      env:
-        FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-
-    - name: 🚀 Deploy to Production
-      run: |
+        echo "✅ Production secrets set!"
         echo "🚀 Deploying to production..."
-        flyctl deploy --app vibe-coder-backend --config server/fly.toml --remote-only
+        flyctl deploy --app "$PRODUCTION_APP" --config server/fly.toml --remote-only --build-arg NO_CACHE=1
       env:
         FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
     - name: 🏥 Production Health Check
       run: |
         echo "⏳ Waiting for deployment to be ready..."
-        sleep 30
         
-        echo "🏥 Running health check..."
-        if curl -f https://vibe-coder-backend.fly.dev/health; then
-          echo "✅ Production deployment successful!"
-        else
-          echo "❌ Production health check failed"
+        # Retry health check every 5 seconds for up to 30 seconds 
+        for i in {1..6}; do
+          sleep 5
+          echo "🔄 Health check attempt $i/6..."
+          if curl -f https://vibe-coder-backend.fly.dev/health; then
+          echo "✅ Production deployment ready!"
+          break
+          fi
+          
+          if [ $i -eq 6 ]; then
+          echo "❌ Health check failed after 6 attempts (30 seconds)"
           echo "📋 Checking logs..."
-          flyctl logs --app vibe-coder-backend
+          flyctl logs --app "vibe-coder-backend" --no-tail
           exit 1
-        fi
+          fi
+        done
 
     - name: 🎉 Production Deployment Success
       uses: actions/github-script@v7
