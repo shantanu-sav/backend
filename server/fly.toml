@@ -1,7 +1,8 @@
-# fly.toml app configuration file generated for vibe-coder-backend
+# fly.toml app configuration file for vibe-coder-backend
+# Production configuration: 2 machines with 4 CPU and 8GB memory each
 # See https://fly.io/docs/reference/configuration/ for information about how to use this file.
 
-app = 'vibe-coder-backend'
+app = 'vibe-coder-backend-prod'
 primary_region = 'iad'
 
 [build]
@@ -10,13 +11,14 @@ primary_region = 'iad'
   PORT = '8000'
   PYTHONDONTWRITEBYTECODE = '1'
   PYTHONUNBUFFERED = '1'
+  ENVIRONMENT = 'production'
 
 [http_service]
   internal_port = 8000
   force_https = true
-  auto_stop_machines = true
+  auto_stop_machines = false
   auto_start_machines = true
-  min_machines_running = 0
+  min_machines_running = 1
   processes = ['app']
 
 [[http_service.checks]]
@@ -27,15 +29,16 @@ primary_region = 'iad'
   path = '/health'
 
 [vm]
-  memory = '1gb'
-  cpu_kind = 'shared'
-  cpus = 1
+  memory = '16gb'
+  cpu_kind = 'performance'
+  cpus = 4
 
 [[mounts]]
   source = 'logs_volume'
   destination = '/app/logs'
+  initial_size = '20gb'
 
-
+# Legacy services configuration for compatibility
 [[services]]
   protocol = 'tcp'
   internal_port = 8000
@@ -52,8 +55,8 @@ primary_region = 'iad'
 
   [services.concurrency]
     type = 'connections'
-    hard_limit = 25
-    soft_limit = 20
+    hard_limit = 100
+    soft_limit = 80
 
   [[services.tcp_checks]]
     grace_period = '10s'
