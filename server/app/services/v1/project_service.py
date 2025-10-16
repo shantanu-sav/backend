@@ -5,7 +5,7 @@ from fastapi import HTTPException, status
 import re
 from typing import Optional, List, Tuple
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import and_, or_, func
+from sqlalchemy import and_, or_, func, text
 from fastapi import HTTPException
 from app.models.project import Project, ProjectGeneration, ProjectStatus, GenerationStatus
 from app.models.workspace import Workspace
@@ -576,7 +576,7 @@ class ProjectService:
         
         # Single atomic operation with all checks combined - FASTEST approach
         result = self.db.execute(
-            """
+            text("""
             UPDATE projects p
             SET requests_count = requests_count + 1,
                 updated_at = CURRENT_TIMESTAMP
@@ -587,7 +587,7 @@ class ProjectService:
             AND p.requests_count < :max_requests
             AND (p.creator_id = :user_id OR w.owner_id = :user_id)
             RETURNING p.id, p.name, p.requests_count, p.project_uid, p.workspace_id, p.creator_id
-            """,
+            """),
             {
                 "project_uid": project_uid,
                 "user_id": user_id,
@@ -600,12 +600,12 @@ class ProjectService:
         if not row:
             # Determine specific failure reason with minimal queries
             project_check = self.db.execute(
-                """
+                text("""
                 SELECT p.requests_count, p.creator_id, w.owner_id, p.is_deleted
                 FROM projects p
                 LEFT JOIN workspaces w ON p.workspace_id = w.id
                 WHERE p.project_uid = :project_uid
-                """,
+                """),
                 {"project_uid": project_uid}
             ).fetchone()
             
