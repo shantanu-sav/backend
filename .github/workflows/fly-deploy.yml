@@ -67,9 +67,9 @@ jobs:
           HASHICORP_ROLE_ID="${{ secrets.DEV_HASHICORP_ROLE_ID || secrets.DEV_HASHICORP_ROLE_ID }}" \
           HASHICORP_SECRET_ID="${{ secrets.DEV_HASHICORP_SECRET_ID || secrets.DEV_HASHICORP_SECRET_ID }}" \
           ENVIRONMENT="DEV"\
-          CLOUDINARY_CLOUD_NAME="${{ secrets.CLOUDINARY_CLOUD_NAME || secrets.CLOUDINARY_CLOUD_NAME }}" \
-          CLOUDINARY_API_KEY="${{ secrets.CLOUDINARY_API_KEY || secrets.CLOUDINARY_API_KEY }}" \
-          CLOUDINARY_API_SECRET="${{ secrets.CLOUDINARY_API_SECRET || secrets.CLOUDINARY_API_SECRET }}" \
+          CLOUDINARY_CLOUD_NAME="${{ secrets.DEV_CLOUDINARY_CLOUD_NAME || secrets.DEV_CLOUDINARY_CLOUD_NAME }}" \
+          CLOUDINARY_API_KEY="${{ secrets.DEV_CLOUDINARY_API_KEY || secrets.DEV_CLOUDINARY_API_KEY }}" \
+          CLOUDINARY_API_SECRET="${{ secrets.DEV_CLOUDINARY_API_SECRET || secrets.DEV_CLOUDINARY_API_SECRET }}" \
           NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
           NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"\
           REPO_TOKEN="${{ secrets.REPO_TOKEN || secrets.REPO_TOKEN }}" \
@@ -153,9 +153,9 @@ jobs:
             HASHICORP_ROLE_ID="${{ secrets.DEV_HASHICORP_ROLE_ID || secrets.DEV_HASHICORP_ROLE_ID }}" \
             HASHICORP_SECRET_ID="${{ secrets.DEV_HASHICORP_SECRET_ID || secrets.DEV_HASHICORP_SECRET_ID }}" \
             ENVIRONMENT="DEV"\
-            CLOUDINARY_CLOUD_NAME="${{ secrets.CLOUDINARY_CLOUD_NAME || secrets.CLOUDINARY_CLOUD_NAME }}" \
-            CLOUDINARY_API_KEY="${{ secrets.CLOUDINARY_API_KEY || secrets.CLOUDINARY_API_KEY }}" \
-            CLOUDINARY_API_SECRET="${{ secrets.CLOUDINARY_API_SECRET || secrets.CLOUDINARY_API_SECRET }}" \
+            CLOUDINARY_CLOUD_NAME="${{ secrets.DEV_CLOUDINARY_CLOUD_NAME || secrets.DEV_CLOUDINARY_CLOUD_NAME }}" \
+            CLOUDINARY_API_KEY="${{ secrets.DEV_CLOUDINARY_API_KEY || secrets.DEV_CLOUDINARY_API_KEY }}" \
+            CLOUDINARY_API_SECRET="${{ secrets.DEV_CLOUDINARY_API_SECRET || secrets.DEV_CLOUDINARY_API_SECRET }}" \
             NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
             NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"\
             REPO_TOKEN="${{ secrets.REPO_TOKEN || secrets.REPO_TOKEN }}" \
@@ -239,7 +239,7 @@ jobs:
           DATABASE_URL="${{ secrets.DATABASE_URL || secrets.DATABASE_URL }}"\
           HASHICORP_ROLE_ID="${{ secrets.HASHICORP_ROLE_ID || secrets.PROD_HASHICORP_ROLE_ID }}" \
           HASHICORP_SECRET_ID="${{ secrets.HASHICORP_SECRET_ID || secrets.PROD_HASHICORP_SECRET_ID }}" \
-          ENVIRONMENT="PRODUCTION"\
+          ENVIRONMENT="PROD"\
           CLOUDINARY_CLOUD_NAME="${{ secrets.CLOUDINARY_CLOUD_NAME || secrets.CLOUDINARY_CLOUD_NAME }}" \
           CLOUDINARY_API_KEY="${{ secrets.CLOUDINARY_API_KEY || secrets.CLOUDINARY_API_KEY }}" \
           CLOUDINARY_API_SECRET="${{ secrets.CLOUDINARY_API_SECRET || secrets.CLOUDINARY_API_SECRET }}" \
@@ -250,7 +250,9 @@ jobs:
 
         echo "✅ Production secrets set!"
         echo "🚀 Deploying to production..."
-        flyctl deploy --app "$PRODUCTION_APP" --config server/fly.toml --remote-only
+        flyctl deploy --app "$PRODUCTION_APP" --config server/fly.toml --remote-only --build-arg NO_CACHE=1
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         
         echo "📈 Scaling to production configuration (2 machines)..."
         flyctl scale count 2 --app "$PRODUCTION_APP"
@@ -261,9 +263,9 @@ jobs:
       run: |
         echo "⏳ Waiting for deployment to be ready..."
         
-        # Retry health check every 10 seconds for up to 60 seconds (production needs more time)
+        # Retry health check every 5 seconds for up to 30 seconds 
         for i in {1..6}; do
-          sleep 10
+          sleep 5
           echo "🔄 Health check attempt $i/6..."
           if curl -f https://vibe-coder-backend.fly.dev/health; then
           echo "✅ Production deployment ready!"
@@ -271,7 +273,7 @@ jobs:
           fi
           
           if [ $i -eq 6 ]; then
-          echo "❌ Health check failed after 6 attempts (60 seconds)"
+          echo "❌ Health check failed after 6 attempts (30 seconds)"
           echo "📋 Checking logs..."
           flyctl logs --app "vibe-coder-backend" --no-tail
           exit 1

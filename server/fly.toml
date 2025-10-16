@@ -21,20 +21,15 @@ primary_region = 'iad'
   min_machines_running = 1
   processes = ['app']
 
-  [http_service.concurrency]
-    type = 'requests'
-    hard_limit = 1000
-    soft_limit = 800
-
 [[http_service.checks]]
-  grace_period = '30s'
+  grace_period = '10s'
   interval = '30s'
   method = 'GET'
-  timeout = '10s'
+  timeout = '5s'
   path = '/health'
 
 [vm]
-  memory = '8gb'
+  memory = '16gb'
   cpu_kind = 'performance'
   cpus = 4
 
@@ -59,7 +54,7 @@ primary_region = 'iad'
     handlers = ['tls', 'http']
 
   [services.concurrency]
-    type = 'requests'
+    type = 'connections'
     hard_limit = 100
     soft_limit = 80
 
