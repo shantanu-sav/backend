@@ -12,6 +12,7 @@ from app.models.workspace import Workspace
 from app.models.user import User
 from app.models.deployment import Deployment, DeploymentStatus
 from app.services.v1.user_service import UserService
+from app.models.user import MAX_PROJECTS_PER_USER
 from app.schemas.v1.project import (
     ProjectCreate, 
     ProjectCreateInitialize,
@@ -23,6 +24,7 @@ from app.utils.model_manager import ModelManager
 from app.prompts.v1.name_generation import get_project_name_generation_prompt
 import logging
 import random
+from app.models.user import MAX_REQUESTS_PER_PROJECT
 
 class ProjectService:
     """Service class for project operations"""
@@ -39,6 +41,20 @@ class ProjectService:
         user = UserService(self.db).get_user_from_user_info(user_info=user_info)
         creator_id = user.id
         logging.info(f"creator_id: {creator_id}")
+        
+        # Check project limit per user (20 projects max)
+        user_project_count = self.db.query(Project).filter(
+            and_(
+                Project.creator_id == creator_id,
+                Project.is_deleted == False
+            )
+        ).count()
+        
+        if user_project_count >= MAX_PROJECTS_PER_USER:
+            raise HTTPException(
+                status_code=429, 
+                detail=f"Project limit exceeded. Maximum {MAX_PROJECTS_PER_USER} projects allowed per user."
+            )
         # Check if workspace exists and user has access
         workspace = self.db.query(Workspace).filter(Workspace.id == project_data.workspace_id).first()
         if not workspace:
@@ -554,3 +570,25 @@ class ProjectService:
             cleaned_name = cleaned_name[:100].rsplit(' ', 1)[0]  # Cut at word boundary
         
         return cleaned_name if cleaned_name else "Generated Project"
+    
+    def check_and_increment_request_count(self, project_uid: str, user_id: int) -> Project:
+        """Check if project has reached request limit and increment count if allowed"""
+        
+        # Get project with user access check
+        project = self.get_project_by_uuid_and_user_id(project_uid, user_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found or access denied")
+        
+        # Check request limit
+        if project.requests_count >= MAX_REQUESTS_PER_PROJECT:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Request limit exceeded. Maximum {MAX_REQUESTS_PER_PROJECT} requests allowed per project."
+            )
+        
+        # Increment request count
+        project.requests_count += 1
+        self.db.commit()
+        self.db.refresh(project)
+        
+        return project
