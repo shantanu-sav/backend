@@ -10,6 +10,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
+from app.core.constants import GITHUB_REPO_PREFIX
 
 #import models
 from app.models.snapshot import ProjectSnapshot, SnapshotStatus, SnapshotTrigger
@@ -720,7 +721,7 @@ class ProjectSnapshotService:
                     # Deploy project (same as streaming service)
                     project_path = Path(STATIC_FILES_PATH) / project_uid
                     vercel_result = vercel_deployer.deploy(
-                        project_name=f"vibe-{project_uid}",
+                        project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
                         repo_path=project_path,
                         target="preview",
                         framework="nextjs",
