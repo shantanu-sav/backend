@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.core.constants import STATIC_FILES_PATH
 from app.models.deployment import Deployment, DeploymentType, DeploymentStatus
 import logging
+from app.core.constants import GITHUB_REPO_PREFIX
 
 # Use existing deployer and git service
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
@@ -85,7 +86,7 @@ async def publish_to_production(
         try:
             result = vercel_deployer.deploy(
                 repo_path=project_path,
-                project_name=f"vibe-{project_uid}",
+                project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
                 target="production",
                 framework="nextjs",
                 root_directory="client",

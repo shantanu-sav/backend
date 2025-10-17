@@ -8,6 +8,9 @@ from typing import AsyncGenerator, List
 import time
 import copy
 
+from app.core.constants import GITHUB_REPO_PREFIX
+
+
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage
 from langchain_core.callbacks import AsyncCallbackHandler
@@ -544,7 +547,7 @@ class StreamingService:
                 logger.info(f"Deploying project {project_uid} from {project_path}")
 
                 vercel_result = verceldeployer.deploy(
-                            project_name=f"vibe-{project_uid}",
+                            project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
                             repo_path=project_path,
                             target="preview",  # Use the custom or standard target
                             framework="nextjs",
