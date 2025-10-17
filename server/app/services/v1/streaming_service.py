@@ -13,6 +13,7 @@ from langchain_core.messages import HumanMessage
 from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.model_manager import ModelManager
+from app.utils.file_upload import FileUploadUtils
 #deployment imports
 from deployment.deploy import ReactNodeDeployer
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
@@ -150,14 +151,16 @@ class StreamingService:
             file_records = FileUpload.get_files_by_project_and_file_ids(db, project.id, files)
             logger.info(f"Loading {len(file_records)} uploaded files for project {project_uid}")
 
-            # Validation: Check file sizes (1MB max per file)
+            # Validation: Check file content sizes (1MB max per file)
             for file_record in file_records:
-                if file_record.file_size and file_record.file_size > MAX_UPLOADED_FILE_SIZE_BYTES:
+                is_valid, error_message = FileUploadUtils.validate_file_size(file_record, MAX_UPLOADED_FILE_SIZE_BYTES)
+                
+                if not is_valid:
                     error_event = {
                         "event": "error",
                         "data": {
                             "message_id": "file_validation_error",
-                            "content": f"File '{file_record.original_filename}' is too large: {file_record.file_size / (1024*1024):.2f}MB. Maximum allowed is {MAX_UPLOADED_FILE_SIZE_BYTES / (1024*1024):.0f}MB per file.",
+                            "content": error_message,
                             "is_done": True,
                             "error": True,
                             "ischat": ischat,
@@ -892,11 +895,6 @@ class StreamingService:
                         logger.warning(f"Could not read file {file_path}: {e}")
             
             logger.info(f"Loaded existing files context for project {project_uid}")
-            return files_context
-            
-        except Exception as e:
-            logger.error(f"Error getting existing files for project {project_uid}: {e}")
-            return ""
             return files_context
             
         except Exception as e:
