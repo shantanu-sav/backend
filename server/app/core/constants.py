@@ -26,7 +26,7 @@ MAX_PROMPT_WORDS = 1000  # Maximum words allowed in prompts/content
 # Git/GitHub Configuration Constants
 GITHUB_API_BASE_URL = "https://api.github.com"
 GITHUB_USERNAME = "vibesav"
-GITHUB_REPO_PREFIX = "vibeprod-"
+GITHUB_REPO_PREFIX = "vibestag-"
 GITHUB_EMAIL = "vibe@sav.com"
 GIT_USER_NAME = "vibesav"
 GIT_USER_EMAIL = "vibe@sav.com"
