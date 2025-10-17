@@ -13,7 +13,7 @@
     if (document.getElementById('__inspector_style_tag')) return;
     const style = document.createElement('style');
     style.id = '__inspector_style_tag';
-    style.textContent = `.${SELECTED_CLASS} { outline: 2px solid #9333ea !important; outline-offset: 2px; box-shadow: 0 0 0 2px rgba(147,51,234,0.35); position: relative; }`;
+    style.textContent = `.${SELECTED_CLASS} { outline: 3px solid #1A73E8 !important; outline-offset: 2px; position: relative; }`;
     document.head.appendChild(style);
   }
 
@@ -34,7 +34,7 @@
     overlay.style.position = "absolute";
     overlay.style.zIndex = "999999";
     overlay.style.pointerEvents = "none";
-    overlay.style.border = "2px solid #c084fc";
+    overlay.style.border = "1px solid #1A73E8";
     overlay.style.background = "rgba(37,99,235,0.1)";
     overlay.style.display = "none";
     document.body.appendChild(overlay);
@@ -43,7 +43,7 @@
     label.style.position = "absolute";
     label.style.zIndex = "999999";
     label.style.pointerEvents = "none";
-    label.style.background = "#c084fc";
+    label.style.background = "#1A73E8";
     label.style.color = "#fff";
     label.style.fontSize = "11px";
     label.style.fontFamily = "monospace, ui-monospace, Consolas, 'Courier New'";
