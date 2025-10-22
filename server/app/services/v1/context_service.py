@@ -76,7 +76,7 @@ class ContextService:
                 prompt=formatted_prompt,
                 model_type="openai"
             )
-            logger.info(f"Prompt: {formatted_prompt}")
+            # logger.info(f"Prompt: {formatted_prompt}")
             logger.info(f"Generated Content: {generated_content}")
 
             # Check if no business data was found

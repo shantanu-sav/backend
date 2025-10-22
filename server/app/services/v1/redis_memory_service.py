@@ -379,7 +379,7 @@ class RedisMemoryService:
     
     async def get_phase_memory(self, project_uid: str, phase: str) -> str:
         """
-        Retrieve phase memory content with O(1) Redis lookup.
+        Retrieve phase memory content with O(1) Redis lookup and smart auto-loading.
         
         Args:
             project_uid: Project unique identifier
@@ -413,11 +413,36 @@ class RedisMemoryService:
                 logger.debug(f"🎯 Redis HIT for {phase} in {project_uid}: {len(content)} chars")
                 return content
             
-            logger.debug(f"📭 Redis MISS for {phase} in {project_uid}")
-            return ""
+            # Redis MISS - Smart auto-loading from database
+            logger.info(f"📭 Redis MISS for {phase} in {project_uid}, auto-loading from database")
+            
+            # Try to load ALL context data to Redis for future efficiency
+            load_success = await self.load_context_from_database(project_uid)
+            
+            if load_success:
+                # Now try Redis again after loading
+                result = await client.get(key)
+                if result:
+                    content = result.decode('utf-8')
+                    await self._update_session_activity(project_uid)
+                    logger.info(f"✅ Auto-loaded and retrieved {project_uid}:{phase} ({len(content)} chars)")
+                    return content
+            
+            # Fallback to single phase database lookup
+            fallback_content = await self._fallback_get_phase_from_db(project_uid, phase)
+            
+            # Cache the fallback result in Redis if found
+            if fallback_content:
+                await client.set(key, fallback_content.encode('utf-8'), ex=self.ttl)
+                logger.info(f"💾 Cached single phase to Redis for {project_uid}:{phase}")
+                await self._update_session_activity(project_uid)
+            
+            return fallback_content
             
         except Exception as e:
             logger.error(f"❌ get_phase_memory failed for {project_uid}:{phase}: {e}")
+            # Final fallback to database
+            return await self._fallback_get_phase_from_db(project_uid, phase)
             # Fallback to database if Redis fails
             return await self._fallback_get_phase_from_db(project_uid, phase)
     
@@ -578,7 +603,7 @@ class RedisMemoryService:
     
     async def get_all_phases_memory(self, project_uid: str) -> str:
         """
-        Get all phase contexts in a single batch operation.
+        Get all phase contexts in a single batch operation with smart auto-loading.
         
         Args:
             project_uid: Project unique identifier
@@ -606,19 +631,47 @@ class RedisMemoryService:
             
             # Process results and build combined context
             contexts = []
+            empty_phases = []
+            
             for i, phase in enumerate(phases):
                 if results[i]:
                     content = results[i].decode('utf-8')
                     if content.strip():
                         contexts.append(f"[{phase.upper()} CONTEXT]\n{content}")
+                else:
+                    empty_phases.append(phase)
+            
+            # If no contexts found or missing phases, try auto-loading from database
+            if not contexts or len(empty_phases) == len(phases):
+                logger.info(f"📭 No/few Redis data for {project_uid}, auto-loading from database")
+                
+                load_success = await self.load_context_from_database(project_uid)
+                
+                if load_success:
+                    # Retry batch operation after loading
+                    pipe = client.pipeline()
+                    for phase in phases:
+                        key = self._get_phase_key(project_uid, phase)
+                        pipe.get(key)
+                    
+                    results = await pipe.execute()
+                    
+                    # Rebuild contexts after loading
+                    contexts = []
+                    for i, phase in enumerate(phases):
+                        if results[i]:
+                            content = results[i].decode('utf-8')
+                            if content.strip():
+                                contexts.append(f"[{phase.upper()} CONTEXT]\n{content}")
             
             # Update session activity if any content found
             if contexts:
                 await self._update_session_activity(project_uid)
+                logger.info(f"📚 Redis batch retrieved {len(contexts)} phases for {project_uid}")
+            else:
+                logger.info(f"📭 No contexts available for {project_uid}")
             
             combined = "\n\n".join(contexts) if contexts else ""
-            logger.info(f"📚 Redis batch retrieved {len(contexts)} phases for {project_uid}")
-            
             return combined
             
         except Exception as e:
@@ -803,6 +856,89 @@ class RedisMemoryService:
     # FALLBACK METHODS
     # =====================================
     
+    async def load_context_from_database(self, project_uid: str) -> bool:
+        """
+        Load complete context history from database to Redis - low latency, reliable restore.
+        Similar to memory_service.load_context_json_to_memory but optimized for Redis.
+        
+        Args:
+            project_uid: Project unique identifier
+            
+        Returns:
+            bool: True if context was successfully loaded to Redis
+        """
+        try:
+            if not project_uid:
+                return False
+            
+            logger.info(f"🔄 Loading context from database to Redis for {project_uid}")
+            
+            # Get ALL context data from database
+            context_data = context_history_service.get_context_history(project_uid, 1, 1)
+            
+            if not context_data:
+                logger.info(f"📭 No context data found in database for {project_uid}")
+                return False
+            
+            client = await self.connection_manager.get_client()
+            
+            # Use pipeline for atomic batch operations
+            pipe = client.pipeline()
+            phases_loaded = 0
+            
+            # Process each phase and add to Redis pipeline
+            for phase, phase_data in context_data.items():
+                if not isinstance(phase_data, dict) or 'messages' not in phase_data:
+                    continue
+                
+                messages = phase_data.get('messages', [])
+                if not messages:
+                    continue
+                
+                # Format messages for Redis storage
+                content_lines = []
+                for msg in messages:
+                    if isinstance(msg, dict):
+                        user_msg = msg.get('user_message', '').strip()
+                        ai_msg = msg.get('ai_response', '').strip()
+                        if user_msg or ai_msg:  # Allow partial messages
+                            if user_msg:
+                                content_lines.append(f"User: {user_msg}")
+                            if ai_msg:
+                                content_lines.append(f"Assistant: {ai_msg}")
+                
+                if content_lines:
+                    phase_content = "\n".join(content_lines)
+                    key = self._get_phase_key(project_uid, phase)
+                    
+                    # Add to pipeline with TTL
+                    pipe.set(key, phase_content.encode('utf-8'), ex=self.ttl)
+                    phases_loaded += 1
+                    
+                    logger.debug(f"📥 Prepared {phase} phase for Redis ({len(content_lines)} lines)")
+            
+            # Execute all operations atomically
+            if phases_loaded > 0:
+                results = await pipe.execute()
+                success = all(results)
+                
+                if success:
+                    # Update session activity
+                    await self._update_session_activity(project_uid)
+                    
+                    logger.info(f"✅ Loaded {phases_loaded} phases from database to Redis for {project_uid}")
+                    return True
+                else:
+                    logger.error(f"❌ Failed to execute Redis pipeline for {project_uid}")
+                    return False
+            else:
+                logger.info(f"📭 No valid phase data found to load for {project_uid}")
+                return False
+            
+        except Exception as e:
+            logger.error(f"❌ Context loading from database failed for {project_uid}: {e}")
+            return False
+
     async def _fallback_get_phase_from_db(self, project_uid: str, phase: str) -> str:
         """Fallback: Get phase content from database when Redis fails"""
         try:
@@ -976,6 +1112,16 @@ class RedisMemoryService:
         except Exception as e:
             logger.error(f"Sync get_memory_stats failed: {e}")
             return {"error": str(e)}
+
+    def load_context_from_database_sync(self, project_uid: str) -> bool:
+        """Synchronous version of load_context_from_database for compatibility"""
+        try:
+            import asyncio
+            loop = asyncio.get_event_loop()
+            return loop.run_until_complete(self.load_context_from_database(project_uid))
+        except Exception as e:
+            logger.error(f"Sync load_context_from_database failed: {e}")
+            return False
 
     # =====================================
     # CLEANUP AND LIFECYCLE
