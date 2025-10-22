@@ -8,9 +8,46 @@ from datetime import datetime
 import time
 import asyncio
 
-from langchain.memory import ConversationBufferWindowMemory
 from langchain_core.messages import HumanMessage, AIMessage
 from langchain_anthropic import ChatAnthropic
+
+# Import memory from langchain-community for LangChain 0.3.x+
+try:
+    from langchain_community.chat_message_histories import ChatMessageHistory
+except ImportError:
+    from langchain_core.chat_history import BaseChatMessageHistory
+    from langchain_core.messages import BaseMessage
+    
+    class ChatMessageHistory(BaseChatMessageHistory):
+        def __init__(self):
+            self.messages: list[BaseMessage] = []
+        
+        def add_message(self, message: BaseMessage) -> None:
+            self.messages.append(message)
+        
+        def add_user_message(self, message: str) -> None:
+            self.add_message(HumanMessage(content=message))
+        
+        def add_ai_message(self, message: str) -> None:
+            self.add_message(AIMessage(content=message))
+        
+        def clear(self) -> None:
+            self.messages = []
+
+# Simple implementation of ConversationBufferWindowMemory
+class ConversationBufferWindowMemory:
+    """
+    Simple conversation buffer that keeps last k message pairs.
+    Compatible with LangChain 0.3.x where memory classes moved to langchain-community.
+    """
+    def __init__(self, k: int = 5, return_messages: bool = True, memory_key: str = "history"):
+        self.k = k
+        self.return_messages = return_messages
+        self.memory_key = memory_key
+        self.chat_memory = ChatMessageHistory()
+    
+    def clear(self) -> None:
+        self.chat_memory.clear()
 
 logger = logging.getLogger(__name__)
 # import services
