@@ -21,7 +21,7 @@ Date: October 2025
 """
 
 import asyncio
-import aioredis
+import redis.asyncio
 import json
 import logging
 import os
@@ -44,7 +44,11 @@ REDIS_HOST = os.getenv('REDIS_HOST', 'localhost')
 REDIS_PORT = int(os.getenv('REDIS_PORT', '6379'))
 REDIS_DB = int(os.getenv('REDIS_DB', '0'))
 REDIS_PASSWORD = os.getenv('REDIS_PASSWORD', '')
-REDIS_URL = f"redis://{'':'' if not REDIS_PASSWORD else f':{REDIS_PASSWORD}@'}{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
+# Construct Redis URL properly
+if REDIS_PASSWORD:
+    REDIS_URL = f"redis://:{REDIS_PASSWORD}@{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
+else:
+    REDIS_URL = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
 REDIS_MAX_CONNECTIONS = int(os.getenv('REDIS_MAX_CONNECTIONS', '100'))
 REDIS_CONNECTION_TIMEOUT = int(os.getenv('REDIS_CONNECTION_TIMEOUT', '5'))
 REDIS_RETRY_ATTEMPTS = int(os.getenv('REDIS_RETRY_ATTEMPTS', '3'))
@@ -105,8 +109,8 @@ class RedisConnectionManager:
     
     def __init__(self, config: RedisConnectionConfig):
         self.config = config
-        self.connection_pool: Optional[aioredis.ConnectionPool] = None
-        self.redis_client: Optional[aioredis.Redis] = None
+        self.connection_pool: Optional[redis.asyncio.ConnectionPool] = None
+        self.redis_client: Optional[redis.asyncio.Redis] = None
         self._is_connected = False
         self._connection_lock = asyncio.Lock()
         self._start_time = time.time()
@@ -124,18 +128,18 @@ class RedisConnectionManager:
                 
             try:
                 # Create connection pool with production settings
-                self.connection_pool = aioredis.ConnectionPool.from_url(
+                self.connection_pool = redis.asyncio.ConnectionPool.from_url(
                     self.config.url,
                     max_connections=self.config.max_connections,
                     retry_on_timeout=True,
                     socket_keepalive=self.config.socket_keepalive,
                     socket_keepalive_options=self.config.socket_keepalive_options or {},
                     socket_connect_timeout=self.config.connection_timeout,
-                    retry_on_error=[aioredis.BusyLoadingError, aioredis.ConnectionError]
+                    retry_on_error=[redis.asyncio.BusyLoadingError, redis.asyncio.ConnectionError]
                 )
                 
                 # Create Redis client
-                self.redis_client = aioredis.Redis(
+                self.redis_client = redis.asyncio.Redis(
                     connection_pool=self.connection_pool,
                     decode_responses=False  # We'll handle encoding manually for better control
                 )
@@ -175,12 +179,12 @@ class RedisConnectionManager:
         await self.redis_client.delete(test_key)
         logger.debug("🔍 Redis connection test passed")
     
-    async def get_client(self) -> aioredis.Redis:
+    async def get_client(self) -> redis.asyncio.Redis:
         """
         Get Redis client with automatic reconnection.
         
         Returns:
-            aioredis.Redis: Connected Redis client
+            redis.asyncio.Redis: Connected Redis client
             
         Raises:
             ConnectionError: If unable to establish connection after retries
@@ -249,10 +253,10 @@ class RedisConnectionManager:
 
 class RedisMemoryService:
     """
-    Production-ready Redis memory service with high performance, reliability,
-    and comprehensive error handling.
+    Unified Redis memory service that works both synchronously and asynchronously.
     
     This service provides:
+    - Single interface that works for both sync and async code
     - Drop-in replacement for LangChain memory
     - Automatic TTL-based cleanup
     - Background database persistence  
@@ -443,11 +447,18 @@ class RedisMemoryService:
             bool: True if operation successful
         """
         try:
-            # Validate required inputs
+            # Validate required inputs more gracefully
             if not project_uid:
                 raise ValueError("Project UID is required")
-            if not user_message or not ai_response:
-                raise ValueError("Both user_message and ai_response are required")
+            
+            # Handle None values gracefully like original memory service
+            user_message = user_message or ""
+            ai_response = ai_response or ""
+            
+            # Skip only if both are completely empty (no meaningful content)
+            if not user_message.strip() and not ai_response.strip():
+                logger.debug(f"Skipping add_conversation_turn - both messages are empty for {project_uid}")
+                return True
             
             client = await self.connection_manager.get_client()
             
@@ -530,10 +541,14 @@ class RedisMemoryService:
             if not project_uid or not phase:
                 raise ValueError("Project UID and phase are required")
                 
+            # Handle None values gracefully
+            user_message = user_message or ""
+            ai_response = ai_response or ""
+                
             client = await self.connection_manager.get_client()
             key = self._get_phase_key(project_uid, phase)
             
-            # Format new content
+            # Format new content (allow empty content for clearing)
             new_content = f"User: {user_message}\nAssistant: {ai_response}"
             
             # Atomic replace operation using pipeline
@@ -860,9 +875,9 @@ class RedisMemoryService:
                 }
                 
                 # This should be adapted based on your actual context_history_service implementation
-                # await context_history_service.save_context_phase(
-                #     project_uid, project_id, user_id, workspace_id, phase, context_data
-                # )
+                await context_history_service.save_context_phase(
+                    project_uid, project_id, user_id, workspace_id, phase, context_data
+                )
                 
                 return True
             
@@ -898,6 +913,70 @@ class RedisMemoryService:
         except Exception as e:
             logger.error(f"❌ Background DB save failed: {e}")
     
+    # =====================================
+    # SYNCHRONOUS COMPATIBILITY METHODS
+    # =====================================
+    
+    def get_phase_memory_sync(self, project_uid: str, phase: str) -> str:
+        """Synchronous version of get_phase_memory for compatibility"""
+        try:
+            import asyncio
+            loop = asyncio.get_event_loop()
+            return loop.run_until_complete(self.get_phase_memory(project_uid, phase))
+        except Exception as e:
+            logger.error(f"Sync get_phase_memory failed: {e}")
+            return ""
+    
+    def add_conversation_turn_sync(self, user_message: str, ai_response: str, **kwargs) -> bool:
+        """Synchronous version of add_conversation_turn for compatibility"""
+        try:
+            import asyncio
+            loop = asyncio.get_event_loop()
+            return loop.run_until_complete(self.add_conversation_turn(user_message, ai_response, **kwargs))
+        except Exception as e:
+            logger.error(f"Sync add_conversation_turn failed: {e}")
+            return False
+    
+    def replace_phase_memory_sync(self, **kwargs) -> bool:
+        """Synchronous version of replace_phase_memory for compatibility"""
+        try:
+            import asyncio
+            loop = asyncio.get_event_loop()
+            return loop.run_until_complete(self.replace_phase_memory(**kwargs))
+        except Exception as e:
+            logger.error(f"Sync replace_phase_memory failed: {e}")
+            return False
+    
+    def get_all_phases_memory_sync(self, project_uid: str) -> str:
+        """Synchronous version of get_all_phases_memory for compatibility"""
+        try:
+            import asyncio
+            loop = asyncio.get_event_loop()
+            return loop.run_until_complete(self.get_all_phases_memory(project_uid))
+        except Exception as e:
+            logger.error(f"Sync get_all_phases_memory failed: {e}")
+            return ""
+    
+    def clear_conversation_sync(self, project_uid: str = None) -> bool:
+        """Synchronous version of clear_conversation for compatibility"""
+        try:
+            import asyncio
+            loop = asyncio.get_event_loop()
+            return loop.run_until_complete(self.clear_conversation(project_uid))
+        except Exception as e:
+            logger.error(f"Sync clear_conversation failed: {e}")
+            return False
+    
+    def get_memory_stats_sync(self) -> dict:
+        """Synchronous version of get_memory_stats for compatibility"""
+        try:
+            import asyncio
+            loop = asyncio.get_event_loop()
+            return loop.run_until_complete(self.get_memory_stats())
+        except Exception as e:
+            logger.error(f"Sync get_memory_stats failed: {e}")
+            return {"error": str(e)}
+
     # =====================================
     # CLEANUP AND LIFECYCLE
     # =====================================
@@ -986,60 +1065,18 @@ async def get_redis_memory_service() -> RedisMemoryService:
 
 
 # =====================================
-# COMPATIBILITY LAYER
+# GLOBAL REDIS MEMORY SERVICE INSTANCE
 # =====================================
 
-class RedisMemoryCompatibility:
-    """
-    Compatibility layer to match existing memory_service interface.
-    This allows drop-in replacement of the existing LangChain memory service.
-    """
-    
-    def __init__(self):
-        self._redis_service: Optional[RedisMemoryService] = None
-    
-    async def _get_service(self) -> RedisMemoryService:
-        """Get Redis service instance"""
-        if not self._redis_service:
-            self._redis_service = await get_redis_memory_service()
-        return self._redis_service
-    
-    async def get_phase_memory(self, project_uid: str, phase: str) -> str:
-        """Compatible get_phase_memory method"""
-        service = await self._get_service()
-        return await service.get_phase_memory(project_uid, phase)
-    
-    async def add_conversation_turn(self, user_message: str, ai_response: str, **kwargs):
-        """Compatible add_conversation_turn method"""
-        service = await self._get_service()
-        return await service.add_conversation_turn(user_message, ai_response, **kwargs)
-    
-    async def replace_phase_memory(self, project_id: int, project_uid: str, phase: str, 
-                                 user_message: str, ai_response: str, **kwargs):
-        """Compatible replace_phase_memory method"""
-        service = await self._get_service()
-        return await service.replace_phase_memory(
-            project_id, project_uid, phase, user_message, ai_response, **kwargs
-        )
-    
-    async def get_all_phases_memory(self, project_uid: str) -> str:
-        """Compatible get_all_phases_memory method"""
-        service = await self._get_service()
-        return await service.get_all_phases_memory(project_uid)
-    
-    async def clear_conversation(self, project_uid: str = None):
-        """Compatible clear_conversation method"""
-        service = await self._get_service()
-        return await service.clear_conversation(project_uid)
-    
-    async def get_memory_stats(self) -> dict:
-        """Compatible get_memory_stats method"""
-        service = await self._get_service()
-        return await service.get_memory_stats()
+# Create global instance for easy import and use
+redis_memory_service_instance = None
 
-
-# Create compatibility instance for easy migration
-redis_memory_compat = RedisMemoryCompatibility()
+async def get_redis_memory_instance():
+    """Get the global Redis memory service instance"""
+    global redis_memory_service_instance
+    if not redis_memory_service_instance:
+        redis_memory_service_instance = await get_redis_memory_service()
+    return redis_memory_service_instance
 
 # Export main classes and functions
 __all__ = [
@@ -1047,9 +1084,8 @@ __all__ = [
     'RedisConnectionConfig', 
     'RedisConnectionManager',
     'RedisMemoryServiceFactory',
-    'RedisMemoryCompatibility',
     'get_redis_memory_service',
-    'redis_memory_compat',
+    'get_redis_memory_instance',
     'MemoryPhase'
 ]
 

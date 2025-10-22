@@ -77,3 +77,10 @@ cloudinary>=1.0.0
 
 # GitHub Secrets Encryption
 PyNaCl>=1.5.0
+
+
+# Redis - Python 3.11+ compatible (use redis-py async instead of aioredis)
+redis[hiredis]>=5.0.0
+orjson>=3.8.0
+psutil>=5.9.0
+asyncio-mqtt>=0.11.0

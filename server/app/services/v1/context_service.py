@@ -5,7 +5,7 @@ from app.prompts.v1.question_prompt import question_prompt
 from app.prompts.v1.web_search import web_search
 from app.prompts.v1.fallback_business_prompt import fallback_business_prompt
 from app.core.exceptions import AppException
-from app.services.v1.memory_service import memory_service, MemoryPhase
+from app.services.v1.redis_memory_service import get_redis_memory_instance, MemoryPhase
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
 import json
 import requests
@@ -48,9 +48,12 @@ class ContextService:
         try:           
             if isqa:
                 # Store QA answers in memory service (context history is handled automatically)
-                memory_service.add_conversation_turn(
+                qa_answers = questions or "No questions provided"
+                
+                memory_service = await get_redis_memory_instance()
+                await memory_service.add_conversation_turn(
                     user_message="QA Session Answers",
-                    ai_response=questions,
+                    ai_response=qa_answers,
                     project_uid=project_uid,
                     project_id=project_id,
                     user_id=user_id,
@@ -168,9 +171,13 @@ class ContextService:
             #     logger.info("ℹ️  No Cloudinary URLs available for replacement")
 
             # Store business context in BUSINESS phase (context history is handled automatically)
-            memory_service.add_conversation_turn(
-                user_message=f"Business Context: {user_prompt}",
-                ai_response=scraped_context_generated_context,
+            business_prompt = user_prompt or "Business context request"
+            business_context = scraped_context_generated_context or "No context generated"
+            
+            memory_service = await get_redis_memory_instance()
+            await memory_service.add_conversation_turn(
+                user_message=f"Business Context: {business_prompt}",
+                ai_response=business_context,
                 project_uid=project_uid,
                 project_id=project_id,
                 user_id=user_id,
@@ -297,10 +304,11 @@ class ContextService:
             logger.error(f"Error getting logo for {url}: {e}")
             return None
 
-    def get_project_context(self, project_uid: str, phase: str) -> str:
+    async def get_project_context(self, project_uid: str, phase: str) -> str:
         """Get context for specific phase"""
         try:
-            return memory_service.get_phase_memory(project_uid, phase)
+            memory_service = await get_redis_memory_instance()
+            return await memory_service.get_phase_memory(project_uid, phase)
         except Exception as e:
             logger.error(f"Error getting project context: {e}")
             return ""

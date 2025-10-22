@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y \
     chromium-driver \
     git \
     build-essential \
+    redis-server \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
 
@@ -56,8 +57,17 @@ EXPOSE 8000
 # Create startup script
 RUN echo '#!/bin/bash\n\
 set -e\n\
-echo "Checking for new migrations..."\n\
-alembic check || echo "Migration check complete"\n\
+echo "Starting Redis..."\n\
+redis-server --daemonize yes\n\
+echo "Waiting for Redis to be ready..."\n\
+for i in {1..30}; do\n\
+  if redis-cli ping >/dev/null 2>&1; then\n\
+    echo "✅ Redis is ready"\n\
+    break\n\
+  fi\n\
+  echo "⏳ Waiting for Redis... ($i/30)"\n\
+  sleep 1\n\
+done\n\
 echo "Running migrations..."\n\
 alembic upgrade head\n\
 echo "Starting application..."\n\

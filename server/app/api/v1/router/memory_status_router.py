@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from app.core.security import verify_token
-from app.services.v1.memory_service import memory_service, MemoryPhase
+from app.services.v1.redis_memory_service import get_redis_memory_instance, MemoryPhase
 from app.schemas.v1.memory_schemas import MemoryStatusResponse, ProjectMemoryStatus
 import logging
 import json
@@ -29,16 +29,20 @@ async def get_memory_status_by_project(
     try:
         logger.info(f"🔍 Getting memory status for project {project_uid} by user {current_user.get('username')}")
         
-        # Get memory status for all phases
-        business_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.BUSINESS)
-        qa_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.QA)
-        code_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.CODE)
+        # Get Redis memory service instance
+        memory_service = await get_redis_memory_instance()
         
-        # Get conversation history
-        conversation_history = memory_service.get_conversation_history(session_id=project_uid, project_uid=project_uid)
+        # Get memory status for all phases
+        business_memory = await memory_service.get_phase_memory(project_uid, MemoryPhase.BUSINESS)
+        qa_memory = await memory_service.get_phase_memory(project_uid, MemoryPhase.QA)
+        code_memory = await memory_service.get_phase_memory(project_uid, MemoryPhase.WEB)  # Using WEB instead of CODE
+        
+        # Get conversation history (using get_all_phases_memory)
+        all_context = await memory_service.get_all_phases_memory(project_uid)
+        conversation_history = {"history": all_context, "project_uid": project_uid}
         
         # Get general memory stats
-        memory_stats = memory_service.get_memory_stats()
+        memory_stats = await memory_service.get_memory_stats()
         
         # Prepare status data
         status_data = {
@@ -110,9 +114,10 @@ async def get_all_projects_memory_status(
                 project_uid = file_path.stem.replace("project_", "").replace("_status", "")
                 
                 # Get current memory status
-                business_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.BUSINESS)
-                qa_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.QA)
-                code_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.CODE)
+                memory_service = await get_redis_memory_instance()
+                business_memory = await memory_service.get_phase_memory(project_uid, MemoryPhase.BUSINESS)
+                qa_memory = await memory_service.get_phase_memory(project_uid, MemoryPhase.QA)
+                code_memory = await memory_service.get_phase_memory(project_uid, MemoryPhase.WEB)  # Using WEB instead of CODE
                 
                 project_status = {
                     "project_uid": project_uid,
@@ -133,13 +138,14 @@ async def get_all_projects_memory_status(
                 continue
         
         # Prepare combined status
+        memory_service = await get_redis_memory_instance()
         combined_status = {
             "timestamp": datetime.now().isoformat(),
             "requested_by": current_user.get('username'),
             "total_projects": len(projects_status),
             "active_projects": len([p for p in projects_status if p["status"] == "active"]),
             "projects": projects_status,
-            "memory_stats": memory_service.get_memory_stats()
+            "memory_stats": await memory_service.get_memory_stats()
         }
         
         # Save combined status to file if requested
