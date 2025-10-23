@@ -886,6 +886,30 @@ class VercelDeployer:
         except Exception as e:
             raise VercelAPIError(f"Failed to list projects: {e}")
 
+    def deploy_vercel_project(self, project_name, repo_id, branch):
+        """
+        Deploy a Vercel project by project name, repository ID, and branch.
+        
+        Args:
+            project_name: Name of the Vercel project
+            repo_id: Repository ID linked to the project
+            branch: Git branch to deploy"""
+        payload = {
+                "name": project_name,
+                "target": "production",
+                "gitSource": {
+                    "type": "github",   # or "gitlab" / "bitbucket"
+                    "repoId": repo_id,  # must be URL-encoded (e.g. "myuser%2Fmyrepo")
+                    "ref": branch
+                }
+            }
+
+        response = self._make_request("POST", f"/v13/deployments", payload)
+        deployment_id = response.get("id")
+        deployment_url = response.get("url")
+        return {"deployment_id": deployment_id, "deployment_url": deployment_url}
+
+            
     def deploy(
         self,
         project_name: str,

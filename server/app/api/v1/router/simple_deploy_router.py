@@ -80,24 +80,47 @@ async def publish_to_production(
         
         logger.info(f"Git merge successful for project {project_uid}")
         
-        # Step 3: Deploy to Vercel
-        project_path = STATIC_FILES_PATH / project_uid
+        # Step 3: Deploy to Vercel using deploy_vercel_project
+        vercel_project_name = f"{GITHUB_REPO_PREFIX}{project_uid}"
         
         try:
-            result = vercel_deployer.deploy(
-                repo_path=project_path,
-                project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
-                target="production",
-                framework="nextjs",
-                root_directory="client",
-                wait_for_completion=True
-            )
-        # TOD O:
-        #we need to change back to original branch for the repo
-        #                repo.heads[original_branch].checkout()
-
-            logger.info(f"Vercel deployment result for project {project_uid}: {result.get('status')}")
+            # Get repo_id from Vercel project
+            git_info = vercel_deployer.get_project_git_info(vercel_project_name)
             
+            if not git_info or not git_info.get("repoId"):
+                logger.error(f"Could not get repo_id for project {project_uid}")
+                raise HTTPException(
+                    status_code=500,
+                    detail="GitHub repository not linked to Vercel project. Please link the repository first."
+                )
+            
+            repo_id = git_info.get("repoId")
+            logger.info(f"Deploying to Vercel with repo_id: {repo_id}")
+            
+            # Deploy using deploy_vercel_project
+            result = vercel_deployer.deploy_vercel_project(
+                project_name=vercel_project_name,
+                repo_id=repo_id,
+                branch="main"
+            )
+            
+            logger.info(f"Vercel deployment created for project {project_uid}: deployment_id={result.get('deployment_id')}")
+            
+            # Wait for deployment to complete
+            deployment_id = result.get("deployment_id")
+            if deployment_id:
+                logger.info(f"Waiting for deployment {deployment_id} to complete...")
+                deployment_status_result = vercel_deployer.wait_for_deployment(deployment_id, timeout=600)
+                deployment_status = deployment_status_result.get("status")
+                deployment_url = deployment_status_result.get("url")
+            else:
+                raise HTTPException(
+                    status_code=500,
+                    detail="Deployment created but no deployment ID returned"
+                )
+            
+        except HTTPException:
+            raise
         except Exception as deploy_error:
             logger.error(f"Vercel deployment failed for project {project_uid}: {str(deploy_error)}")
             raise HTTPException(
@@ -106,9 +129,6 @@ async def publish_to_production(
             )
         
         # Step 4: Validate deployment result
-        deployment_status = result.get("status")
-        deployment_url = result.get("final_url") or result.get("url")
-        
         if not deployment_status:
             raise HTTPException(
                 status_code=500,
@@ -185,7 +205,7 @@ async def publish_to_production(
             "merge_status": merge_result.get("message", "Merged successfully"),
             "deployment_status": deployment_status,
             "production_url": deployment_url,
-            "deployment_id": result.get("deployment_id"),
+            "deployment_id": deployment_id,
             "commit_hash": merge_result.get("commit_hash"),
             "message": success_message
         }
