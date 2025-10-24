@@ -159,6 +159,9 @@ class Settings(BaseSettings):
     vercel_token: str = Field(..., env="VERCEL_TOKEN")
     vercel_team_id: str = Field(VERCEL_TEAM_ID, env="VERCEL_TEAM_ID")
 
+    # Environment and docs access control  
+    environment: str = Field(..., env="ENVIRONMENT")
+
 settings = Settings()
 print("=" * 100)
 print("ALL SETTINGS:")

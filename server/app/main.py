@@ -4,9 +4,10 @@ from pathlib import Path
 server_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(server_root))
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 from .helper.auth import JWTMiddleware
 from .api.v1.router.health_router import router as health_router
 from .api.v1.router.generate_router import router as generate_router
@@ -32,6 +33,7 @@ from .core.exceptions import (
     app_exception_handler,
     global_exception_handler,
 )
+from fastapi.exceptions import HTTPException
 from .middleware.request_id import RequestIDMiddleware, LoggingContextFilter
 import logging
 import uvicorn
@@ -58,17 +60,66 @@ logger = logging.getLogger(__name__)
 
 
 
+# Configure documentation URLs based on environment
+def get_docs_config():
+    """Configure documentation URLs based on environment."""
+    if settings.environment.lower() == "prod":
+        # Completely disable docs in production
+        return {
+            "docs_url": None,
+            "redoc_url": None,
+            "openapi_url": None
+        }
+    else:
+        # Enable docs for dev environments (will be IP-restricted via middleware)
+        return {
+            "docs_url": "/docs",
+            "redoc_url": "/redoc",
+            "openapi_url": "/openapi.json"
+        }
+
 # Create FastAPI app
+docs_config = get_docs_config()
 app = FastAPI(
     title=settings.app_name,
     description="AI-powered website builder backend",
     version="1.0.0",
-    debug=settings.debug,
+    debug=settings.debug and settings.environment.lower() != "prod",  # Disable debug in production
+    **docs_config
 )
 
 # Ensure app/static directory exists before mounting
 os.makedirs("app/static", exist_ok=True)
 app.mount("/preview", StaticFiles(directory="app/static", html=True), name="preview")
+
+# Simple docs access control middleware
+@app.middleware("http")
+async def restrict_docs_access(request: Request, call_next):
+    """Simple middleware to restrict documentation access based on environment"""
+    path = request.url.path
+    protected_paths = {"/docs", "/redoc", "/openapi.json"}
+    
+    if path in protected_paths:
+        # Production: Block all access
+        if settings.environment.lower() == "prod":
+            correlation_id = getattr(request.state, "request_id", None)
+            logger.warning(f"❌ Documentation access blocked in production for path: {path}")
+            
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "error": {
+                        "code": "DOCS_DISABLED",
+                        "message": "Documentation disabled in production",
+                        "request_id": correlation_id,
+                    }
+                },
+            )
+        
+        # For all other environments (dev, staging, local), allow access
+        logger.info(f"🔍 Docs access allowed for environment: {settings.environment}")
+    
+    return await call_next(request)
 
 # Add middleware
 app.add_middleware(RequestIDMiddleware)
@@ -120,6 +171,13 @@ app.include_router(project_snapshot_router)
 async def startup():
     """Initialize application resources on startup"""
     logger.info("🚀 Vibe Coder API starting up")
+    
+    # Log docs access config
+    env = settings.environment.lower()
+    if env == "prod":
+        logger.info("📖 Docs: DISABLED")
+    else:
+        logger.info("📖 Docs: ENABLED")
     
     # Initialize database
     try:
