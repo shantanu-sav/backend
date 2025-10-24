@@ -2,10 +2,9 @@
 fastapi==0.104.1
 uvicorn[standard]==0.24.0
 pydantic==2.8.0
-pydantic-settings==2.4.0
+pydantic-settings>=2.4.0
 python-jose[cryptography]==3.3.0
 python-multipart==0.0.6
-python-dotenv==1.0.0
 httpx==0.25.2
 PyJWT==2.8.0
 GitPython==3.1.0
@@ -23,7 +22,7 @@ langchain-openai==0.3.32
 langchain-text-splitters==0.3.11
 langsmith==0.4.21
 # AI API Dependencies
-openai==1.0.0
+openai>=1.0.0
 # Development Tools
 flake8==6.1.0
 mypy==1.12.0
@@ -70,6 +69,5 @@ yarl==1.20.1
 # Screenshot and image processing dependencies
 Pillow==10.0.0
 PyPDF2==1.26.0
-cloudinary==1.0.0
 # GitHub Secrets Encryption
 PyNaCl==1.5.0
