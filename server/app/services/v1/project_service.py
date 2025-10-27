@@ -5,12 +5,14 @@ from fastapi import HTTPException, status
 import re
 from typing import Optional, List, Tuple
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import and_, or_, func
+from sqlalchemy import and_, or_, func, text
 from fastapi import HTTPException
 from app.models.project import Project, ProjectGeneration, ProjectStatus, GenerationStatus
 from app.models.workspace import Workspace
 from app.models.user import User
+from app.models.deployment import Deployment, DeploymentStatus
 from app.services.v1.user_service import UserService
+from app.core.constants import MAX_PROJECTS_PER_USER, MAX_REQUESTS_PER_PROJECT
 from app.schemas.v1.project import (
     ProjectCreate, 
     ProjectCreateInitialize,
@@ -32,8 +34,26 @@ class ProjectService:
     def create_project(self, project_data: ProjectCreateInitialize, user_info: dict, initialize: bool = False) -> Project:
         """Create a new project"""
         # user current_user, to get user_id
-        creator_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
+        if not user_info:
+            raise HTTPException(status_code=401, detail="Authentication required")
+        
+        user = UserService(self.db).get_user_from_user_info(user_info=user_info)
+        creator_id = user.id
         logging.info(f"creator_id: {creator_id}")
+        
+        # Check project limit per user (20 projects max)
+        user_project_count = self.db.query(Project).filter(
+            and_(
+                Project.creator_id == creator_id,
+                Project.is_deleted == False
+            )
+        ).count()
+        
+        if user_project_count >= MAX_PROJECTS_PER_USER:
+            raise HTTPException(
+                status_code=429, 
+                detail=f"Project limit exceeded. Maximum {MAX_PROJECTS_PER_USER} projects allowed per user."
+            )
         # Check if workspace exists and user has access
         workspace = self.db.query(Workspace).filter(Workspace.id == project_data.workspace_id).first()
         if not workspace:
@@ -161,7 +181,8 @@ class ProjectService:
         
         query = self.db.query(Project).options(
             joinedload(Project.workspace),
-            joinedload(Project.creator)
+            joinedload(Project.creator),
+            joinedload(Project.deployments)
         )
         user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
         logging.info(f"user_id only: {user_id}")
@@ -178,6 +199,9 @@ class ProjectService:
                 # we need to list projects of Member as well.
             )
         )
+        
+        # Always join with deployments table to include deployment status
+        query = query.join(Deployment, Project.id == Deployment.project_id)
         
         # Apply filters
         if filters:
@@ -215,6 +239,9 @@ class ProjectService:
             if filters.tags:
                 for tag in filters.tags:
                     query = query.filter(Project.tags.contains([tag]))
+            
+            # Always filter to show only deployed projects
+            query = query.filter(Deployment.status == DeploymentStatus.DEPLOYED)
         
         # Order by updated_at desc BEFORE pagination
         query = query.order_by(Project.updated_at.desc())
@@ -542,6 +569,64 @@ class ProjectService:
             cleaned_name = cleaned_name[:100].rsplit(' ', 1)[0]  # Cut at word boundary
         
         return cleaned_name if cleaned_name else "Generated Project"
+    
+    def check_and_increment_request_count(self, project_uid: str, user_id: int) -> Project:
+        """Check if project has reached request limit and increment count if allowed - OPTIMIZED VERSION"""
+        
+        # Single atomic operation with all checks combined - FASTEST approach
+        result = self.db.execute(
+            text("""
+            UPDATE projects p
+            SET requests_count = requests_count + 1,
+                updated_at = CURRENT_TIMESTAMP
+            FROM workspaces w
+            WHERE p.project_uid = :project_uid 
+            AND p.workspace_id = w.id
+            AND p.is_deleted = false
+            AND p.requests_count < :max_requests
+            AND (p.creator_id = :user_id OR w.owner_id = :user_id)
+            RETURNING p.id, p.name, p.requests_count, p.project_uid, p.workspace_id, p.creator_id
+            """),
+            {
+                "project_uid": project_uid,
+                "user_id": user_id,
+                "max_requests": MAX_REQUESTS_PER_PROJECT
+            }
+        )
+        
+        row = result.fetchone()
+        
+        if not row:
+            # Determine specific failure reason with minimal queries
+            project_check = self.db.execute(
+                text("""
+                SELECT p.requests_count, p.creator_id, w.owner_id, p.is_deleted
+                FROM projects p
+                LEFT JOIN workspaces w ON p.workspace_id = w.id
+                WHERE p.project_uid = :project_uid
+                """),
+                {"project_uid": project_uid}
+            ).fetchone()
+            
+            if not project_check:
+                raise HTTPException(status_code=404, detail="Project not found")
+            
+            if project_check.is_deleted:
+                raise HTTPException(status_code=404, detail="Project not found")
+                
+            if project_check.creator_id != user_id and project_check.owner_id != user_id:
+                raise HTTPException(status_code=403, detail="Access denied")
+                
+            if project_check.requests_count >= MAX_REQUESTS_PER_PROJECT:
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Request limit exceeded. Maximum {MAX_REQUESTS_PER_PROJECT} requests allowed per project."
+                )
+        
+        self.db.commit()
+        
+        # Return updated project object (fetch minimal data)
+        return self.get_project_by_uuid_and_user_id(project_uid, user_id)
     
     def get_project_domains(self, project_uid: str, user_info: dict) -> Optional[list]:
         """Get domains for a project by UID with access control"""

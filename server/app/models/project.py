@@ -94,6 +94,9 @@ class Project(Base):
     # Soft delete flag
     is_deleted = Column(Boolean, default=False, nullable=False)  # Soft delete boolean flag
     
+    # Request tracking for quota limits
+    requests_count = Column(Integer, default=0, nullable=False)  # Track generation requests
+    
     # Relationships
     workspace = relationship("Workspace", back_populates="projects")
     creator = relationship("User", back_populates="projects")

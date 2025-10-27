@@ -1,16 +1,22 @@
 import asyncio
 import json
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import AsyncGenerator, List
 import time
+import copy
+
+from app.core.constants import GITHUB_REPO_PREFIX
+
 
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage
 from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.model_manager import ModelManager
+from app.utils.file_upload import FileUploadUtils
 #deployment imports
 from deployment.deploy import ReactNodeDeployer
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
@@ -32,6 +38,7 @@ from app.services.v1.project_service import ProjectService
 #import models
 from app.models.project import Project
 from app.models.files_upload import FileUpload
+from app.models.deployment import Deployment, DeploymentStatus
 
 # Import database service
 from app.services.v1.project_database_service import project_database_service
@@ -42,7 +49,13 @@ from deployment.code_utils import copy_inspector_js
 logger = logging.getLogger(__name__)
 
 # Import constants from shared module
-from app.core.constants import STATIC_FILES_PATH, MAX_FILE_SIZE_BYTES, ALLOWED_FILE_EXTENSIONS
+from app.core.constants import (
+    STATIC_FILES_PATH, 
+    MAX_FILE_SIZE_BYTES, 
+    ALLOWED_FILE_EXTENSIONS,
+    MAX_UPLOADED_FILE_SIZE_BYTES,
+    SSE_HEARTBEAT_INTERVAL
+)
 from app.core.config import settings
 
 class SSECallbackHandler(AsyncCallbackHandler):
@@ -70,6 +83,27 @@ class StreamingService:
     # Thread-safe session tracking for cleanup
     _session_access = {}  # session_key -> last_access_time
     _session_lock = threading.Lock()  # Thread safety for session tracking
+    
+    @staticmethod
+    def _should_send_heartbeat(last_heartbeat: float, interval: int = SSE_HEARTBEAT_INTERVAL) -> bool:
+        """Check if it's time to send a heartbeat"""
+        return time.time() - last_heartbeat >= interval
+    
+    @staticmethod
+    async def _send_heartbeat(project_uid: str, status: str = "active") -> tuple[str, float]:
+        """Send a heartbeat event and return the event data and new timestamp"""
+        current_time = time.time()
+        heartbeat_event = {
+            "event": "ping",
+            "data": {
+                "timestamp": int(current_time),
+                "project_uid": project_uid,
+                "status": status
+            }
+        }
+        event_data = f"data: {json.dumps(heartbeat_event)}\n\n"
+        logger.debug(f"💓 Heartbeat sent for {project_uid} ({status})")
+        return event_data, current_time
     
     # Simple session tracking for cleanup
     @classmethod
@@ -107,10 +141,11 @@ class StreamingService:
         selected_element: dict = None,
         workspace_id: int = None,
         db = None,
-        files = None
+        files = None,
+        errors = None  # dict: {"message": str, "retry_count": int}
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
-        
+                
         # Track session and do simple cleanup
         if project_uid:
             StreamingService._track_session(project_uid)
@@ -124,6 +159,14 @@ class StreamingService:
         files_context = ""  # Load files context
         logger.info(f"Stream: User ID {user_id} | Model: {model} | Project: {project_uid} | Chat: {ischat} | len(files): {len(files)}")
 
+        # Load or create context memory - properly initialize with memory key
+        if project_uid:
+            memory_key = memory_service._sanitize_memory_key(project_uid)
+            langchain_memory = memory_service._get_or_create_langchain_memory(memory_key)
+            logger.info(f"✅ Memory initialized for project {project_uid} with {len(langchain_memory.chat_memory.messages)} existing messages")
+        else:
+            logger.warning("⚠️ No project_uid provided for memory initialization")
+
         if len(files) > 0:
             project_service = ProjectService(db)
             project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
@@ -131,6 +174,27 @@ class StreamingService:
             # Get file records using project_id and file_ids
             file_records = FileUpload.get_files_by_project_and_file_ids(db, project.id, files)
             logger.info(f"Loading {len(file_records)} uploaded files for project {project_uid}")
+
+            # Validation: Check file content sizes (1MB max per file)
+            for file_record in file_records:
+                is_valid, error_message = FileUploadUtils.validate_file_size(file_record, MAX_UPLOADED_FILE_SIZE_BYTES)
+                
+                if not is_valid:
+                    error_event = {
+                        "event": "error",
+                        "data": {
+                            "message_id": "file_validation_error",
+                            "content": error_message,
+                            "is_done": True,
+                            "error": True,
+                            "ischat": ischat,
+                            "project_uid": project_uid
+                        }
+                    }
+                    yield f"data: {json.dumps(error_event)}\n\n"
+                    return
+                    
+            logger.info(f"File size validation passed for {len(file_records)} files")
 
             if file_records:
                 files_context = "UPLOADED FILES CONTEXT:\n\n"
@@ -165,21 +229,20 @@ class StreamingService:
                             files_context += f"📝 CONTENT: No text content available\n\n"
                 
                 logger.info(f"📄 Loaded {len(file_records)} uploaded files for project {project_uid}")
+                # add files context to memory as FILES phase
+                logger.info(f"prompt from the user: {prompt}   | files_context: {files_context}")
+                memory_service.add_conversation_turn(
+                                            user_message=prompt,
+                                            ai_response=files_context,
+                                            project_uid=project_uid,
+                                            project_id=project.id,
+                                            user_id=user_id,
+                                            workspace_id=workspace_id,
+                                            phase=MemoryPhase.FILES
+                                        )
+                logger.info(f"💾 Added FILES context for {project_uid} - uploaded files auto-saved")
             else:
-                logger.warning(f"⚠️ No file records found for project {project.id} with file IDs: {files}")
-
-            # add files context to memory as FILES phase
-            logger.info(f"prompt from the user: {prompt}   | files_context: {files_context}")
-            memory_service.add_conversation_turn(
-                                        user_message=prompt,
-                                        ai_response=files_context,
-                                        project_uid=project_uid,
-                                        project_id=project.id,
-                                        user_id=user_id,
-                                        workspace_id=workspace_id,
-                                        phase=MemoryPhase.FILES
-                                    )
-            logger.info(f"💾 Added FILES context for {project_uid} - uploaded files auto-saved")
+                logger.warning(f"⚠️ No file records found for project {project.id} with file IDs: {files}") 
         # Initialize the deployer with error handling
         try:
             deployer = ReactNodeDeployer()
@@ -197,13 +260,20 @@ class StreamingService:
                 try:                   
                     # Fast single check: WEB phase first
                     web_context = memory_service.get_phase_memory(project_uid, MemoryPhase.WEB)
+                    chat_context = memory_service.get_phase_memory(project_uid, MemoryPhase.CHAT)
 
-                    if web_context.strip():
-                        # WEB exists - use it (fastest path)
-                        context = web_context
-                        logger.info(f"🌐 Using WEB context for {project_uid}")
+                    if web_context.strip() or chat_context.strip():
+                        # WEB or CHAT exists - combine them (fastest path)
+                        context_parts = []
+                        if web_context.strip():
+                            context_parts.append(f"[WEB CONTEXT]\n{web_context}")
+                        if chat_context.strip():
+                            context_parts.append(f"[CHAT CONTEXT]\n{chat_context}")
+                        
+                        context = "\n\n".join(context_parts)
+                        logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
-                        # WEB doesn't exist - get all phases at once
+                        # Neither WEB nor CHAT exists - get all phases at once
                         context = memory_service.get_all_phases_memory(project_uid)
                         logger.info(f"🔄 Using all phases for {project_uid}")
 
@@ -247,10 +317,43 @@ class StreamingService:
                 if files_context:
                     combined_context = f"{combined_context}\n\n{files_context}" if combined_context else files_context
                 
+                # Add user-reported errors to context if provided
+                if errors and isinstance(errors, dict):
+                    error_message = errors.get("message", "").strip()
+                    retry_count = errors.get("retry_count", 0)
+                    
+                    # Validate retry count (max 3 retries)
+                    if retry_count > 3:
+                        logger.warning(f"⚠️ Retry count {retry_count} exceeds maximum of 3 for project {project_uid}")
+                        error_event = {
+                            "event": "max_retries_exceeded",
+                            "data": {
+                                "project_uid": project_uid,
+                                "error": "Maximum retry attempts (3) exceeded",
+                                "retry_count": retry_count,
+                                "is_done": True
+                            }
+                        }
+                        yield f"data: {json.dumps(error_event)}\n\n"
+                        return
+                    
+                    if error_message:
+                        retry_info = f" (Retry {retry_count}/3)" if retry_count > 0 else ""
+                        error_section = f"IMMEDIATE ISSUES TO RESOLVE{retry_info}:\n{error_message}\nAND UPDATE REQUIRED FILES ONLY"
+                        
+                        if combined_context:
+                            combined_context = f"{combined_context}\n\n{error_section}"
+                        else:
+                            combined_context = error_section
+                
                 full_prompt = StaticPromptHandler.get_system_prompt(prompt, context=combined_context)
                 logger.info(f"🚀 Using implementation mode for project {project_uid} with context, existing files, and uploaded files")
             
             logger.info(f"🚀 Starting generation for project {project_uid} | Chat: {ischat}")
+            
+            # Send initial connection heartbeat
+            initial_heartbeat, _ = await StreamingService._send_heartbeat(project_uid, "connected")
+            yield initial_heartbeat
             
             # Initialize LLM with streaming using model manager
             if model.lower() == "claude":
@@ -272,6 +375,10 @@ class StreamingService:
                 llm.ainvoke([HumanMessage(content=full_prompt)])
             )
             project_path = None
+            
+            # Heartbeat tracking for keep-alive
+            last_heartbeat = time.time()
+            
             # Generic streaming loop
             while True:
                 try:
@@ -281,6 +388,13 @@ class StreamingService:
                         logger.debug(f"🔹 Token: Event")
                         # Accumulate AI response content for memory (for both chat and implementation modes)
                         ai_response_content += event["content"]
+                        
+                        # Send heartbeat during active streaming if needed
+                        if StreamingService._should_send_heartbeat(last_heartbeat):
+                            heartbeat_data, last_heartbeat = await StreamingService._send_heartbeat(
+                                project_uid, "streaming"
+                            )
+                            yield heartbeat_data
                         
                         # In chat mode, skip artifact parsing since we don't want file generation
                         if ischat:
@@ -352,8 +466,6 @@ class StreamingService:
                             logger.info("✅ Generation complete - get_final_result")
                             # Implementation mode - generate and save files
                             final_result = parser.get_final_result()
-
-                            logger.info(f"✅ Generation complete - processing artifacts: {final_result}")
                             
                             # Save artifact files to project folder (not streamed)
                             files_saved = 0
@@ -388,7 +500,14 @@ class StreamingService:
                         break
                         
                 except asyncio.TimeoutError as e:
-                    logger.info("✅ Generation task  - EXITING LOOP", exc_info=True)
+                    # Send heartbeat during idle periods to keep connection alive
+                    if StreamingService._should_send_heartbeat(last_heartbeat):
+                        heartbeat_data, last_heartbeat = await StreamingService._send_heartbeat(
+                            project_uid, "Timeout-processing"
+                        )
+                        yield heartbeat_data
+                    
+                    # Check if generation task is complete
                     if generation_task.done():
                         logger.info("✅ Generation task completed BREAKING")
                         result = generation_task.result()
@@ -432,7 +551,33 @@ class StreamingService:
             parser.finalize_chat_history()
             
             logger.info("🔚 Stream generation finished")
-            logger.info(f"Preview process started for project {project_uid} {project_path}")
+            
+            # Skip all deployment/preview logic in chat mode
+            if ischat:
+                try:
+                    logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
+                    memory_service.clear_conversation(project_uid=project_uid)
+                    logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
+                except Exception as e:
+                    logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
+                # Send final done event for chat mode
+                final_done_event = {
+                    "event": "done",
+                    "data": {
+                        "message": "Chat consultation completed",
+                        "is_done": True,
+                        "ischat": True,
+                        "project_uid": project_uid
+                    }
+                }
+                yield f"data: {json.dumps(final_done_event)}\n\n"
+                return  # Exit early, skip all deployment logic
+            
+            # Only proceed with preview/deployment if we have a valid project path (i.e., files were generated)
+            if project_path:
+                logger.info(f"🚀 Preview process started for project {project_uid} {project_path}")
+            else:
+                logger.info(f"⚠️ No project path available for {project_uid} - skipping preview/deployment (no artifacts generated)")
 
             result = None  # Initialize result variable
             app_url = None  # Initialize app_url variable
@@ -445,7 +590,7 @@ class StreamingService:
                 logger.info(f"Deploying project {project_uid} from {project_path}")
 
                 vercel_result = verceldeployer.deploy(
-                            project_name=f"vibe-{project_uid}",
+                            project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
                             repo_path=project_path,
                             target="preview",  # Use the custom or standard target
                             framework="nextjs",
@@ -463,7 +608,6 @@ class StreamingService:
                     #     logger.info(f"✅ Deployment successful for {project_uid}")
                     #     app_url = copy.deepcopy(result['urls']['app_url'])
 
-                import copy
                 logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
                 if vercel_result and vercel_result['status'] == 'READY':
                     logger.info(f"✅ Deployment successful for {project_uid}")
@@ -471,6 +615,14 @@ class StreamingService:
                     domains = vercel_result.get('domains', [])
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
                     logger.info(f"✅ Preview URL for {project_uid}: {app_url}")
+
+                    # Clear LangChain memory after successful deployment
+                    try:
+                        logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
+                        memory_service.clear_conversation(project_uid=project_uid)
+                        logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
+                    except Exception as e:
+                        logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
 
                     # Take screenshot silently in background (non-blocking)
                     try:
@@ -480,12 +632,38 @@ class StreamingService:
                         logger.error(f"Failed to start background screenshot task for {project_uid}: {e}")
 
                 else:
-                    logger.error(f"❌ Deployment failed for {project_uid}: {vercel_result}")
+                    logger.error(f"❌ Vercel deployment failed for {project_uid}: {vercel_result}")
+                    
+                    # Use build errors that are already included in vercel_result by wait_for_deployment
+                    error_logs = vercel_result.get("build_errors") if vercel_result else None
+                    
+                    # If no build errors in vercel_result, create a basic error message
+                    if not error_logs:
+                        status = vercel_result.get('status', 'UNKNOWN') if vercel_result else 'NO_RESULT'
+                        error_logs = f"Final deployment status: {status}"
+                    
+                    # Send detailed failure event with actual build errors
+                    failure_event = {
+                        "event": "deployment_failed", 
+                        "data": {
+                            "error_logs": error_logs
+                        }
+                    }
+                    yield f"data: {json.dumps(failure_event)}\n\n"
             else:
                 logger.error(f"❌ Deployment failed: No project Path for {project_uid}")
+                
+                # Send generic failure event for missing project path
+                failure_event = {
+                    "event": "deployment_failed",
+                    "data": {
+                        "error_logs": "deployment_failed - no error logs available"
+                    }
+                }
+                yield f"data: {json.dumps(failure_event)}\n\n"
 
-            #update the project table with preview url if deployment successful
-            if project_uid and project_path:
+            # Update the project table with preview URL if deployment successful
+            if project_uid and project_path and app_url:
                 try:
                     logger.info(f"Updating project {project_uid} with preview URL with {user_id}")
                     
@@ -494,11 +672,20 @@ class StreamingService:
                     if project is None:
                         raise ValueError(f"Project with UID {project_uid} not found for user {user_id}")
                     
-                    # Update preview URL in project table
-                    project.preview_url = app_url
-                    db.commit()
-                    
+                    # Update preview URL and deployment status
+                    deployment = db.query(Deployment).filter(Deployment.project_id == project.id).first()
+                    if vercel_result and vercel_result['status'] == 'READY':
+                        project.preview_url = app_url
+                        if deployment:
+                            deployment.status = DeploymentStatus.DEPLOYED
+                            deployment.deployed_url = app_url
+                        logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
+                    else:
+                        if deployment:
+                            deployment.status = DeploymentStatus.FAILED
+                            
                     logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
+                    db.commit()
 
                 except Exception as e:
                     logger.error(f"Failed to update project for preview URL update: {e}")
@@ -724,15 +911,15 @@ class StreamingService:
                 return ""
             
             files_context = "EXISTING PROJECT FILES (for reference and updates):\n\n"
-            
+            files_folder = "files"
+    
             # Get all files recursively
             for file_path in project_path.rglob("*"):
                 if file_path.is_file() and not file_path.name.startswith('.'):
                     relative_path = file_path.relative_to(project_path)
                     
-                    # Skip files in the 'files' directory
-                    if str(relative_path).startswith('files' + ('\\' if '\\' in str(relative_path) else '/')):
-                        logger.info(f"Skipping file in files directory: {relative_path}")
+                    # Skip all files in the 'files' directory completely
+                    if relative_path.parts[0] == files_folder:
                         continue
                         
                     logger.info(f"Processing file: {relative_path}")
@@ -754,11 +941,6 @@ class StreamingService:
                         logger.warning(f"Could not read file {file_path}: {e}")
             
             logger.info(f"Loaded existing files context for project {project_uid}")
-            return files_context
-            
-        except Exception as e:
-            logger.error(f"Error getting existing files for project {project_uid}: {e}")
-            return ""
             return files_context
             
         except Exception as e:

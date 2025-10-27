@@ -8,17 +8,20 @@ from datetime import datetime
 from typing import Dict, Optional, List
 from pathlib import Path
 from sqlalchemy.orm import Session
+from app.core.config import settings
+from deployment.vcl.robust_vercel_deployer import VercelDeployer
+from app.core.constants import GITHUB_REPO_PREFIX
 
 #import models
 from app.models.snapshot import ProjectSnapshot, SnapshotStatus, SnapshotTrigger
 from app.models.project import Project
 from app.models.chat_history import ChatHistory
+from app.models.deployment import Deployment, DeploymentStatus
 
 #import services
 from app.services.v1.github_service import github_service
 from app.services.v1.memory_service import memory_service
-from deployment.vcl.robust_vercel_deployer import VercelDeployer
-from app.core.config import settings
+from app.services.v1.context_history_service import context_history_service
 
 from app.core.constants import STATIC_FILES_PATH
 
@@ -616,11 +619,23 @@ class ProjectSnapshotService:
                 try:
                     context_data = snapshot.context.get('context', '')
                     if context_data:
-                        # Clear existing memory (this will be restored via chat history)
-                        # memory_service.clear_conversation(project_uid)
-                        # context_restored = True
-                        logger.info(f"✅ CHECKPOINT 3 SUCCESS: Context preparation completed (will be restored via chat history)")
-                        context_restored = True
+                        # 1. Load context directly into LangChain memory using new method
+                        context_restored = memory_service.load_context_json_to_memory(project_uid, snapshot.context)
+
+                        # Save context phases to database
+                        try:
+                            await context_history_service.restore_context_from_snapshot(
+                                project_uid=project_uid,
+                                project_id=project_id,
+                                user_id=user_id,
+                                workspace_id=workspace_id,
+                                snapshot_context=snapshot.context
+                            )
+                            logger.info(f"📦 CHECKPOINT 3 DATABASE: Context phases restored to context_history table")
+                        except Exception as db_error:
+                            logger.warning(f"⚠️ CHECKPOINT 3 DATABASE WARNING: Failed to restore context to database: {db_error}")
+                        
+                        logger.info(f"✅ CHECKPOINT 3 SUCCESS: Context restored to LangChain memory and database: {context_restored}")
                     else:
                         logger.info(f"ℹ️ CHECKPOINT 3 SKIPPED: No context data in snapshot")
                 except Exception as e:
@@ -706,7 +721,7 @@ class ProjectSnapshotService:
                     # Deploy project (same as streaming service)
                     project_path = Path(STATIC_FILES_PATH) / project_uid
                     vercel_result = vercel_deployer.deploy(
-                        project_name=f"vibe-{project_uid}",
+                        project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
                         repo_path=project_path,
                         target="preview",
                         framework="nextjs",
@@ -717,16 +732,27 @@ class ProjectSnapshotService:
                     if vercel_result and vercel_result['status'] == 'READY':
                         deployed_url = vercel_result['final_url']
                         
-                        # Update project preview URL (same as streaming service)
+                        # Update project preview URL and deployment status
                         project = self.db.query(Project).filter(Project.id == project_id).first()
                         if project:
                             project.preview_url = deployed_url
-                            self.db.flush()  # Flush but don't commit yet
+                            deployment = self.db.query(Deployment).filter(Deployment.project_id == project.id).first()
+                            if deployment:
+                                deployment.status = DeploymentStatus.DEPLOYED
+                                deployment.deployed_url = deployed_url
+                            self.db.commit()
                             deployment_successful = True
                             logger.info(f"✅ CHECKPOINT 6 SUCCESS: Vercel deployment successful for {project_uid}")
                         else:
                             logger.warning(f"⚠️ CHECKPOINT 6 WARNING: Project record not found for preview URL update")
                     else:
+                        # Update deployment status to FAILED on deployment failure
+                        project = self.db.query(Project).filter(Project.id == project_id).first()
+                        if project:
+                            deployment = self.db.query(Deployment).filter(Deployment.project_id == project.id).first()
+                            if deployment:
+                                deployment.status = DeploymentStatus.FAILED
+                                self.db.commit()
                         logger.warning(f"⚠️ CHECKPOINT 6 WARNING: Vercel deployment failed for {project_uid}: {vercel_result}")
                         
                 except Exception as e:

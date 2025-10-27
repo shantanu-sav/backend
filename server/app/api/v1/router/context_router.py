@@ -47,9 +47,9 @@ async def generate_website_context(
         service = UserService(db)
         user_id = service.get_user_from_user_info(user_info).id
         project_uid = request.project_uid or project_uid
-        # Get Project Details
+        # Get Project Details and check request limits
         project_service = ProjectService(db)
-        project = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
+        project = project_service.check_and_increment_request_count(project_uid, user_id)
 
         workspace_id = project.workspace_id
         # Get question answering mode

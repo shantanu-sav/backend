@@ -140,7 +140,8 @@ async def generate_website_stream(
         service = UserService(db)
         user_id = service.get_user_from_user_info(user_info).id
         project_service = ProjectService(db)
-        project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
+        # Check request limits and increment count
+        project = project_service.check_and_increment_request_count(project_uid, user_id)
         workspace_id = project.workspace_id
 
         if workspace_id is None:
@@ -159,7 +160,8 @@ async def generate_website_stream(
                 ischat=isChat,
                 selected_element=request.selected_element,
                 db=db,
-                files=files
+                files=files,
+                errors=request.errors
             ),
             media_type="text/event-stream",
             headers={
