@@ -179,8 +179,8 @@ class ContextService:
             )
             
             formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)
-            logger.info(f"formatted_question_prompt: {formatted_question_prompt}")
-           
+            logger.info(f"Full Prompt.... {formatted_question_prompt}")
+
             generated_questions = self.model_manager.query_model_question(
                 prompt=formatted_question_prompt,
                 model_type="openai"
