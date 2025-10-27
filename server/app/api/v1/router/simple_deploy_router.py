@@ -16,12 +16,18 @@ from app.core.constants import STATIC_FILES_PATH
 from app.models.deployment import Deployment, DeploymentType, DeploymentStatus
 import logging
 from app.core.constants import GITHUB_REPO_PREFIX
+from pydantic import BaseModel
+from typing import Optional
 
 # Use existing deployer and git service
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
 from app.services.v1.git_service import git_service
 
 router = APIRouter(prefix="/deploy", tags=["Deploy"])
+
+# Request schema for publish endpoint
+class PublishRequest(BaseModel):
+    domain_name: Optional[str] = None
 
 # Initialize deployer once
 try:
@@ -34,6 +40,7 @@ except Exception as e:
 @router.post("/projects/{project_uid}/publish")
 async def publish_to_production(
     project_uid: str,
+    request_body: PublishRequest,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
@@ -45,6 +52,10 @@ async def publish_to_production(
     2. Merge dev branch into main branch  
     3. Deploy main branch to Vercel production (replaces previous production)
     4. Update project and deployment tracking in database
+    5. Optionally add custom domain to project and get DNS configuration
+    
+    Request Body:
+    - domain_name (optional): Custom domain to add to the project after successful deployment
     """
     logger = logging.getLogger(__name__)
     logger.info("Starting publish to production workflow")
@@ -92,8 +103,8 @@ async def publish_to_production(
                 root_directory="client",
                 wait_for_completion=True
             )
-        # TOD O:
-        #we need to change back to original branch for the repo
+        # TODO:
+        # we need to change back to original branch for the repo
         #                repo.heads[original_branch].checkout()
 
             logger.info(f"Vercel deployment result for project {project_uid}: {result.get('status')}")
@@ -176,10 +187,75 @@ async def publish_to_production(
                 detail=f"Database error during deployment update: {str(db_error)}"
             )
         
+        # Step 6: Handle domain management if domain is provided and deployment is successful
+        domain_info = None
+        if request_body.domain_name and deployment_status == "READY":
+            try:
+                logger.info(f"Processing domain {request_body.domain_name} for project {project_uid}")
+                
+                # Add domain to project
+                domain_result = vercel_deployer.add_domain_to_project(
+                    project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
+                    domain_name=request_body.domain_name
+                )
+                
+                # Get domain DNS configuration
+                dns_config = vercel_deployer.get_domain_config(request_body.domain_name)
+                
+                # Extract A record values (IP addresses) from recommendedIPv4
+                a_values = []
+                recommended_ipv4 = dns_config.get("recommendedIPv4", [])
+                for recommendation in recommended_ipv4:
+                    values = recommendation.get("value", [])
+                    a_values.extend(values)
+                
+                # Fallback to aValues if recommendedIPv4 is empty
+                if not a_values:
+                    a_values = dns_config.get("aValues", [])
+                
+                logger.info(f"Extracted IP addresses for {request_body.domain_name}: {a_values}")
+                
+                # Create DNS records using the domain microservice
+                dns_creation_result = None
+                if a_values:
+                    try:
+                        logger.info(f"Creating DNS records for {request_body.domain_name} with A values: {a_values}")
+                        dns_creation_result = vercel_deployer.create_dns_records(
+                            domain_name=request_body.domain_name,
+                            a_values=a_values,
+                            domain_service_url=settings.domain_microservice_url,
+                            api_key=settings.internal_api_key
+                        )
+                        logger.info(f"DNS records creation completed: {dns_creation_result.get('successful_records')}/{dns_creation_result.get('total_records')} successful")
+                    except Exception as dns_error:
+                        logger.error(f"DNS records creation failed: {str(dns_error)}")
+                        dns_creation_result = {
+                            "error": str(dns_error),
+                            "all_successful": False
+                        }
+                
+                domain_info = {
+                    "domain_name": request_body.domain_name,
+                    "domain_added": True,
+                    "dns_a_records": a_values,
+                    "dns_config": dns_config,
+                    "dns_records_created": dns_creation_result
+                }
+                
+                logger.info(f"Domain {request_body.domain_name} processed successfully with A records: {a_values}")
+                
+            except Exception as domain_error:
+                logger.error(f"Domain processing failed for {request_body.domain_name}: {str(domain_error)}")
+                domain_info = {
+                    "domain_name": request_body.domain_name,
+                    "domain_added": False,
+                    "error": str(domain_error)
+                }
+
         # Return response based on deployment status
         success_message = "Published successfully!" if deployment_status == "READY" else "Deployment in progress"
         
-        return {
+        response_data = {
             "success": True,
             "project_id": project.id,
             "merge_status": merge_result.get("message", "Merged successfully"),
@@ -189,6 +265,12 @@ async def publish_to_production(
             "commit_hash": merge_result.get("commit_hash"),
             "message": success_message
         }
+        
+        # Add domain info to response if domain was processed
+        if domain_info:
+            response_data["domain"] = domain_info
+        
+        return response_data
         
     except HTTPException:
         # Re-raise HTTPExceptions as-is
