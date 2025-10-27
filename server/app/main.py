@@ -33,6 +33,7 @@ from .core.exceptions import (
     app_exception_handler,
     global_exception_handler,
 )
+from .core.constants import PRODUCTION_ENV
 from fastapi.exceptions import HTTPException
 from .middleware.request_id import RequestIDMiddleware, LoggingContextFilter
 import logging
@@ -63,7 +64,7 @@ logger = logging.getLogger(__name__)
 # Configure documentation URLs based on environment
 def get_docs_config():
     """Configure documentation URLs based on environment."""
-    if settings.environment.lower() == "prod":
+    if settings.environment.lower() == PRODUCTION_ENV:
         # Completely disable docs in production
         return {
             "docs_url": None,
@@ -84,7 +85,7 @@ app = FastAPI(
     title=settings.app_name,
     description="AI-powered website builder backend",
     version="1.0.0",
-    debug=settings.debug and settings.environment.lower() != "prod",  # Disable debug in production
+    debug=settings.debug and settings.environment.lower() != PRODUCTION_ENV,  # Disable debug in production
     **docs_config
 )
 
@@ -101,7 +102,7 @@ async def restrict_docs_access(request: Request, call_next):
     
     if path in protected_paths:
         # Production: Block all access
-        if settings.environment.lower() == "prod":
+        if settings.environment.lower() == PRODUCTION_ENV:
             correlation_id = getattr(request.state, "request_id", None)
             logger.warning(f"❌ Documentation access blocked in production for path: {path}")
             
@@ -174,7 +175,7 @@ async def startup():
     
     # Log docs access config
     env = settings.environment.lower()
-    if env == "prod":
+    if env == PRODUCTION_ENV:
         logger.info("📖 Docs: DISABLED")
     else:
         logger.info("📖 Docs: ENABLED")
