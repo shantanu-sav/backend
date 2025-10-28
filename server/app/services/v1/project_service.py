@@ -40,15 +40,10 @@ class ProjectService:
         user = UserService(self.db).get_user_from_user_info(user_info=user_info)
         creator_id = user.id
         logging.info(f"creator_id: {creator_id}")
-        
-        # Check project limit per user (20 projects max)
-        user_project_count = self.db.query(Project).filter(
-            and_(
-                Project.creator_id == creator_id,
-                Project.is_deleted == False
-            )
-        ).count()
-        
+            # Check project limit for user
+        projects, user_project_count = self.get_projects(user_info=user_info)
+        logging.info (f"user_project_count {user_project_count}" )
+
         if user_project_count >= MAX_PROJECTS_PER_USER:
             raise HTTPException(
                 status_code=429, 
@@ -75,7 +70,6 @@ class ProjectService:
                 Project.workspace_id == project_data.workspace_id
             )
         ).first()
-        print ("existing_project", existing_project )
         
         if existing_project and initialize == False:
             raise HTTPException(
