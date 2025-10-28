@@ -470,5 +470,25 @@ RULES:
     def get_system_prompt(user_prompt: str, context: str = None) -> str:
         """Combine system prompt with user prompt"""
         if context:
-            return f"{StaticPromptHandler.SAV_SYSTEM_PROMPT}\n\nUser Request: {user_prompt}\n\nContext: {context}"
-        return f"{StaticPromptHandler.SAV_SYSTEM_PROMPT}\n\nUser Request: {user_prompt}"
+            return f"""{StaticPromptHandler.SAV_SYSTEM_PROMPT}
+
+CRITICAL EXECUTION RULES:
+1. EXECUTE ONLY what User Request asks for.
+2. CONTEXT REFERENCE ONLY: Do not auto-implement features from context
+3. USER REQUEST WINS: Always prioritize user instruction over context information.
+
+OPERATION RULES:
+- "Add X" = ADD without removing existing features
+- "Update Y" = Modify Y only, preserve everything else  
+- "Fix Z" = Fix Z issue only, don't restructure
+
+🎯 PRIMARY USER REQUEST - EXECUTE THIS:
+================================================================================
+{user_prompt}
+================================================================================
+
+CONTEXT FOR REFERENCE:
+{context}
+"""
+        return f"""{StaticPromptHandler.SAV_SYSTEM_PROMPT}
+"""
