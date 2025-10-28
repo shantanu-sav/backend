@@ -641,15 +641,6 @@ class GitService:
         try:
             repo = Repo(project_path)
 
-            # ✅ CRITICAL FIX: Fetch latest changes from remote first
-            # This ensures we get the latest state from GitHub (e.g., after snapshot restore)
-            try:
-                logger.info(f"Fetching latest changes from remote for all branches")
-                repo.remote().fetch()
-                logger.info(f"✅ Successfully fetched latest changes from remote")
-            except Exception as fetch_error:
-                logger.warning(f"Could not fetch from remote: {fetch_error}")
-
             # Ensure source branch exists
             try:
                 source_ref = repo.heads[source_branch]
