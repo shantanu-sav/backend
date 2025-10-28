@@ -160,7 +160,7 @@ class Settings(BaseSettings):
     vercel_team_id: str = Field(VERCEL_TEAM_ID, env="VERCEL_TEAM_ID")
 
     # Environment and docs access control  
-    environment: str = Field(..., env="ENVIRONMENT")
+    environment: str = environment
 
 settings = Settings()
 print("=" * 100)
