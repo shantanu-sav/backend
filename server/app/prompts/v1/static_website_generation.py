@@ -475,7 +475,7 @@ RULES:
 CRITICAL EXECUTION RULES:
 1. EXECUTE ONLY what User Request asks for.
 2. CONTEXT REFERENCE ONLY: Do not auto-implement features from context
-4. USER REQUEST WINS: Always prioritize user instruction over context information.
+3. USER REQUEST WINS: Always prioritize user instruction over context information.
 
 OPERATION RULES:
 - "Add X" = ADD without removing existing features
