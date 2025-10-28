@@ -11,7 +11,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers
 revision = 'abcdef123457'
-down_revision = 'abcdef123456'  # Update this to your latest migration
+down_revision = '5332d50998fd'  # Update this to your latest migration
 branch_labels = None
 depends_on = None
 
