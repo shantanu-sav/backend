@@ -17,6 +17,7 @@ def get_ai_domains_prompt(user_prompt: str) -> str:
 
 Requirements:
 - Return only the list of domain names (one per line)
+- All domain names must be in lowercase letters only
 - No numbering, no additional text or explanation
 - Make them relevant to the business context
 - Include various TLD extensions (.com, .io, .ai, .co, etc.)
