@@ -87,7 +87,7 @@ class ProjectService:
             slug=slug,
             description=project_data.description,
             project_type=project_data.project_type,
-            original_prompt=project_data.original_prompt,
+            original_prompt=project_data.prompt,
             tags=project_data.tags,
             project_metadata=project_data.project_metadata,
             workspace_id=project_data.workspace_id,
