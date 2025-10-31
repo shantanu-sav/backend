@@ -5,7 +5,7 @@ import logging
 import os
 from dotenv import load_dotenv
 from app.utils.hashicorp_utils import get_hashicorp_oauth_token, get_hashicorp_variables
-from app.core.constants import GITHUB_USERNAME, GITHUB_REPO_PREFIX, GITHUB_EMAIL, GIT_USER_NAME, GIT_USER_EMAIL, VERCEL_TEAM_ID
+from app.core.constants import GITHUB_USERNAME, GITHUB_REPO_PREFIX, GITHUB_EMAIL, GIT_USER_NAME, GIT_USER_EMAIL, VERCEL_TEAM_ID, PRODUCTION_ENV
 
 
 logger = logging.getLogger(__name__)
@@ -163,6 +163,26 @@ class Settings(BaseSettings):
     environment: str = environment
 
 settings = Settings()
+
+
+def get_docs_config():
+    """Configure documentation URLs based on environment."""
+    if settings.environment.lower() == PRODUCTION_ENV:
+        # Completely disable docs in production
+        return {
+            "docs_url": None,
+            "redoc_url": None,
+            "openapi_url": None
+        }
+    else:
+        # Enable docs for dev environments (will be IP-restricted via middleware)
+        return {
+            "docs_url": "/docs",
+            "redoc_url": "/redoc",
+            "openapi_url": "/openapi.json"
+        }
+
+
 print("=" * 100)
 print("ALL SETTINGS:")
 print("=" * 100)
