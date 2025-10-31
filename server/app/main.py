@@ -4,7 +4,7 @@ from pathlib import Path
 server_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(server_root))
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import JSONResponse
@@ -34,7 +34,6 @@ from .core.exceptions import (
     global_exception_handler,
 )
 from .core.constants import PRODUCTION_ENV
-from fastapi.exceptions import HTTPException
 from .middleware.request_id import RequestIDMiddleware, LoggingContextFilter
 import logging
 import uvicorn
