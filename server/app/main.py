@@ -60,13 +60,12 @@ if not any(isinstance(f, LoggingContextFilter) for f in root_logger.filters):
 logger = logging.getLogger(__name__)
 
 # Create FastAPI app
-docs_config = get_docs_config()
 app = FastAPI(
     title=settings.app_name,
     description="AI-powered website builder backend",
     version="1.0.0",
     debug=settings.debug,
-    **docs_config
+    **get_docs_config()
 )
 
 # Ensure app/static directory exists before mounting
