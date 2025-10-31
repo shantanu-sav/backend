@@ -469,8 +469,7 @@ RULES:
     @staticmethod
     def get_system_prompt(user_prompt: str, context: str = None) -> str:
         """Combine system prompt with user prompt"""
-        if context:
-            return f"""{StaticPromptHandler.SAV_SYSTEM_PROMPT}
+        return f"""{StaticPromptHandler.SAV_SYSTEM_PROMPT}
 
 CRITICAL EXECUTION RULES:
 1. EXECUTE ONLY what User Request asks for.
@@ -489,6 +488,4 @@ OPERATION RULES:
 
 CONTEXT FOR REFERENCE:
 {context}
-"""
-        return f"""{StaticPromptHandler.SAV_SYSTEM_PROMPT}
 """
