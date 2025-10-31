@@ -41,3 +41,6 @@ SSE_HEARTBEAT_INTERVAL = 5  # Heartbeat interval (seconds) - optimal for AI stre
 
 #DEPLOYMENT CONSTANTS
 VERCEL_TEAM_ID="savvibe"
+
+# Environment Constants
+PRODUCTION_ENV = "prod"
