@@ -7,7 +7,6 @@ sys.path.insert(0, str(server_root))
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import JSONResponse
 from .helper.auth import JWTMiddleware
 from .api.v1.router.health_router import router as health_router
 from .api.v1.router.generate_router import router as generate_router
