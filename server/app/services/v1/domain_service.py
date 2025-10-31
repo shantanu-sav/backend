@@ -26,11 +26,19 @@ class DomainService:
         except Exception as e:
             return {"error": str(e), "status": "failed"}
     
-    def check_domain_price(self, domain_name: str):
+    def check_domain_price(self, domain_names: List[str], currency: str = "USD"):
+        """
+        Get pricing information for multiple domains in a single API call
+        API expects: /v1/domain/prices/?domain_name=domain1.com&domain_name=domain2.io&currency=USD
+        """
         try:
+            # Build query string with repeated domain_name parameters
+            params = [("domain_name", domain) for domain in domain_names]
+            params.append(("currency", currency))
+            
             response = requests.get(
                 f"{self.url}/v1/domain/prices/",
-                params={"domain_name": domain_name},
+                params=params,
                 headers={
                     "accept": "application/json",
                     "api_key": self.api_key
@@ -43,9 +51,10 @@ class DomainService:
         except Exception as e:
             return {"error": str(e), "status": "failed"}
     
-    def check_domain_availability_with_pricing(self, domain_names: List[str]):
+    def check_domain_availability_with_pricing(self, domain_names: List[str], currency: str = "USD"):
         """
-        Check domain availability and if available, get pricing information for multiple domains
+        Check domain availability and get pricing information for multiple domains
+        Optimized to make single API calls for bulk operations
         Returns clean response with availability status and pricing details for each domain
         """
         try:
@@ -72,52 +81,72 @@ class DomainService:
                     "success": False
                 }
             
-            results = []
+            # Get all available domains
+            available_domains = []
+            availability_map = {}
             
-            # Process each domain
             for domain_name in domain_names:
                 domain_info = availability_data["items"][0].get(domain_name, {})
                 is_available = domain_info.get("is_available", False)
                 is_premium = domain_info.get("is_premium", False)
                 
-                result = {
-                    "domain": domain_name,
+                availability_map[domain_name] = {
                     "is_available": is_available,
                     "is_premium": is_premium
                 }
                 
-                # If domain is available, get detailed pricing
                 if is_available:
-                    try:
-                        pricing_response = requests.get(
-                            f"{self.url}/v1/domain/prices/",
-                            params={"domain_name": domain_name},
-                            headers={
-                                "accept": "application/json",
-                                "api_key": self.api_key
-                            },
-                            timeout=30
-                        )
-                        pricing_response.raise_for_status()
-                        pricing_data = pricing_response.json()
-                        
-                        # Extract pricing info
-                        if pricing_data.get("items") and pricing_data["items"]:
+                    available_domains.append(domain_name)
+            
+            # Get pricing for all available domains in a single API call
+            pricing_map = {}
+            if available_domains:
+                try:
+                    # Build query string with repeated domain_name parameters
+                    params = [("domain_name", domain) for domain in available_domains]
+                    params.append(("currency", currency))
+                    
+                    pricing_response = requests.get(
+                        f"{self.url}/v1/domain/prices/",
+                        params=params,
+                        headers={
+                            "accept": "application/json",
+                            "api_key": self.api_key
+                        },
+                        timeout=30
+                    )
+                    pricing_response.raise_for_status()
+                    pricing_data = pricing_response.json()
+                    
+                    # Extract pricing info for each domain
+                    if pricing_data.get("items") and pricing_data["items"]:
+                        for domain_name in available_domains:
                             domain_pricing = pricing_data["items"][0].get(domain_name, {})
-                            
-                            result.update({
+                            pricing_map[domain_name] = {
                                 "registration_price": domain_pricing.get("registration", {}).get("retail_amount_usd", None),
                                 "renewal_price": domain_pricing.get("renewal", {}).get("retail_amount_usd", None),
                                 "transfer_price": domain_pricing.get("transfer", {}).get("retail_amount_usd", None),
                                 "backorder_price": domain_pricing.get("backorder", {}).get("retail_amount_usd", None),
                                 "restore_price": domain_pricing.get("restore", {}).get("retail_amount_usd", None),
                                 "premium_tier": domain_pricing.get("premium_tier", None)
-                            })
-                        else:
-                            result["pricing_error"] = "No pricing data available"
+                            }
                             
-                    except Exception as pricing_error:
-                        result["pricing_error"] = f"Pricing API failed: {str(pricing_error)}"
+                except Exception as pricing_error:
+                    # If bulk pricing fails, mark all available domains with error
+                    for domain in available_domains:
+                        pricing_map[domain] = {"pricing_error": f"Pricing API failed: {str(pricing_error)}"}
+            
+            # Build final results
+            results = []
+            for domain_name in domain_names:
+                result = {
+                    "domain": domain_name,
+                    **availability_map[domain_name]
+                }
+                
+                # Add pricing if domain is available
+                if domain_name in pricing_map:
+                    result.update(pricing_map[domain_name])
                 
                 results.append(result)
             

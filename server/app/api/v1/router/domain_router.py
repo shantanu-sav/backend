@@ -16,22 +16,29 @@ async def check_domain_availability(
     return service.check_domain_availability(request.domain_names)
 
 
-@router.get("/checkprice/{domain_name}")
+@router.post("/check-price")
 async def check_domain_price(
-    domain_name: str,
+    request: DomainAvailabilityRequest,
     user_info: dict = Depends(verify_token)
 ):
-    """full
-    Check the price for a specific domain name
+    """
+    Check pricing for multiple domain names in bulk
+    Supports up to 50 domains per request for optimal performance
     """
     try:
         service = DomainService()
-        price_info = service.check_domain_price(domain_name)
+        price_info = service.check_domain_price(request.domain_names)
+        
+        if price_info.get("status") == "failed":
+            raise HTTPException(status_code=400, detail=price_info.get("error", "Pricing check failed"))
+        
         return {
-            "domain": domain_name,
+            "domains": request.domain_names,
             "price_info": price_info,
             "success": True
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 

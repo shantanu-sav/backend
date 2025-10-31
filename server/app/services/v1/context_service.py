@@ -1,5 +1,6 @@
 import uuid
 import re
+from app.schemas.v1.project import ProjectUpdate
 from app.utils.model_manager import ModelManager
 from app.prompts.v1.question_prompt import question_prompt
 from app.prompts.v1.web_search import web_search
@@ -25,6 +26,7 @@ from app.utils.context_utils import (
 )
 from app.models.database import get_db
 from app.models.project import Project
+from app.services.v1.project_service import ProjectService
 # logger = logging.getLogger(__name__)
 
 # Configure basic logging to a file
@@ -193,9 +195,21 @@ class ContextService:
                 ai_domains = ai_domains_raw.strip().split('\n') if ai_domains_raw else []
                 logger.info(f"Generated AI domains: {len(ai_domains)} domains")
                 
-                # Save domains to project if project_id provided
-                if project_id and ai_domains:
-                    self._save_domains_to_project(project_id, ai_domains)
+                # Save domains to project using update_project with internal_update=True
+                if project_uid and ai_domains:
+                    db = next(get_db())
+                    try:
+                        project_service = ProjectService(db)
+                        project_service.update_project(
+                            project_id=project_uid,
+                            project_data=ProjectUpdate(domains=ai_domains),
+                            internal_update=True
+                        )
+                        logger.info(f"✅ Saved {len(ai_domains)} domains to project {project_uid}")
+                    except Exception as update_error:
+                        logger.error(f"Error updating project with domains: {update_error}")
+                    finally:
+                        db.close()
                     
             except Exception as e:
                 logger.error(f"Error generating AI domains: {e}")
@@ -319,26 +333,6 @@ class ContextService:
         except Exception as e:
             logger.error(f"Error getting logo for {url}: {e}")
             return None
-
-    def _save_domains_to_project(self, project_id: int, domains: list):
-        """Save domains list to project table"""
-        try:            
-            # Get database session
-            db = next(get_db())
-            try:
-                # Find and update project
-                project = db.query(Project).filter(Project.id == project_id).first()
-                if project:
-                    project.domains = domains
-                    db.commit()
-                    logger.info(f"✅ Saved {len(domains)} domains to project {project_id}")
-                else:
-                    logger.warning(f"⚠️ Project {project_id} not found for domain save")
-            finally:
-                db.close()
-                
-        except Exception as e:
-            logger.error(f"Error saving domains to project: {e}")
 
     def get_project_context(self, project_uid: str, phase: str) -> str:
         """Get context for specific phase"""
