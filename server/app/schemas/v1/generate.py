@@ -18,10 +18,9 @@ class GenerateRequest(BaseModel):
         extra = "forbid"  # Strictly forbid any extra fields not defined in the schema
     
     prompt: str = Field(
-        ..., 
-        min_length=1, 
+        "", 
         max_length=MAX_CHARACTERS,  # Max characters allowed
-        description=f"Description of the website to generate (max ~{MAX_CHARACTERS} characters)"
+        description=f"Description of the website to generate (max ~{MAX_CHARACTERS} characters). Can be empty when resuming."
     )
     model: Optional[ModelType] = Field(ModelType.CLAUDE, description="AI model to use for generation")
     use_fallback: Optional[bool] = Field(True, description="Whether to use fallback models if primary fails")

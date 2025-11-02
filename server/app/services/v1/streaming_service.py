@@ -131,6 +131,232 @@ class StreamingService:
             logger.info(f"🧹 Cleaned up {len(old_sessions)} old session tracking entries")
     
     @staticmethod
+    async def stream_from_redis(
+        project_uid: str,
+        user_id: int,
+        last_event_id: str = None
+    ) -> AsyncGenerator[str, None]:
+        """
+        Stream events from Redis Stream + Pub/Sub.
+        
+        Two-phase streaming:
+        - Phase A: Replay missed events from Redis Stream (if last_event_id provided)
+        - Phase B: Subscribe to Pub/Sub for real-time events
+        
+        Args:
+            project_uid: Project UID (used as session identifier)
+            user_id: User ID for ownership verification
+            last_event_id: Last received event ID for resume (optional)
+        
+        Yields:
+            SSE formatted events: "data: {...}\n\n"
+        """
+        from app.core.redis_client import get_redis
+        from app.services.v1.session_service import SessionService
+        import asyncio
+        
+        # DEBUG: Log exactly what we received
+        logger.info(f"🔍 stream_from_redis called with: project_uid={project_uid}, user_id={user_id}, last_event_id={last_event_id!r} (type: {type(last_event_id).__name__})")
+        
+        redis = await get_redis()
+        last_heartbeat = time.time()
+        
+        try:
+            # Send immediate acknowledgment to client
+            ack_event = {
+                "type": "connected",
+                "data": {"message": "Stream connected", "project_uid": project_uid}
+            }
+            yield f"id: 0-0\n"
+            yield f"event: connected\n"
+            yield f"data: {json.dumps(ack_event['data'])}\n\n"
+            
+            # Verify session ownership
+            session = await SessionService.get_session(project_uid)
+            if not session or session.user_id != user_id:
+                error_event = {
+                    "event": "error",
+                    "data": {"message": "Unauthorized access to session", "error": True}
+                }
+                yield f"data: {json.dumps(error_event)}\n\n"
+                return
+            
+            # Send status update
+            status_event = {
+                "type": "status",
+                "data": {
+                    "status": session.status.value,
+                    "message": f"Generation {session.status.value}",
+                    "progress": session.progress
+                }
+            }
+            yield f"id: status-{int(time.time())}\n"
+            yield f"event: status\n"
+            yield f"data: {json.dumps(status_event['data'])}\n\n"
+            
+            # DEBUG: Check last_event_id truthiness
+            logger.info(f"🔍 Before replay check: last_event_id={last_event_id!r}, bool={bool(last_event_id)}")
+            
+            # Phase A: Replay events from Stream
+            # ONLY replay when resuming (last_event_id is provided)
+            # For NEW generations, skip replay and go straight to live streaming
+            if last_event_id:
+                logger.info(f"📼 Resuming session - replaying ALL events from beginning (client last_event_id: {last_event_id})")
+                
+                # Check if stream exists first
+                stream_key = f"events:{project_uid}"
+                try:
+                    stream_info = await redis.xinfo_stream(stream_key)
+                    logger.info(f"🔍 DEBUG: stream_info raw = {stream_info}")
+                    # Handle both bytes and string keys (different Redis client versions)
+                    total_events = stream_info.get(b'length') or stream_info.get('length', 0)
+                    logger.info(f"📊 Redis Stream '{stream_key}' has {total_events} total events")
+                except Exception as e:
+                    logger.warning(f"⚠️ Stream '{stream_key}' doesn't exist yet or error getting info: {e}")
+                    total_events = 0
+                
+                if total_events > 0:
+                    # XREAD from "0-0" to get ALL events
+                    logger.info(f"🔍 Calling XREAD from '0-0' to get all {total_events} events...")
+                    replay_events = await redis.xread(
+                        {f"events:{project_uid}": "0-0"},
+                        count=5000  # Get all events (up to MAXLEN)
+                    )
+                    
+                    # Log what XREAD returned
+                    if replay_events:
+                        total_returned = sum(len(messages) for _, messages in replay_events)
+                        logger.info(f"📦 XREAD returned {total_returned} events from Redis Stream")
+                    else:
+                        logger.warning(f"⚠️ XREAD returned empty result for stream events:{project_uid}")
+                    
+                    if replay_events:
+                        replay_count = 0
+                        batch = []
+                        batch_size = 10  # Send events in batches of 10 for faster delivery
+                        
+                        for stream_key, messages in replay_events:
+                            for event_id, event_data in messages:
+                                try:
+                                    # Decode event ID (Redis Stream ID format: "1234567890123-0")
+                                    event_id_str = event_id.decode() if isinstance(event_id, bytes) else event_id
+                                    
+                                    # Validate event data has required fields (handle both bytes and string keys)
+                                    has_type = b"type" in event_data or "type" in event_data
+                                    has_data = b"data" in event_data or "data" in event_data
+                                    
+                                    if not has_type or not has_data:
+                                        logger.warning(f"⚠️ Skipping malformed event {event_id_str}: missing type or data field. Fields: {list(event_data.keys())}")
+                                        continue
+                                    
+                                    # Get values (handle both bytes and string keys)
+                                    event_type = event_data.get(b"type") or event_data.get("type")
+                                    event_data_json = event_data.get(b"data") or event_data.get("data")
+                                    
+                                    # Decode if bytes
+                                    if isinstance(event_type, bytes):
+                                        event_type = event_type.decode()
+                                    if isinstance(event_data_json, bytes):
+                                        event_data_json = event_data_json.decode()
+                                    
+                                    sse_event = {
+                                        "event": event_type,
+                                        "data": json.loads(event_data_json)
+                                    }
+                                    
+                                    # Add to batch
+                                    batch.append(f"id: {event_id_str}\nevent: {sse_event['event']}\ndata: {json.dumps(sse_event['data'])}\n\n")
+                                    replay_count += 1
+                                    
+                                    # Send batch when full
+                                    if len(batch) >= batch_size:
+                                        yield "".join(batch)
+                                        batch = []
+                                    
+                                    # Send heartbeat periodically during replay
+                                    if replay_count % 100 == 0 and StreamingService._should_send_heartbeat(last_heartbeat):
+                                        if batch:  # Flush pending batch first
+                                            yield "".join(batch)
+                                            batch = []
+                                        heartbeat_event, last_heartbeat = await StreamingService._send_heartbeat(
+                                            project_uid, 
+                                            "replaying"
+                                        )
+                                        yield heartbeat_event
+                                
+                                except Exception as e:
+                                    logger.error(f"❌ Error processing event {event_id}: {e}")
+                                    continue
+                        
+                        # Flush remaining batch
+                        if batch:
+                            yield "".join(batch)
+                        
+                        logger.info(f"✅ Replayed ALL {replay_count} events for session {project_uid}")
+                    else:
+                        logger.info(f"ℹ️ No events to replay for session {project_uid}")
+                else:
+                    logger.info(f"ℹ️ Stream is empty, skipping replay")
+            else:
+                logger.info(f"🆕 New generation - skipping replay, will stream live events only")
+            
+            # Phase B: Subscribe to Pub/Sub for real-time events
+            logger.info(f"📡 Subscribing to live events for session {project_uid}")
+            
+            pubsub = redis.pubsub()
+            await pubsub.subscribe(f"events:{project_uid}")
+            
+            try:
+                while True:
+                    # Non-blocking check for messages with ultra-short timeout for instant delivery
+                    message = await asyncio.wait_for(
+                        pubsub.get_message(ignore_subscribe_messages=True),
+                        timeout=0.5  # Ultra-fast 500ms timeout for immediate event delivery
+                    )
+                    
+                    if message and message["type"] == "message":
+                        event_data = json.loads(message["data"])
+                        
+                        # Extract event ID from Pub/Sub message
+                        event_id = event_data.get("id", "0-0")
+                        event_type = event_data.get("type", "unknown")
+                        event_payload = event_data.get("data", {})
+                        
+                        # SSE format with ID
+                        yield f"id: {event_id}\n"
+                        yield f"event: {event_type}\n"
+                        yield f"data: {json.dumps(event_payload)}\n\n"
+                        
+                        # Check for terminal events
+                        if event_type in ["complete", "error", "stopped"]:
+                            logger.info(f"🏁 Terminal event received for session {project_uid}: {event_type}")
+                            break
+                    
+                    # Send heartbeat if no message received
+                    if StreamingService._should_send_heartbeat(last_heartbeat):
+                        heartbeat_event, last_heartbeat = await StreamingService._send_heartbeat(
+                            project_uid, 
+                            "streaming"
+                        )
+                        yield heartbeat_event
+            
+            finally:
+                await pubsub.unsubscribe(f"events:{project_uid}")
+                await pubsub.close()
+                logger.info(f"🔌 Unsubscribed from session {project_uid}")
+        
+        except asyncio.TimeoutError:
+            # Timeout waiting for Pub/Sub message - send heartbeat and continue
+            pass
+        except Exception as e:
+            logger.error(f"❌ Error streaming from Redis for session {project_uid}: {e}", exc_info=True)
+            error_event = {
+                "event": "error",
+                "data": {"message": f"Streaming error: {str(e)}", "error": True}
+            }
+            yield f"data: {json.dumps(error_event)}\n\n"
+    
+    @staticmethod
     async def generate_sse_events(
         prompt: str, 
         user_id: int, 

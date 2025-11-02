@@ -9,7 +9,6 @@ from app.schemas.v1.generate import (
     AvailableModelsResponse,
 )
 import logging
-import uuid
 import asyncio
 from asyncio import TimeoutError as AsyncTimeoutError
 
@@ -27,6 +26,9 @@ from app.services.v1.chat_history_service import ChatHistoryService
 
 #import tables
 from app.models.project import Project
+from app.core.redis_client import get_arq_pool
+from app.services.v1.session_service import SessionService
+from app.schemas.v1.session import SessionCreate, SessionStatus
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/vibe", tags=["Generation"])
@@ -115,22 +117,42 @@ async def preview_website(
 @router.post("/generate/stream")
 async def generate_website_stream(
     request: GenerateRequest,
+    last_event_id: str = None,  # For resume support
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
     """
-    Streaming endpoint with LangChain memory-based context
+    Event-driven streaming endpoint with resume capability.
     
     - **project_uid**: Used by LangChain memory for conversation context
     - **ischat**: Chat mode (true) vs Implementation mode (false)
-    - LangChain memory automatically provides context for existing projects
+    - **last_event_id**: Resume from this event ID (optional query param)
+    
+    Flow:
+    1. Create session and enqueue background job
+    2. Return SSE stream from Redis (replay + live)
+    3. Client can reconnect with last_event_id to resume
     """
     
-    try:
-        
+    try:        
         isChat = request.isChat
         project_uid = request.project_uid
         files = request.files or []
+        
+        # Log resume parameters
+        logger.info(f"📥 Stream request: project_uid={project_uid}, last_event_id={last_event_id}")
+        
+        # Check if session already exists (resume vs new generation)
+        existing_session = await SessionService.get_session(project_uid) if project_uid else None
+        is_resuming = existing_session is not None and existing_session.status in [
+            SessionStatus.PROCESSING, 
+            SessionStatus.QUEUED
+        ]
+        
+        # Validate prompt is provided when NOT resuming
+        if not is_resuming and not request.prompt.strip():
+            raise AppException(400, "Prompt is required for new generation", "BAD_REQUEST")
+        
         # Simple logging without update/new distinction
         cache_status = "cached" if project_uid else "new"
         mode = "Chat" if isChat else "Implementation"
@@ -140,6 +162,7 @@ async def generate_website_stream(
         service = UserService(db)
         user_id = service.get_user_from_user_info(user_info).id
         project_service = ProjectService(db)
+        
         # Check request limits and increment count
         project = project_service.check_and_increment_request_count(project_uid, user_id)
         workspace_id = project.workspace_id
@@ -148,20 +171,66 @@ async def generate_website_stream(
             raise AppException(400, f"{workspace_id} Workspace ID NOT FOUND", "BAD_REQUEST") 
          
         logger.info(f"Stream: User ID {user_id}")
+        
+        # Log session status
+        if existing_session:
+            logger.info(f"📊 Existing session found: status={existing_session.status}, is_resuming={is_resuming}")
+        else:
+            logger.info(f"🆕 No existing session found, will create new job")
+        
+        # Create session in Redis ONLY if not resuming (to preserve last_event_id and session state)
+        if not is_resuming:
+            session_create = SessionCreate(
+                project_uid=project_uid,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                model=request.model.lower(),
+                prompt=request.prompt.strip(),
+                is_chat=isChat
+            )
+            await SessionService.create_session(session_create)
+        else:
+            logger.info(f"♻️ Resuming existing session - preserving state (last_event_id: {existing_session.last_event_id})")
+        
+        # Enqueue background job (only if not resuming active generation)
+        if not is_resuming:
+            arq_pool = await get_arq_pool()
+            
+            logger.info(f"🎬 Starting new generation for project {project_uid}")
 
-        return StreamingResponse(
-            StreamingService.generate_sse_events(
+            # Serialize project for worker (dict instead of SQLAlchemy object)
+            project_dict = {
+                "id": project.id,
+                "project_uid": project.project_uid,
+                "workspace_id": project.workspace_id,
+                "creator_id": project.creator_id,
+                "name": project.name,
+                # Add other necessary fields
+            }
+            
+            job = await arq_pool.enqueue_job(
+                'generate_website_task',
+                project_uid=project_uid,
                 prompt=request.prompt.strip(),
                 user_id=user_id,
                 model=request.model.lower(),
-                project_uid=project_uid,
-                project=project,
+                project=project_dict,
                 workspace_id=workspace_id,
-                ischat=isChat,
+                is_chat=isChat,
                 selected_element=request.selected_element,
-                db=db,
                 files=files,
                 errors=request.errors
+            )
+            logger.info(f"✅ Enqueued job {job.job_id} for project {project_uid}")
+        else:
+            logger.info(f"🔄 Resuming active generation for project {project_uid} (status: {existing_session.status})")
+
+        # Return streaming response from Redis
+        return StreamingResponse(
+            StreamingService.stream_from_redis(
+                project_uid=project_uid,
+                user_id=user_id,
+                last_event_id=last_event_id
             ),
             media_type="text/event-stream",
             headers={
@@ -177,6 +246,62 @@ async def generate_website_stream(
     except Exception as e:
         logger.error(f"Stream request error: {e}")
         raise AppException(400, "Invalid request", "BAD_REQUEST")
+
+
+@router.get("/project/status/{project_uid}")
+async def get_project_status(
+    project_uid: str,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Get current generation status for a project.
+    
+    Returns:
+    - status: QUEUED, PROCESSING, COMPLETED, STOPPED, FAILED
+    - progress: 0-100
+    - token_count: Number of tokens generated
+    - last_event_id: Last event ID for resume
+    - error: Error message if failed
+    """
+    try:
+        from app.services.v1.session_service import SessionService
+        
+        # Get user ID for verification
+        service = UserService(db)
+        user_id = service.get_user_from_user_info(user_info).id
+        
+        # Get session using project_uid directly
+        session_data = await SessionService.get_session(project_uid)
+        
+        if not session_data:
+            raise AppException(404, "No active generation found for this project", "NOT_FOUND")
+        
+        # Verify ownership
+        if session_data.user_id != user_id:
+            raise AppException(403, "Unauthorized access to project", "FORBIDDEN")
+        
+        # Log status check
+        logger.info(f"📊 Status check: project_uid={project_uid}, status={session_data.status}, last_event_id={session_data.last_event_id}")
+        
+        # Return status
+        return {
+            "project_uid": project_uid,
+            "status": session_data.status,
+            "progress": session_data.progress,
+            "token_count": session_data.token_count,
+            "last_event_id": session_data.last_event_id,
+            "error": session_data.error,
+            "created_at": session_data.created_at,
+            "updated_at": session_data.updated_at,
+            "metadata": session_data.metadata,  # Include metadata (contains prompt and is_chat)
+        }
+    
+    except AppException:
+        raise
+    except Exception as e:
+        logger.error(f"Status check error: {e}")
+        raise AppException(500, "Failed to fetch session status", "INTERNAL_ERROR")
     
 
 

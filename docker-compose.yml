@@ -1,6 +1,22 @@
 version: '3.8'
 
 services:
+  redis:
+    image: redis:7-alpine
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    networks:
+      - vibebuilder-network
+
   db:
     image: postgres:16
     restart: always
@@ -13,23 +29,58 @@ services:
     networks:
       - vibebuilder-network
 
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_DB: 0
+      PYTHONDONTWRITEBYTECODE: 1
+      PYTHONUNBUFFERED: 1
+    volumes:
+      - ./server/app:/app/app
+    command: arq app.workers.generation_worker.WorkerSettings
+    depends_on:
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_started
+    networks:
+      - vibebuilder-network
+    restart: unless-stopped
+
   backend:
     build:
       context: .
       dockerfile: Dockerfile
     env_file:
       - .env
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_DB=0
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
     volumes:
       - ./.env:/app/.env
+      - ./server/app:/app/app
     ports:
       - "8000:8000"
     depends_on:
-      - db
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_started
     networks:
       - vibebuilder-network
 
 volumes:
   postgres_data:
+  redis_data:
 
 networks:
   vibebuilder-network:
