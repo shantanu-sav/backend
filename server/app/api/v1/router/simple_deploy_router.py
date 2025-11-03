@@ -18,6 +18,7 @@ import logging
 from app.core.constants import GITHUB_REPO_PREFIX
 from pydantic import BaseModel
 from typing import Optional
+from app.schemas.v1.domain import PublishRequest
 
 # Use existing deployer and git service
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
@@ -26,9 +27,6 @@ from app.services.v1.git_service import git_service
 router = APIRouter(prefix="/deploy", tags=["Deploy"])
 
 # Request schema for publish endpoint
-class PublishRequest(BaseModel):
-    domain_name: Optional[str] = None  # For SAV domains (auto DNS record creation)
-    external_domain: Optional[str] = None  # For external domains (manual DNS setup)
 
 # Initialize deployer once
 try:
@@ -134,7 +132,7 @@ async def publish_to_production(
         external_domain_info = None
         
         # Handle SAV domain (with automatic DNS record creation)
-        if request_body.domain_name and deployment_status == "READY":
+        if request_body.domain_name and deployment_status == "READY" and not request_body.external_domain:
             try:
                 logger.info(f"Processing domain {request_body.domain_name} for project {project_uid}")
                 
@@ -198,16 +196,16 @@ async def publish_to_production(
         # Handle external domain (manual DNS setup required)
         if request_body.external_domain and deployment_status == "READY":
             try:
-                logger.info(f"Processing external domain {request_body.external_domain} for project {project_uid}")
+                logger.info(f"Processing external domain {request_body.domain_name} for project {project_uid}")
                 
                 # Add domain to project
                 domain_result = vercel_deployer.add_domain_to_project(
                     project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
-                    domain_name=request_body.external_domain
+                    domain_name=request_body.domain_name
                 )
                 
                 # Get domain DNS configuration
-                dns_config = vercel_deployer.get_domain_config(request_body.external_domain)
+                dns_config = vercel_deployer.get_domain_config(request_body.domain_name)
                 
                 # Extract A record values (IP addresses) from recommendedIPv4
                 a_values = []
@@ -220,12 +218,12 @@ async def publish_to_production(
                 if not a_values:
                     a_values = dns_config.get("aValues", [])
                 
-                logger.info(f"Extracted IP addresses for external domain {request_body.external_domain}: {a_values}")
+                logger.info(f"Extracted IP addresses for external domain {request_body.domain_name}: {a_values}")
                 
                 # For external domains, we don't create DNS records automatically
                 # Instead, we return the IP addresses for manual setup
                 external_domain_info = {
-                    "domain_name": request_body.external_domain,
+                    "domain_name": request_body.domain_name,
                     "domain_type": "external",
                     "domain_added": True,
                     "manual_dns_setup_required": True,
@@ -240,16 +238,16 @@ async def publish_to_production(
                             } for ip in a_values
                         ]
                     },
-                    "domain_production_url": f"https://{request_body.external_domain}" if request_body.external_domain else None
+                    "domain_production_url": f"https://{request_body.domain_name}" if request_body.external_domain else None
                 }
-                
-                logger.info(f"External domain {request_body.external_domain} processed successfully with IP addresses: {a_values}")
-                
+
+                logger.info(f"External domain {request_body.domain_name} processed successfully with IP addresses: {a_values}")
+
             except Exception as external_domain_error:
-                logger.error(f"External domain processing failed for {request_body.external_domain}: {str(external_domain_error)}")
+                logger.error(f"External domain processing failed for {request_body.domain_name}: {str(external_domain_error)}")
                 external_domain_info = {
-                    "domain_name": request_body.external_domain,
-                    "domain_type": "external", 
+                    "domain_name": request_body.domain_name,
+                    "domain_type": "external",
                     "domain_added": False,
                     "error": str(external_domain_error)
                 }
@@ -274,7 +272,7 @@ async def publish_to_production(
             if domain_info and domain_info.get("domain_added"):
                 domain_production_url = f"https://{request_body.domain_name}"
             elif external_domain_info and external_domain_info.get("domain_added"):
-                domain_production_url = f"https://{request_body.external_domain}"
+                domain_production_url = f"https://{request_body.domain_name}"
             
             # Choose final URLs based on domain configuration
             final_published_url = domain_production_url if domain_production_url else deployment_url
