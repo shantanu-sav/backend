@@ -42,6 +42,7 @@ class ProjectUpdate(BaseModel):
     is_published: Optional[bool] = None
     published_url: Optional[str] = None
     thumbnail_base64: Optional[str] = None
+    domains: Optional[List[str]] = None
 
 
 class ProjectResponse(ProjectBase):

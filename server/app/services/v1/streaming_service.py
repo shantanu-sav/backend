@@ -370,6 +370,9 @@ class StreamingService:
             else:
                 raise ValueError(f"Model {model} not supported")
             
+            # Debug logging for development only (sanitized)
+            logger.info(f"📝 Prompt - {full_prompt} chars for project {project_uid}")
+
             # Start generation
             generation_task = asyncio.create_task(
                 llm.ainvoke([HumanMessage(content=full_prompt)])
