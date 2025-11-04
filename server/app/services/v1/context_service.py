@@ -77,6 +77,7 @@ class ContextService:
                 }
                 
                 yield {
+                    "event": "context_complete",
                     "type": "context_complete",
                     "data": result
                 }
@@ -125,6 +126,7 @@ class ContextService:
                     logger.warning("No logo URL found")
 
             yield {
+                "event": "web_search_complete",
                 "type": "web_search_complete",
                 "data": {"message": "Web search completed"}
             }
@@ -147,6 +149,7 @@ class ContextService:
             logger.info(f"Extra Context: {extra_context}")
 
             yield {
+                "event": "scraping_complete",
                 "type": "scraping_complete",
                 "data": {"message": "Scraping completed"}
             }
@@ -260,10 +263,12 @@ class ContextService:
             }
             
             yield {
+                "event": "questions_complete",
                 "type": "questions_complete",
                 "data": result
             }
             yield {
+                "event": "context_complete",
                 "type": "context_complete",
                 "data": {
                     "success": True,
@@ -275,6 +280,7 @@ class ContextService:
         except Exception as e:
             logger.error(f"Error generating business context: {e}", exc_info=True)
             yield {
+                "event": "error",
                 "type": "error",
                 "data": {
                     "success": False,

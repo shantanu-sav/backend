@@ -138,7 +138,7 @@ class WorkerSettings:
     
     queue_name = "arq:context"  # Separate queue for context generation
     max_jobs = 10
-    job_timeout = 120  # 2 minutes
+    job_timeout = 700  # 10 minutes (web scraping can take time)
     keep_result = 3600
     health_check_interval = 60
     handle_signals = True

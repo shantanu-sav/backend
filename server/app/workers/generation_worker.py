@@ -196,8 +196,11 @@ async def generate_website_task(
             }
             
         finally:
-            # Close database session
-            db.close()
+            # Properly close database session and generator
+            try:
+                db.close()
+            finally:
+                db_gen.close()
     
     except Exception as e:
         logger.error(f"❌ Worker error for session {session_id}: {e}", exc_info=True)

@@ -29,10 +29,11 @@ services:
     networks:
       - vibebuilder-network
 
-  worker:
+  app:
     build:
       context: .
       dockerfile: Dockerfile
+    container_name: vibe-app
     env_file:
       - .env
     environment:
@@ -41,59 +42,21 @@ services:
       REDIS_DB: 0
       PYTHONDONTWRITEBYTECODE: 1
       PYTHONUNBUFFERED: 1
+      SUPERVISOR_USERNAME: ${SUPERVISOR_USERNAME:-savadmin}
+      SUPERVISOR_PASSWORD: ${SUPERVISOR_PASSWORD:-savdmin@123}
     volumes:
       - ./server/app:/app/app
-    command: arq app.workers.generation_worker.WorkerSettings
-    depends_on:
-      redis:
-        condition: service_healthy
-      db:
-        condition: service_started
-    networks:
-      - vibebuilder-network
-    restart: unless-stopped
-
-  worker-context:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    env_file:
-      - .env
-    environment:
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      REDIS_DB: 0
-      PYTHONDONTWRITEBYTECODE: 1
-      PYTHONUNBUFFERED: 1
-    volumes:
-      - ./server/app:/app/app
-    command: arq app.workers.context_worker.WorkerSettings
-    depends_on:
-      redis:
-        condition: service_healthy
-      db:
-        condition: service_started
-    networks:
-      - vibebuilder-network
-    restart: unless-stopped
-
-  backend:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    env_file:
-      - .env
-    environment:
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - REDIS_DB=0
-      - PYTHONDONTWRITEBYTECODE=1
-      - PYTHONUNBUFFERED=1
-    volumes:
-      - ./.env:/app/.env
-      - ./server/app:/app/app
+      - ./supervisor/supervisord.conf:/etc/supervisor/conf.d/supervisord.conf
+    command: /usr/bin/supervisord -c /etc/supervisor/conf.d/supervisord.conf
     ports:
       - "8000:8000"
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     depends_on:
       redis:
         condition: service_healthy
@@ -101,6 +64,7 @@ services:
         condition: service_started
     networks:
       - vibebuilder-network
+    restart: unless-stopped
 
 volumes:
   postgres_data:
