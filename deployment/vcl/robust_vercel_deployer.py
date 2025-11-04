@@ -1388,6 +1388,158 @@ class VercelDeployer:
         except Exception as e:
             raise VercelAPIError(f"Failed to delete custom environment: {e}")
 
+    def add_domain_to_project(self, project_name: str, domain_name: str) -> Dict:
+        """
+        Add a domain to Vercel project.
+        
+        Args:
+            project_name: Name of the Vercel project
+            domain_name: Domain name to add
+            
+        Returns:
+            Domain addition response data
+            
+        Raises:
+            VercelAPIError: If domain addition fails
+        """
+        try:
+            # Get project first to get project ID
+            project = self.get_project(project_name)
+            project_id = project.get("id")
+            
+            if not project_id:
+                raise VercelAPIError(f"Could not get project ID for project: {project_name}")
+            
+            logger.info(f"Adding domain {domain_name} to project {project_name} (ID: {project_id})")
+            
+            # Add domain to project
+            payload = {"name": domain_name}
+            response = self._make_request("POST", f"/v10/projects/{project_id}/domains", payload)
+            
+            logger.info(f"✅ Domain {domain_name} added successfully to project {project_name}")
+            return response
+            
+        except VercelAPIError as e:
+            if e.status_code == 409:
+                logger.info(f"ℹ️ Domain {domain_name} already exists in project {project_name}")
+                return {"message": "Domain already exists", "domain": domain_name}
+            else:
+                logger.error(f"Failed to add domain {domain_name} to project {project_name}: {e}")
+                raise
+        except Exception as e:
+            logger.error(f"Unexpected error adding domain {domain_name}: {str(e)}")
+            raise VercelAPIError(f"Failed to add domain: {str(e)}")
+
+    def get_domain_config(self, domain_name: str) -> Dict:
+        """
+        Get DNS configuration for a domain.
+        
+        Args:
+            domain_name: Domain name to get config for
+            
+        Returns:
+            Domain DNS configuration including A record values
+            
+        Raises:
+            VercelAPIError: If getting domain config fails
+        """
+        try:
+            logger.info(f"Getting DNS configuration for domain {domain_name}")
+            
+            response = self._make_request("GET", f"/v7/domains/{domain_name}/config")
+            
+            logger.info(f"✅ DNS configuration retrieved for domain {domain_name}")
+            return response
+            
+        except Exception as e:
+            logger.error(f"Failed to get DNS config for domain {domain_name}: {str(e)}")
+            raise VercelAPIError(f"Failed to get domain config: {str(e)}")
+
+    def create_dns_records(self, domain_name: str, a_values: List[str], domain_service_url: str, api_key: str) -> Dict:
+        """
+        Create DNS A records using the domain microservice API.
+        
+        Args:
+            domain_name: Domain name to create records for
+            a_values: List of IP addresses for A records
+            domain_service_url: Domain microservice URL
+            api_key: API key for authentication
+            
+        Returns:
+            Dictionary with DNS record creation results
+            
+        Raises:
+            VercelAPIError: If DNS record creation fails
+        """
+        try:
+            import requests
+            
+            logger.info(f"Creating DNS A records for domain {domain_name} with IPs: {a_values}")
+            
+            results = []
+            
+            for ip_address in a_values:
+                # Prepare payload for DNS record creation
+                payload = {
+                    "domain_names": [domain_name],
+                    "type": "A",
+                    "data": ip_address,
+                    "proxy": False
+                }
+                
+                headers = {
+                    "api_key": api_key,
+                    "Content-Type": "application/json"
+                }
+                
+                url = f"{domain_service_url}/v1/dns/record/create"
+                
+                logger.info(f"Creating DNS A record: {domain_name} -> {ip_address}")
+                
+                try:
+                    response = requests.post(url, headers=headers, json=payload, timeout=30)
+                    
+                    if response.status_code == 200:
+                        result_data = response.json()
+                        logger.info(f"✅ DNS A record created successfully: {domain_name} -> {ip_address}")
+                        results.append({
+                            "ip_address": ip_address,
+                            "success": True,
+                            "response": result_data
+                        })
+                    else:
+                        logger.error(f"Failed to create DNS record for {ip_address}: {response.status_code}")
+                        results.append({
+                            "ip_address": ip_address,
+                            "success": False,
+                            "error": f"HTTP {response.status_code}: {response.text}"
+                        })
+                        
+                except requests.exceptions.RequestException as req_error:
+                    logger.error(f"Request failed for DNS record {ip_address}: {str(req_error)}")
+                    results.append({
+                        "ip_address": ip_address,
+                        "success": False,
+                        "error": str(req_error)
+                    })
+            
+            # Check if all records were created successfully
+            success_count = sum(1 for result in results if result["success"])
+            total_count = len(results)
+            
+            return {
+                "domain": domain_name,
+                "total_records": total_count,
+                "successful_records": success_count,
+                "failed_records": total_count - success_count,
+                "results": results,
+                "all_successful": success_count == total_count
+            }
+            
+        except Exception as e:
+            logger.error(f"Unexpected error creating DNS records for {domain_name}: {str(e)}")
+            raise VercelAPIError(f"Failed to create DNS records: {str(e)}")
+
 
 def get_repo_path_for_project(project_uid: str = None) -> str:
     """

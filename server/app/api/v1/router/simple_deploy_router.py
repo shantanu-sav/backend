@@ -16,12 +16,17 @@ from app.core.constants import STATIC_FILES_PATH
 from app.models.deployment import Deployment, DeploymentType, DeploymentStatus
 import logging
 from app.core.constants import GITHUB_REPO_PREFIX
+from pydantic import BaseModel
+from typing import Optional
+from app.schemas.v1.domain import PublishRequest
 
 # Use existing deployer and git service
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
 from app.services.v1.git_service import git_service
 
 router = APIRouter(prefix="/deploy", tags=["Deploy"])
+
+# Request schema for publish endpoint
 
 # Initialize deployer once
 try:
@@ -34,6 +39,7 @@ except Exception as e:
 @router.post("/projects/{project_uid}/publish")
 async def publish_to_production(
     project_uid: str,
+    request_body: PublishRequest,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
@@ -45,6 +51,12 @@ async def publish_to_production(
     2. Merge dev branch into main branch  
     3. Deploy main branch to Vercel production (replaces previous production)
     4. Update project and deployment tracking in database
+    5. Optionally add custom domain to project and get DNS configuration
+    6. Handle both SAV domains (automatic DNS) and external domains (manual DNS)
+    
+    Request Body:
+    - domain_name (optional): SAV domain for automatic DNS record creation
+    - external_domain (optional): External domain requiring manual DNS setup
     """
     logger = logging.getLogger(__name__)
     logger.info("Starting publish to production workflow")
@@ -135,9 +147,134 @@ async def publish_to_production(
                 detail="Invalid deployment result: missing status"
             )
         
-        # Step 5: Update database only after successful deployment
+        # Step 5: Handle domain management if domain is provided and deployment is successful
+        domain_info = None
+        external_domain_info = None
+        
+        # Handle SAV domain (with automatic DNS record creation)
+        if request_body.domain_name and deployment_status == "READY" and not request_body.external_domain:
+            try:
+                logger.info(f"Processing domain {request_body.domain_name} for project {project_uid}")
+                
+                # Add domain to project
+                domain_result = vercel_deployer.add_domain_to_project(
+                    project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
+                    domain_name=request_body.domain_name
+                )
+                
+                # Get domain DNS configuration
+                dns_config = vercel_deployer.get_domain_config(request_body.domain_name)
+                
+                # Extract A record values (IP addresses) from recommendedIPv4
+                a_values = []
+                recommended_ipv4 = dns_config.get("recommendedIPv4", [])
+                for recommendation in recommended_ipv4:
+                    values = recommendation.get("value", [])
+                    a_values.extend(values)
+                
+                # Fallback to aValues if recommendedIPv4 is empty
+                if not a_values:
+                    a_values = dns_config.get("aValues", [])
+                
+                logger.info(f"Extracted IP addresses for {request_body.domain_name}: {a_values}")
+                
+                # Create DNS records using the domain microservice
+                dns_creation_result = None
+                if a_values:
+                    try:
+                        logger.info(f"Creating DNS records for {request_body.domain_name} with A values: {a_values}")
+                        dns_creation_result = vercel_deployer.create_dns_records(
+                            domain_name=request_body.domain_name,
+                            a_values=a_values,
+                            domain_service_url=settings.domain_microservice_url,
+                            api_key=settings.internal_api_key
+                        )
+                        logger.info(f"DNS records creation completed: {dns_creation_result.get('successful_records')}/{dns_creation_result.get('total_records')} successful")
+                    except Exception as dns_error:
+                        logger.error(f"DNS records creation failed: {str(dns_error)}")
+                        dns_creation_result = {
+                            "error": str(dns_error),
+                            "all_successful": False
+                        }
+                
+                domain_info = {
+                    "domain_name": request_body.domain_name,
+                    "domain_added": True,
+                    "domain_production_url": f"https://{request_body.domain_name}" if request_body.domain_name else None
+                }
+                
+                logger.info(f"Domain {request_body.domain_name} processed successfully with A records: {a_values}")
+                
+            except Exception as domain_error:
+                logger.error(f"Domain processing failed for {request_body.domain_name}: {str(domain_error)}")
+                domain_info = {
+                    "domain_name": request_body.domain_name,
+                    "domain_added": False,
+                    "error": str(domain_error)
+                }
+
+        # Handle external domain (manual DNS setup required)
+        if request_body.external_domain and deployment_status == "READY":
+            try:
+                logger.info(f"Processing external domain {request_body.domain_name} for project {project_uid}")
+                
+                # Add domain to project
+                domain_result = vercel_deployer.add_domain_to_project(
+                    project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
+                    domain_name=request_body.domain_name
+                )
+                
+                # Get domain DNS configuration
+                dns_config = vercel_deployer.get_domain_config(request_body.domain_name)
+                
+                # Extract A record values (IP addresses) from recommendedIPv4
+                a_values = []
+                recommended_ipv4 = dns_config.get("recommendedIPv4", [])
+                for recommendation in recommended_ipv4:
+                    values = recommendation.get("value", [])
+                    a_values.extend(values)
+                
+                # Fallback to aValues if recommendedIPv4 is empty
+                if not a_values:
+                    a_values = dns_config.get("aValues", [])
+                
+                logger.info(f"Extracted IP addresses for external domain {request_body.domain_name}: {a_values}")
+                
+                # For external domains, we don't create DNS records automatically
+                # Instead, we return the IP addresses for manual setup
+                external_domain_info = {
+                    "domain_name": request_body.domain_name,
+                    "domain_type": "external",
+                    "domain_added": True,
+                    "manual_dns_setup_required": True,
+                    "dns_instructions": {
+                        "message": "Please add the following DNS records to your domain registrar:",
+                        "records": [
+                            {
+                                "type": "A",
+                                "name": "@",
+                                "value": ip,
+                                "proxy": "disable"
+                            } for ip in a_values
+                        ]
+                    },
+                    "domain_production_url": f"https://{request_body.domain_name}" if request_body.external_domain else None
+                }
+
+                logger.info(f"External domain {request_body.domain_name} processed successfully with IP addresses: {a_values}")
+
+            except Exception as external_domain_error:
+                logger.error(f"External domain processing failed for {request_body.domain_name}: {str(external_domain_error)}")
+                external_domain_info = {
+                    "domain_name": request_body.domain_name,
+                    "domain_type": "external",
+                    "domain_added": False,
+                    "error": str(external_domain_error)
+                }
+
+        # Step 6: Update database with all deployment and domain information
         try:
-            # Get or create production deployment record first
+            # Get or create production deployment record
             prod_deployment = db.query(Deployment).filter(
                 Deployment.project_id == project.id,
                 Deployment.deployment_type == DeploymentType.PRODUCTION
@@ -150,21 +287,33 @@ async def publish_to_production(
                 )
                 db.add(prod_deployment)
             
+            # Determine the final production URL (domain takes priority over default deployment URL)
+            domain_production_url = None
+            if domain_info and domain_info.get("domain_added"):
+                domain_production_url = f"https://{request_body.domain_name}"
+            elif external_domain_info and external_domain_info.get("domain_added"):
+                domain_production_url = f"https://{request_body.domain_name}"
+            
+            # Choose final URLs based on domain configuration
+            final_published_url = domain_production_url if domain_production_url else deployment_url
+            final_prod_url = domain_production_url if domain_production_url else deployment_url
+            
             # Update deployment status based on Vercel result
             if deployment_status == "READY":
                 # Success case - update all fields
                 project.is_published = True
-                project.published_url = deployment_url
+                project.published_url = final_published_url
                 project.published_at = func.now()
                 
                 prod_deployment.status = DeploymentStatus.DEPLOYED
-                prod_deployment.prod_url = deployment_url
+                prod_deployment.prod_url = final_prod_url
                 prod_deployment.last_commit_hash = merge_result.get("commit_hash")
                 prod_deployment.last_commit_message = merge_result.get("commit_message")
                 prod_deployment.deployed_at = func.now()
                 
                 db.commit()
                 logger.info(f"Database updated successfully for project {project_uid}")
+                logger.info(f"Published URL: {final_published_url}")
                 
             elif deployment_status in ["BUILDING", "QUEUED"]:
                 # In-progress case - update deployment status but not project published status
@@ -199,7 +348,7 @@ async def publish_to_production(
         # Return response based on deployment status
         success_message = "Published successfully!" if deployment_status == "READY" else "Deployment in progress"
         
-        return {
+        response_data = {
             "success": True,
             "project_id": project.id,
             "merge_status": merge_result.get("message", "Merged successfully"),
@@ -209,6 +358,16 @@ async def publish_to_production(
             "commit_hash": merge_result.get("commit_hash"),
             "message": success_message
         }
+        
+        # Add domain info to response if domain was processed
+        if domain_info:
+            response_data["domain"] = domain_info
+        
+        # Add external domain info to response if external domain was processed
+        if external_domain_info:
+            response_data["external_domain"] = external_domain_info
+        
+        return response_data
         
     except HTTPException:
         # Re-raise HTTPExceptions as-is
