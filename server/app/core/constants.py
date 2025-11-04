@@ -36,5 +36,11 @@ GIT_USER_EMAIL = "vibe@sav.com"
 MAX_PROJECTS_PER_USER = 20
 MAX_REQUESTS_PER_PROJECT = 100
 
+# SSE Streaming Constants
+SSE_HEARTBEAT_INTERVAL = 5  # Heartbeat interval (seconds) - optimal for AI streaming reliability
+
 #DEPLOYMENT CONSTANTS
 VERCEL_TEAM_ID="savvibe"
+
+# Environment Constants
+PRODUCTION_ENV = "prod"

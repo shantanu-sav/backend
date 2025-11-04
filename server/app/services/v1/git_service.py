@@ -650,6 +650,22 @@ class GitService:
                     "error": f"Source branch '{source_branch}' does not exist"
                 }
 
+            # ✅ CRITICAL FIX: Update local source branch to match remote
+            # This ensures we're merging the latest remote state, not stale local state
+            try:
+                logger.info(f"Updating local '{source_branch}' to match remote state")
+                # Check if remote tracking branch exists
+                remote_source_ref = f"origin/{source_branch}"
+                if remote_source_ref in [ref.name for ref in repo.remote().refs]:
+                    # Reset local source branch to remote state
+                    repo.git.fetch("origin", source_branch)
+                    source_ref.set_commit(repo.remote().refs[source_branch].commit)
+                    logger.info(f"✅ Updated local '{source_branch}' to match remote")
+                else:
+                    logger.warning(f"Remote branch '{remote_source_ref}' not found, using local state")
+            except Exception as update_error:
+                logger.warning(f"Could not update local source branch: {update_error}")
+
             # Ensure target branch exists or create it
             try:
                 target_ref = repo.heads[target_branch]
@@ -665,7 +681,6 @@ class GitService:
 
             # Try pulling latest target branch (optional)
             try:
-                repo.remote().fetch()
                 if any(ref.remote_head == target_branch for ref in repo.remote().refs):
                     repo.remote().pull(target_branch)
             except Exception as pull_error:
@@ -674,7 +689,7 @@ class GitService:
             # Get commit info before update
             pre_commit = repo.head.commit.hexsha if repo.head.is_valid() else None
 
-            # ✅ Force update target branch to match source
+            # ✅ Force update target branch to match source (now with latest remote state)
             logger.info(f"Force-updating '{target_branch}' to match '{source_branch}' content")
             repo.git.reset("--hard", source_ref.commit.hexsha)
 

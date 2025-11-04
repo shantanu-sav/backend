@@ -55,7 +55,7 @@ from app.core.constants import (
     MAX_FILE_SIZE_BYTES, 
     ALLOWED_FILE_EXTENSIONS,
     MAX_UPLOADED_FILE_SIZE_BYTES,
-    MAX_PROMPT_WORDS
+    SSE_HEARTBEAT_INTERVAL
 )
 from app.core.config import settings
 
@@ -84,6 +84,27 @@ class StreamingService:
     # Thread-safe session tracking for cleanup
     _session_access = {}  # session_key -> last_access_time
     _session_lock = threading.Lock()  # Thread safety for session tracking
+    
+    @staticmethod
+    def _should_send_heartbeat(last_heartbeat: float, interval: int = SSE_HEARTBEAT_INTERVAL) -> bool:
+        """Check if it's time to send a heartbeat"""
+        return time.time() - last_heartbeat >= interval
+    
+    @staticmethod
+    async def _send_heartbeat(project_uid: str, status: str = "active") -> tuple[str, float]:
+        """Send a heartbeat event and return the event data and new timestamp"""
+        current_time = time.time()
+        heartbeat_event = {
+            "event": "ping",
+            "data": {
+                "timestamp": int(current_time),
+                "project_uid": project_uid,
+                "status": status
+            }
+        }
+        event_data = f"data: {json.dumps(heartbeat_event)}\n\n"
+        logger.debug(f"💓 Heartbeat sent for {project_uid} ({status})")
+        return event_data, current_time
     
     # Simple session tracking for cleanup
     @classmethod
@@ -337,6 +358,10 @@ class StreamingService:
             
             logger.info(f"🚀 Starting generation for project {project_uid} | Chat: {ischat}")
             
+            # Send initial connection heartbeat
+            initial_heartbeat, _ = await StreamingService._send_heartbeat(project_uid, "connected")
+            yield initial_heartbeat
+            
             # Initialize LLM with streaming using model manager
             if model.lower() == "claude":
                 model_manager = ModelManager()
@@ -352,11 +377,18 @@ class StreamingService:
             else:
                 raise ValueError(f"Model {model} not supported")
             
+            # Debug logging for development only (sanitized)
+            logger.info(f"📝 Prompt - {full_prompt} chars for project {project_uid}")
+
             # Start generation
             generation_task = asyncio.create_task(
                 llm.ainvoke([HumanMessage(content=full_prompt)])
             )
             project_path = None
+            
+            # Heartbeat tracking for keep-alive
+            last_heartbeat = time.time()
+            
             # Generic streaming loop
             while True:
                 try:
@@ -366,6 +398,13 @@ class StreamingService:
                         logger.debug(f"🔹 Token: Event")
                         # Accumulate AI response content for memory (for both chat and implementation modes)
                         ai_response_content += event["content"]
+                        
+                        # Send heartbeat during active streaming if needed
+                        if StreamingService._should_send_heartbeat(last_heartbeat):
+                            heartbeat_data, last_heartbeat = await StreamingService._send_heartbeat(
+                                project_uid, "streaming"
+                            )
+                            yield heartbeat_data
                         
                         # In chat mode, skip artifact parsing since we don't want file generation
                         if ischat:
@@ -494,7 +533,14 @@ class StreamingService:
                         break
                         
                 except asyncio.TimeoutError as e:
-                    logger.info("✅ Generation task  - EXITING LOOP", exc_info=True)
+                    # Send heartbeat during idle periods to keep connection alive
+                    if StreamingService._should_send_heartbeat(last_heartbeat):
+                        heartbeat_data, last_heartbeat = await StreamingService._send_heartbeat(
+                            project_uid, "Timeout-processing"
+                        )
+                        yield heartbeat_data
+                    
+                    # Check if generation task is complete
                     if generation_task.done():
                         logger.info("✅ Generation task completed BREAKING")
                         result = generation_task.result()

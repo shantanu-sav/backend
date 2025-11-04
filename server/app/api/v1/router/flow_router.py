@@ -22,7 +22,6 @@ async def initialize(
         # Convert Pydantic model to dict for the service function
 
         user_data = data.dict()
-        print(f"User data received for initialization: {user_data}")
         result = intialize_flow(user_data, user_info, db )
         return {"success": True, "data": result}
     except Exception as e:

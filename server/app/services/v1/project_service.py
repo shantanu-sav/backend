@@ -41,15 +41,10 @@ class ProjectService:
         user = UserService(self.db).get_user_from_user_info(user_info=user_info)
         creator_id = user.id
         logging.info(f"creator_id: {creator_id}")
-        
-        # Check project limit per user (20 projects max)
-        user_project_count = self.db.query(Project).filter(
-            and_(
-                Project.creator_id == creator_id,
-                Project.is_deleted == False
-            )
-        ).count()
-        
+            # Check project limit for user
+        projects, user_project_count = self.get_projects(user_info=user_info)
+        logging.info (f"user_project_count {user_project_count}" )
+
         if user_project_count >= MAX_PROJECTS_PER_USER:
             raise HTTPException(
                 status_code=429, 
@@ -77,7 +72,6 @@ class ProjectService:
                 Project.workspace_id == project_data.workspace_id
             )
         ).first()
-        print ("existing_project", existing_project )
         
         if existing_project and initialize == False:
             raise HTTPException(
@@ -95,7 +89,7 @@ class ProjectService:
             slug=slug,
             description=project_data.description,
             project_type=project_data.project_type,
-            original_prompt=project_data.original_prompt,
+            original_prompt=project_data.prompt,
             tags=project_data.tags,
             project_metadata=project_data.project_metadata,
             workspace_id=project_data.workspace_id,
@@ -216,8 +210,15 @@ class ProjectService:
             )
         )
         
-        # Always join with deployments table to include deployment status
-        query = query.join(Deployment, Project.id == Deployment.project_id)
+        # Create subquery to check for deployed projects (avoids duplicates from multiple deployments)
+        deployed_projects_subquery = self.db.query(Deployment.project_id).filter(
+            Deployment.status == DeploymentStatus.DEPLOYED
+        ).subquery()
+        
+        # Filter to show only projects that have at least one deployed deployment
+        query = query.filter(Project.id.in_(
+            self.db.query(deployed_projects_subquery.c.project_id)
+        ))
         
         # Apply filters
         if filters:
@@ -255,9 +256,6 @@ class ProjectService:
             if filters.tags:
                 for tag in filters.tags:
                     query = query.filter(Project.tags.contains([tag]))
-            
-            # Always filter to show only deployed projects
-            query = query.filter(Deployment.status == DeploymentStatus.DEPLOYED)
         
         # Order by updated_at desc BEFORE pagination
         query = query.order_by(Project.updated_at.desc())
@@ -737,3 +735,23 @@ class ProjectService:
         
         # Return updated project object (fetch minimal data)
         return self.get_project_by_uuid_and_user_id(project_uid, user_id)
+    
+    def get_project_domains(self, project_uid: str, user_info: dict) -> Optional[list]:
+        """Get domains for a project by UID with access control"""
+        user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
+        
+        project = self.db.query(Project).filter(
+            and_(
+                Project.project_uid == project_uid,
+                Project.is_deleted == False  # Exclude deleted projects
+            )
+        ).first()
+        
+        if not project:
+            return None
+        
+        # Check access - creator, workspace owner, or workspace member
+        if not self._check_project_access(project, user_id):
+            raise HTTPException(status_code=403, detail="Access denied")
+        
+        return project.domains if project.domains else []
