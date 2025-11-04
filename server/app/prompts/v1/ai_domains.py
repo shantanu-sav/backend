@@ -20,7 +20,7 @@ Requirements:
 - All domain names must be in lowercase letters only
 - No numbering, no additional text or explanation
 - Make them relevant to the business context
-- Include various TLD extensions (.com, .io, .ai, .co, .case)
+- Include various TLD extensions (.com, .org, .net, .io, .co, .us, .xyz, .info, .me, .dev, .app, .tv, .gg)
 - Be creative but professional
 - Ensure domains are brandable and memorable
 Domain names:"""
