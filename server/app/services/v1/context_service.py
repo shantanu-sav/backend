@@ -48,11 +48,16 @@ class ContextService:
         workspace_id: str = None,
         isqa: bool = False,
         questions: str = None
-    ) -> dict:
-        """Generate business context and follow-up questions"""
+    ):
+        """
+        Generate business context and follow-up questions with streaming events.
+        
+        Yields:
+            SSE events at each processing step
+        """
         try:           
             if isqa:
-                # Store QA answers in memory service (context history is handled automatically)
+                # Store QA answers in memory service
                 memory_service.add_conversation_turn(
                     user_message="QA Session Answers",
                     ai_response=questions,
@@ -63,13 +68,19 @@ class ContextService:
                     phase=MemoryPhase.QA
                 )
 
-                return {
+                result = {
                     "success": True,
                     "project_uid": project_uid,
                     "questions": {"follow_up_questions": []},
                     "message": "Context and questions generated successfully",
                     "type": "business_context"
                 }
+                
+                yield {
+                    "type": "context_complete",
+                    "data": result
+                }
+                return
 
             
             # Step 1: Generate business context
@@ -113,6 +124,11 @@ class ContextService:
                 else:
                     logger.warning("No logo URL found")
 
+            yield {
+                "type": "web_search_complete",
+                "data": {"message": "Web search completed"}
+            }
+
             #step 1.1 Call scraper to get extra context.
             
             links = extract_links(generated_content)
@@ -129,6 +145,11 @@ class ContextService:
                 extra_context = {}
             
             logger.info(f"Extra Context: {extra_context}")
+
+            yield {
+                "type": "scraping_complete",
+                "data": {"message": "Scraping completed"}
+            }
 
             # # Extract crawled image URLs from extra_context
             # crawled_image_urls = extract_crawled_image_urls(extra_context)
@@ -230,7 +251,7 @@ class ContextService:
                 logger.error(f"Error parsing generated questions JSON: {e}\nRaw: {generated_questions}\nCleaned: {cleaned_questions}")
                 raise AppException(500, f"Failed to parse questions JSON: {str(e)}", "QUESTION_JSON_PARSE_ERROR")
 
-            return {
+            result = {
                 "success": True,
                 "project_uid": project_uid,
                 "questions": parsed_once_questions,
@@ -238,9 +259,29 @@ class ContextService:
                 "type": "business_context"
             }
             
+            yield {
+                "type": "questions_complete",
+                "data": result
+            }
+            yield {
+                "type": "context_complete",
+                "data": {
+                    "success": True,
+                    "project_uid": project_uid,
+                    "message": "Context generation completed"
+                }
+            }
+            
         except Exception as e:
             logger.error(f"Error generating business context: {e}", exc_info=True)
-            raise AppException(500, f"Failed to generate context: {str(e)}", "CONTEXT_GENERATION_ERROR")
+            yield {
+                "type": "error",
+                "data": {
+                    "success": False,
+                    "message": f"Failed: {str(e)}",
+                    "error": True
+                }
+            }
 
     def _clean_json_string(self, json_str: str) -> str:
         """Clean and fix common JSON formatting issues"""
@@ -341,6 +382,107 @@ class ContextService:
         except Exception as e:
             logger.error(f"Error getting project context: {e}")
             return ""
+    
+    @staticmethod
+    async def stream_from_redis(
+        project_uid: str,
+        user_id: int,
+        last_event_id: str = None
+    ):
+        """
+        Stream context generation events from Redis.
+        
+        Args:
+            project_uid: Project UID
+            user_id: User ID for ownership verification
+            last_event_id: Last received event ID for resume
+            
+        Yields:
+            SSE formatted events
+        """
+        from app.core.redis_client import get_redis
+        from app.services.v1.session_service import SessionService
+        import asyncio
+        
+        redis = await get_redis()
+        session_id = f"context_{project_uid}"
+        
+        try:
+            # Send connection acknowledgment
+            yield f"id: 0-0\nevent: connected\ndata: {json.dumps({'message': 'Connected', 'project_uid': project_uid})}\n\n"
+            
+            # Verify session ownership
+            session = await SessionService.get_session(session_id)
+            if not session or session.user_id != user_id:
+                yield f"data: {json.dumps({'event': 'error', 'data': {'message': 'Unauthorized'}})}\n\n"
+                return
+            
+            # Send status
+            yield f"id: status\nevent: status\ndata: {json.dumps({'status': session.status.value, 'progress': session.progress})}\n\n"
+            
+            # Replay from Stream if resuming
+            if last_event_id:
+                stream_key = f"events:{session_id}"
+                try:
+                    replay_events = await redis.xread({stream_key: "0-0"}, count=1000)
+                    if replay_events:
+                        for _, messages in replay_events:
+                            for event_id, event_data in messages:
+                                event_id_str = event_id.decode() if isinstance(event_id, bytes) else event_id
+                                event_type = event_data.get(b"type") or event_data.get("type")
+                                event_json = event_data.get(b"data") or event_data.get("data")
+                                
+                                if isinstance(event_type, bytes):
+                                    event_type = event_type.decode()
+                                if isinstance(event_json, bytes):
+                                    event_json = event_json.decode()
+                                
+                                yield f"id: {event_id_str}\nevent: {event_type}\ndata: {event_json}\n\n"
+                except Exception as e:
+                    logger.error(f"Replay error: {e}")
+            
+            # Subscribe to live events
+            pubsub = redis.pubsub()
+            await pubsub.subscribe(f"events:{session_id}")
+            
+            heartbeat_interval = 15  # Send heartbeat every 15 seconds
+            last_heartbeat = asyncio.get_event_loop().time()
+            
+            try:
+                while True:
+                    current_time = asyncio.get_event_loop().time()
+                    
+                    # Send heartbeat if needed
+                    if current_time - last_heartbeat >= heartbeat_interval:
+                        yield f"event: heartbeat\ndata: {json.dumps({'timestamp': current_time})}\n\n"
+                        last_heartbeat = current_time
+                    
+                    try:
+                        message = await asyncio.wait_for(
+                            pubsub.get_message(ignore_subscribe_messages=True),
+                            timeout=0.5
+                        )
+                    except asyncio.TimeoutError:
+                        # No message, continue to next iteration (will check heartbeat)
+                        continue
+                    
+                    if message and message["type"] == "message":
+                        event_data = json.loads(message["data"])
+                        event_id = event_data.get("id", "0-0")
+                        event_type = event_data.get("type", "unknown")
+                        event_payload = event_data.get("data", {})
+                        
+                        yield f"id: {event_id}\nevent: {event_type}\ndata: {json.dumps(event_payload)}\n\n"
+                        
+                        if event_type in ["context_complete", "error", "stopped"]:
+                            break
+            finally:
+                await pubsub.unsubscribe(f"events:{session_id}")
+                await pubsub.close()
+                
+        except Exception as e:
+            logger.error(f"Stream error for {session_id}: {e}", exc_info=True)
+            yield f"data: {json.dumps({'event': 'error', 'data': {'message': str(e)}})}\n\n"
 
 # Create singleton instance
 context_service = ContextService()

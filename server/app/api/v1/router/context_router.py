@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi.responses import StreamingResponse
 from app.core.security import verify_token
 from app.utils.model_manager import ModelManager
 from app.services.v1.model_service import model_service
@@ -18,6 +19,9 @@ from app.models.database import get_db
 # Import services
 from app.services.v1.user_service import UserService
 from app.services.v1.project_service import ProjectService
+from app.core.redis_client import get_arq_pool
+from app.services.v1.session_service import SessionService
+from app.schemas.v1.session import SessionCreate, SessionStatus
 
 
 
@@ -30,63 +34,94 @@ model_manager = ModelManager()
 @router.post("/gencontext")
 async def generate_website_context(
     request: ContextGenerationRequest,
+    last_event_id: str = Query(None),
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token),
-    project_uid: str = None  # Optional URL parameter
+    project_uid: str = None
 ):
-    """ Generate or retrieve website context using AI models.
-
-    - **project_uid**: Pass existing project_uid to get cached conversation context
-    - **ischat**: Chat mode (true) vs Implementation mode (false)
-    - Memory is automatically retrieved based on project_uid
     """
-
+    Generate business context with streaming progress.
+    
+    - **project_uid**: Project identifier
+    - **last_event_id**: Resume from this event ID (optional)
+    
+    Flow:
+    1. Create session and enqueue background job
+    2. Return SSE stream from Redis (replay + live)
+    3. Client can reconnect with last_event_id to resume
+    """
     try:
-        # Use project_uid as primary key for memory
-        # GET current user
+        # Get user and project
         service = UserService(db)
         user_id = service.get_user_from_user_info(user_info).id
         project_uid = request.project_uid or project_uid
-        # Get Project Details and check request limits
+        
         project_service = ProjectService(db)
         project = project_service.check_and_increment_request_count(project_uid, user_id)
-
         workspace_id = project.workspace_id
-        # Get question answering mode
+        
         isqa = request.isqa
         questions = request.qa
-        # Log clean info
-        cache_status = "cached" if (project_uid or request.project_uid) else "new"
-        mode = "isqa" if isqa else "context_generating"
-        logger.info(f"Stream: {user_info} | {mode} | Project: {project_uid} ({cache_status})")
         
-       
-        logger.info(f"User ID: {user_id}")
-        # Use context service to generate business context
-        try:
-            response = await context_service.generate_business_context(
-                user_prompt=request.prompt,
-                project_uid=project_uid,
-                project_id=project.id,
+        logger.info(f"Context request: project_uid={project_uid}, isqa={isqa}, last_event_id={last_event_id}")
+        
+        # Check if session exists (resume vs new)
+        session_id = f"context_{project_uid}"
+        existing_session = await SessionService.get_session(session_id)
+        is_resuming = existing_session is not None and existing_session.status in [
+            SessionStatus.PROCESSING, 
+            SessionStatus.QUEUED
+        ]
+        
+        # Validate prompt when not resuming
+        if not is_resuming and not isqa and not request.prompt.strip():
+            raise AppException(400, "Prompt is required", "BAD_REQUEST")
+        
+        # Create session if not resuming
+        if not is_resuming:
+            session_create = SessionCreate(
+                project_uid=session_id,
                 user_id=user_id,
                 workspace_id=workspace_id,
-                isqa=isqa,
-                questions=questions
+                model="openai",
+                prompt=request.prompt.strip() if not isqa else "QA Session",
+                is_chat=False
             )
+            await SessionService.create_session(session_create)
             
-            return response
-            
-        except Exception as model_error:
-            logger.error(f"Context service error: {model_error}")
-            # Return fallback response with proper structure
-            return {
-                "success": False,
-                "project_uid": project_uid,
-                "response": "Unable to generate context at this time.",
-                "questions": "",
-                "message": "Fallback questions provided due to service error",
-                "type": "fallback"
+            # Enqueue background job to context queue
+            arq_pool = await get_arq_pool()
+            job = await arq_pool.enqueue_job(
+                'context_generation_task',
+                project_uid=project_uid,
+                prompt=request.prompt.strip() if not isqa else "",
+                user_id=user_id,
+                project_id=project.id,
+                workspace_id=workspace_id,
+                isqa=isqa,
+                questions=questions,
+                _queue_name="arq:context"  # Route to context worker queue
+            )
+            logger.info(f"✅ Enqueued context job {job.job_id} for {project_uid}")
+        else:
+            logger.info(f"♻️ Resuming context generation for {project_uid}")
+        
+        # Return streaming response
+        return StreamingResponse(
+            context_service.stream_from_redis(
+                project_uid=project_uid,
+                user_id=user_id,
+                last_event_id=last_event_id
+            ),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+                "Access-Control-Allow-Origin": "*",
+                "X-Project-ID": project_uid
             }
+        )
         
     except Exception as e:
         logger.error(f"Context request error: {e}")

@@ -53,6 +53,30 @@ services:
       - vibebuilder-network
     restart: unless-stopped
 
+  worker-context:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_DB: 0
+      PYTHONDONTWRITEBYTECODE: 1
+      PYTHONUNBUFFERED: 1
+    volumes:
+      - ./server/app:/app/app
+    command: arq app.workers.context_worker.WorkerSettings
+    depends_on:
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_started
+    networks:
+      - vibebuilder-network
+    restart: unless-stopped
+
   backend:
     build:
       context: .

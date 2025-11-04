@@ -311,11 +311,11 @@ class WorkerSettings:
         cron(cleanup_old_sessions, hour=2, minute=0)
     ]
     
+    queue_name = "arq:queue"  # Default queue for generation
     max_jobs = 10  # Maximum concurrent jobs per worker
     job_timeout = 600  # 10 minutes timeout per job
     keep_result = 3600  # Keep job results for 1 hour
     
-    # Remove custom queue_name to use default "arq:queue"
     health_check_interval = 60
     handle_signals = True
 
