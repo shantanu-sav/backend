@@ -430,7 +430,8 @@ class ContextService:
             if last_event_id:
                 stream_key = f"events:{session_id}"
                 try:
-                    replay_events = await redis.xread({stream_key: "0-0"}, count=1000)
+                    # Read events AFTER the last event ID client received
+                    replay_events = await redis.xread({stream_key: last_event_id}, count=1000)
                     if replay_events:
                         for _, messages in replay_events:
                             for event_id, event_data in messages:
@@ -444,6 +445,9 @@ class ContextService:
                                     event_json = event_json.decode()
                                 
                                 yield f"id: {event_id_str}\nevent: {event_type}\ndata: {event_json}\n\n"
+                        logger.info(f"♻️ Replayed events from {last_event_id} for {session_id}")
+                    else:
+                        logger.info(f"ℹ️ No new events to replay after {last_event_id} for {session_id}")
                 except Exception as e:
                     logger.error(f"Replay error: {e}")
             
