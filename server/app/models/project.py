@@ -75,6 +75,7 @@ class Project(Base):
     
     # Metadata
     tags = Column(JSON, nullable=True)  # List of tags
+    domains = Column(JSON, nullable=True)  # AI-generated domain names list
     project_metadata = Column(JSON, nullable=True)  # Project-specific metadata
     
     # Ownership and workspace
