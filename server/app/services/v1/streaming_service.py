@@ -406,12 +406,17 @@ class StreamingService:
                             # Simple text streaming for chat mode - no artifact processing
                             yield f"data: {json.dumps({'event': 'text', 'data': {'content': event['content']}})}\n\n"
                         else:
-                            # Process each token and stream updates for implementation mode
-                            parser_events = parser.process_token(event["content"])
-                            
-                            # Stream all events in SSE format
-                            for parser_event in parser_events:
-                                yield f"data: {json.dumps(parser_event)}\n\n"
+                            # Check if this appears to be a generic response (no artifacts)
+                            if "<savArtifact" not in ai_response_content and len(ai_response_content) > 50:
+                                # Likely a generic response - stream as text instead of parsing for artifacts
+                                yield f"data: {json.dumps({'event': 'generic_response', 'data': {'content': event['content']}})}\n\n"
+                            else:
+                                # Process each token and stream updates for implementation mode
+                                parser_events = parser.process_token(event["content"])
+                                
+                                # Stream all events in SSE format
+                                for parser_event in parser_events:
+                                    yield f"data: {json.dumps(parser_event)}\n\n"
                     
                     elif event["type"] == "done":
                         # Save conversation to appropriate phase based on mode
@@ -466,22 +471,37 @@ class StreamingService:
                                 }
                             }
                         else:
-                            logger.info("✅ Generation complete - get_final_result")
-                            # Implementation mode - generate and save files
-                            final_result = parser.get_final_result()
-                            
-                            # Save artifact files to project folder (not streamed)
-                            files_saved = 0
-                            if final_result['artifact'] and project_uid:
-                                logger.info(f"💾 Saving Artifacts for {project_uid} {len(final_result['artifact'])} files")
-                                project_path, saved_files = await StreamingService._save_artifact_files(final_result['artifact'], project_uid)
-                                logger.info(f"💾 Saved artifacts to {project_path}")
-                                files_saved = len(final_result['artifact'])
-                            else:   
-                                logger.error(f"No artifacts to save for {project_uid}")
-                            # Send final completion event
-                            final_completion_event = parser.get_completion_event(project_uid, files_saved)
-                            final_completion_event["data"]["ischat"] = False
+                            # Check if this was a generic response (no artifacts generated)
+                            if "<savArtifact" not in ai_response_content:
+                                logger.info("✅ Generic response complete - no artifacts generated")
+                                final_completion_event = {
+                                    "event": "generic_completion",
+                                    "data": {
+                                        "message": "Generic response completed",
+                                        "response": ai_response_content,
+                                        "ischat": False,
+                                        "is_generic": True,
+                                        "project_uid": project_uid,
+                                        "files_saved": 0
+                                    }
+                                }
+                            else:
+                                logger.info("✅ Generation complete - get_final_result")
+                                # Implementation mode - generate and save files
+                                final_result = parser.get_final_result()
+                                
+                                # Save artifact files to project folder (not streamed)
+                                files_saved = 0
+                                if final_result['artifact'] and project_uid:
+                                    logger.info(f"💾 Saving Artifacts for {project_uid} {len(final_result['artifact'])} files")
+                                    project_path, saved_files = await StreamingService._save_artifact_files(final_result['artifact'], project_uid)
+                                    logger.info(f"💾 Saved artifacts to {project_path}")
+                                    files_saved = len(final_result['artifact'])
+                                else:   
+                                    logger.error(f"No artifacts to save for {project_uid}")
+                                # Send final completion event
+                                final_completion_event = parser.get_completion_event(project_uid, files_saved)
+                                final_completion_event["data"]["ischat"] = False
                         
                         yield f"data: {json.dumps(final_completion_event)}\n\n"
                         break
@@ -555,21 +575,26 @@ class StreamingService:
             
             logger.info("🔚 Stream generation finished")
             
-            # Skip all deployment/preview logic in chat mode
-            if ischat:
+            # Skip all deployment/preview logic in chat mode or generic responses
+            if ischat or ("<savArtifact" not in ai_response_content and ai_response_content.strip()):
                 try:
-                    logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
+                    if ischat:
+                        logger.info(f"🧹 Clearing LangChain memory after chat mode for {project_uid}")
+                    else:
+                        logger.info(f"🧹 Clearing LangChain memory after generic response for {project_uid}")
                     memory_service.clear_conversation(project_uid=project_uid)
                     logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
                 except Exception as e:
                     logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
-                # Send final done event for chat mode
+                
+                # Send final done event for chat mode or generic responses
                 final_done_event = {
                     "event": "done",
                     "data": {
-                        "message": "Chat consultation completed",
+                        "message": "Chat consultation completed" if ischat else "Generic response completed",
                         "is_done": True,
-                        "ischat": True,
+                        "ischat": ischat,
+                        "is_generic": not ischat and "<savArtifact" not in ai_response_content,
                         "project_uid": project_uid
                     }
                 }
