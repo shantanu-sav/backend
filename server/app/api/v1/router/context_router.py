@@ -31,6 +31,57 @@ router = APIRouter(prefix="/vibe", tags=["Generation"])
 # Initialize model manager instead of model_service
 model_manager = ModelManager()
 
+@router.get("/context/status/{project_uid}")
+async def get_context_status(
+    project_uid: str,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Get current context generation status for a project.
+    
+    Returns:
+    - status: QUEUED, PROCESSING, COMPLETED, STOPPED, FAILED
+    - progress: 0-100
+    - last_event_id: Last event ID for resume
+    - error: Error message if failed
+    """
+    try:
+        # Get user ID for verification
+        service = UserService(db)
+        user_id = service.get_user_from_user_info(user_info).id
+        
+        # Get session using context session ID
+        session_id = f"context_{project_uid}"
+        session_data = await SessionService.get_session(session_id)
+        
+        if not session_data:
+            raise AppException(404, "No active context generation found for this project", "NOT_FOUND")
+        
+        # Verify ownership
+        if session_data.user_id != user_id:
+            raise AppException(403, "Unauthorized access to project", "FORBIDDEN")
+        
+        logger.info(f"📊 Context status: project_uid={project_uid}, status={session_data.status}, progress={session_data.progress}")
+        
+        # Return status
+        return {
+            "project_uid": project_uid,
+            "status": session_data.status,
+            "progress": session_data.progress,
+            "last_event_id": session_data.last_event_id,
+            "error": session_data.error,
+            "created_at": session_data.created_at,
+            "updated_at": session_data.updated_at
+        }
+    
+    except AppException:
+        raise
+    except Exception as e:
+        logger.error(f"Context status check error: {e}")
+        raise AppException(500, "Failed to fetch context status", "INTERNAL_ERROR")
+
+
 @router.post("/gencontext")
 async def generate_website_context(
     request: ContextGenerationRequest,
