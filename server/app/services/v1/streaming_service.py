@@ -406,17 +406,12 @@ class StreamingService:
                             # Simple text streaming for chat mode - no artifact processing
                             yield f"data: {json.dumps({'event': 'text', 'data': {'content': event['content']}})}\n\n"
                         else:
-                            # Check if this appears to be a generic response (no artifacts)
-                            if "<savArtifact" not in ai_response_content and len(ai_response_content) > 50:
-                                # Likely a generic response - stream as text instead of parsing for artifacts
-                                yield f"data: {json.dumps({'event': 'generic_response', 'data': {'content': event['content']}})}\n\n"
-                            else:
-                                # Process each token and stream updates for implementation mode
-                                parser_events = parser.process_token(event["content"])
-                                
-                                # Stream all events in SSE format
-                                for parser_event in parser_events:
-                                    yield f"data: {json.dumps(parser_event)}\n\n"
+                            # Process each token and stream updates for implementation mode
+                            parser_events = parser.process_token(event["content"])
+                            
+                            # Stream all events in SSE format
+                            for parser_event in parser_events:
+                                yield f"data: {json.dumps(parser_event)}\n\n"
                     
                     elif event["type"] == "done":
                         # Save conversation to appropriate phase based on mode
@@ -485,6 +480,8 @@ class StreamingService:
                                         "files_saved": 0
                                     }
                                 }
+                                yield f"data: {json.dumps(final_completion_event)}\n\n"
+                                return  # Exit early for generic responses
                             else:
                                 logger.info("✅ Generation complete - get_final_result")
                                 # Implementation mode - generate and save files
@@ -575,26 +572,21 @@ class StreamingService:
             
             logger.info("🔚 Stream generation finished")
             
-            # Skip all deployment/preview logic in chat mode or generic responses
+            # Skip all deployment/preview logic in chat mode
             if ischat or ("<savArtifact" not in ai_response_content and ai_response_content.strip()):
                 try:
-                    if ischat:
-                        logger.info(f"🧹 Clearing LangChain memory after chat mode for {project_uid}")
-                    else:
-                        logger.info(f"🧹 Clearing LangChain memory after generic response for {project_uid}")
-                    memory_service.clear_conversation(project_uid=project_uid)
+                    logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
+                    # memory_service.clear_conversation(project_uid=project_uid)
                     logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
                 except Exception as e:
                     logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
-                
-                # Send final done event for chat mode or generic responses
+                # Send final done event for chat mode
                 final_done_event = {
                     "event": "done",
                     "data": {
-                        "message": "Chat consultation completed" if ischat else "Generic response completed",
+                        "message": "Chat consultation completed",
                         "is_done": True,
-                        "ischat": ischat,
-                        "is_generic": not ischat and "<savArtifact" not in ai_response_content,
+                        "ischat": True,
                         "project_uid": project_uid
                     }
                 }
