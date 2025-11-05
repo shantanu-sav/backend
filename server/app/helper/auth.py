@@ -74,7 +74,7 @@ class JWTMiddleware(BaseHTTPMiddleware):
 
         try:
             # Verify and decode JWT token
-            payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"], leeway=3000)
+            payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
 
             # Store user info in request state
             request.state.user = payload.get("sub")
