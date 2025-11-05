@@ -162,7 +162,7 @@ class StreamingService:
         # Load or create context memory - properly initialize with memory key
         if project_uid:
             memory_key = memory_service._sanitize_memory_key(project_uid)
-            langchain_memory = memory_service._get_or_create_langchain_memory(memory_key)
+            langchain_memory = memory_service._get_or_create_langchain_memory(memory_key, workspace_id=workspace_id, user_id=user_id)
             logger.info(f"✅ Memory initialized for project {project_uid} with {len(langchain_memory.chat_memory.messages)} existing messages")
         else:
             logger.warning("⚠️ No project_uid provided for memory initialization")
@@ -259,8 +259,8 @@ class StreamingService:
             if project_uid:
                 try:                   
                     # Fast single check: WEB phase first
-                    web_context = memory_service.get_phase_memory(project_uid, MemoryPhase.WEB)
-                    chat_context = memory_service.get_phase_memory(project_uid, MemoryPhase.CHAT)
+                    web_context = memory_service.get_phase_memory(project_uid, MemoryPhase.WEB, workspace_id=workspace_id, user_id=user_id)
+                    chat_context = memory_service.get_phase_memory(project_uid, MemoryPhase.CHAT, workspace_id=workspace_id, user_id=user_id)
 
                     if web_context.strip() or chat_context.strip():
                         # WEB or CHAT exists - combine them (fastest path)
@@ -274,7 +274,7 @@ class StreamingService:
                         logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
                         # Neither WEB nor CHAT exists - get all phases at once
-                        context = memory_service.get_all_phases_memory(project_uid)
+                        context = memory_service.get_all_phases_memory(project_uid,workspace_id=workspace_id, user_id=user_id)
                         logger.info(f"🔄 Using all phases for {project_uid}")
 
                 except Exception as e:
