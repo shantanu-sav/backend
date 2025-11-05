@@ -57,7 +57,7 @@ RUN mkdir -p /app/logs /app/crawl_results
 # Expose ports
 EXPOSE 8000 9001
 
-# Create startup script that runs migrations then supervisor
+# Create startup script that runs migrations.
 RUN echo '#!/bin/bash\n\
 set -e\n\
 echo "Running database migrations..."\n\

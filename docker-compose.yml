@@ -42,9 +42,10 @@ services:
       REDIS_DB: 0
       PYTHONDONTWRITEBYTECODE: 1
       PYTHONUNBUFFERED: 1
-      SUPERVISOR_USERNAME: ${SUPERVISOR_USERNAME:-savadmin}
-      SUPERVISOR_PASSWORD: ${SUPERVISOR_PASSWORD:-savdmin@123}
+      SUPERVISOR_USERNAME: ${SUPERVISOR_USERNAME}
+      SUPERVISOR_PASSWORD: ${SUPERVISOR_PASSWORD}
     volumes:
+      - ./.env:/app/.env
       - ./server/app:/app/app
       - ./supervisor/supervisord.conf:/etc/supervisor/conf.d/supervisord.conf
     command: /usr/bin/supervisord -c /etc/supervisor/conf.d/supervisord.conf

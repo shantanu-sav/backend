@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from app.core.security import verify_token
 from app.utils.model_manager import ModelManager
@@ -124,17 +124,12 @@ async def generate_website_context(
             SessionStatus.QUEUED
         ]
         
-        # Validate prompt when not resuming
-        if not is_resuming and not isqa and not request.prompt.strip():
-            raise AppException(400, "Prompt is required", "BAD_REQUEST")
-        
         # Create session if not resuming
         if not is_resuming:
             session_create = SessionCreate(
                 project_uid=session_id,
                 user_id=user_id,
                 workspace_id=workspace_id,
-                model="openai",
                 prompt=request.prompt.strip() if not isqa else "QA Session",
                 is_chat=False
             )
@@ -145,7 +140,7 @@ async def generate_website_context(
             job = await arq_pool.enqueue_job(
                 'context_generation_task',
                 project_uid=project_uid,
-                prompt=request.prompt.strip() if not isqa else "",
+                prompt=request.prompt.strip,
                 user_id=user_id,
                 project_id=project.id,
                 workspace_id=workspace_id,
@@ -176,4 +171,10 @@ async def generate_website_context(
         
     except Exception as e:
         logger.error(f"Context request error: {e}")
-        raise AppException(400, "Invalid request", "BAD_REQUEST")
+        return {
+            "success": False,
+            "project_uid": project_uid,
+            "response": "Unable to generate context at this time.",
+            "questions": "",
+            "message": "Fallback questions provided due to service error"
+        }

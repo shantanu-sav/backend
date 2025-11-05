@@ -18,7 +18,7 @@ class GenerateRequest(BaseModel):
         extra = "forbid"  # Strictly forbid any extra fields not defined in the schema
     
     prompt: str = Field(
-        "", # revert the validation here(we removed it earlier for testing purposes)
+        min_length=1,
         max_length=MAX_CHARACTERS,  # Max characters allowed
         description=f"Description of the website to generate (max ~{MAX_CHARACTERS} characters). Can be empty when resuming."
     )

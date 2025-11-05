@@ -149,10 +149,6 @@ async def generate_website_stream(
             SessionStatus.QUEUED
         ]
         
-        # Validate prompt is provided when NOT resuming
-        if not is_resuming and not request.prompt.strip():
-            raise AppException(400, "Prompt is required for new generation", "BAD_REQUEST")
-        
         # Simple logging without update/new distinction
         cache_status = "cached" if project_uid else "new"
         mode = "Chat" if isChat else "Implementation"
@@ -184,7 +180,6 @@ async def generate_website_stream(
                 project_uid=project_uid,
                 user_id=user_id,
                 workspace_id=workspace_id,
-                model=request.model.lower(),
                 prompt=request.prompt.strip(),
                 is_chat=isChat
             )

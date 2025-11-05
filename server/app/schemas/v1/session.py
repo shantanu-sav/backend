@@ -21,7 +21,6 @@ class SessionCreate(BaseModel):
     project_uid: str
     user_id: int
     workspace_id: int
-    model: str = "claude"
     prompt: str
     is_chat: bool = False
 
@@ -33,7 +32,6 @@ class SessionData(BaseModel):
     user_id: int
     workspace_id: int
     job_id: Optional[str] = None
-    model: str = "claude"
     created_at: float
     updated_at: float
     last_event_id: str = "0-0"
