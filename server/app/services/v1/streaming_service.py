@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import os
 import threading
 from pathlib import Path
 from typing import AsyncGenerator, List
@@ -308,10 +307,10 @@ class StreamingService:
             
             try:
                 while True:
-                    # Non-blocking check for messages with ultra-short timeout for instant delivery
+                    # Non-blocking check for messages with short 500ms timeout for responsive event delivery
                     message = await asyncio.wait_for(
                         pubsub.get_message(ignore_subscribe_messages=True),
-                        timeout=0.5  # Ultra-fast 500ms timeout for immediate event delivery
+                        timeout=0.5  # Short 500ms timeout for responsive event delivery
                     )
                     
                     if message and message["type"] == "message":

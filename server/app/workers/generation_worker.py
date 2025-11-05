@@ -8,8 +8,6 @@ but writes events to Redis Stream + Pub/Sub instead of yielding directly to clie
 import json
 import time
 import logging
-import asyncio
-from typing import AsyncGenerator
 from arq import cron
 from app.core.redis_client import get_redis
 from app.services.v1.streaming_service import StreamingService
@@ -49,7 +47,6 @@ async def generate_website_task(
         prompt: User prompt for generation
         user_id: User ID
         model: AI model to use
-        project_uid: Project identifier
         project: Project instance data
         workspace_id: Workspace ID
         is_chat: Chat mode flag

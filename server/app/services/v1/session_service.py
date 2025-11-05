@@ -8,7 +8,7 @@ streaming architecture.
 import time
 import json
 import logging
-from typing import Optional, Dict
+from typing import Optional
 from app.core.redis_client import get_redis
 from app.schemas.v1.session import SessionStatus, SessionCreate, SessionData
 
