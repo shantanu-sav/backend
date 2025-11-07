@@ -16,6 +16,7 @@ from typing import Dict, Optional, List, Tuple
 from urllib.parse import urlparse
 import requests
 import re
+import traceback
 
 
 # Configure logging
@@ -83,7 +84,7 @@ class VercelDeployer:
         self.base_url = "https://api.vercel.com"
         logger.info(f"Initialized VercelDeployer{'with team: ' + team_id if team_id else ''}")
 
-    def _make_request(self, method: str, path: str, data: Optional[Dict] = None, timeout: int = 30) -> Dict:
+    def _make_request(self, method: str, path: str, data: Optional[Dict] = None, params: Optional[Dict] = None, timeout=30) -> Dict:
         """
         Make authenticated API request to Vercel.
         
@@ -102,14 +103,14 @@ class VercelDeployer:
         url = self._build_url(path)
         
         try:
-            logger.debug(f"Making {method} request to {url}")
+            logger.info(f"Making {method} request to {url}")
             response = requests.request(
                 method, url, 
                 headers=self.headers, 
                 json=data, 
+                params=params,
                 timeout=timeout
             )
-            
             if response.status_code in [200, 201, 204]:
                 return response.json() if response.content else {}
                 
@@ -453,13 +454,16 @@ class VercelDeployer:
             VercelAPIError: If project not found
         """
         try:
-            response = self._make_request("GET", "/v9/projects")
+            logger.info(f"Retrieving project '{project_name}'")
+            response = self._make_request("GET", f"/v9/projects/",params={"search": project_name})
             for project in response.get("projects", []):
-                if project.get("name") == project_name:
+                 if project.get("name") == project_name:
                     logger.info(f"Found existing project: {project_name}")
                     return project
             raise VercelAPIError(f"Project '{project_name}' not found")
         except Exception as e:
+            logger.error(f"Failed to get project: {e}")
+            logger.error(f"Traceback: {traceback.format_exc()}")
             raise VercelAPIError(f"Failed to get project: {e}")
 
     def deploy_from_repository(
