@@ -91,7 +91,7 @@ class ContextService:
                 logger.info(f"Generic message detected - returning generated response immediately")
                 return {
                     "success": True,
-                    "project_uid": project_uid or f"greeting_{hash(user_prompt) % 100000}",
+                    "project_uid": project_uid,
                     "questions": {"follow_up_questions": []},
                     "message": validation_result.strip(),
                     "type": "generic_greeting_response"

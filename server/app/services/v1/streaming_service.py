@@ -157,6 +157,7 @@ class StreamingService:
         chat_mode_content = ""  # Track chat mode content for JSON
         screenshot_service = ScreenshotService()  # Initialize screenshot service
         files_context = ""  # Load files context
+        is_generation_error = False  # Track if generation completed successfully
         logger.info(f"Stream: User ID {user_id} | Model: {model} | Project: {project_uid} | Chat: {ischat} | len(files): {len(files)}")
 
         # Load or create context memory - properly initialize with memory key
@@ -517,6 +518,7 @@ class StreamingService:
                             }
                         }
                         yield f"data: {json.dumps(error_event)}\n\n"
+                        is_generation_error = True
                         break
                         
                 except asyncio.TimeoutError as e:
@@ -563,6 +565,7 @@ class StreamingService:
                 }
             }
             yield f"data: {json.dumps(error_event)}\n\n"
+            is_generation_error = True
         
         finally:
             # Save chat history before cleanup with user prompt
@@ -572,8 +575,8 @@ class StreamingService:
             
             logger.info("🔚 Stream generation finished")
             
-            # Skip all deployment/preview logic in chat mode
-            if ischat or ("<savArtifact" not in ai_response_content and ai_response_content.strip()):
+            # Skip all deployment/preview logic in chat mode or if generation failed
+            if ischat or ("<savArtifact" not in ai_response_content and ai_response_content.strip() and not is_generation_error):
                 try:
                     logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
                     # memory_service.clear_conversation(project_uid=project_uid)
