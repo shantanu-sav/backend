@@ -10,7 +10,8 @@ import logging
 import os
 from arq import cron
 from arq.connections import RedisSettings
-from app.core.redis_client import get_redis
+from app.core.redis_client import get_redis, redis_client
+from app.core.redis_handlers import StreamHandler, PubSubHandler
 from app.services.v1.context_service import context_service
 from app.services.v1.session_service import SessionService
 from app.schemas.v1.session import SessionStatus
@@ -42,14 +43,21 @@ async def context_generation_task(
     redis = await get_redis()
     session_id = f"context_{project_uid}"
     
+    # Initialize handlers
+    stream_handler = StreamHandler(redis_client)
+    pubsub_handler = PubSubHandler(redis_client)
+    
     try:
         logger.info(f"🚀 Context worker started for {project_uid}")
         
         # Publish start event
-        await _publish_event(redis, session_id, {
-            "type": "context_started",
-            "data": {"message": "Context generation started", "project_uid": project_uid}
-        })
+        await pubsub_handler.publish_to_stream_and_pubsub(
+            session_id=session_id,
+            event_type="context_started",
+            event_data={"message": "Context generation started", "project_uid": project_uid},
+            stream_handler=stream_handler,
+            maxlen=1000
+        )
         
         # Update session status
         await SessionService.update_status(session_id, SessionStatus.PROCESSING)
@@ -68,14 +76,23 @@ async def context_generation_task(
             if await redis.exists(f"stop:{session_id}"):
                 logger.info(f"⛔ Stop requested for {session_id}")
                 await SessionService.update_status(session_id, SessionStatus.STOPPED)
-                await _publish_event(redis, session_id, {
-                    "type": "stopped",
-                    "data": {"message": "Context generation stopped by user"}
-                })
+                await pubsub_handler.publish_to_stream_and_pubsub(
+                    session_id=session_id,
+                    event_type="stopped",
+                    event_data={"message": "Context generation stopped by user"},
+                    stream_handler=stream_handler,
+                    maxlen=1000
+                )
                 break
             
             # Publish event to Redis Stream + Pub/Sub
-            await _publish_event(redis, session_id, event_data)
+            await pubsub_handler.publish_to_stream_and_pubsub(
+                session_id=session_id,
+                event_type=event_data["type"],
+                event_data=event_data["data"],
+                stream_handler=stream_handler,
+                maxlen=1000
+            )
         
         # Mark as completed
         await SessionService.update_status(session_id, SessionStatus.COMPLETED)
@@ -94,40 +111,19 @@ async def context_generation_task(
         await SessionService.update_status(session_id, SessionStatus.FAILED, error=str(e))
         
         # Publish error event
-        await _publish_event(redis, session_id, {
-            "type": "error",
-            "data": {"message": f"Context generation failed: {str(e)}", "error": True}
-        })
+        await pubsub_handler.publish_to_stream_and_pubsub(
+            session_id=session_id,
+            event_type="error",
+            event_data={"message": f"Context generation failed: {str(e)}", "error": True},
+            stream_handler=stream_handler,
+            maxlen=1000
+        )
         
         return {
             "success": False,
             "project_uid": project_uid,
             "error": str(e)
         }
-
-
-async def _publish_event(redis, session_id: str, event_data: dict):
-    """Publish event to both Redis Stream and Pub/Sub"""
-    event_id = await redis.xadd(
-        f"events:{session_id}",
-        {
-            "type": event_data["type"],
-            "data": json.dumps(event_data["data"]),
-            "timestamp": str(time.time())
-        },
-        maxlen=1000
-    )
-    
-    await redis.publish(
-        f"events:{session_id}",
-        json.dumps({
-            "id": event_id,
-            "type": event_data["type"],
-            "data": event_data["data"]
-        })
-    )
-    
-    logger.info(f"✅ Published event: {event_data['type']} for {session_id}")
 
 
 # ARQ worker configuration

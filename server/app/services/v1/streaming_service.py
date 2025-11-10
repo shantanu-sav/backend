@@ -8,7 +8,8 @@ import time
 import copy
 
 from app.core.constants import GITHUB_REPO_PREFIX
-
+from app.core.redis_client import redis_client
+from app.core.redis_handlers import StreamHandler, HeartbeatHandler
 
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage
@@ -83,27 +84,6 @@ class StreamingService:
     _session_access = {}  # session_key -> last_access_time
     _session_lock = threading.Lock()  # Thread safety for session tracking
     
-    @staticmethod
-    def _should_send_heartbeat(last_heartbeat: float, interval: int = SSE_HEARTBEAT_INTERVAL) -> bool:
-        """Check if it's time to send a heartbeat"""
-        return time.time() - last_heartbeat >= interval
-    
-    @staticmethod
-    async def _send_heartbeat(project_uid: str, status: str = "active") -> tuple[str, float]:
-        """Send a heartbeat event and return the event data and new timestamp"""
-        current_time = time.time()
-        heartbeat_event = {
-            "event": "ping",
-            "data": {
-                "timestamp": int(current_time),
-                "project_uid": project_uid,
-                "status": status
-            }
-        }
-        event_data = f"data: {json.dumps(heartbeat_event)}\n\n"
-        logger.debug(f"💓 Heartbeat sent for {project_uid} ({status})")
-        return event_data, current_time
-    
     # Simple session tracking for cleanup
     @classmethod
     def _track_session(cls, project_uid: str = None):
@@ -158,7 +138,7 @@ class StreamingService:
         logger.info(f"🔍 stream_from_redis called with: project_uid={project_uid}, user_id={user_id}, last_event_id={last_event_id!r} (type: {type(last_event_id).__name__})")
         
         redis = await get_redis()
-        last_heartbeat = time.time()
+        heartbeat_handler = HeartbeatHandler(interval=SSE_HEARTBEAT_INTERVAL)
         
         try:
             # Send immediate acknowledgment to client
@@ -202,90 +182,61 @@ class StreamingService:
             if last_event_id:
                 logger.info(f"📼 Resuming session - replaying ALL events from beginning (client last_event_id: {last_event_id})")
                 
+                # Initialize handlers
+                stream_handler = StreamHandler(redis_client)
+                heartbeat_handler = HeartbeatHandler(interval=SSE_HEARTBEAT_INTERVAL)
+                
                 # Check if stream exists first
-                stream_key = f"events:{project_uid}"
                 try:
-                    stream_info = await redis.xinfo_stream(stream_key)
-                    logger.info(f"🔍 DEBUG: stream_info raw = {stream_info}")
-                    # Handle both bytes and string keys (different Redis client versions)
-                    total_events = stream_info.get(b'length') or stream_info.get('length', 0)
-                    logger.info(f"📊 Redis Stream '{stream_key}' has {total_events} total events")
+                    stream_info = await stream_handler.get_stream_info(project_uid)
+                    total_events = stream_info.get('length', 0)
+                    logger.info(f"📊 Redis Stream 'events:{project_uid}' has {total_events} total events")
                 except Exception as e:
-                    logger.warning(f"⚠️ Stream '{stream_key}' doesn't exist yet or error getting info: {e}")
+                    logger.warning(f"⚠️ Stream 'events:{project_uid}' doesn't exist yet or error getting info: {e}")
                     total_events = 0
                 
                 if total_events > 0:
-                    # XREAD from "0-0" to get ALL events
-                    logger.info(f"🔍 Calling XREAD from '0-0' to get all {total_events} events...")
-                    replay_events = await redis.xread(
-                        {f"events:{project_uid}": "0-0"},
-                        count=5000  # Get all events (up to MAXLEN)
+                    # Read events from last_event_id (can be "0-0" for all events or specific ID for resume)
+                    logger.info(f"🔍 Reading events from '{last_event_id}' ({total_events} total events)...")
+                    events = await stream_handler.read_all_events(
+                        project_uid, 
+                        last_event_id=last_event_id,
+                        max_count=5000
                     )
                     
-                    # Log what XREAD returned
-                    if replay_events:
-                        total_returned = sum(len(messages) for _, messages in replay_events)
-                        logger.info(f"📦 XREAD returned {total_returned} events from Redis Stream")
-                    else:
-                        logger.warning(f"⚠️ XREAD returned empty result for stream events:{project_uid}")
+                    logger.info(f"📦 Retrieved {len(events)} events from Redis Stream")
                     
-                    if replay_events:
+                    if events:
                         replay_count = 0
                         batch = []
                         batch_size = 10  # Send events in batches of 10 for faster delivery
                         
-                        for stream_key, messages in replay_events:
-                            for event_id, event_data in messages:
-                                try:
-                                    # Decode event ID (Redis Stream ID format: "1234567890123-0")
-                                    event_id_str = event_id.decode() if isinstance(event_id, bytes) else event_id
-                                    
-                                    # Validate event data has required fields (handle both bytes and string keys)
-                                    has_type = b"type" in event_data or "type" in event_data
-                                    has_data = b"data" in event_data or "data" in event_data
-                                    
-                                    if not has_type or not has_data:
-                                        logger.warning(f"⚠️ Skipping malformed event {event_id_str}: missing type or data field. Fields: {list(event_data.keys())}")
-                                        continue
-                                    
-                                    # Get values (handle both bytes and string keys)
-                                    event_type = event_data.get(b"type") or event_data.get("type")
-                                    event_data_json = event_data.get(b"data") or event_data.get("data")
-                                    
-                                    # Decode if bytes
-                                    if isinstance(event_type, bytes):
-                                        event_type = event_type.decode()
-                                    if isinstance(event_data_json, bytes):
-                                        event_data_json = event_data_json.decode()
-                                    
-                                    sse_event = {
-                                        "event": event_type,
-                                        "data": json.loads(event_data_json)
-                                    }
-                                    
-                                    # Add to batch
-                                    batch.append(f"id: {event_id_str}\nevent: {sse_event['event']}\ndata: {json.dumps(sse_event['data'])}\n\n")
-                                    replay_count += 1
-                                    
-                                    # Send batch when full
-                                    if len(batch) >= batch_size:
+                        for event_id, event_data in events:
+                            try:
+                                sse_event = {
+                                    "event": event_data["type"],
+                                    "data": event_data["data"]
+                                }
+                                
+                                # Add to batch
+                                batch.append(f"id: {event_id}\nevent: {sse_event['event']}\ndata: {json.dumps(sse_event['data'])}\n\n")
+                                replay_count += 1
+                                
+                                # Send batch when full
+                                if len(batch) >= batch_size:
+                                    yield "".join(batch)
+                                    batch = []
+                                
+                                # Send heartbeat periodically during replay
+                                if replay_count % 100 == 0 and heartbeat_handler.should_send_heartbeat():
+                                    if batch:  # Flush pending batch first
                                         yield "".join(batch)
                                         batch = []
-                                    
-                                    # Send heartbeat periodically during replay
-                                    if replay_count % 100 == 0 and StreamingService._should_send_heartbeat(last_heartbeat):
-                                        if batch:  # Flush pending batch first
-                                            yield "".join(batch)
-                                            batch = []
-                                        heartbeat_event, last_heartbeat = await StreamingService._send_heartbeat(
-                                            project_uid, 
-                                            "replaying"
-                                        )
-                                        yield heartbeat_event
-                                
-                                except Exception as e:
-                                    logger.error(f"❌ Error processing event {event_id}: {e}")
-                                    continue
+                                    yield heartbeat_handler.get_heartbeat_sse()
+                            
+                            except Exception as e:
+                                logger.error(f"❌ Error processing event {event_id}: {e}")
+                                continue
                         
                         # Flush remaining batch
                         if batch:
@@ -332,12 +283,8 @@ class StreamingService:
                             break
                     
                     # Send heartbeat if no message received
-                    if StreamingService._should_send_heartbeat(last_heartbeat):
-                        heartbeat_event, last_heartbeat = await StreamingService._send_heartbeat(
-                            project_uid, 
-                            "streaming"
-                        )
-                        yield heartbeat_event
+                    if heartbeat_handler.should_send_heartbeat():
+                        yield heartbeat_handler.get_heartbeat_sse()
             
             finally:
                 await pubsub.unsubscribe(f"events:{project_uid}")
@@ -576,9 +523,11 @@ class StreamingService:
             
             logger.info(f"🚀 Starting generation for project {project_uid} | Chat: {ischat}")
             
+            # Initialize heartbeat handler
+            heartbeat_handler = HeartbeatHandler(interval=SSE_HEARTBEAT_INTERVAL)
+            
             # Send initial connection heartbeat
-            initial_heartbeat, _ = await StreamingService._send_heartbeat(project_uid, "connected")
-            yield initial_heartbeat
+            yield heartbeat_handler.get_heartbeat_sse()
             
             # Initialize LLM with streaming using model manager
             if model.lower() == "claude":
@@ -604,9 +553,6 @@ class StreamingService:
             )
             project_path = None
             
-            # Heartbeat tracking for keep-alive
-            last_heartbeat = time.time()
-            
             # Generic streaming loop
             while True:
                 try:
@@ -618,11 +564,8 @@ class StreamingService:
                         ai_response_content += event["content"]
                         
                         # Send heartbeat during active streaming if needed
-                        if StreamingService._should_send_heartbeat(last_heartbeat):
-                            heartbeat_data, last_heartbeat = await StreamingService._send_heartbeat(
-                                project_uid, "streaming"
-                            )
-                            yield heartbeat_data
+                        if heartbeat_handler.should_send_heartbeat():
+                            yield heartbeat_handler.get_heartbeat_sse()
                         
                         # In chat mode, skip artifact parsing since we don't want file generation
                         if ischat:
@@ -729,11 +672,8 @@ class StreamingService:
                         
                 except asyncio.TimeoutError as e:
                     # Send heartbeat during idle periods to keep connection alive
-                    if StreamingService._should_send_heartbeat(last_heartbeat):
-                        heartbeat_data, last_heartbeat = await StreamingService._send_heartbeat(
-                            project_uid, "Timeout-processing"
-                        )
-                        yield heartbeat_data
+                    if heartbeat_handler.should_send_heartbeat():
+                        yield heartbeat_handler.get_heartbeat_sse()
                     
                     # Check if generation task is complete
                     if generation_task.done():

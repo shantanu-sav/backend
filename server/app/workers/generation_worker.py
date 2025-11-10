@@ -9,7 +9,8 @@ import json
 import time
 import logging
 from arq import cron
-from app.core.redis_client import get_redis
+from app.core.redis_client import get_redis, redis_client
+from app.core.redis_handlers import StreamHandler, PubSubHandler
 from app.services.v1.streaming_service import StreamingService
 from app.services.v1.session_service import SessionService
 from app.schemas.v1.session import SessionStatus
@@ -62,18 +63,24 @@ async def generate_website_task(
     # Use project_uid as session_id
     session_id = project_uid
     
+    # Initialize handlers
+    stream_handler = StreamHandler(redis_client)
+    pubsub_handler = PubSubHandler(redis_client)
+    
     try:
         logger.info(f"🚀 Worker started for session {session_id}")
         
         # Send immediate "generation started" event
-        start_event = {
-            "type": "generation_started",
-            "data": {
+        await pubsub_handler.publish_to_stream_and_pubsub(
+            session_id=session_id,
+            event_type="generation_started",
+            event_data={
                 "message": "AI generation started",
                 "project_uid": project_uid
-            }
-        }
-        await _publish_event(redis, session_id, start_event)
+            },
+            stream_handler=stream_handler,
+            maxlen=5000
+        )
         
         # Update session status to processing
         await SessionService.update_status(session_id, SessionStatus.PROCESSING)
@@ -119,11 +126,13 @@ async def generate_website_task(
                     await SessionService.update_status(session_id, SessionStatus.STOPPED)
                     
                     # Publish stop event
-                    stop_event_data = {
-                        "type": "stopped",
-                        "data": {"message": "Generation stopped by user"}
-                    }
-                    await _publish_event(redis, session_id, stop_event_data)
+                    await pubsub_handler.publish_to_stream_and_pubsub(
+                        session_id=session_id,
+                        event_type="stopped",
+                        event_data={"message": "Generation stopped by user"},
+                        stream_handler=stream_handler,
+                        maxlen=5000
+                    )
                     break
                 
                 # Parse SSE event
@@ -131,26 +140,13 @@ async def generate_website_task(
                 if not event_data:
                     continue
                 
-                # Write to Redis Stream (persistence)
-                event_id = await redis.xadd(
-                    f"events:{session_id}",
-                    {
-                        "type": event_data["type"],
-                        "data": json.dumps(event_data["data"]),
-                        "timestamp": str(time.time())
-                    },
-                    maxlen=5000  # Keep last 5000 events
-                )
-                logger.info(f"✅ Written event to Stream: events:{session_id}, event_id={event_id}, type={event_data['type']}")
-                
-                # Publish to Pub/Sub (real-time fanout)
-                await redis.publish(
-                    f"events:{session_id}",
-                    json.dumps({
-                        "id": event_id,
-                        "type": event_data["type"],
-                        "data": event_data["data"]
-                    })
+                # Write to Redis Stream + Pub/Sub
+                event_id, _ = await pubsub_handler.publish_to_stream_and_pubsub(
+                    session_id=session_id,
+                    event_type=event_data["type"],
+                    event_data=event_data["data"],
+                    stream_handler=stream_handler,
+                    maxlen=5000
                 )
                 
                 event_count += 1
@@ -174,14 +170,16 @@ async def generate_website_task(
             await SessionService.update_progress(session_id, 100, token_count, event_id)
             
             # Publish completion event
-            complete_event = {
-                "type": "complete",
-                "data": {
+            await pubsub_handler.publish_to_stream_and_pubsub(
+                session_id=session_id,
+                event_type="complete",
+                event_data={
                     "total_tokens": token_count,
                     "total_events": event_count
-                }
-            }
-            await _publish_event(redis, session_id, complete_event)
+                },
+                stream_handler=stream_handler,
+                maxlen=5000
+            )
             
             logger.info(f"✅ Worker completed for session {session_id}: {token_count} tokens, {event_count} events")
             
@@ -210,14 +208,16 @@ async def generate_website_task(
         )
         
         # Publish error event
-        error_event = {
-            "type": "error",
-            "data": {
+        await pubsub_handler.publish_to_stream_and_pubsub(
+            session_id=session_id,
+            event_type="error",
+            event_data={
                 "message": f"Generation failed: {str(e)}",
                 "error": True
-            }
-        }
-        await _publish_event(redis, session_id, error_event)
+            },
+            stream_handler=stream_handler,
+            maxlen=5000
+        )
         
         return {
             "success": False,
@@ -260,33 +260,6 @@ def _parse_sse_event(sse_line: str) -> dict:
     except Exception as e:
         logger.error(f"Error parsing SSE event: {e}")
         return None
-
-
-async def _publish_event(redis, session_id: str, event_data: dict):
-    """Publish event to both Stream and Pub/Sub"""
-    print(f"DEBUG: _publish_event called for session {session_id}, type={event_data['type']}", flush=True)
-    logger.info(f"📤 _publish_event called: session_id={session_id}, type={event_data['type']}")
-    
-    event_id = await redis.xadd(
-        f"events:{session_id}",
-        {
-            "type": event_data["type"],
-            "data": json.dumps(event_data["data"]),
-            "timestamp": str(time.time())
-        }
-    )
-    print(f"DEBUG: xadd returned event_id={event_id}", flush=True)
-    logger.info(f"✅ xadd successful: events:{session_id}, event_id={event_id}")
-    
-    await redis.publish(
-        f"events:{session_id}",
-        json.dumps({
-            "id": event_id,
-            "type": event_data["type"],
-            "data": event_data["data"]
-        })
-    )
-    logger.info(f"✅ publish successful: events:{session_id}")
 
 
 async def cleanup_old_sessions(ctx):

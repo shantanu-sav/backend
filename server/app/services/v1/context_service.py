@@ -27,6 +27,8 @@ from app.utils.context_utils import (
 from app.models.database import get_db
 from app.models.project import Project
 from app.services.v1.project_service import ProjectService
+from app.core.redis_client import redis_client
+from app.core.redis_handlers import StreamHandler, HeartbeatHandler
 # logger = logging.getLogger(__name__)
 
 # Configure basic logging to a file
@@ -426,26 +428,24 @@ class ContextService:
             # Send status
             yield f"id: status\nevent: status\ndata: {json.dumps({'status': session.status.value, 'progress': session.progress})}\n\n"
             
+            # Initialize handlers
+            stream_handler = StreamHandler(redis_client)
+            heartbeat_handler = HeartbeatHandler(interval=15)
+            
             # Replay from Stream if resuming
             if last_event_id:
-                stream_key = f"events:{session_id}"
                 try:
-                    # Read events AFTER the last event ID client received
-                    replay_events = await redis.xread({stream_key: last_event_id}, count=1000)
-                    if replay_events:
-                        for _, messages in replay_events:
-                            for event_id, event_data in messages:
-                                event_id_str = event_id.decode() if isinstance(event_id, bytes) else event_id
-                                event_type = event_data.get(b"type") or event_data.get("type")
-                                event_json = event_data.get(b"data") or event_data.get("data")
-                                
-                                if isinstance(event_type, bytes):
-                                    event_type = event_type.decode()
-                                if isinstance(event_json, bytes):
-                                    event_json = event_json.decode()
-                                
-                                yield f"id: {event_id_str}\nevent: {event_type}\ndata: {event_json}\n\n"
-                        logger.info(f"♻️ Replayed events from {last_event_id} for {session_id}")
+                    events = await stream_handler.read_events(
+                        session_id=session_id.replace("context_", ""),
+                        last_event_id=last_event_id,
+                        count=1000
+                    )
+                    
+                    for event_id, event_data in events:
+                        yield f"id: {event_id}\nevent: {event_data['type']}\ndata: {json.dumps(event_data['data'])}\n\n"
+                    
+                    if events:
+                        logger.info(f"♻️ Replayed {len(events)} events from {last_event_id} for {session_id}")
                     else:
                         logger.info(f"ℹ️ No new events to replay after {last_event_id} for {session_id}")
                 except Exception as e:
@@ -455,17 +455,11 @@ class ContextService:
             pubsub = redis.pubsub()
             await pubsub.subscribe(f"events:{session_id}")
             
-            heartbeat_interval = 15  # Send heartbeat every 15 seconds
-            last_heartbeat = asyncio.get_event_loop().time()
-            
             try:
                 while True:
-                    current_time = asyncio.get_event_loop().time()
-                    
                     # Send heartbeat if needed
-                    if current_time - last_heartbeat >= heartbeat_interval:
-                        yield f"event: heartbeat\ndata: {json.dumps({'timestamp': current_time})}\n\n"
-                        last_heartbeat = current_time
+                    if heartbeat_handler.should_send_heartbeat():
+                        yield heartbeat_handler.get_heartbeat_sse()
                     
                     try:
                         message = await asyncio.wait_for(
