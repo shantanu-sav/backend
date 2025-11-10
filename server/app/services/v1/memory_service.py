@@ -90,7 +90,7 @@ class ConversationMemoryService:
         sanitized_key = self._sanitize_memory_key(memory_key)
         return self.memory_dir / f"project_{sanitized_key}.json"
 
-    def _get_or_create_langchain_memory(self, memory_key: str, workspace_id: str, user_id: str) -> ConversationBufferWindowMemory:
+    def _get_or_create_langchain_memory(self, memory_key: str, workspace_id: int, user_id: int) -> ConversationBufferWindowMemory:
         """Get or create LangChain buffer window memory (thread-safe)"""
         with self._memory_lock:
             if memory_key not in self.langchain_memories:
@@ -208,7 +208,7 @@ class ConversationMemoryService:
             logger.error(f"Fast JSON loading failed for {project_uid}: {e}")
             return False
 
-    def _load_existing_into_langchain_from_db(self, project_uid=None, memory_key: str=None, workspace_id: str=None, user_id: str=None):
+    def _load_existing_into_langchain_from_db(self, project_uid=None, memory_key: str=None, workspace_id: int=None, user_id: int=None):
         """Load existing conversation from database - loads ALL context data simply and consistently"""
         try:
             if not project_uid and not memory_key:
@@ -280,7 +280,7 @@ class ConversationMemoryService:
         except Exception as e:
             logger.error(f"Failed to load existing conversation into LangChain: {e}")
 
-    def get_memory(self, project_uid: str = None, workspace_id: str = None, user_id: str = None) -> List[Dict]:
+    def get_memory(self, project_uid: str = None, workspace_id: int = None, user_id: int = None) -> List[Dict]:
         """Get memory messages (for backward compatibility)"""
         memory_key = self._get_memory_key(project_uid)
         langchain_memory = self._get_or_create_langchain_memory(memory_key, workspace_id=workspace_id, user_id=user_id)
@@ -365,7 +365,7 @@ class ConversationMemoryService:
         except Exception as e:
             logger.error(f"Failed to add conversation turn: {e}")
 
-    def get_conversation_context(self, project_uid: str = None, workspace_id: str = None, user_id: str = None) -> str:
+    def get_conversation_context(self, project_uid: str = None, workspace_id: int = None, user_id: int = None) -> str:
         """Get formatted conversation context - clean project-based approach"""
         try:
             # Use project_uid as primary key for clean caching
@@ -402,7 +402,7 @@ class ConversationMemoryService:
             logger.error(f"Failed to get conversation context: {e}")
             return ""
 
-    def get_conversation_history(self, project_uid: str = None, workspace_id: str = None, user_id: str = None) -> dict:
+    def get_conversation_history(self, project_uid: str = None, workspace_id: int = None, user_id: int = None) -> dict:
         """Get full conversation history from LangChain memory"""
         try:
             memory_key = self._get_memory_key(project_uid)
@@ -587,7 +587,7 @@ class ConversationMemoryService:
         }
 
     # Phase-Based Memory - Core Methods Only
-    def get_phase_memory(self, project_uid: str, phase: str, workspace_id: str = None, user_id: str = None) -> str:
+    def get_phase_memory(self, project_uid: str, phase: str, workspace_id: int = None, user_id: int = None) -> str:
         """Get phase context with O(1) retrieval via cache"""
         memory_key = self._get_phase_memory_key(project_uid, phase)
         
@@ -662,7 +662,7 @@ class ConversationMemoryService:
         
         logger.info(f"🔄 Replaced phase {phase} content for project {project_uid}")
 
-    def clear_phase_memory(self, project_uid: str, phase: str, workspace_id: str, user_id: str):
+    def clear_phase_memory(self, project_uid: str, phase: str, workspace_id: int, user_id: int):
         """Clear specific phase memory - removes only phase messages from shared file"""
         memory_key = self._get_phase_memory_key(project_uid, phase)
         
@@ -738,7 +738,7 @@ class ConversationMemoryService:
         except Exception as e:
             logger.error(f"Failed to clear phase cache: {e}")
 
-    def get_all_phases_memory(self, project_uid: str, workspace_id: str, user_id: str) -> str:
+    def get_all_phases_memory(self, project_uid: str, workspace_id: int, user_id: int) -> str:
         """Get all phase contexts combined efficiently"""
         try:
             contexts = []
@@ -788,7 +788,7 @@ class ConversationMemoryService:
         except Exception as e:
             logger.error(f"Failed to replace phase cache: {e}")
     
-    def _rebuild_phase_cache(self, memory_key: str, workspace_id: str = None, user_id: str = None):
+    def _rebuild_phase_cache(self, memory_key: str, workspace_id: int = None, user_id: int = None):
         """Rebuild phase cache from LangChain memory - called once on cache miss"""
         try:
             langchain_memory = self._get_or_create_langchain_memory(memory_key, workspace_id=workspace_id, user_id=user_id)
