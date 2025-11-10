@@ -371,7 +371,7 @@ class VercelDeployer:
     def create_project_simple(
         self, 
         project_name: str, 
-        framework: str = "nextjs",
+        framework: Optional[str] = None,
         root_directory: Optional[str] = None
     ) -> Dict:
         """
@@ -380,7 +380,7 @@ class VercelDeployer:
         
         Args:
             project_name: Name for the Vercel project
-            framework: Project framework (nextjs, react, etc.)
+            framework: Project framework (nextjs, gatsby, etc.) - None for auto-detect
             root_directory: Root directory for the project
             
         Returns:
@@ -390,9 +390,11 @@ class VercelDeployer:
             VercelAPIError: If project creation fails
         """
         payload = {
-            "name": project_name,
-            "framework": framework
+            "name": project_name
         }
+        
+        if framework:
+            payload["framework"] = framework
         
         if root_directory:
             payload["rootDirectory"] = root_directory
@@ -491,7 +493,7 @@ class VercelDeployer:
         project_name: str, 
         repo_owner: str, 
         repo_name: str,
-        framework: str = "nextjs",
+        framework: Optional[str] = None,
         root_directory: Optional[str] = None,
         allow_production: bool = False
             ) -> Dict:
@@ -501,12 +503,14 @@ class VercelDeployer:
         """
         payload = {
             "name": project_name,
-            "framework": framework,
             "gitRepository": {
                 "type": "github",
                 "repo": f"{repo_owner}/{repo_name}"
             }
         }
+
+        if framework:
+            payload["framework"] = framework
 
         if allow_production:
             payload["gitRepository"]["productionBranch"] = "main"  # or pass as argument
@@ -538,9 +542,10 @@ class VercelDeployer:
             elif e.status_code == 400 and "GitHub integration" in str(e):
                 logger.warning("⚠️ GitHub integration not installed, creating project without repository...")
                 payload_no_repo = {
-                    "name": project_name,
-                    "framework": framework
+                    "name": project_name
                 }
+                if framework:
+                    payload_no_repo["framework"] = framework
                 if root_directory:
                     payload_no_repo["rootDirectory"] = root_directory
                 project = self._make_request("POST", "/v6/projects", payload_no_repo)
@@ -554,7 +559,7 @@ class VercelDeployer:
         project_name: str,
         repo_owner: str,
         repo_name: str,
-        framework: str = "nextjs",
+        framework: Optional[str] = None,
         root_directory: Optional[str] = None,
         production_branch: str = "main"
     ) -> Dict:
@@ -565,7 +570,7 @@ class VercelDeployer:
             project_name: Name of the existing Vercel project
             repo_owner: GitHub repository owner
             repo_name: GitHub repository name
-            framework: Project framework (nextjs, react, etc.)
+            framework: Project framework (nextjs, gatsby, etc.) - None for auto-detect
             root_directory: Root directory for the project
             production_branch: Production branch name
             
@@ -585,13 +590,15 @@ class VercelDeployer:
             
             # Prepare update payload
             payload = {
-                "framework": framework,
                 "gitRepository": {
                     "type": "github",
                     "repo": f"{repo_owner}/{repo_name}",
                     "productionBranch": production_branch
                 }
             }
+            
+            if framework:
+                payload["framework"] = framework
             
             if root_directory:
                 payload["rootDirectory"] = root_directory
@@ -665,7 +672,7 @@ class VercelDeployer:
         project_name: str,
         repo_path: str,
         target: str = "production",
-        framework: str = "nextjs",
+        framework: Optional[str] = None,
         root_directory: Optional[str] = None
     ) -> Dict:
         """
@@ -675,7 +682,7 @@ class VercelDeployer:
             project_name: Name of the Vercel project
             repo_path: Local path to the Git repository
             target: Deployment target (production, staging, or custom environment identifier)
-            framework: Project framework
+            framework: Project framework (None for auto-detect)
             root_directory: Root directory for the project
             
         Returns:
@@ -1151,7 +1158,7 @@ class VercelDeployer:
         project_name: str,
         repo_path: str = ".",
         target: str = "production",
-        framework: str = "nextjs",
+        framework: Optional[str] = None,
         root_directory: Optional[str] = None,
         wait_for_completion: bool = True
     ) -> Dict:
@@ -1169,7 +1176,7 @@ class VercelDeployer:
             project_name: Name for the Vercel project
             repo_path: Local path to the Git repository
             target: Deployment target (production, staging, or custom environment identifier like 'vibe-preview')
-            framework: Project framework (nextjs, react, etc.)
+            framework: Project framework (nextjs, gatsby, etc.) - None for auto-detect (recommended for React+Vite)
             root_directory: Root directory for the project (optional)
             wait_for_completion: Whether to wait for deployment to complete
             
