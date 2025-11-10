@@ -97,8 +97,9 @@ async def publish_to_production(
         
         try:
             # Get repo_id from Vercel project
+            logger.info(f"Retrieving git info for Vercel project {vercel_project_name}")
             git_info = vercel_deployer.get_project_git_info(vercel_project_name)
-            
+            logger.info(f"Retrieved git info for project {project_uid}: {git_info}")    
             if not git_info or not git_info.get("repoId"):
                 logger.error(f"Could not get repo_id for project {project_uid}")
                 raise HTTPException(
