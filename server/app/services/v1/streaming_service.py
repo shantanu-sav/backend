@@ -471,7 +471,6 @@ class StreamingService:
                             # Implementation mode - parse final result first
                             logger.info("✅ Generation complete - parsing final result")
                             final_result = parser.get_final_result()
-                            logger.info(f"✅ Final result parsed: {final_result}")
                             
                             # Check if artifacts were generated (more efficient than string search)
                             if not final_result.get('artifact'):
