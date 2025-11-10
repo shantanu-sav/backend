@@ -79,10 +79,10 @@ fullstack-app/
 │   │   ├── App.jsx
 │   │   ├── main.jsx        # React mount point
 │   │   └── App.css
-│   ├── postcss.config.js
-│   ├── tailwind.config.js
-│   ├── vite.config.js      # Vite configuration
-│   └── package.json
+│   ├── postcss.config.js   # MANDATORY: ALWAYS generate this file
+│   ├── tailwind.config.js  # MANDATORY: ALWAYS generate this file
+│   ├── vite.config.js      # Vite configuration - MANDATORY: ALWAYS generate this file
+│   └── package.json        # MANDATORY: ALWAYS generate this file
 ├── server/                 # Node/Express backend (no code generated)
 │   ├── server.js           # keep it empty
 │   └── package.json        # keep it empty
