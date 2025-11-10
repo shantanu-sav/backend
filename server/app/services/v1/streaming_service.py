@@ -379,6 +379,7 @@ class StreamingService:
                 llm.ainvoke([HumanMessage(content=full_prompt)])
             )
             project_path = None
+            final_result = None  # Initialize to track artifacts
             
             # Heartbeat tracking for keep-alive
             last_heartbeat = time.time()
@@ -467,8 +468,13 @@ class StreamingService:
                                 }
                             }
                         else:
-                            # Check if this was a generic response (no artifacts generated)
-                            if "<savArtifact" not in ai_response_content:
+                            # Implementation mode - parse final result first
+                            logger.info("✅ Generation complete - parsing final result")
+                            final_result = parser.get_final_result()
+                            logger.info(f"✅ Final result parsed: {final_result}")
+                            
+                            # Check if artifacts were generated (more efficient than string search)
+                            if not final_result.get('artifact'):
                                 logger.info("✅ Generic response complete - no artifacts generated")
                                 final_completion_event = {
                                     "event": "generic_completion",
@@ -484,19 +490,19 @@ class StreamingService:
                                 yield f"data: {json.dumps(final_completion_event)}\n\n"
                                 return  # Exit early for generic responses
                             else:
-                                logger.info("✅ Generation complete - get_final_result")
-                                # Implementation mode - generate and save files
-                                final_result = parser.get_final_result()
+                                # Artifacts found - save files
+                                logger.info(f"✅ Final result parsed - found {len(final_result['artifact'])} files")
                                 
                                 # Save artifact files to project folder (not streamed)
                                 files_saved = 0
-                                if final_result['artifact'] and project_uid:
-                                    logger.info(f"💾 Saving Artifacts for {project_uid} {len(final_result['artifact'])} files")
+                                if project_uid:
+                                    logger.info(f"💾 Saving Artifacts for {project_uid}: {len(final_result['artifact'])} files")
                                     project_path, saved_files = await StreamingService._save_artifact_files(final_result['artifact'], project_uid)
                                     logger.info(f"💾 Saved artifacts to {project_path}")
                                     files_saved = len(final_result['artifact'])
                                 else:   
-                                    logger.error(f"No artifacts to save for {project_uid}")
+                                    logger.error(f"No project_uid provided for saving artifacts")
+                                
                                 # Send final completion event
                                 final_completion_event = parser.get_completion_event(project_uid, files_saved)
                                 final_completion_event["data"]["ischat"] = False
@@ -575,8 +581,8 @@ class StreamingService:
             
             logger.info("🔚 Stream generation finished")
             
-            # Skip all deployment/preview logic in chat mode or if generation failed
-            if ischat or ("<savArtifact" not in ai_response_content and ai_response_content.strip() and not is_generation_error):
+            # Skip all deployment/preview logic in chat mode or if no artifacts generated
+            if ischat or (final_result and not final_result.get('artifact') and not is_generation_error):
                 try:
                     logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
                     # memory_service.clear_conversation(project_uid=project_uid)
