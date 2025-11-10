@@ -627,21 +627,12 @@ class VercelDeployer:
             try:
                 logger.info(f"Retrieving project '{project_name}' (attempt {attempt + 1}/{retry_count})")
                 
-                # Try direct ID-based endpoint first (fastest if project_name is actually the ID)
-                try:
-                    response = self._make_request("GET", f"/v9/projects/{project_name}", timeout=10)
-                    if response and response.get("name") == project_name:
-                        logger.info(f"✅ Found project via direct lookup: {project_name}")
-                        return response
-                except:
-                    pass  # Not an ID, continue with search
-                
-                # Fetch all projects and search through them
-                # This is more reliable than using search parameter
-                response = self._make_request("GET", f"/v9/projects/", timeout=15)
+                # Use search parameter to filter projects by name (more efficient than fetching all)
+                params = {"search": project_name}
+                response = self._make_request("GET", f"/v9/projects", params=params, timeout=15)
                 projects = response.get("projects", [])
                 
-                logger.debug(f"Searching through {len(projects)} projects for '{project_name}'")
+                logger.debug(f"Found {len(projects)} project(s) matching '{project_name}'")
                 
                 for project in projects:
                     if project.get("name") == project_name:
@@ -739,7 +730,7 @@ class VercelDeployer:
         """
         try:
             # Use provided project or fetch it
-            if not project:
+            if project is None:
                 if not project_name:
                     raise VercelAPIError("Either project_name or project object must be provided")
                 project = self.get_project(project_name)
@@ -787,13 +778,13 @@ class VercelDeployer:
         """
         try:
             # Use provided project or fetch it
-            if not project:
+            if project is None:
                 if not project_name:
                     logger.error("❌ Either project_name or project object must be provided")
                     return False
                 project = self.get_project(project_name)
             
-            if not project:
+            if project is None:
                 logger.error("❌ Project not found")
                 return False
             
@@ -843,7 +834,7 @@ class VercelDeployer:
         """
         try:
             # Use provided project or fetch it
-            if not project:
+            if project is None:
                 if not project_name:
                     raise VercelAPIError("Either project_name or project object must be provided")
                 project = self.get_project(project_name)
@@ -859,7 +850,7 @@ class VercelDeployer:
             
             # Get repository information from the project object directly
             git_info = project.get("link")
-            if not git_info:
+            if git_info is None:
                 # Fallback to fetching git info if not in project object
                 git_info = self.get_project_git_info(project_name)
             
@@ -1237,8 +1228,8 @@ class VercelDeployer:
             # Step 2: Create or get project
             logger.info("📦 Step 2: Creating/retrieving Vercel project...")
             try:
-                # Try to get project with just 1 quick attempt (no retries for new projects)
-                project = self.get_project(project_name, retry_count=1, retry_delay=0)
+                # Try to get existing project with full retry logic (handles transient network issues)
+                project = self.get_project(project_name, retry_count=3, retry_delay=1.0)
                 logger.info(f"✅ Using existing project: {project_name}")
                 
                 # Check if repository is properly linked
