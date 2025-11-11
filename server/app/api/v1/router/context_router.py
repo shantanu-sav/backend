@@ -127,11 +127,12 @@ async def generate_website_context(
         # Create session if not resuming
         if not is_resuming:
             session_create = SessionCreate(
-                project_uid=session_id,
+                project_uid=project_uid,  # Store actual project_uid
                 user_id=user_id,
                 workspace_id=workspace_id,
                 prompt=request.prompt.strip() if not isqa else "QA Session",
-                is_chat=False
+                is_chat=False,
+                session_id=session_id  # Use custom session_id for Redis key
             )
             await SessionService.create_session(session_create)
             

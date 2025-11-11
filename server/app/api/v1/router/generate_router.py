@@ -160,11 +160,16 @@ async def generate_website_stream(
         project_service = ProjectService(db)
         
         # Check request limits and increment count
-        project = project_service.check_and_increment_request_count(project_uid, user_id)
-        workspace_id = project.workspace_id
+        try:
+            project = project_service.check_and_increment_request_count(project_uid, user_id)
+            logger.info(f"✅ Project found: {project.project_uid if hasattr(project, 'project_uid') else 'N/A'}")
+            workspace_id = project.workspace_id
+        except Exception as e:
+            logger.error(f"❌ Failed to get project: {e}", exc_info=True)
+            raise AppException(404, f"Project not found: {project_uid}", "NOT_FOUND")
 
         if workspace_id is None:
-            raise AppException(400, f"{workspace_id} Workspace ID NOT FOUND", "BAD_REQUEST") 
+            raise AppException(400, f"Workspace ID NOT FOUND for project {project_uid}", "BAD_REQUEST") 
          
         logger.info(f"Stream: User ID {user_id}")
         
@@ -238,65 +243,186 @@ async def generate_website_stream(
             }
         )
         
+    except AppException:
+        raise
     except Exception as e:
-        logger.error(f"Stream request error: {e}")
-        raise AppException(400, "Invalid request", "BAD_REQUEST")
+        logger.error(f"Stream request error: {e}", exc_info=True)
+        raise AppException(400, f"Invalid request: {str(e)}", "BAD_REQUEST")
 
 
 @router.get("/project/status/{project_uid}")
 async def get_project_status(
     project_uid: str,
+    job_type: str = None,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
     """
-    Get current generation status for a project.
-    
-    Returns:
-    - status: QUEUED, PROCESSING, COMPLETED, STOPPED, FAILED
-    - progress: 0-100
-    - token_count: Number of tokens generated
-    - last_event_id: Last event ID for resume
-    - error: Error message if failed
+    Fast status check with checkpoint tracking.
+    Optimized for minimal latency - Redis first, DB fallback only if needed.
     """
     try:
         from app.services.v1.session_service import SessionService
         
-        # Get user ID for verification
-        service = UserService(db)
-        user_id = service.get_user_from_user_info(user_info).id
+        # Get user ID - single query
+        user_id = UserService(db).get_user_from_user_info(user_info).id
         
-        # Get session using project_uid directly
-        session_data = await SessionService.get_session(project_uid)
+        # Determine session_id based on job_type
+        session_id = f"context_{project_uid}" if job_type == "context" else project_uid
         
-        if not session_data:
-            raise AppException(404, "No active generation found for this project", "NOT_FOUND")
+        # Try Redis first (fastest path - single Redis call)
+        session_data = await SessionService.get_session(session_id)
         
-        # Verify ownership
-        if session_data.user_id != user_id:
-            raise AppException(403, "Unauthorized access to project", "FORBIDDEN")
+        logger.info(f"🔍 Redis lookup: session_id={session_id}, found={session_data is not None}")
         
-        # Log status check
-        logger.info(f"📊 Status check: project_uid={project_uid}, status={session_data.status}, last_event_id={session_data.last_event_id}")
+        if session_data:
+            # Fast path: Active session in Redis
+            if session_data.user_id != user_id:
+                raise AppException(403, "Unauthorized", "FORBIDDEN")
+            
+            # Get checkpoints (single Redis call)
+            checkpoints = await SessionService.get_all_checkpoints(project_uid)
+            
+            logger.info(f"📊 Checkpoints found: {list(checkpoints.keys()) if checkpoints else 'None'}")
+            
+            # Handle empty checkpoints (old sessions without checkpoint data)
+            if not checkpoints or (not checkpoints.get("context_generation") and not checkpoints.get("website_generation")):
+                # Session exists but no checkpoint data - return minimal response
+                return {
+                    "project_uid": project_uid,
+                    "status": session_data.status.value,
+                    "progress": session_data.progress,
+                    "current_phase": None,
+                    "current_step": None,
+                    "checkpoints": {"context_generation": {}, "website_generation": {}},
+                    "last_event_id": session_data.last_event_id,
+                    "error": session_data.error
+                }
+            
+            # Filter if needed
+            if job_type == "context":
+                checkpoints = {"context_generation": checkpoints.get("context_generation", {})}
+            elif job_type == "generation":
+                checkpoints = {"website_generation": checkpoints.get("website_generation", {})}
+            
+            # Find current step (fast lookup)
+            current_phase = current_step = None
+            
+            for phase, steps_map in [("context_generation", ["web_search", "scraping", "ai_questions"]),
+                                      ("website_generation", ["ai_generation", "file_saved", "git_commit", "deployment"])]:
+                phase_data = checkpoints.get(phase, {})
+                for step in steps_map:
+                    step_data = phase_data.get(step, {})
+                    if step_data.get("status") == "processing":
+                        current_phase, current_step = phase, step
+                        break
+                    elif step_data.get("status") == "completed":
+                        current_phase, current_step = phase, step
+                if current_phase:
+                    break
+            
+            return {
+                "project_uid": project_uid,
+                "status": session_data.status.value,
+                "progress": session_data.progress,
+                "current_phase": current_phase,
+                "current_step": current_step,
+                "checkpoints": checkpoints,
+                "last_event_id": session_data.last_event_id,
+                "error": session_data.error
+            }
         
-        # Return status
+        # Slow path: Check DB for historical data (only if no Redis session)
+        from app.models.project import Project
+        project = db.query(Project).filter(
+            Project.project_uid == project_uid,
+            Project.creator_id == user_id
+        ).first()
+        
+        if not project:
+            raise AppException(404, "Project not found", "NOT_FOUND")
+        
+        # Check if project_status exists and has data for requested job_type
+        if not project.project_status:
+            # No generation data at all - return "not started" status
+            return {
+                "project_uid": project_uid,
+                "status": "not_started",
+                "progress": 0,
+                "current_phase": None,
+                "current_step": None,
+                "checkpoints": {
+                    "context_generation": {} if job_type == "context" else {},
+                    "website_generation": {} if job_type == "generation" else {}
+                } if not job_type else (
+                    {"context_generation": {}} if job_type == "context" else {"website_generation": {}}
+                ),
+                "last_event_id": None,
+                "error": None
+            }
+        
+        # Return historical data from DB
+        checkpoints = project.project_status
+        
+        # Filter by job_type if specified
+        if job_type == "context":
+            context_data = checkpoints.get("context_generation", {})
+            if not context_data:
+                # Context generation not started
+                return {
+                    "project_uid": project_uid,
+                    "status": "not_started",
+                    "progress": 0,
+                    "current_phase": None,
+                    "current_step": None,
+                    "checkpoints": {"context_generation": {}},
+                    "last_event_id": None,
+                    "error": None
+                }
+            checkpoints = {"context_generation": context_data}
+        elif job_type == "generation":
+            generation_data = checkpoints.get("website_generation", {})
+            if not generation_data:
+                # Website generation not started
+                return {
+                    "project_uid": project_uid,
+                    "status": "not_started",
+                    "progress": 0,
+                    "current_phase": None,
+                    "current_step": None,
+                    "checkpoints": {"website_generation": {}},
+                    "last_event_id": None,
+                    "error": None
+                }
+            checkpoints = {"website_generation": generation_data}
+        
+        # Find last completed step
+        current_phase = current_step = None
+        for phase in ["website_generation", "context_generation"]:
+            phase_data = checkpoints.get(phase, {})
+            for step in reversed(["deployment", "git_commit", "file_saved", "ai_generation", "ai_questions", "scraping", "web_search"]):
+                if phase_data.get(step, {}).get("status") == "completed":
+                    current_phase, current_step = phase, step
+                    break
+            if current_phase:
+                break
+        
         return {
             "project_uid": project_uid,
-            "status": session_data.status,
-            "progress": session_data.progress,
-            "token_count": session_data.token_count,
-            "last_event_id": session_data.last_event_id,
-            "error": session_data.error,
-            "created_at": session_data.created_at,
-            "updated_at": session_data.updated_at,
-            "metadata": session_data.metadata,  # Include metadata (contains prompt and is_chat)
+            "status": "completed",
+            "progress": 100,
+            "current_phase": current_phase,
+            "current_step": current_step,
+            "checkpoints": checkpoints,
+            "last_event_id": None,
+            "error": None
         }
     
     except AppException:
         raise
     except Exception as e:
         logger.error(f"Status check error: {e}")
-        raise AppException(500, "Failed to fetch session status", "INTERNAL_ERROR")
+        raise AppException(500, "Failed to fetch status", "INTERNAL_ERROR")
     
 
 

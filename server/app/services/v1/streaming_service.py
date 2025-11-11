@@ -28,6 +28,7 @@ from app.prompts.v1.inspector_prompt import InspectorPrompt
 from app.prompts.v1.static_website_generation import StaticPromptHandler
 
 # import service
+from app.services.v1.session_service import SessionService
 from .memory_service import memory_service
 from .stream_parser_service import StreamingContentParser
 from .memory_service import MemoryPhase
@@ -39,7 +40,7 @@ from app.services.v1.project_service import ProjectService
 from app.models.project import Project
 from app.models.files_upload import FileUpload
 from app.models.deployment import Deployment, DeploymentStatus
-
+from app.schemas.v1.session import CheckpointStatus
 # Import database service
 from app.services.v1.project_database_service import project_database_service
 
@@ -984,11 +985,27 @@ class StreamingService:
         try:
             logger.info(f"🚀 Git integration started for project {project_uid}")
             
+            # Publish git_commit PROCESSING checkpoint
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="git_commit",
+                status=CheckpointStatus.PROCESSING,
+                message="Committing code to Git...",
+                job_type="generation"
+            )
+            
             # Initialize repository if needed
             init_result = await git_service.init_project_repo_async(project_uid, project_path)
             
             if not init_result['success']:
                 logger.warning(f"⚠️ Git init failed for {project_uid}: {init_result.get('error')}")
+                await SessionService.update_checkpoint(
+                    project_uid=project_uid,
+                    checkpoint_name="git_commit",
+                    status=CheckpointStatus.FAILED,
+                    message=f"Git init failed: {init_result.get('error')}",
+                    job_type="generation"
+                )
                 return
             
             # Commit changes
@@ -1002,6 +1019,15 @@ class StreamingService:
                 commit_hash = commit_result.get('commit_hash', 'unknown')
                 logger.info(f"✅ Git commit successful for {project_uid}: {commit_hash[:8] if commit_hash else 'no-changes'}")
                 
+                # Mark git_commit as COMPLETED
+                await SessionService.update_checkpoint(
+                    project_uid=project_uid,
+                    checkpoint_name="git_commit",
+                    status=CheckpointStatus.COMPLETED,
+                    message=f"Committed: {commit_hash[:8] if commit_hash else 'no-changes'}",
+                    job_type="generation"
+                )
+                
                 # GitHub integration (non-blocking background)
                 logger.info(f"🌐 Starting GitHub integration for {project_uid}")
                 
@@ -1009,15 +1035,38 @@ class StreamingService:
                 
             else:
                 logger.error(f"❌ Git commit failed for {project_uid}: {commit_result.get('error')}")
+                await SessionService.update_checkpoint(
+                    project_uid=project_uid,
+                    checkpoint_name="git_commit",
+                    status=CheckpointStatus.FAILED,
+                    message=f"Commit failed: {commit_result.get('error')}",
+                    job_type="generation"
+                )
                 
         except Exception as e:
             logger.error(f"❌ Git integration error for {project_uid}: {e}")
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="git_commit",
+                status=CheckpointStatus.FAILED,
+                message=f"Git error: {str(e)}",
+                job_type="generation"
+            )
 
     @staticmethod
     async def _github_integration_async(project_uid: str, project_path: Path, saved_files: List[str]):
         """Non-blocking GitHub integration (runs after Git commit)"""
         try:
             logger.info(f"🌐 GitHub integration started for project {project_uid}")
+            
+            # Publish deployment PROCESSING checkpoint
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="deployment",
+                status=CheckpointStatus.PROCESSING,
+                message="Deploying to GitHub...",
+                job_type="generation"
+            )
             
             # Create GitHub repo and push
             github_result = await git_service.create_github_repo_and_push_async(
@@ -1029,13 +1078,36 @@ class StreamingService:
             if github_result['success']:
                 logger.info(f"✅ GitHub integration successful for {project_uid}: {github_result['repo_url']}")
                 
+                # Mark deployment as COMPLETED
+                await SessionService.update_checkpoint(
+                    project_uid=project_uid,
+                    checkpoint_name="deployment",
+                    status=CheckpointStatus.COMPLETED,
+                    message=f"Deployed: {github_result.get('repo_url', 'success')}",
+                    job_type="generation"
+                )
+                
                 # Trigger database setup after successful GitHub repo creation
                 ##asyncio.create_task(project_database_service.setup_after_github_creation(project_uid))
             else:
                 logger.warning(f"⚠️ GitHub integration failed for {project_uid}: {github_result.get('error')}")
+                await SessionService.update_checkpoint(
+                    project_uid=project_uid,
+                    checkpoint_name="deployment",
+                    status=CheckpointStatus.FAILED,
+                    message=f"Deployment failed: {github_result.get('error')}",
+                    job_type="generation"
+                )
                 
         except Exception as e:
             logger.error(f"❌ GitHub integration error for {project_uid}: {e}")
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="deployment",
+                status=CheckpointStatus.FAILED,
+                message=f"Deployment error: {str(e)}",
+                job_type="generation"
+            )
 
 
     @staticmethod

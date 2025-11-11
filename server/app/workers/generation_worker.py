@@ -13,7 +13,7 @@ from app.core.redis_client import get_redis, redis_client
 from app.core.redis_handlers import StreamHandler, PubSubHandler
 from app.services.v1.streaming_service import StreamingService
 from app.services.v1.session_service import SessionService
-from app.schemas.v1.session import SessionStatus
+from app.schemas.v1.session import SessionStatus, CheckpointStatus
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +151,38 @@ async def generate_website_task(
                 
                 event_count += 1
                 
+                # Update checkpoints for major events
+                try:
+                    if event_data["type"] == "status":
+                        # Status event indicates generation is starting
+                        logger.info(f"📍 Checkpoint: ai_generation -> PROCESSING")
+                        await SessionService.update_checkpoint(
+                            project_uid=project_uid,
+                            checkpoint_name="ai_generation",
+                            status=CheckpointStatus.PROCESSING,
+                            message=event_data["data"].get("message", "Generating..."),
+                            job_type="generation"
+                        )
+                    elif event_data["type"] == "done":
+                        # Done event means generation completed successfully
+                        logger.info(f"📍 Checkpoint: ai_generation -> COMPLETED")
+                        await SessionService.update_checkpoint(
+                            project_uid=project_uid,
+                            checkpoint_name="ai_generation",
+                            status=CheckpointStatus.COMPLETED,
+                            job_type="generation"
+                        )
+                        logger.info(f"📍 Checkpoint: file_saved -> COMPLETED")
+                        # Mark file operations as completed (files are saved during generation)
+                        await SessionService.update_checkpoint(
+                            project_uid=project_uid,
+                            checkpoint_name="file_saved",
+                            status=CheckpointStatus.COMPLETED,
+                            job_type="generation"
+                        )
+                except Exception as checkpoint_err:
+                    logger.error(f"❌ Failed to update checkpoint: {checkpoint_err}", exc_info=True)
+                
                 # Track tokens for progress
                 if event_data["type"] in ["token", "token_batch"]:
                     token_count += event_data["data"].get("count", 1)
@@ -168,6 +200,17 @@ async def generate_website_task(
             # Mark as completed
             await SessionService.update_status(session_id, SessionStatus.COMPLETED)
             await SessionService.update_progress(session_id, 100, token_count, event_id)
+            
+            # Note: git_commit and deployment checkpoints are now updated by StreamingService
+            # during the actual Git and GitHub operations (not here at the end)
+            
+            # Persist checkpoints to database
+            try:
+                await SessionService.persist_checkpoints_to_db(project_uid, db)
+                logger.info(f"💾 Checkpoints persisted to database for {project_uid}")
+            except Exception as persist_err:
+                logger.warning(f"⚠️ Failed to persist checkpoints to DB: {persist_err}")
+                # Don't fail the job if checkpoint persistence fails
             
             # Publish completion event
             await pubsub_handler.publish_to_stream_and_pubsub(

@@ -8,9 +8,10 @@ streaming architecture.
 import time
 import json
 import logging
-from typing import Optional
+from typing import Optional, Dict, Any
 from app.core.redis_client import get_redis
-from app.schemas.v1.session import SessionStatus, SessionCreate, SessionData
+from app.schemas.v1.session import SessionStatus, SessionCreate, SessionData, CheckpointStatus
+from app.models.project import Project
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,8 @@ class SessionService:
         redis = await get_redis()
         
         current_time = time.time()
-        session_key = f"{SessionService.SESSION_PREFIX}:{session_data.project_uid}"
+        # Use custom session_id if provided, otherwise use project_uid
+        session_key = f"{SessionService.SESSION_PREFIX}:{session_data.session_id or session_data.project_uid}"
         
         # Check if session already exists
         existing = await redis.exists(session_key)
@@ -236,4 +238,197 @@ class SessionService:
         
         logger.info(f"🗑️ Session deleted: {project_uid}")
         return True
+
+    # ============================================================================
+    # CHECKPOINT METHODS - For tracking generation progress
+    # ============================================================================
+    
+    @staticmethod
+    async def update_checkpoint(
+        project_uid: str,
+        checkpoint_name: str,
+        status: CheckpointStatus,
+        message: Optional[str] = None,
+        db_ref: Optional[Dict[str, Any]] = None,
+        job_type: str = "context"  # "context" or "generation"
+    ) -> bool:
+        """
+        Update a checkpoint in Redis session.
+        
+        Args:
+            project_uid: Project UID (session identifier)
+            checkpoint_name: Name of checkpoint (e.g., "web_search", "scraping")
+            status: CheckpointStatus enum (PENDING, PROCESSING, COMPLETED, FAILED)
+            message: Optional message (error or info)
+            db_ref: Optional dict with DB reference (e.g., {"table": "context_history", "id": 123})
+            job_type: "context" or "generation" to organize checkpoints
+            
+        Returns:
+            True if updated successfully
+            
+        Example:
+            await SessionService.update_checkpoint(
+                project_uid="abc123",
+                checkpoint_name="web_search",
+                status=CheckpointStatus.COMPLETED,
+                db_ref={"table": "context_history", "id": 123}
+            )
+        """
+        redis = await get_redis()
+        # Use correct session key based on job type
+        if job_type == "context":
+            session_key = f"{SessionService.SESSION_PREFIX}:context_{project_uid}"
+        else:
+            session_key = f"{SessionService.SESSION_PREFIX}:{project_uid}"
+        
+        # Get existing checkpoints or create new structure
+        checkpoints_json = await redis.hget(session_key, "checkpoints")
+        if checkpoints_json:
+            checkpoints = json.loads(checkpoints_json)
+        else:
+            checkpoints = {
+                "context_generation": {},
+                "website_generation": {}
+            }
+        
+        # Determine which section to update
+        section = "context_generation" if job_type == "context" else "website_generation"
+        
+        # Create checkpoint data
+        checkpoint_data = {
+            "status": status.value,
+            "timestamp": time.time()
+        }
+        
+        if message:
+            checkpoint_data["message"] = message
+        
+        if db_ref:
+            checkpoint_data["db_ref"] = db_ref
+        
+        # Update checkpoint
+        checkpoints[section][checkpoint_name] = checkpoint_data
+        checkpoints[section]["last_updated"] = time.time()
+        
+        # Save back to Redis
+        await redis.hset(session_key, "checkpoints", json.dumps(checkpoints))
+        await redis.hset(session_key, "updated_at", str(time.time()))
+        
+        logger.info(f"✅ Checkpoint updated: {project_uid} -> {checkpoint_name} = {status.value}")
+        return True
+    
+    @staticmethod
+    async def get_checkpoint(
+        project_uid: str,
+        checkpoint_name: str,
+        job_type: str = "context"
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Get a specific checkpoint from Redis.
+        
+        Args:
+            project_uid: Project UID (session identifier)
+            checkpoint_name: Name of checkpoint to retrieve
+            job_type: "context" or "generation"
+            
+        Returns:
+            Checkpoint data dict if found, None otherwise
+        """
+        redis = await get_redis()
+        # Use correct session key based on job type
+        if job_type == "context":
+            session_key = f"{SessionService.SESSION_PREFIX}:context_{project_uid}"
+        else:
+            session_key = f"{SessionService.SESSION_PREFIX}:{project_uid}"
+        
+        checkpoints_json = await redis.hget(session_key, "checkpoints")
+        if not checkpoints_json:
+            return None
+        
+        checkpoints = json.loads(checkpoints_json)
+        section = "context_generation" if job_type == "context" else "website_generation"
+        
+        return checkpoints.get(section, {}).get(checkpoint_name)
+    
+    @staticmethod
+    async def get_all_checkpoints(project_uid: str) -> Dict[str, Any]:
+        """
+        Get all checkpoints for unified status API.
+        Fetches from BOTH context and generation sessions and merges them.
+        
+        Args:
+            project_uid: Project UID (session identifier)
+            
+        Returns:
+            Dict with context_generation and website_generation sections
+        """
+        redis = await get_redis()
+        
+        # Fetch from both sessions
+        context_key = f"{SessionService.SESSION_PREFIX}:context_{project_uid}"
+        generation_key = f"{SessionService.SESSION_PREFIX}:{project_uid}"
+        
+        # Get checkpoints from both sessions
+        context_checkpoints_json = await redis.hget(context_key, "checkpoints")
+        generation_checkpoints_json = await redis.hget(generation_key, "checkpoints")
+        
+        # Initialize result
+        result = {
+            "context_generation": {},
+            "website_generation": {}
+        }
+        
+        # Merge context checkpoints
+        if context_checkpoints_json:
+            context_data = json.loads(context_checkpoints_json)
+            if "context_generation" in context_data:
+                result["context_generation"] = context_data["context_generation"]
+        
+        # Merge generation checkpoints
+        if generation_checkpoints_json:
+            generation_data = json.loads(generation_checkpoints_json)
+            if "website_generation" in generation_data:
+                result["website_generation"] = generation_data["website_generation"]
+        
+        return result
+    
+    @staticmethod
+    async def persist_checkpoints_to_db(project_uid: str, db_session) -> bool:
+        """
+        Persist Redis checkpoints to PostgreSQL project_status column.
+        Called when generation completes or fails.
+        
+        Args:
+            project_uid: Project UID
+            db_session: SQLAlchemy database session
+            
+        Returns:
+            True if persisted successfully
+            
+        Note:
+            This should be called from workers after final event (success or failure)
+        """
+
+        
+        # Get checkpoints from Redis
+        checkpoints = await SessionService.get_all_checkpoints(project_uid)
+        
+        if not checkpoints or (not checkpoints.get("context_generation") and not checkpoints.get("website_generation")):
+            logger.warning(f"⚠️ No checkpoints to persist for {project_uid}")
+            return False
+        
+        # Find project in DB
+        project = db_session.query(Project).filter(Project.project_uid == project_uid).first()
+        
+        if not project:
+            logger.error(f"❌ Project not found: {project_uid}")
+            return False
+        
+        # Update project_status column
+        project.project_status = checkpoints
+        db_session.commit()
+        
+        logger.info(f"💾 Checkpoints persisted to DB: {project_uid}")
+        return True
+
 

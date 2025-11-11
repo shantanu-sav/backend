@@ -77,6 +77,7 @@ class Project(Base):
     tags = Column(JSON, nullable=True)  # List of tags
     domains = Column(JSON, nullable=True)  # AI-generated domain names list
     project_metadata = Column(JSON, nullable=True)  # Project-specific metadata
+    project_status = Column(JSON, nullable=True)  # Checkpoint status tracking for context & generation phases
     
     # Ownership and workspace
     workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False)

@@ -17,7 +17,8 @@ from app.core.redis_client import get_redis, redis_client
 from app.core.redis_handlers import StreamHandler, PubSubHandler
 from app.services.v1.context_service import context_service
 from app.services.v1.session_service import SessionService
-from app.schemas.v1.session import SessionStatus
+from app.schemas.v1.session import SessionStatus, CheckpointStatus
+from app.models.database import get_db
 
 logger = logging.getLogger(__name__)
 
@@ -276,11 +277,62 @@ async def context_generation_task(
             # Don't break early - let generator finish naturally to ensure all events
             # are published (especially important for questions_complete event)
             # ------------------------------------------------------------------------
-            if event_data["type"] == "context_complete":
+            event_type = event_data["type"]
+            
+            # Update checkpoints for major events
+            if event_type == "web_search_complete":
+                try:
+                    await asyncio.wait_for(
+                        SessionService.update_checkpoint(
+                            project_uid=project_uid,
+                            checkpoint_name="web_search",
+                            status=CheckpointStatus.COMPLETED,
+                            db_ref={"table": "context_history", "project_id": project_id},
+                            job_type="context"
+                        ),
+                        timeout=REDIS_OPERATION_TIMEOUT
+                    )
+                    logger.info(f"✅ Checkpoint updated: web_search completed")
+                except Exception as e:
+                    logger.warning(f"⚠️ Failed to update web_search checkpoint: {e}")
+            
+            elif event_type == "scraping_complete":
+                try:
+                    await asyncio.wait_for(
+                        SessionService.update_checkpoint(
+                            project_uid=project_uid,
+                            checkpoint_name="scraping",
+                            status=CheckpointStatus.COMPLETED,
+                            db_ref={"table": "context_history", "project_id": project_id},
+                            job_type="context"
+                        ),
+                        timeout=REDIS_OPERATION_TIMEOUT
+                    )
+                    logger.info(f"✅ Checkpoint updated: scraping completed")
+                except Exception as e:
+                    logger.warning(f"⚠️ Failed to update scraping checkpoint: {e}")
+            
+            elif event_type == "questions_complete":
+                try:
+                    await asyncio.wait_for(
+                        SessionService.update_checkpoint(
+                            project_uid=project_uid,
+                            checkpoint_name="ai_questions",
+                            status=CheckpointStatus.COMPLETED,
+                            db_ref={"table": "context_history", "project_id": project_id},
+                            job_type="context"
+                        ),
+                        timeout=REDIS_OPERATION_TIMEOUT
+                    )
+                    logger.info(f"✅ Checkpoint updated: ai_questions completed")
+                except Exception as e:
+                    logger.warning(f"⚠️ Failed to update ai_questions checkpoint: {e}")
+            
+            if event_type == "context_complete":
                 # This is the final event - context generation is done!
                 completed_successfully = True
                 logger.info(f"🏁 Context generation completed | events={event_count} | published={published_events}")
-            elif event_data["type"] == "error":
+            elif event_type == "error":
                 # An error occurred during generation
                 has_error = True
                 logger.error(f"❌ Context generation error event received")
@@ -312,6 +364,20 @@ async def context_generation_task(
                 logger.info(f"❌ Context worker FAILED | project={project_uid} | duration={duration:.2f}s")
             elif completed_successfully:
                 logger.info(f"✅ Context worker COMPLETED | project={project_uid} | duration={duration:.2f}s | events={event_count}")
+                
+                # ================================================================
+                # STEP 7A: Persist checkpoints to PostgreSQL on successful completion
+                # ================================================================
+                try:
+                    db = next(get_db())
+                    await asyncio.wait_for(
+                        SessionService.persist_checkpoints_to_db(project_uid, db),
+                        timeout=REDIS_OPERATION_TIMEOUT
+                    )
+                    logger.info(f"💾 Checkpoints persisted to database for {project_uid}")
+                except Exception as e:
+                    logger.warning(f"⚠️ Failed to persist checkpoints to DB: {e}")
+                    # Don't fail the job if checkpoint persistence fails
             else:
                 # Finished but no explicit completion event (shouldn't happen normally)
                 logger.warning(f"⚠️ Context worker finished without completion event | project={project_uid}")

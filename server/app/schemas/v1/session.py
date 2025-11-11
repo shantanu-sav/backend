@@ -4,6 +4,7 @@ Pydantic schemas for session management and streaming.
 
 from pydantic import BaseModel, Field
 from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any
 from enum import Enum
 
 
@@ -16,6 +17,14 @@ class SessionStatus(str, Enum):
     FAILED = "failed"
 
 
+class CheckpointStatus(str, Enum):
+    """Checkpoint status for tracking generation phases"""
+    PENDING = "pending"
+    PROCESSING = "processing"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
 class SessionCreate(BaseModel):
     """Schema for creating a new session"""
     project_uid: str
@@ -23,6 +32,7 @@ class SessionCreate(BaseModel):
     workspace_id: int
     prompt: str
     is_chat: bool = False
+    session_id: Optional[str] = None  # Override Redis key (e.g., "context_{project_uid}")
 
 
 class SessionData(BaseModel):
