@@ -82,6 +82,7 @@ fullstack-app/
 │   ├── postcss.config.js   # MANDATORY: ALWAYS generate this file
 │   ├── tailwind.config.js  # MANDATORY: ALWAYS generate this file
 │   ├── vite.config.js      # Vite configuration - MANDATORY: ALWAYS generate this file
+│   ├── vercel.json         # MANDATORY: ALWAYS generate this file for SPA routing
 │   └── package.json        # MANDATORY: ALWAYS generate this file
 ├── server/                 # Node/Express backend (no code generated)
 │   ├── server.js           # keep it empty
@@ -90,6 +91,7 @@ fullstack-app/
 └── README.md
 
 CRITICAL: Include package.json file with proper dependencies and scripts. Include vite.config.js with proper Vite configuration.
+CRITICAL: Include vercel.json for proper SPA routing on Vercel deployment (fixes 404 on page refresh/new tab).
 </system_constraints>
 
 <coding_guidelines>
@@ -411,6 +413,16 @@ SUGGESTIONS:
         sourcemap: true,
       },
     })
+  </savAction>
+  <savAction type="file" filePath="client/vercel.json">
+    {
+      "rewrites": [
+        {
+          "source": "/(.*)",
+          "destination": "/index.html"
+        }
+      ]
+    }
   </savAction>
   <savAction type="file" filePath="client/tailwind.config.js">
     /** @type {import('tailwindcss').Config} */
