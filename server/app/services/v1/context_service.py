@@ -436,7 +436,7 @@ class ContextService:
             if last_event_id:
                 try:
                     events = await stream_handler.read_events(
-                        session_id=session_id.replace("context_", ""),
+                        session_id=session_id,
                         last_event_id=last_event_id,
                         count=1000
                     )

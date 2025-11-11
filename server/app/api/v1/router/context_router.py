@@ -140,7 +140,7 @@ async def generate_website_context(
             job = await arq_pool.enqueue_job(
                 'context_generation_task',
                 project_uid=project_uid,
-                prompt=request.prompt.strip,
+                prompt=request.prompt.strip(),
                 user_id=user_id,
                 project_id=project.id,
                 workspace_id=workspace_id,
