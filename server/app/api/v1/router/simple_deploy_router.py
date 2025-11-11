@@ -24,6 +24,9 @@ from app.schemas.v1.domain import PublishRequest
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
 from app.services.v1.git_service import git_service
 
+from app.core.constants import DEPLOYMENT_TYPE_SAV, DEPLOYMENT_TYPE_EXTERNAL, DEPLOYMENT_TYPE_CASE
+
+
 router = APIRouter(prefix="/deploy", tags=["Deploy"])
 
 # Request schema for publish endpoint
@@ -64,7 +67,7 @@ async def publish_to_production(
     logger.info(f"Starting publish to production workflow with type: {request_body.type}")
     
     # Validate domain_name is provided for sav and external types
-    if request_body.type in ["sav", "external"] and not request_body.domain_name:
+    if request_body.type in [DEPLOYMENT_TYPE_SAV, DEPLOYMENT_TYPE_EXTERNAL] and not request_body.domain_name:
         raise HTTPException(
             status_code=400,
             detail=f"domain_name is required when type is '{request_body.type}'"
@@ -163,12 +166,12 @@ async def publish_to_production(
         final_url = deployment_url  # Default to Vercel deployment URL
         
         # Type 'case': Deploy only, no domain configuration
-        if request_body.type == "case":
+        if request_body.type == DEPLOYMENT_TYPE_CASE:
             logger.info(f"Type is 'case' - returning deployment URL only for project {project_uid}")
             final_url = deployment_url
         
         # Type 'sav': Deploy + connect domain + automatic DNS record creation
-        elif request_body.type == "sav" and request_body.domain_name and deployment_status == "READY":
+        elif request_body.type == DEPLOYMENT_TYPE_SAV and request_body.domain_name and deployment_status == "READY":
             try:
                 logger.info(f"Type is 'sav' - processing domain {request_body.domain_name} with auto DNS for project {project_uid}")
                 
@@ -218,7 +221,7 @@ async def publish_to_production(
                 
                 domain_info = {
                     "domain_name": request_body.domain_name,
-                    "domain_type": "sav",
+                    "domain_type": DEPLOYMENT_TYPE_SAV,
                     "domain_added": True,
                     "domain_production_url": f"https://{request_body.domain_name}"
                 }
@@ -229,14 +232,14 @@ async def publish_to_production(
                 logger.error(f"SAV domain processing failed for {request_body.domain_name}: {str(domain_error)}")
                 domain_info = {
                     "domain_name": request_body.domain_name,
-                    "domain_type": "sav",
+                    "domain_type": DEPLOYMENT_TYPE_SAV,
                     "domain_added": False,
                     "error": str(domain_error)
                 }
                 # Keep final_url as deployment_url on domain failure
         
         # Type 'external': Deploy + connect domain + return manual DNS instructions
-        elif request_body.type == "external" and request_body.domain_name and deployment_status == "READY":
+        elif request_body.type == DEPLOYMENT_TYPE_EXTERNAL and request_body.domain_name and deployment_status == "READY":
             try:
                 logger.info(f"Type is 'external' - processing domain {request_body.domain_name} with manual DNS for project {project_uid}")
                 
@@ -268,7 +271,7 @@ async def publish_to_production(
                 # For external domains, return DNS instructions for manual setup
                 domain_info = {
                     "domain_name": request_body.domain_name,
-                    "domain_type": "external",
+                    "domain_type": DEPLOYMENT_TYPE_EXTERNAL,
                     "domain_added": True,
                     "manual_dns_setup_required": True,
                     "dns_instructions": {
@@ -291,7 +294,7 @@ async def publish_to_production(
                 logger.error(f"External domain processing failed for {request_body.domain_name}: {str(external_domain_error)}")
                 domain_info = {
                     "domain_name": request_body.domain_name,
-                    "domain_type": "external",
+                    "domain_type": DEPLOYMENT_TYPE_EXTERNAL,
                     "domain_added": False,
                     "error": str(external_domain_error)
                 }
