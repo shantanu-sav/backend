@@ -119,13 +119,33 @@ async def generate_website_context(
         # Check if session exists (resume vs new)
         session_id = f"context_{project_uid}"
         existing_session = await SessionService.get_session(session_id)
-        is_resuming = existing_session is not None and existing_session.status in [
-            SessionStatus.PROCESSING, 
-            SessionStatus.QUEUED
-        ]
         
-        # Create session if not resuming
-        if not is_resuming:
+        # Determine if we should start a new job or just stream existing data
+        should_enqueue_job = False
+        
+        if existing_session is None:
+            # No session exists - create new and enqueue job
+            should_enqueue_job = True
+            logger.info(f"🆕 No existing session, creating new")
+        elif existing_session.status in [SessionStatus.PROCESSING, SessionStatus.QUEUED]:
+            # Session is active - just stream (user reconnecting)
+            should_enqueue_job = False
+            logger.info(f"♻️ Active session found (status={existing_session.status}), streaming existing")
+        elif existing_session.status == SessionStatus.COMPLETED:
+            # Session completed successfully - just replay events, never restart
+            should_enqueue_job = False
+            logger.info(f"📼 Completed session found, replaying events only")
+        elif existing_session.status in [SessionStatus.FAILED, SessionStatus.STOPPED]:
+            # Session failed or stopped - allow restart
+            should_enqueue_job = True
+            logger.info(f"� {existing_session.status} session found, restarting job")
+        else:
+            # Unknown status - create new session
+            should_enqueue_job = True
+            logger.info(f"⚠️ Unknown session status ({existing_session.status}), creating new")
+        
+        # Create session and enqueue job only if needed
+        if should_enqueue_job:
             session_create = SessionCreate(
                 project_uid=project_uid,  # Store actual project_uid
                 user_id=user_id,
@@ -150,10 +170,8 @@ async def generate_website_context(
                 _queue_name="arq:context"  # Route to context worker queue
             )
             logger.info(f"✅ Enqueued context job {job.job_id} for {project_uid}")
-        else:
-            logger.info(f"♻️ Resuming context generation for {project_uid}")
         
-        # Return streaming response
+        # Return streaming response (will replay from last_event_id if provided)
         return StreamingResponse(
             context_service.stream_from_redis(
                 project_uid=project_uid,

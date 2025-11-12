@@ -585,6 +585,20 @@ class StreamingService:
                     elif event["type"] == "done":
                         # Save conversation to appropriate phase based on mode
                         logger.info("✅ Generation done - finalizing")
+                        
+                        # Mark ai_generation as COMPLETED immediately when done event is received
+                        if not ischat and project_uid:
+                            logger.info(f"📍 Checkpoint: ai_generation -> COMPLETED (in streaming service)")
+                            try:
+                                await SessionService.update_checkpoint(
+                                    project_uid=project_uid,
+                                    checkpoint_name="ai_generation",
+                                    status=CheckpointStatus.COMPLETED,
+                                    job_type="generation"
+                                )
+                            except Exception as checkpoint_err:
+                                logger.error(f"❌ Failed to update ai_generation checkpoint: {checkpoint_err}")
+                        
                         if project_uid and ai_response_content.strip():
                             try:
                                 if ischat:
@@ -646,6 +660,19 @@ class StreamingService:
                                 project_path, saved_files = await StreamingService._save_artifact_files(final_result['artifact'], project_uid)
                                 logger.info(f"💾 Saved artifacts to {project_path}")
                                 files_saved = len(final_result['artifact'])
+                                
+                                # Mark file_saved as COMPLETED after files are actually saved
+                                logger.info(f"📍 Checkpoint: file_saved -> COMPLETED (in streaming service)")
+                                try:
+                                    await SessionService.update_checkpoint(
+                                        project_uid=project_uid,
+                                        checkpoint_name="file_saved",
+                                        status=CheckpointStatus.COMPLETED,
+                                        message=f"Saved {files_saved} files",
+                                        job_type="generation"
+                                    )
+                                except Exception as checkpoint_err:
+                                    logger.error(f"❌ Failed to update file_saved checkpoint: {checkpoint_err}")
                             else:   
                                 logger.error(f"No artifacts to save for {project_uid}")
                             # Send final completion event
@@ -653,6 +680,22 @@ class StreamingService:
                             final_completion_event["data"]["ischat"] = False
                         
                         yield f"data: {json.dumps(final_completion_event)}\n\n"
+                        
+                        # Trigger Git operations synchronously AFTER yielding completion event
+                        # Worker receives completion event immediately (correct timestamp)
+                        # Generator continues with Git operations (won't block worker)
+                        if not ischat and project_path and project_uid and saved_files:
+                            logger.info(f"🔄 Starting Git operations for {project_uid}")
+                            try:
+                                base_dir = Path(STATIC_FILES_PATH) / project_uid
+                                copy_inspector_js(project_path)
+                                # Run Git operations synchronously (not background)
+                                # This ensures Git is ready before Vercel deployment in finally block
+                                await StreamingService._git_integration_async(project_uid, base_dir, saved_files)
+                                logger.info(f"✅ Git operations completed for {project_uid}")
+                            except Exception as git_err:
+                                logger.error(f"❌ Git operations failed for {project_uid}: {git_err}", exc_info=True)
+                        
                         break
                     
                     elif event["type"] == "error":
@@ -685,18 +728,11 @@ class StreamingService:
                     continue
             
             await generation_task
-            logger.info("✅ Generation task fully awaited")
-            if project_path and project_uid:
-                logger.info(f"🔚 Generation finished with project path updating GIT: {project_path}")
-                # Future-proof: Non-blocking Git integration (background task)
-                logger.info(f"🔄 Starting background Git operations for {project_uid}")
-                base_dir = Path(STATIC_FILES_PATH) / project_uid
-                #todo put the static project files in generated project/website
-                copy_inspector_js(project_path)
-                
-                await StreamingService._git_integration_async(project_uid, base_dir, saved_files)
-                
-                logger.info(f"🔄 Background Git operations started for {project_uid}")
+            logger.info("✅ Generation task fully awaited, generator finishing")
+            
+            # Return project_path and saved_files for Git operations (to be done by worker)
+            # Do NOT do Git operations here - let the generator finish cleanly
+            # Worker will handle Git operations after consuming all events
 
         except Exception as e:
             logger.error(f"💥 Stream generation failed: {e}")

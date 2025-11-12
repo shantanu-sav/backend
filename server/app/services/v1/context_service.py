@@ -9,6 +9,7 @@ from app.prompts.v1.ai_domains import get_ai_domains_prompt
 from app.core.exceptions import AppException
 from app.services.v1.memory_service import memory_service, MemoryPhase
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
+from app.utils.retry_helper import execute_checkpoint_with_retry
 import json
 import requests
 from .cloudinary_service import cloudinary_service
@@ -29,6 +30,8 @@ from app.models.project import Project
 from app.services.v1.project_service import ProjectService
 from app.core.redis_client import redis_client
 from app.core.redis_handlers import StreamHandler, HeartbeatHandler
+from app.utils.retry_helper import execute_checkpoint_with_retry
+from app.utils.resume_helper import resume_from_checkpoint
 # logger = logging.getLogger(__name__)
 
 # Configure basic logging to a file
@@ -245,7 +248,7 @@ class ContextService:
             logger.info(f"Full Prompt.... {formatted_question_prompt}")
 
             generated_questions = self.model_manager.query_model_question(
-                prompt=formatted_question_prompt,
+            prompt=formatted_question_prompt,
                 model_type="openai"
             )
             logger.info(f"Generated Questions (raw): {generated_questions}")
@@ -290,6 +293,22 @@ class ContextService:
                     "error": True
                 }
             }
+
+
+    async def generate_questions_operation(self,formatted_question_prompt: str):
+                """Wrapper for questions generation with retry support"""
+                generated_questions = self.model_manager.query_model_question(
+                    prompt=formatted_question_prompt,
+                    model_type="openai"
+                )
+                logger.info(f"Generated Questions (raw): {generated_questions}")
+                cleaned_questions = clean_json_string(generated_questions)
+                try:
+                    parsed_questions = json.loads(cleaned_questions)
+                    return parsed_questions
+                except Exception as e:
+                    logger.error(f"Error parsing generated questions JSON: {e}\nRaw: {generated_questions}\nCleaned: {cleaned_questions}")
+                    raise AppException(500, f"Failed to parse questions JSON: {str(e)}", "QUESTION_JSON_PARSE_ERROR")
 
     def _clean_json_string(self, json_str: str) -> str:
         """Clean and fix common JSON formatting issues"""

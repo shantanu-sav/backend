@@ -21,6 +21,7 @@ class CheckpointStatus(str, Enum):
     """Checkpoint status for tracking generation phases"""
     PENDING = "pending"
     PROCESSING = "processing"
+    RETRYING = "retrying"  # Status when retrying after failure
     COMPLETED = "completed"
     FAILED = "failed"
 

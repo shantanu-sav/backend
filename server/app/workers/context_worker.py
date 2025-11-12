@@ -19,7 +19,7 @@ from app.services.v1.context_service import context_service
 from app.services.v1.session_service import SessionService
 from app.schemas.v1.session import SessionStatus, CheckpointStatus
 from app.models.database import get_db
-
+from app.services.v1.chat_history_service import ChatHistoryService
 logger = logging.getLogger(__name__)
 
 # Production configuration
@@ -314,19 +314,23 @@ async def context_generation_task(
             
             elif event_type == "questions_complete":
                 try:
-                    await asyncio.wait_for(
-                        SessionService.update_checkpoint(
-                            project_uid=project_uid,
-                            checkpoint_name="ai_questions",
-                            status=CheckpointStatus.COMPLETED,
-                            db_ref={"table": "context_history", "project_id": project_id},
-                            job_type="context"
-                        ),
-                        timeout=REDIS_OPERATION_TIMEOUT
-                    )
-                    logger.info(f"✅ Checkpoint updated: ai_questions completed")
+                    # Extract questions from event data
+                    questions = event_data.get("data", {}).get("questions", [])
+                    
+                    if questions:
+                        # Save questions to chat_history table via service (async-safe)
+                        await ChatHistoryService.save_questions_to_chat_history(
+                            project_id=project_id,
+                            user_id=user_id,
+                            workspace_id=workspace_id,
+                            questions=questions
+                        )
+                    
+                    # Note: Checkpoint is now updated by retry_helper in ContextService
+                    # No need to update checkpoint here
+                    logger.info(f"✅ Questions saved to chat_history")
                 except Exception as e:
-                    logger.warning(f"⚠️ Failed to update ai_questions checkpoint: {e}")
+                    logger.error(f"❌ Failed to save questions: {e}", exc_info=True)
             
             if event_type == "context_complete":
                 # This is the final event - context generation is done!

@@ -59,6 +59,8 @@ async def generate_website_task(
     redis = await get_redis()
     token_count = 0
     event_count = 0
+    project_generated = False  # Track if files were generated
+    files_count = 0  # Track number of files saved
     
     # Use project_uid as session_id
     session_id = project_uid
@@ -118,6 +120,20 @@ async def generate_website_task(
                 errors=errors
             )
             
+            # Set initial checkpoint for ai_generation if not in chat mode
+            if not is_chat:
+                try:
+                    await SessionService.update_checkpoint(
+                        project_uid=project_uid,
+                        checkpoint_name="ai_generation",
+                        status=CheckpointStatus.PROCESSING,
+                        message="AI is generating code...",
+                        job_type="generation"
+                    )
+                    logger.info(f"📍 Checkpoint: ai_generation -> PROCESSING")
+                except Exception as checkpoint_err:
+                    logger.error(f"❌ Failed to set initial checkpoint: {checkpoint_err}")
+            
             # Process each event from the generator
             async for sse_event in event_generator:
                 # Check stop flag
@@ -151,37 +167,33 @@ async def generate_website_task(
                 
                 event_count += 1
                 
-                # Update checkpoints for major events
-                try:
-                    if event_data["type"] == "status":
-                        # Status event indicates generation is starting
-                        logger.info(f"📍 Checkpoint: ai_generation -> PROCESSING")
+                # Track if project files were generated (completion event)
+                if event_data["type"] == "completion" and not is_chat:
+                    completion_data = event_data.get("data", {})
+                    files_count = completion_data.get("files_saved", 0)
+                    if files_count > 0:
+                        project_generated = True
+                        logger.info(f"📦 Project generated with {files_count} files")
+                
+                # Mark deployment as completed when final "done" event is received
+                # This ensures all operations (including Vercel deployment) are finished
+                if event_data["type"] == "done" and project_generated and not is_chat:
+                    logger.info(f"🏁 Stream done - marking deployment as completed for {project_uid}")
+                    try:
                         await SessionService.update_checkpoint(
                             project_uid=project_uid,
-                            checkpoint_name="ai_generation",
-                            status=CheckpointStatus.PROCESSING,
-                            message=event_data["data"].get("message", "Generating..."),
-                            job_type="generation"
-                        )
-                    elif event_data["type"] == "done":
-                        # Done event means generation completed successfully
-                        logger.info(f"📍 Checkpoint: ai_generation -> COMPLETED")
-                        await SessionService.update_checkpoint(
-                            project_uid=project_uid,
-                            checkpoint_name="ai_generation",
+                            checkpoint_name="deployment",
                             status=CheckpointStatus.COMPLETED,
+                            message="Deployment completed",
                             job_type="generation"
                         )
-                        logger.info(f"📍 Checkpoint: file_saved -> COMPLETED")
-                        # Mark file operations as completed (files are saved during generation)
-                        await SessionService.update_checkpoint(
-                            project_uid=project_uid,
-                            checkpoint_name="file_saved",
-                            status=CheckpointStatus.COMPLETED,
-                            job_type="generation"
-                        )
-                except Exception as checkpoint_err:
-                    logger.error(f"❌ Failed to update checkpoint: {checkpoint_err}", exc_info=True)
+                        logger.info(f"✅ Deployment checkpoint marked as completed")
+                    except Exception as checkpoint_err:
+                        logger.error(f"❌ Failed to update deployment checkpoint: {checkpoint_err}")
+                
+                # No need to update checkpoints here - they're now updated in StreamingService
+                # when events are yielded (ai_generation, file_saved)
+                # git_commit and deployment are also updated by StreamingService during operations
                 
                 # Track tokens for progress
                 if event_data["type"] in ["token", "token_batch"]:
@@ -201,8 +213,9 @@ async def generate_website_task(
             await SessionService.update_status(session_id, SessionStatus.COMPLETED)
             await SessionService.update_progress(session_id, 100, token_count, event_id)
             
-            # Note: git_commit and deployment checkpoints are now updated by StreamingService
-            # during the actual Git and GitHub operations (not here at the end)
+            # Note: Git operations are handled by StreamingService after file generation
+            # git_commit and deployment checkpoints are updated by StreamingService
+            # during the actual Git and GitHub operations
             
             # Persist checkpoints to database
             try:
