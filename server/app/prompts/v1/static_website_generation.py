@@ -223,6 +223,7 @@ ERROR HANDLING & DEBUGGING:
 - Provide user-friendly error messages
 - Don't use try/catch blocks unless specifically requested
 - ALWAYS add <script src="/inspector.js"></script> tag in index.html files
+- ALWAYS add <script src="/savBadge.js"></script> tag in index.html files
 
 TROUBLESHOOTING GUIDELINES:
 - TypeScript error resolution with strong enforcement
