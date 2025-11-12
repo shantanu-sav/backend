@@ -44,7 +44,7 @@ from app.models.deployment import Deployment, DeploymentStatus
 from app.services.v1.project_database_service import project_database_service
 
 #
-from deployment.code_utils import copy_inspector_js
+from deployment.code_utils import copy_template_files
 
 logger = logging.getLogger(__name__)
 
@@ -526,7 +526,7 @@ class StreamingService:
                 logger.info(f"🔄 Starting background Git operations for {project_uid}")
                 base_dir = Path(STATIC_FILES_PATH) / project_uid
                 #todo put the static project files in generated project/website
-                copy_inspector_js(project_path)
+                copy_template_files(project_path)
                 
                 await StreamingService._git_integration_async(project_uid, base_dir, saved_files)
                 
