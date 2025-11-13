@@ -250,7 +250,7 @@ class GitHubService:
                 origin = repo.create_remote('origin', remote_url)
                 logger.info(f"📝 Added remote origin for {repo_name}")
             
-            # Create and push both main and development branches
+            # Create and push development branch only
             try:
                 branches_pushed = []
                 current_branch = repo.active_branch.name
@@ -267,12 +267,9 @@ class GitHubService:
                     dev_branch = repo.create_head('development')
                     logger.info(f"📝 Created development branch for {repo_name}")
                 
-                # Push main branch
-                origin.push(refspec="main:main")
-                branches_pushed.append('main')
-                
-                # Push development branch
-                origin.push(refspec="development:development")  
+                # Push development branch with force=True to handle conflicts
+                # This handles both new repos (GitHub's auto README) and existing repos with divergent history
+                origin.push(refspec="development:development", force=True)
                 branches_pushed.append('development')
                 
                 repo_url = f"https://github.com/{owner}/{repo_name}"
