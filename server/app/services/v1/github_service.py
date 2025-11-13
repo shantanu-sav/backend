@@ -269,7 +269,7 @@ class GitHubService:
                 
                 # Commit any uncommitted/untracked files before pushing
                 if repo.is_dirty() or repo.untracked_files:
-                    repo.git.add(A=True)  # Add all files (don't force .gitignore files)
+                    repo.git.add(A=True)  # Add all files
                     repo.index.commit(f"Auto-commit before GitHub push - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
                     logger.info(f"✅ Committed local changes")
                 
