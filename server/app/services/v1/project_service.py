@@ -672,7 +672,6 @@ class ProjectService:
             if ai_domains:
                 project.domains = ai_domains
                 self.db.commit()
-                self.db.refresh(project)
                 logging.info(f"✅ Saved {len(ai_domains)} domains to project {project_uid}")
             
             return ai_domains
