@@ -17,8 +17,7 @@ class DomainService:
                     "accept": "application/json",
                     "Content-Type": "application/json",
                     "api_key": self.api_key
-                },
-                timeout=30
+                }
             )
             response.raise_for_status()
             return response.json()
