@@ -267,8 +267,13 @@ class GitHubService:
                     dev_branch = repo.create_head('development')
                     logger.info(f"📝 Created development branch for {repo_name}")
                 
-                # Push development branch with force=True to handle conflicts
-                # This handles both new repos (GitHub's auto README) and existing repos with divergent history
+                # Commit any uncommitted/untracked files before pushing
+                if repo.is_dirty() or repo.untracked_files:
+                    repo.git.add(A=True)  # Add all files (don't force .gitignore files)
+                    repo.index.commit(f"Auto-commit before GitHub push - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+                    logger.info(f"✅ Committed local changes")
+                
+                # Push development branch to GitHub
                 origin.push(refspec="development:development", force=True)
                 branches_pushed.append('development')
                 
