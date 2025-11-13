@@ -902,7 +902,7 @@ class GitHubService:
             logger.error(f"Failed to parse database URI: {e}")
             return {}
     
-    async def publish_branch_async(
+    async def publish_to_main_async(
         self,
         project_uid: str,
         source_branch: str = "development",
