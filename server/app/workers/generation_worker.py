@@ -14,6 +14,8 @@ from app.core.redis_handlers import StreamHandler, PubSubHandler
 from app.services.v1.streaming_service import StreamingService
 from app.services.v1.session_service import SessionService
 from app.schemas.v1.session import SessionStatus, CheckpointStatus
+from app.utils.resume_helper import resume_from_checkpoint
+from app.services.v1.streaming_operations import streaming_operations
 
 logger = logging.getLogger(__name__)
 
@@ -33,14 +35,67 @@ async def generate_website_task(
     db=None  # Database session will be recreated in worker
 ):
     """
-    ARQ background task for website generation.
+    ARQ background task for website generation with crash recovery.
+    
+    ============================================================================
+    CRASH RECOVERY ARCHITECTURE
+    ============================================================================
+    
+    This worker supports automatic crash recovery via checkpoint resume:
+    
+    1. DETECTION (Router):
+       - User reconnects with same project_uid
+       - Router detects session status = FAILED or stale PROCESSING
+       - Router calls can_resume(project_uid, "generation")
+       - If resumable, router enqueues NEW worker job
+    
+    2. WORKER STARTUP (This function):
+       - Worker checks: resume_from_checkpoint(project_uid, "generation")
+       - If resuming:
+         * Loads skip_checkpoints (already completed)
+         * Attempts to recover state from disk
+         * Logs resume context
+    
+    3. CHECKPOINT EXECUTION (StreamingService):
+       - execute_checkpoint_with_retry() handles each checkpoint
+       - If checkpoint already COMPLETED → skip
+       - If checkpoint FAILED → retry with exponential backoff
+       - If checkpoint new → execute normally
+    
+    4. STATE RECOVERY:
+       - file_saved: Recovers files from disk via project.json manifest
+       - git_commit: Uses existing Git repo, validates .git/ exists
+       - deployment: Checks GitHub repo exists, resumes from there
+    
+    EXAMPLE CRASH SCENARIO:
+    
+    Initial Run:
+      ✅ ai_generation: COMPLETED
+      ✅ file_saved: COMPLETED  
+      ⚠️ git_commit: PROCESSING (worker crashes here)
+      ⏸️ deployment: NOT STARTED
+    
+    Resume Flow:
+      1. Router detects: PROCESSING for 60+ seconds (stale)
+      2. Router calls: can_resume() → resume_from = "file_saved"
+      3. New worker starts:
+         - skip_checkpoints = ["ai_generation", "file_saved"]
+         - recovered_state = {files, project_path, saved_files}
+      4. StreamingService:
+         - Skips ai_generation ✓
+         - Skips file_saved ✓ (files already on disk)
+         - Retries git_commit (uses recovered project_path)
+         - Continues deployment
+    
+    ============================================================================
     
     This task:
-    1. Calls existing StreamingService.generate_sse_events()
-    2. Captures each yielded event
-    3. Writes to Redis Stream (persistence)
-    4. Publishes to Pub/Sub (real-time fanout)
-    5. Updates session progress
+    1. Detects crash recovery and loads checkpoint state
+    2. Calls StreamingService.generate_sse_events() with recovered context
+    3. Captures each yielded event
+    4. Writes to Redis Stream (persistence)
+    5. Publishes to Pub/Sub (real-time fanout)
+    6. Updates session progress
     
     Args:
         ctx: ARQ context
@@ -72,13 +127,50 @@ async def generate_website_task(
     try:
         logger.info(f"🚀 Worker started for session {session_id}")
         
+        # ============================================================================
+        # CRASH RECOVERY: Check if resuming from previous worker crash
+        # ============================================================================
+        resume_info = await resume_from_checkpoint(
+            project_uid=project_uid,
+            project_id=project["id"] if isinstance(project, dict) else project.id,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            job_type="generation"
+        )
+        
+        is_resuming = resume_info.get("should_resume", False)
+        resume_from = resume_info.get("resume_from_checkpoint", None)
+        skip_checkpoints = resume_info.get("skip_checkpoints", [])
+        recovered_state = None
+        
+        if is_resuming:
+            logger.info(f"🔄 CRASH RECOVERY: Resuming from checkpoint '{resume_from}'")
+            logger.info(f"⏭️ Skipping completed checkpoints: {skip_checkpoints}")
+            
+            # Attempt to recover generation state from disk
+            try:
+                recovered_state = await streaming_operations.recover_generation_state(project_uid)
+                
+                if recovered_state:
+                    logger.info(f"✅ Recovered state: {recovered_state['file_count']} files from {recovered_state['project_path']}")
+                else:
+                    logger.warning(f"⚠️ No state to recover - will regenerate from checkpoint '{resume_from}'")
+                    
+            except Exception as recovery_err:
+                logger.error(f"❌ State recovery failed: {recovery_err}")
+                # Continue without recovered state - will retry checkpoint
+        else:
+            logger.info(f"🆕 Starting fresh generation (not a crash recovery)")
+        
         # Send immediate "generation started" event
         await pubsub_handler.publish_to_stream_and_pubsub(
             session_id=session_id,
             event_type="generation_started",
             event_data={
-                "message": "AI generation started",
-                "project_uid": project_uid
+                "message": "AI generation started" if not is_resuming else f"Resuming from {resume_from}",
+                "project_uid": project_uid,
+                "is_resuming": is_resuming,
+                "resume_from": resume_from
             },
             stream_handler=stream_handler,
             maxlen=5000
@@ -121,18 +213,23 @@ async def generate_website_task(
             )
             
             # Set initial checkpoint for ai_generation if not in chat mode
+            # Skip if resuming and ai_generation already completed
             if not is_chat:
-                try:
-                    await SessionService.update_checkpoint(
-                        project_uid=project_uid,
-                        checkpoint_name="ai_generation",
-                        status=CheckpointStatus.PROCESSING,
-                        message="AI is generating code...",
-                        job_type="generation"
-                    )
-                    logger.info(f"📍 Checkpoint: ai_generation -> PROCESSING")
-                except Exception as checkpoint_err:
-                    logger.error(f"❌ Failed to set initial checkpoint: {checkpoint_err}")
+                if is_resuming and "ai_generation" in skip_checkpoints:
+                    logger.info(f"⏭️ Skipping ai_generation checkpoint (already completed)")
+                    # Keep checkpoint as COMPLETED, don't reset to PROCESSING
+                else:
+                    try:
+                        await SessionService.update_checkpoint(
+                            project_uid=project_uid,
+                            checkpoint_name="ai_generation",
+                            status=CheckpointStatus.PROCESSING,
+                            message="AI is generating code...",
+                            job_type="generation"
+                        )
+                        logger.info(f"📍 Checkpoint: ai_generation -> PROCESSING")
+                    except Exception as checkpoint_err:
+                        logger.error(f"❌ Failed to set initial checkpoint: {checkpoint_err}")
             
             # Process each event from the generator
             async for sse_event in event_generator:

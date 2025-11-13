@@ -23,6 +23,7 @@ from app.services.v1.streaming_service import StreamingService
 from app.services.v1 import model_service
 from app.services.v1.project_service import ProjectService
 from app.services.v1.chat_history_service import ChatHistoryService
+from app.utils.resume_helper import can_resume
 
 #import tables
 from app.models.project import Project
@@ -144,6 +145,46 @@ async def generate_website_stream(
         
         # Check if session already exists (resume vs new generation)
         existing_session = await SessionService.get_session(project_uid) if project_uid else None
+        
+        # Determine if we should start a new job or just stream existing data
+        should_enqueue_job = False
+        
+        if existing_session is None:
+            # No session exists - create new and enqueue job
+            should_enqueue_job = True
+            logger.info(f"🆕 No existing session, creating new")
+            
+        elif existing_session.status in [SessionStatus.PROCESSING, SessionStatus.QUEUED]:
+            # Session is active - just stream (user reconnecting)
+            should_enqueue_job = False
+            logger.info(f"♻️ Active session found (status={existing_session.status}), streaming existing")
+            
+        elif existing_session.status == SessionStatus.COMPLETED:
+            # Session completed successfully - just replay events, never restart
+            should_enqueue_job = False
+            logger.info(f"📼 Completed session found, replaying events only")
+            
+        elif existing_session.status in [SessionStatus.FAILED, SessionStatus.STOPPED]:
+            # Check if can resume from checkpoint
+            resume_info = await can_resume(project_uid, job_type="generation")
+            
+            if resume_info["can_resume"]:
+                # Resume from last completed checkpoint
+                should_enqueue_job = True
+                resume_from = resume_info["resume_from_checkpoint"]
+                logger.info(f"🔄 Resuming from checkpoint: {resume_from}")
+                
+                # Update session to PROCESSING for resume
+                await SessionService.update_status(project_uid, SessionStatus.PROCESSING)
+            else:
+                # Cannot resume - start fresh
+                should_enqueue_job = True
+                logger.info(f"🔁 Cannot resume, restarting job from beginning")
+        else:
+            # Unknown status - create new session
+            should_enqueue_job = True
+            logger.info(f"⚠️ Unknown session status ({existing_session.status}), creating new")
+        
         is_resuming = existing_session is not None and existing_session.status in [
             SessionStatus.PROCESSING, 
             SessionStatus.QUEUED
@@ -175,12 +216,13 @@ async def generate_website_stream(
         
         # Log session status
         if existing_session:
-            logger.info(f"📊 Existing session found: status={existing_session.status}, is_resuming={is_resuming}")
+            logger.info(f"📊 Existing session: status={existing_session.status}, should_enqueue={should_enqueue_job}")
         else:
-            logger.info(f"🆕 No existing session found, will create new job")
+            logger.info(f"🆕 No existing session, will create new job")
         
-        # Create session in Redis ONLY if not resuming (to preserve last_event_id and session state)
-        if not is_resuming:
+        # Create session in Redis only if needed
+        if should_enqueue_job and not existing_session:
+            # Create new session
             session_create = SessionCreate(
                 project_uid=project_uid,
                 user_id=user_id,
@@ -189,11 +231,13 @@ async def generate_website_stream(
                 is_chat=isChat
             )
             await SessionService.create_session(session_create)
-        else:
-            logger.info(f"♻️ Resuming existing session - preserving state (last_event_id: {existing_session.last_event_id})")
+            logger.info(f"✅ Created new session for {project_uid}")
+        elif not should_enqueue_job and existing_session:
+            # Just streaming existing session
+            logger.info(f"♻️ Streaming existing session (last_event_id: {existing_session.last_event_id})")
         
-        # Enqueue background job (only if not resuming active generation)
-        if not is_resuming:
+        # Enqueue background job only if should_enqueue_job is True
+        if should_enqueue_job:
             arq_pool = await get_arq_pool()
             
             logger.info(f"🎬 Starting new generation for project {project_uid}")

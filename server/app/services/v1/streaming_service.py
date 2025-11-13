@@ -35,6 +35,8 @@ from .memory_service import MemoryPhase
 from .screenshot_service import ScreenshotService
 from .git_service import git_service
 from app.services.v1.project_service import ProjectService
+from .streaming_operations import streaming_operations
+from app.utils.retry_helper import execute_checkpoint_with_retry
 
 #import models
 from app.models.project import Project
@@ -653,26 +655,32 @@ class StreamingService:
                             # Implementation mode - generate and save files
                             final_result = parser.get_final_result()
                             
-                            # Save artifact files to project folder (not streamed)
+                            # Save artifact files to project folder with retry logic
                             files_saved = 0
                             if final_result['artifact'] and project_uid:
                                 logger.info(f"💾 Saving Artifacts for {project_uid} {len(final_result['artifact'])} files")
-                                project_path, saved_files = await StreamingService._save_artifact_files(final_result['artifact'], project_uid)
-                                logger.info(f"💾 Saved artifacts to {project_path}")
-                                files_saved = len(final_result['artifact'])
                                 
-                                # Mark file_saved as COMPLETED after files are actually saved
-                                logger.info(f"📍 Checkpoint: file_saved -> COMPLETED (in streaming service)")
+                                # Wrap file save with checkpoint retry logic
                                 try:
-                                    await SessionService.update_checkpoint(
-                                        project_uid=project_uid,
+                                    project_path, saved_files = await execute_checkpoint_with_retry(
                                         checkpoint_name="file_saved",
-                                        status=CheckpointStatus.COMPLETED,
-                                        message=f"Saved {files_saved} files",
-                                        job_type="generation"
+                                        project_uid=project_uid,
+                                        job_type="generation",
+                                        operation_func=lambda: streaming_operations.file_save_operation(
+                                            final_result['artifact'], 
+                                            project_uid
+                                        )
                                     )
-                                except Exception as checkpoint_err:
-                                    logger.error(f"❌ Failed to update file_saved checkpoint: {checkpoint_err}")
+                                    
+                                    logger.info(f"💾 Saved {len(saved_files)} files to {project_path}")
+                                    files_saved = len(final_result['artifact'])
+                                    
+                                except Exception as save_err:
+                                    logger.error(f"❌ File save failed after retries: {save_err}")
+                                    # Checkpoint status already updated by retry helper
+                                    project_path = None
+                                    saved_files = []
+                                    
                             else:   
                                 logger.error(f"No artifacts to save for {project_uid}")
                             # Send final completion event
@@ -689,12 +697,43 @@ class StreamingService:
                             try:
                                 base_dir = Path(STATIC_FILES_PATH) / project_uid
                                 copy_inspector_js(project_path)
-                                # Run Git operations synchronously (not background)
-                                # This ensures Git is ready before Vercel deployment in finally block
-                                await StreamingService._git_integration_async(project_uid, base_dir, saved_files)
-                                logger.info(f"✅ Git operations completed for {project_uid}")
+                                
+                                # Git commit with checkpoint retry logic
+                                try:
+                                    await execute_checkpoint_with_retry(
+                                        checkpoint_name="git_commit",
+                                        project_uid=project_uid,
+                                        job_type="generation",
+                                        operation_func=lambda: streaming_operations.git_commit_operation(
+                                            project_uid, 
+                                            base_dir, 
+                                            saved_files
+                                        )
+                                    )
+                                    logger.info(f"✅ Git commit completed for {project_uid}")
+                                except Exception as git_err:
+                                    logger.error(f"❌ Git commit failed after retries: {git_err}")
+                                    # Checkpoint status already updated by retry helper
+                                
+                                # GitHub deployment with checkpoint retry logic
+                                try:
+                                    await execute_checkpoint_with_retry(
+                                        checkpoint_name="deployment",
+                                        project_uid=project_uid,
+                                        job_type="generation",
+                                        operation_func=lambda: streaming_operations.github_deployment_operation(
+                                            project_uid, 
+                                            project_path, 
+                                            saved_files
+                                        )
+                                    )
+                                    logger.info(f"✅ GitHub deployment completed for {project_uid}")
+                                except Exception as deploy_err:
+                                    logger.error(f"❌ GitHub deployment failed after retries: {deploy_err}")
+                                    # Checkpoint status already updated by retry helper
+                                
                             except Exception as git_err:
-                                logger.error(f"❌ Git operations failed for {project_uid}: {git_err}", exc_info=True)
+                                logger.error(f"❌ Git/GitHub operations failed for {project_uid}: {git_err}", exc_info=True)
                         
                         break
                     
@@ -949,203 +988,6 @@ class StreamingService:
         except Exception as e:
             logger.error(f"❌ Background screenshot process failed for project {project_uid}: {e}")
     
-    @staticmethod
-    async def _save_artifact_files(files: dict, project_uid: str):
-        """Save fullstack application files with proper directory structure"""
-        try:
-            base_dir = Path(STATIC_FILES_PATH) / project_uid
-            base_dir.mkdir(parents=True, exist_ok=True)
-
-            files_dir_public = base_dir / "files" / "public" / "images"
-            files_dir_public.mkdir(parents=True, exist_ok=True)
-
-            files_dir_private = base_dir / "files" / "private" / "images"
-            files_dir_private.mkdir(parents=True, exist_ok=True)
-
-            if base_dir is None or not base_dir.exists():
-                logger.error(f"Invalid base directory for saving files: {base_dir}")
-            
-            saved_files = []
-            
-            logger.info(f"💾 Saving {len(files)} files for project {project_uid}")
-            
-            for relative_path, content in files.items():
-                if not content or not relative_path:
-                    logger.warning(f"Skipping empty file: {relative_path}")
-                    continue
-                    
-                # Create full file path
-                file_path = base_dir / relative_path
-                
-                # Create parent directories
-                file_path.parent.mkdir(parents=True, exist_ok=True)
-                
-                # Write file content
-                file_path.write_text(content, encoding="utf-8")
-                saved_files.append(relative_path)
-                logger.info(f"✅ Saved: {relative_path}")
-            
-            if saved_files:
-                # Create a simple manifest
-                manifest = {
-                    "project_uid": project_uid,
-                    "type": "fullstack",
-                    "files": saved_files,
-                    "structure": {
-                        "client": [f for f in saved_files if f.startswith('client/')],
-                        "server": [f for f in saved_files if f.startswith('server/')],
-                        "root": [f for f in saved_files if '/' not in f]
-                    },
-                    "file_count": len(saved_files)
-                }
-                
-                manifest_path = base_dir / "project.json"
-                manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-                
-                logger.info(f"🎉 Project created: {base_dir}")
-                
-            else:
-                logger.error(f"❌ No files saved for project {project_uid}")
-                logger.warning("No files were saved")
-            
-            if base_dir is None or not base_dir.exists():
-                logger.error(f"Invalid base directory after saving files: {base_dir}")
-            return base_dir , saved_files
-        except Exception as e:
-            logger.error(f"Failed to save files: {e}")
-            raise e
-
-    @staticmethod
-    async def _git_integration_async(project_uid: str, project_path: Path, saved_files: List[str]):
-        """Non-blocking Git integration for project version control"""
-        try:
-            logger.info(f"🚀 Git integration started for project {project_uid}")
-            
-            # Publish git_commit PROCESSING checkpoint
-            await SessionService.update_checkpoint(
-                project_uid=project_uid,
-                checkpoint_name="git_commit",
-                status=CheckpointStatus.PROCESSING,
-                message="Committing code to Git...",
-                job_type="generation"
-            )
-            
-            # Initialize repository if needed
-            init_result = await git_service.init_project_repo_async(project_uid, project_path)
-            
-            if not init_result['success']:
-                logger.warning(f"⚠️ Git init failed for {project_uid}: {init_result.get('error')}")
-                await SessionService.update_checkpoint(
-                    project_uid=project_uid,
-                    checkpoint_name="git_commit",
-                    status=CheckpointStatus.FAILED,
-                    message=f"Git init failed: {init_result.get('error')}",
-                    job_type="generation"
-                )
-                return
-            
-            # Commit changes
-            commit_result = await git_service.commit_and_push_async(
-                project_uid, 
-                saved_files, 
-                f"VibeBuilder auto-save: {len(saved_files)} files updated"
-            )
-            
-            if commit_result['success']:
-                commit_hash = commit_result.get('commit_hash', 'unknown')
-                logger.info(f"✅ Git commit successful for {project_uid}: {commit_hash[:8] if commit_hash else 'no-changes'}")
-                
-                # Mark git_commit as COMPLETED
-                await SessionService.update_checkpoint(
-                    project_uid=project_uid,
-                    checkpoint_name="git_commit",
-                    status=CheckpointStatus.COMPLETED,
-                    message=f"Committed: {commit_hash[:8] if commit_hash else 'no-changes'}",
-                    job_type="generation"
-                )
-                
-                # GitHub integration (non-blocking background)
-                logger.info(f"🌐 Starting GitHub integration for {project_uid}")
-                
-                await StreamingService._github_integration_async(project_uid, project_path, saved_files)
-                
-            else:
-                logger.error(f"❌ Git commit failed for {project_uid}: {commit_result.get('error')}")
-                await SessionService.update_checkpoint(
-                    project_uid=project_uid,
-                    checkpoint_name="git_commit",
-                    status=CheckpointStatus.FAILED,
-                    message=f"Commit failed: {commit_result.get('error')}",
-                    job_type="generation"
-                )
-                
-        except Exception as e:
-            logger.error(f"❌ Git integration error for {project_uid}: {e}")
-            await SessionService.update_checkpoint(
-                project_uid=project_uid,
-                checkpoint_name="git_commit",
-                status=CheckpointStatus.FAILED,
-                message=f"Git error: {str(e)}",
-                job_type="generation"
-            )
-
-    @staticmethod
-    async def _github_integration_async(project_uid: str, project_path: Path, saved_files: List[str]):
-        """Non-blocking GitHub integration (runs after Git commit)"""
-        try:
-            logger.info(f"🌐 GitHub integration started for project {project_uid}")
-            
-            # Publish deployment PROCESSING checkpoint
-            await SessionService.update_checkpoint(
-                project_uid=project_uid,
-                checkpoint_name="deployment",
-                status=CheckpointStatus.PROCESSING,
-                message="Deploying to GitHub...",
-                job_type="generation"
-            )
-            
-            # Create GitHub repo and push
-            github_result = await git_service.create_github_repo_and_push_async(
-                project_uid, 
-                project_path,
-                f"VibeBuilder project: {project_uid} - {len(saved_files)} files"
-            )
-            
-            if github_result['success']:
-                logger.info(f"✅ GitHub integration successful for {project_uid}: {github_result['repo_url']}")
-                
-                # Mark deployment as COMPLETED
-                await SessionService.update_checkpoint(
-                    project_uid=project_uid,
-                    checkpoint_name="deployment",
-                    status=CheckpointStatus.COMPLETED,
-                    message=f"Deployed: {github_result.get('repo_url', 'success')}",
-                    job_type="generation"
-                )
-                
-                # Trigger database setup after successful GitHub repo creation
-                ##asyncio.create_task(project_database_service.setup_after_github_creation(project_uid))
-            else:
-                logger.warning(f"⚠️ GitHub integration failed for {project_uid}: {github_result.get('error')}")
-                await SessionService.update_checkpoint(
-                    project_uid=project_uid,
-                    checkpoint_name="deployment",
-                    status=CheckpointStatus.FAILED,
-                    message=f"Deployment failed: {github_result.get('error')}",
-                    job_type="generation"
-                )
-                
-        except Exception as e:
-            logger.error(f"❌ GitHub integration error for {project_uid}: {e}")
-            await SessionService.update_checkpoint(
-                project_uid=project_uid,
-                checkpoint_name="deployment",
-                status=CheckpointStatus.FAILED,
-                message=f"Deployment error: {str(e)}",
-                job_type="generation"
-            )
-
-
     @staticmethod
     async def get_conversation_history(memory_key: str, project_uid: str = None) -> dict:
         """Get conversation history from LangChain memory"""

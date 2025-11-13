@@ -389,22 +389,29 @@ async def resume_from_checkpoint(
         
     Returns:
         Dict with resume info: {
-            "can_resume": bool,
+            "should_resume": bool,  # Worker uses this
+            "can_resume": bool,  # Router uses this
             "last_completed": str,
             "resume_from": str,
+            "resume_from_checkpoint": str,  # Worker uses this
+            "skip_checkpoints": list,  # Worker uses this
             "checkpoint_data": dict
         }
     """
     result = {
+        "should_resume": False,
         "can_resume": False,
         "last_completed": None,
         "resume_from": None,
+        "resume_from_checkpoint": None,
+        "skip_checkpoints": [],
         "checkpoint_data": {}
     }
     
     # Check if can resume
     can_resume = await CheckpointResume.can_resume(project_uid, job_type)
     result["can_resume"] = can_resume
+    result["should_resume"] = can_resume  # Same value for worker compatibility
     
     if not can_resume:
         return result
@@ -415,13 +422,34 @@ async def resume_from_checkpoint(
     
     result["last_completed"] = last_completed
     result["resume_from"] = resume_from
+    result["resume_from_checkpoint"] = resume_from  # Worker uses this field
     
-    # Load data from all completed checkpoints
+    # Build skip_checkpoints list (all completed checkpoints before resume_from)
     if last_completed:
-        # Get all checkpoints up to last_completed
         from app.config.checkpoint_settings import CONTEXT_WORKFLOW_ORDER, GENERATION_WORKFLOW_ORDER
         workflow = CONTEXT_WORKFLOW_ORDER if job_type == "context" else GENERATION_WORKFLOW_ORDER
         
+        skip_list = []
+        for checkpoint_phase in workflow:
+            checkpoint_name = checkpoint_phase.value
+            
+            # Add to skip list if completed
+            if checkpoint_name == last_completed:
+                skip_list.append(checkpoint_phase)  # Add the enum value
+                break  # Stop at last completed
+            else:
+                # Check if this checkpoint is completed
+                session = await SessionService.get_session(project_uid)
+                if session:
+                    section = "context_generation" if job_type == "context" else "website_generation"
+                    checkpoints = session.checkpoints.get(section, {})
+                    checkpoint_data = checkpoints.get(checkpoint_name, {})
+                    if checkpoint_data.get("status") == CheckpointStatus.COMPLETED.value:
+                        skip_list.append(checkpoint_phase)  # Add the enum value
+        
+        result["skip_checkpoints"] = skip_list
+        
+        # Load data from all completed checkpoints
         for checkpoint_phase in workflow:
             checkpoint_name = checkpoint_phase.value
             
@@ -438,4 +466,43 @@ async def resume_from_checkpoint(
                 break
     
     logger.info(f"📍 Resume info for {project_uid}: {result}")
+    return result
+
+
+# Convenience function for checking if resume is possible
+async def can_resume(project_uid: str, job_type: str = "generation") -> Dict[str, Any]:
+    """
+    Check if a project can be resumed from checkpoints.
+    Returns detailed resume information.
+    
+    Args:
+        project_uid: Project identifier
+        job_type: "context" or "generation"
+        
+    Returns:
+        Dict with resume info: {
+            "can_resume": bool,
+            "resume_from_checkpoint": str,
+            "reason": str
+        }
+    """
+    result = {
+        "can_resume": False,
+        "resume_from_checkpoint": None,
+        "reason": "No resume needed"
+    }
+    
+    # Check if can resume using CheckpointResume class
+    can_resume_flag = await CheckpointResume.can_resume(project_uid, job_type)
+    
+    if not can_resume_flag:
+        return result
+    
+    # Get resume point
+    resume_from = await CheckpointResume.get_resume_point(project_uid, job_type)
+    
+    result["can_resume"] = True
+    result["resume_from_checkpoint"] = resume_from
+    result["reason"] = f"Can resume from checkpoint: {resume_from}"
+    
     return result
