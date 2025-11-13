@@ -89,8 +89,8 @@ async def publish_to_production(
         
         logger.info(f"Starting publish workflow for project {project_uid}")
         
-        # Step 2: Merge dev to main using GitHub API directly (fast, no local clone)
-        merge_result = await github_service.merge_branches_via_reset_async(
+        # Step 2: Publish dev to main using GitHub API (fast, no local clone)
+        merge_result = await github_service.publish_branch_async(
             project_uid=project_uid,
             source_branch="development",
             target_branch="main"

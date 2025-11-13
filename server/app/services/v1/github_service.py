@@ -902,22 +902,23 @@ class GitHubService:
             logger.error(f"Failed to parse database URI: {e}")
             return {}
     
-    async def merge_branches_via_reset_async(
+    async def publish_branch_async(
         self,
         project_uid: str,
         source_branch: str = "development",
         target_branch: str = "main"
     ) -> Dict:
         """
-        Merge branches using GitHub API (force reset - no local Git needed)
+        Publish changes by merging branches via GitHub API (no local Git needed)
         
         Resets target branch to match source branch exactly using GitHub API.
-        Auto-creates target branch if it doesn't exist.
+        Auto-creates target branch if it doesn't exist. Typically used for
+        publishing development changes to production (main branch).
         
         Args:
             project_uid: Project unique identifier
-            source_branch: Branch to merge from (default: "development")
-            target_branch: Branch to merge into (default: "main")
+            source_branch: Branch to publish from (default: "development")
+            target_branch: Branch to publish to (default: "main")
             
         Returns:
             Dict with success/error and commit details
@@ -1000,6 +1001,49 @@ class GitHubService:
                 "error": f"Failed to restore: {str(e)}"
             }
 
+    def _create_branch_via_github_api(
+        self,
+        owner: str,
+        repo_name: str,
+        branch_name: str,
+        source_sha: str
+    ) -> Dict:
+        """
+        Create a new branch via GitHub API
+        
+        Args:
+            owner: Repository owner
+            repo_name: Repository name
+            branch_name: Name of the branch to create
+            source_sha: SHA to create the branch from
+            
+        Returns:
+            Dict with success status and branch details
+        """
+        try:
+            create_response = requests.post(
+                f"{self.base_url}/repos/{owner}/{repo_name}/git/refs",
+                headers=self.headers,
+                json={"ref": f"refs/heads/{branch_name}", "sha": source_sha},
+                timeout=10
+            )
+            
+            if create_response.status_code == 201:
+                logger.info(f"✅ Created branch '{branch_name}' at SHA {source_sha[:8]}")
+                return {
+                    "success": True,
+                    "message": f"Created branch '{branch_name}'",
+                    "branch_name": branch_name,
+                    "commit_sha": source_sha,
+                    "branch_created": True
+                }
+            else:
+                error_msg = create_response.json().get("message", "Failed to create branch")
+                return {"success": False, "error": error_msg}
+                
+        except Exception as e:
+            return {"success": False, "error": f"Branch creation failed: {str(e)}"}
+
     def _reset_branch_via_github_api(
         self, 
         owner: str, 
@@ -1023,27 +1067,21 @@ class GitHubService:
             
             # Create target branch if it doesn't exist
             if target_response.status_code == 404:
-                logger.info(f"Creating '{target_branch}' from '{source_branch}'")
-                create_response = requests.post(
-                    f"{self.base_url}/repos/{owner}/{repo_name}/git/refs",
-                    headers=self.headers,
-                    json={"ref": f"refs/heads/{target_branch}", "sha": source_sha},
-                    timeout=10
-                )
+                logger.info(f"Target branch '{target_branch}' not found, creating from '{source_branch}'")
+                create_result = self._create_branch_via_github_api(owner, repo_name, target_branch, source_sha)
                 
-                if create_response.status_code == 201:
+                if create_result["success"]:
                     return {
                         "success": True,
                         "message": f"Created '{target_branch}' from '{source_branch}'",
                         "source_branch": source_branch,
                         "target_branch": target_branch,
                         "commit_sha": source_sha,
-                        "commit_hash": source_sha,
                         "branch_created": True,
                         "pushed_to_remote": True
                     }
                 else:
-                    return {"success": False, "error": create_response.json().get("message", "Failed to create branch")}
+                    return create_result
             
             elif target_response.status_code != 200:
                 return {"success": False, "error": target_response.json().get("message", "Failed to check target branch")}
