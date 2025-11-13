@@ -23,7 +23,6 @@ from app.schemas.v1.project import (
 from app.utils.model_manager import ModelManager
 from app.prompts.v1.name_generation import get_project_name_generation_prompt
 from app.prompts.v1.ai_domains import get_ai_domains_prompt
-from app.schemas.v1.project import ProjectUpdate
 import logging
 import random
 
