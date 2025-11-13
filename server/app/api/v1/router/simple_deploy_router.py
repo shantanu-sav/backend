@@ -20,9 +20,9 @@ from pydantic import BaseModel
 from typing import Optional
 from app.schemas.v1.domain import PublishRequest
 
-# Use existing deployer and git service
+# Use existing deployer and GitHub service
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
-from app.services.v1.git_service import git_service
+from app.services.v1.github_service import github_service
 
 from app.core.constants import DEPLOYMENT_TYPE_SAV, DEPLOYMENT_TYPE_EXTERNAL, DEPLOYMENT_TYPE_CASE
 
@@ -89,21 +89,21 @@ async def publish_to_production(
         
         logger.info(f"Starting publish workflow for project {project_uid}")
         
-        # Step 2: Merge dev branch to main branch first
-        merge_result = await git_service.merge_branch_async(
+        # Step 2: Merge dev to main using GitHub API directly (fast, no local clone)
+        merge_result = await github_service.merge_branches_via_reset_async(
             project_uid=project_uid,
             source_branch="development",
             target_branch="main"
         )
         
         if not merge_result.get("success"):
-            logger.error(f"Git merge failed for project {project_uid}: {merge_result.get('error')}")
+            logger.error(f"GitHub API merge failed for project {project_uid}: {merge_result.get('error')}")
             raise HTTPException(
                 status_code=400, 
                 detail=f"Failed to merge dev to main: {merge_result.get('error')}"
             )
         
-        logger.info(f"Git merge successful for project {project_uid}")
+        logger.info(f"✅ GitHub API merge successful for project {project_uid}")
         
         # Step 3: Deploy to Vercel using deploy_vercel_project
         vercel_project_name = f"{GITHUB_REPO_PREFIX}{project_uid}"

@@ -902,6 +902,55 @@ class GitHubService:
             logger.error(f"Failed to parse database URI: {e}")
             return {}
     
+    async def merge_branches_via_reset_async(
+        self,
+        project_uid: str,
+        source_branch: str = "development",
+        target_branch: str = "main"
+    ) -> Dict:
+        """
+        Merge branches using GitHub API (force reset - no local Git needed)
+        
+        Resets target branch to match source branch exactly using GitHub API.
+        Auto-creates target branch if it doesn't exist.
+        
+        Args:
+            project_uid: Project unique identifier
+            source_branch: Branch to merge from (default: "development")
+            target_branch: Branch to merge into (default: "main")
+            
+        Returns:
+            Dict with success/error and commit details
+        """
+        try:
+            logger.info(f"🔀 Merging {source_branch} → {target_branch} via GitHub API for {project_uid}")
+            
+            repo_name = self._get_repo_name(project_uid)
+            owner = self._get_repo_owner()
+            
+            # Call GitHub API with retry logic
+            async def api_call():
+                return await asyncio.to_thread(
+                    self._reset_branch_via_github_api,
+                    owner,
+                    repo_name,
+                    source_branch,
+                    target_branch
+                )
+            
+            result = await self._call_github_api_with_retry(api_call, max_retries=3)
+            
+            if result['success']:
+                logger.info(f"✅ Merged {source_branch} → {target_branch} | SHA: {result.get('commit_sha', 'N/A')[:8]}")
+            else:
+                logger.error(f"❌ Merge failed: {result.get('error')}")
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ Merge error for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
+
     async def merge_backup_branch_to_development_async(
         self,
         project_uid: str,
@@ -931,7 +980,8 @@ class GitHubService:
                     self._reset_branch_via_github_api,
                     owner,
                     repo_name,
-                    backup_branch
+                    backup_branch,  # source_branch
+                    "development"   # target_branch
                 )
             
             result = await self._call_github_api_with_retry(api_call, max_retries=3)
@@ -950,39 +1000,79 @@ class GitHubService:
                 "error": f"Failed to restore: {str(e)}"
             }
 
-    def _reset_branch_via_github_api(self, owner: str, repo_name: str, backup_branch: str) -> Dict:
-        """Reset development branch to backup branch state via GitHub API"""
+    def _reset_branch_via_github_api(
+        self, 
+        owner: str, 
+        repo_name: str, 
+        source_branch: str,
+        target_branch: str = "development"
+    ) -> Dict:
+        """Reset target branch to source branch SHA via GitHub API"""
         try:
-            # Get backup branch reference
-            backup_ref_url = f"{self.base_url}/repos/{owner}/{repo_name}/git/refs/heads/{backup_branch}"
-            backup_response = requests.get(backup_ref_url, headers=self.headers, timeout=10)
+            base_url = f"{self.base_url}/repos/{owner}/{repo_name}/git/refs/heads"
             
-            if backup_response.status_code != 200:
-                return {"success": False, "error": f"Backup branch {backup_branch} not found"}
+            # Get source branch SHA
+            source_response = requests.get(f"{base_url}/{source_branch}", headers=self.headers, timeout=10)
+            if source_response.status_code != 200:
+                return {"success": False, "error": f"Source branch '{source_branch}' not found"}
             
-            backup_sha = backup_response.json()["object"]["sha"]
+            source_sha = source_response.json()["object"]["sha"]
             
-            # Update development branch reference to point to backup branch SHA
-            dev_ref_url = f"{self.base_url}/repos/{owner}/{repo_name}/git/refs/heads/development"
-            update_data = {
-                "sha": backup_sha,
-                "force": True
-            }
+            # Check if target branch exists
+            target_response = requests.get(f"{base_url}/{target_branch}", headers=self.headers, timeout=10)
             
-            dev_response = requests.patch(dev_ref_url, headers=self.headers, json=update_data, timeout=10)
+            # Create target branch if it doesn't exist
+            if target_response.status_code == 404:
+                logger.info(f"Creating '{target_branch}' from '{source_branch}'")
+                create_response = requests.post(
+                    f"{self.base_url}/repos/{owner}/{repo_name}/git/refs",
+                    headers=self.headers,
+                    json={"ref": f"refs/heads/{target_branch}", "sha": source_sha},
+                    timeout=10
+                )
+                
+                if create_response.status_code == 201:
+                    return {
+                        "success": True,
+                        "message": f"Created '{target_branch}' from '{source_branch}'",
+                        "source_branch": source_branch,
+                        "target_branch": target_branch,
+                        "commit_sha": source_sha,
+                        "commit_hash": source_sha,
+                        "branch_created": True,
+                        "pushed_to_remote": True
+                    }
+                else:
+                    return {"success": False, "error": create_response.json().get("message", "Failed to create branch")}
             
-            if dev_response.status_code == 200:
+            elif target_response.status_code != 200:
+                return {"success": False, "error": target_response.json().get("message", "Failed to check target branch")}
+            
+            # Force update target branch to source SHA
+            update_response = requests.patch(
+                f"{base_url}/{target_branch}",
+                headers=self.headers,
+                json={"sha": source_sha, "force": True},
+                timeout=10
+            )
+            
+            if update_response.status_code == 200:
                 return {
                     "success": True,
-                    "message": f"Successfully restored development from backup: {backup_branch}",
-                    "backup_branch": backup_branch,
-                    "target_branch": "development",
-                    "commit_sha": backup_sha
+                    "message": f"Reset '{target_branch}' to '{source_branch}'",
+                    "source_branch": source_branch,
+                    "target_branch": target_branch,
+                    "commit_sha": source_sha,
+                    "commit_hash": source_sha,
+                    "pushed_to_remote": True
                 }
             else:
-                error_msg = dev_response.json().get("message", "Unknown error")
-                return {"success": False, "error": f"GitHub API error: {error_msg}"}
+                return {"success": False, "error": update_response.json().get("message", "GitHub API error")}
                 
+        except requests.exceptions.Timeout:
+            return {"success": False, "error": "GitHub API timeout"}
+        except requests.exceptions.RequestException as e:
+            return {"success": False, "error": f"Network error: {str(e)}"}
         except Exception as e:
             return {"success": False, "error": str(e)}
 
