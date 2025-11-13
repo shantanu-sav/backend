@@ -74,7 +74,7 @@
     brand.textContent = 'Sav';
     Object.assign(brand.style, {
       fontWeight: '600',
-      background: 'linear-gradient(90deg,#008BE9,#00E998)',
+      background: 'white',
       WebkitBackgroundClip: 'text',
       backgroundClip: 'text',
       color: 'transparent'
