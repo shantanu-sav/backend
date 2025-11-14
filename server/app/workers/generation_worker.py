@@ -16,6 +16,8 @@ from app.services.v1.session_service import SessionService
 from app.schemas.v1.session import SessionStatus, CheckpointStatus
 from app.utils.resume_helper import resume_from_checkpoint
 from app.services.v1.streaming_operations import streaming_operations
+from app.services.v1.job_service import JobService
+from app.models.job import JobType
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +118,8 @@ async def generate_website_task(
     event_count = 0
     project_generated = False  # Track if files were generated
     files_count = 0  # Track number of files saved
+    job_id = None  # Track job ID for database
+    db_job = None  # Database session for job tracking
     
     # Use project_uid as session_id
     session_id = project_uid
@@ -126,6 +130,37 @@ async def generate_website_task(
     
     try:
         logger.info(f"🚀 Worker started for session {session_id}")
+        
+        # ============================================================================
+        # Create job record in database
+        # ============================================================================
+        try:
+            from app.models.database import get_db
+            db_gen = get_db()
+            db_job = next(db_gen)
+            
+            # Get project_id
+            project_id = project["id"] if isinstance(project, dict) else project.id
+            
+            job = JobService.create_job(
+                db=db_job,
+                job_type=JobType.GENERATION,
+                job_name=f"Generation: {project_uid}",
+                description=f"Website generation for project {project_uid}",
+                user_id=user_id,
+                workspace_id=workspace_id,
+                project_id=project_id,
+                input_data={
+                    "project_uid": project_uid,
+                    "prompt": prompt[:200] if prompt else None,
+                    "model": model,
+                    "is_chat": is_chat
+                }
+            )
+            job_id = job.id
+            logger.info(f"📝 Job record created: {job_id}")
+        except Exception as e:
+            logger.warning(f"⚠️  Failed to create job record: {e}")
         
         # ============================================================================
         # CRASH RECOVERY: Check if resuming from previous worker crash
@@ -178,6 +213,16 @@ async def generate_website_task(
         
         # Update session status to processing
         await SessionService.update_status(session_id, SessionStatus.PROCESSING)
+        
+        # Mark job as running
+        if job_id and db_job:
+            try:
+                JobService.start_job(db_job, job_id)
+                # Start first checkpoint
+                if not is_chat:
+                    JobService.start_checkpoint(db_job, job_id, "ai_generation")
+            except Exception as e:
+                logger.warning(f"⚠️  Failed to start job: {e}")
         
         # Get database session (recreate in worker context)
         from app.models.database import get_db
@@ -238,6 +283,14 @@ async def generate_website_task(
                     logger.info(f"⛔ Stop requested for session {session_id}")
                     await SessionService.update_status(session_id, SessionStatus.STOPPED)
                     
+                    # Cancel job
+                    if job_id and db_job:
+                        try:
+                            JobService.cancel_job(db_job, job_id)
+                            logger.info(f"🚫 Job {job_id} cancelled")
+                        except Exception as e:
+                            logger.warning(f"⚠️  Failed to cancel job: {e}")
+                    
                     # Publish stop event
                     await pubsub_handler.publish_to_stream_and_pubsub(
                         session_id=session_id,
@@ -271,6 +324,14 @@ async def generate_website_task(
                     if files_count > 0:
                         project_generated = True
                         logger.info(f"📦 Project generated with {files_count} files")
+                        
+                        # Complete ai_generation checkpoint
+                        if job_id and db_job:
+                            try:
+                                JobService.complete_checkpoint(db_job, job_id, "ai_generation")
+                                JobService.start_checkpoint(db_job, job_id, "file_saved")
+                            except Exception as e:
+                                logger.warning(f"⚠️  Failed to update checkpoint: {e}")
                 
                 # Mark deployment as completed when final "done" event is received
                 # This ensures all operations (including Vercel deployment) are finished
@@ -285,6 +346,17 @@ async def generate_website_task(
                             job_type="generation"
                         )
                         logger.info(f"✅ Deployment checkpoint marked as completed")
+                        
+                        # Complete job checkpoints
+                        if job_id and db_job:
+                            try:
+                                JobService.complete_checkpoint(db_job, job_id, "file_saved")
+                                JobService.start_checkpoint(db_job, job_id, "git_commit")
+                                JobService.complete_checkpoint(db_job, job_id, "git_commit")
+                                JobService.start_checkpoint(db_job, job_id, "deployment")
+                                JobService.complete_checkpoint(db_job, job_id, "deployment")
+                            except Exception as e:
+                                logger.warning(f"⚠️  Failed to update checkpoints: {e}")
                     except Exception as checkpoint_err:
                         logger.error(f"❌ Failed to update deployment checkpoint: {checkpoint_err}")
                 
@@ -314,14 +386,6 @@ async def generate_website_task(
             # git_commit and deployment checkpoints are updated by StreamingService
             # during the actual Git and GitHub operations
             
-            # Persist checkpoints to database
-            try:
-                await SessionService.persist_checkpoints_to_db(project_uid, db)
-                logger.info(f"💾 Checkpoints persisted to database for {project_uid}")
-            except Exception as persist_err:
-                logger.warning(f"⚠️ Failed to persist checkpoints to DB: {persist_err}")
-                # Don't fail the job if checkpoint persistence fails
-            
             # Publish completion event
             await pubsub_handler.publish_to_stream_and_pubsub(
                 session_id=session_id,
@@ -335,6 +399,20 @@ async def generate_website_task(
             )
             
             logger.info(f"✅ Worker completed for session {session_id}: {token_count} tokens, {event_count} events")
+            
+            # Mark job as complete
+            if job_id and db_job:
+                try:
+                    output_data = {
+                        "project_uid": project_uid,
+                        "token_count": token_count,
+                        "event_count": event_count,
+                        "project_generated": project_generated
+                    }
+                    JobService.complete_job(db_job, job_id, output_data)
+                    logger.info(f"✅ Job {job_id} marked as completed")
+                except Exception as e:
+                    logger.warning(f"⚠️  Failed to complete job: {e}")
             
             return {
                 "success": True,
@@ -352,6 +430,14 @@ async def generate_website_task(
     
     except Exception as e:
         logger.error(f"❌ Worker error for session {session_id}: {e}", exc_info=True)
+        
+        # Fail job
+        if job_id and db_job:
+            try:
+                JobService.fail_job(db_job, job_id, str(e))
+                logger.info(f"❌ Job {job_id} marked as failed")
+            except Exception as job_err:
+                logger.warning(f"⚠️  Failed to update job status: {job_err}")
         
         # Update session with error
         await SessionService.update_status(

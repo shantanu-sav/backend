@@ -13,6 +13,7 @@ from .knowledge import (
 from .chat_history import ChatHistory
 from .context_history import ContextHistory
 from .files_upload import FileUpload
+from .job import Job, JobType, JobStatus, CheckpointStatus
 
 __all__ = [
     # Database
@@ -33,11 +34,14 @@ __all__ = [
     "KnowledgeItem", "FileType",
     
     # Chat and Context History models
-    "ChatHistory", "ContextHistory"
+    "ChatHistory", "ContextHistory",
 
     # File upload models
-    "FileUpload"
+    "FileUpload",
 
     # Deployment models
     "Deployment", "DeploymentStatus", "DeploymentType",
+    
+    # Job models
+    "Job", "JobType", "JobStatus", "CheckpointStatus",
 ]

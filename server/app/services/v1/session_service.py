@@ -391,44 +391,7 @@ class SessionService:
                 result["website_generation"] = generation_data["website_generation"]
         
         return result
-    
-    @staticmethod
-    async def persist_checkpoints_to_db(project_uid: str, db_session) -> bool:
-        """
-        Persist Redis checkpoints to PostgreSQL project_status column.
-        Called when generation completes or fails.
-        
-        Args:
-            project_uid: Project UID
-            db_session: SQLAlchemy database session
-            
-        Returns:
-            True if persisted successfully
-            
-        Note:
-            This should be called from workers after final event (success or failure)
-        """
 
-        
-        # Get checkpoints from Redis
-        checkpoints = await SessionService.get_all_checkpoints(project_uid)
-        
-        if not checkpoints or (not checkpoints.get("context_generation") and not checkpoints.get("website_generation")):
-            logger.warning(f"⚠️ No checkpoints to persist for {project_uid}")
-            return False
-        
-        # Find project in DB
-        project = db_session.query(Project).filter(Project.project_uid == project_uid).first()
-        
-        if not project:
-            logger.error(f"❌ Project not found: {project_uid}")
-            return False
-        
-        # Update project_status column
-        project.project_status = checkpoints
-        db_session.commit()
-        
-        logger.info(f"💾 Checkpoints persisted to DB: {project_uid}")
-        return True
+
 
 

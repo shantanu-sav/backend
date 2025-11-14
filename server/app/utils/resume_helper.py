@@ -75,18 +75,14 @@ class CheckpointResume:
         
         Args:
             session: Session object
-            checkpoints: Checkpoint data dict
+            checkpoints: Checkpoint data dict (already fetched)
             workflow: Workflow order list
             job_type: "context" or "generation"
             
         Returns:
             True if crash recovery needed
         """
-        # Check if job is currently running
-        section = "context_generation" if job_type == "context" else "website_generation"
-        section_data = session.checkpoints.get(section, {})
-        
-        # If any checkpoint is actively PROCESSING/RETRYING with recent timestamp, job is running
+        # Check if any checkpoint is actively PROCESSING/RETRYING with recent timestamp
         import time
         current_time = time.time()
         
@@ -142,8 +138,13 @@ class CheckpointResume:
             if not session:
                 return False
             
+            # Fetch checkpoints separately
+            all_checkpoints = await SessionService.get_all_checkpoints(project_uid)
+            if not all_checkpoints:
+                return False
+            
             section = "context_generation" if job_type == "context" else "website_generation"
-            checkpoints = session.checkpoints.get(section, {})
+            checkpoints = all_checkpoints.get(section, {})
             
             # Get workflow order
             from app.config.checkpoint_settings import CONTEXT_WORKFLOW_ORDER, GENERATION_WORKFLOW_ORDER
@@ -180,8 +181,13 @@ class CheckpointResume:
             if not session:
                 return None
             
+            # Fetch checkpoints separately
+            all_checkpoints = await SessionService.get_all_checkpoints(project_uid)
+            if not all_checkpoints:
+                return None
+            
             section = "context_generation" if job_type == "context" else "website_generation"
-            checkpoints = session.checkpoints.get(section, {})
+            checkpoints = all_checkpoints.get(section, {})
             
             # Find last completed checkpoint in workflow order
             from app.config.checkpoint_settings import CONTEXT_WORKFLOW_ORDER, GENERATION_WORKFLOW_ORDER
@@ -429,6 +435,12 @@ async def resume_from_checkpoint(
         from app.config.checkpoint_settings import CONTEXT_WORKFLOW_ORDER, GENERATION_WORKFLOW_ORDER
         workflow = CONTEXT_WORKFLOW_ORDER if job_type == "context" else GENERATION_WORKFLOW_ORDER
         
+        # Fetch checkpoints once for efficiency
+        session = await SessionService.get_session(project_uid)
+        all_checkpoints = await SessionService.get_all_checkpoints(project_uid) if session else {}
+        section = "context_generation" if job_type == "context" else "website_generation"
+        checkpoints = all_checkpoints.get(section, {}) if all_checkpoints else {}
+        
         skip_list = []
         for checkpoint_phase in workflow:
             checkpoint_name = checkpoint_phase.value
@@ -439,13 +451,9 @@ async def resume_from_checkpoint(
                 break  # Stop at last completed
             else:
                 # Check if this checkpoint is completed
-                session = await SessionService.get_session(project_uid)
-                if session:
-                    section = "context_generation" if job_type == "context" else "website_generation"
-                    checkpoints = session.checkpoints.get(section, {})
-                    checkpoint_data = checkpoints.get(checkpoint_name, {})
-                    if checkpoint_data.get("status") == CheckpointStatus.COMPLETED.value:
-                        skip_list.append(checkpoint_phase)  # Add the enum value
+                checkpoint_data = checkpoints.get(checkpoint_name, {})
+                if checkpoint_data.get("status") == CheckpointStatus.COMPLETED.value:
+                    skip_list.append(checkpoint_phase)  # Add the enum value
         
         result["skip_checkpoints"] = skip_list
         

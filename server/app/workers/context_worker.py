@@ -20,6 +20,9 @@ from app.services.v1.session_service import SessionService
 from app.schemas.v1.session import SessionStatus, CheckpointStatus
 from app.models.database import get_db
 from app.services.v1.chat_history_service import ChatHistoryService
+from app.services.v1.job_service import JobService
+from app.models.job import JobType
+
 logger = logging.getLogger(__name__)
 
 # Production configuration
@@ -116,6 +119,8 @@ async def context_generation_task(
     session_id = f"context_{project_uid}"  # Unique session ID for this job
     redis = None  # Will hold Redis connection (initialized later)
     start_time = time.time()  # Track job duration
+    job_id = None  # Will hold database job ID for tracking
+    db = None  # Database session for job tracking
     
     # Metrics tracking (for monitoring and debugging)
     event_count = 0  # Total events processed
@@ -128,6 +133,31 @@ async def context_generation_task(
     
     try:
         # ============================================================================
+        # STEP 1A: Create job record in database for tracking
+        # ============================================================================
+        try:
+            db = next(get_db())
+            job = JobService.create_job(
+                db=db,
+                job_type=JobType.CONTEXT,
+                job_name=f"Context: {project_uid}",
+                description=f"Context generation for project {project_uid}",
+                user_id=user_id,
+                workspace_id=workspace_id,
+                project_id=project_id,
+                input_data={
+                    "project_uid": project_uid,
+                    "prompt": prompt[:200] if prompt else None,  # Store truncated prompt
+                    "isqa": isqa
+                }
+            )
+            job_id = job.id
+            logger.info(f"📝 Job record created: {job_id}")
+        except Exception as e:
+            logger.warning(f"⚠️  Failed to create job record: {e}")
+            # Continue without job tracking if it fails
+        
+        # ============================================================================
         # STEP 2: Get Redis connection and validate
         # ============================================================================
         redis = await get_redis()
@@ -135,6 +165,15 @@ async def context_generation_task(
             raise RuntimeError("Failed to get Redis connection")
         
         logger.info(f"🚀 Context worker started | project={project_uid} | user={user_id} | isqa={isqa}")
+        
+        # ============================================================================
+        # STEP 2A: Mark job as running
+        # ============================================================================
+        if job_id and db:
+            try:
+                JobService.start_job(db, job_id)
+            except Exception as e:
+                logger.warning(f"⚠️  Failed to start job: {e}")
         
         # ============================================================================
         # STEP 3: Publish job start event (with timeout protection)
@@ -181,6 +220,13 @@ async def context_generation_task(
         # Process events from context service (web search, scraping, questions, etc.)
         # Note: User refresh/disconnect is handled by stream replay - don't stop worker!
         # ============================================================================
+        # Start first checkpoint
+        if job_id and db:
+            try:
+                JobService.start_checkpoint(db, job_id, "web_search")
+            except Exception as e:
+                logger.warning(f"⚠️  Failed to start checkpoint: {e}")
+        
         async for event_data in context_service.generate_business_context(
             user_prompt=prompt,
             project_uid=project_uid,
@@ -293,6 +339,14 @@ async def context_generation_task(
                         timeout=REDIS_OPERATION_TIMEOUT
                     )
                     logger.info(f"✅ Checkpoint updated: web_search completed")
+                    
+                    # Update job checkpoint and start next one
+                    if job_id and db:
+                        try:
+                            JobService.complete_checkpoint(db, job_id, {"event": "web_search_complete"})
+                            JobService.start_checkpoint(db, job_id, "scraping")
+                        except Exception as e:
+                            logger.warning(f"⚠️  Failed to update job checkpoint: {e}")
                 except Exception as e:
                     logger.warning(f"⚠️ Failed to update web_search checkpoint: {e}")
             
@@ -309,6 +363,14 @@ async def context_generation_task(
                         timeout=REDIS_OPERATION_TIMEOUT
                     )
                     logger.info(f"✅ Checkpoint updated: scraping completed")
+                    
+                    # Update job checkpoint and start next one
+                    if job_id and db:
+                        try:
+                            JobService.complete_checkpoint(db, job_id, {"event": "scraping_complete"})
+                            JobService.start_checkpoint(db, job_id, "questions")
+                        except Exception as e:
+                            logger.warning(f"⚠️  Failed to update job checkpoint: {e}")
                 except Exception as e:
                     logger.warning(f"⚠️ Failed to update scraping checkpoint: {e}")
             
@@ -326,11 +388,27 @@ async def context_generation_task(
                             questions=questions
                         )
                     
-                    # Note: Checkpoint is now updated by retry_helper in ContextService
-                    # No need to update checkpoint here
-                    logger.info(f"✅ Questions saved to chat_history")
+                    # Update questions checkpoint
+                    await asyncio.wait_for(
+                        SessionService.update_checkpoint(
+                            project_uid=project_uid,
+                            checkpoint_name="questions",
+                            status=CheckpointStatus.COMPLETED,
+                            db_ref={"table": "context_history", "project_id": project_id},
+                            job_type="context"
+                        ),
+                        timeout=REDIS_OPERATION_TIMEOUT
+                    )
+                    logger.info(f"✅ Questions saved to chat_history and checkpoint updated")
+                    
+                    # Update job checkpoint
+                    if job_id and db:
+                        try:
+                            JobService.complete_checkpoint(db, job_id, {"event": "questions_complete", "question_count": len(questions) if questions else 0})
+                        except Exception as e:
+                            logger.warning(f"⚠️  Failed to update job checkpoint: {e}")
                 except Exception as e:
-                    logger.error(f"❌ Failed to save questions: {e}", exc_info=True)
+                    logger.error(f"❌ Failed to save questions or update checkpoint: {e}", exc_info=True)
             
             if event_type == "context_complete":
                 # This is the final event - context generation is done!
@@ -364,30 +442,37 @@ async def context_generation_task(
             # Log completion with metrics
             duration = time.time() - start_time
             
+            # Update job status
+            if job_id and db:
+                try:
+                    if has_error:
+                        JobService.fail_job(db, job_id, "Context generation failed")
+                    elif completed_successfully:
+                        JobService.complete_job(db, job_id, {
+                            "events_processed": event_count,
+                            "events_published": published_events,
+                            "duration_seconds": round(duration, 2)
+                        })
+                except Exception as e:
+                    logger.warning(f"⚠️  Failed to update job status: {e}")
+            
             if has_error:
                 logger.info(f"❌ Context worker FAILED | project={project_uid} | duration={duration:.2f}s")
             elif completed_successfully:
                 logger.info(f"✅ Context worker COMPLETED | project={project_uid} | duration={duration:.2f}s | events={event_count}")
-                
-                # ================================================================
-                # STEP 7A: Persist checkpoints to PostgreSQL on successful completion
-                # ================================================================
-                try:
-                    db = next(get_db())
-                    await asyncio.wait_for(
-                        SessionService.persist_checkpoints_to_db(project_uid, db),
-                        timeout=REDIS_OPERATION_TIMEOUT
-                    )
-                    logger.info(f"💾 Checkpoints persisted to database for {project_uid}")
-                except Exception as e:
-                    logger.warning(f"⚠️ Failed to persist checkpoints to DB: {e}")
-                    # Don't fail the job if checkpoint persistence fails
             else:
                 # Finished but no explicit completion event (shouldn't happen normally)
                 logger.warning(f"⚠️ Context worker finished without completion event | project={project_uid}")
         else:
             # Job was stopped - calculate duration for stopped case
             duration = time.time() - start_time
+            
+            # Update job as cancelled
+            if job_id and db:
+                try:
+                    JobService.cancel_job(db, job_id)
+                except Exception as e:
+                    logger.warning(f"⚠️  Failed to cancel job: {e}")
         
         # ============================================================================
         # STEP 8: Return success result with metrics
@@ -417,6 +502,13 @@ async def context_generation_task(
         except Exception:
             pass  # Ignore errors during cleanup
         
+        # Cancel job
+        if job_id and db:
+            try:
+                JobService.cancel_job(db, job_id)
+            except Exception:
+                pass
+        
         return {
             "success": False,
             "project_uid": project_uid,
@@ -441,6 +533,13 @@ async def context_generation_task(
             )
         except Exception as status_error:
             logger.error(f"❌ Failed to update error status: {status_error}")
+        
+        # Fail job
+        if job_id and db:
+            try:
+                JobService.fail_job(db, job_id, str(e))
+            except Exception:
+                pass
         
         # Try to publish error event so client knows what happened (best effort)
         try:

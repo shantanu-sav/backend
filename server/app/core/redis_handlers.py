@@ -458,21 +458,21 @@ class HeartbeatHandler:
     
     def get_heartbeat_sse(self) -> str:
         """
-        Get SSE-formatted heartbeat message.
+        Get SSE-formatted ping/heartbeat message.
         
         Returns:
             SSE heartbeat string ready to yield to client
             
         Format:
-            event: heartbeat
-            data: {"timestamp": 1234567890.123}
+            event: ping
+            data: {"status": "ok", "timestamp": 1234567890.123}
             
         Example:
             heartbeat_msg = handler.get_heartbeat_sse()
             yield heartbeat_msg  # Sends to SSE client
         """
         timestamp = asyncio.get_event_loop().time()
-        return f"event: heartbeat\ndata: {json.dumps({'timestamp': timestamp})}\n\n"
+        return f"event: ping\ndata: {json.dumps({'status': 'streaming', 'timestamp': timestamp})}\n\n"
     
     def reset(self):
         """

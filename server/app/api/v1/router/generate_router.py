@@ -311,11 +311,27 @@ async def get_project_status(
         # Get user ID - single query
         user_id = UserService(db).get_user_from_user_info(user_info).id
         
-        # Determine session_id based on job_type
-        session_id = f"context_{project_uid}" if job_type == "context" else project_uid
+        # Determine which sessions to check based on job_type
+        session_ids_to_check = []
+        if job_type == "context":
+            session_ids_to_check = [f"context_{project_uid}"]
+        elif job_type == "generation":
+            session_ids_to_check = [project_uid]
+        else:
+            # Check both if no job_type specified
+            session_ids_to_check = [f"context_{project_uid}", project_uid]
         
-        # Try Redis first (fastest path - single Redis call)
-        session_data = await SessionService.get_session(session_id)
+        # Try Redis first - check all relevant sessions
+        session_data = None
+        session_id = None
+        
+        for sid in session_ids_to_check:
+            session_data = await SessionService.get_session(sid)
+            if session_data:
+                session_id = sid
+                # Prioritize PROCESSING status
+                if session_data.status == SessionStatus.PROCESSING:
+                    break
         
         logger.info(f"🔍 Redis lookup: session_id={session_id}, found={session_data is not None}")
         
@@ -324,7 +340,7 @@ async def get_project_status(
             if session_data.user_id != user_id:
                 raise AppException(403, "Unauthorized", "FORBIDDEN")
             
-            # Get checkpoints (single Redis call)
+            # Get checkpoints
             checkpoints = await SessionService.get_all_checkpoints(project_uid)
             
             logger.info(f"📊 Checkpoints found: {list(checkpoints.keys()) if checkpoints else 'None'}")
@@ -376,8 +392,10 @@ async def get_project_status(
                 "error": session_data.error
             }
         
-        # Slow path: Check DB for historical data (only if no Redis session)
+        # Slow path: Check DB for historical data from jobs table (only if no Redis session)
         from app.models.project import Project
+        from app.models.job import Job, JobType
+        
         project = db.query(Project).filter(
             Project.project_uid == project_uid,
             Project.creator_id == user_id
@@ -386,9 +404,22 @@ async def get_project_status(
         if not project:
             raise AppException(404, "Project not found", "NOT_FOUND")
         
-        # Check if project_status exists and has data for requested job_type
-        if not project.project_status:
-            # No generation data at all - return "not started" status
+        # Get latest completed jobs from jobs table
+        query = db.query(Job).filter(
+            Job.project_id == project.id,
+            Job.job_status.in_(["completed", "failed"])
+        )
+        
+        # Filter by job_type if specified
+        if job_type == "context":
+            query = query.filter(Job.job_type == JobType.CONTEXT)
+        elif job_type == "generation":
+            query = query.filter(Job.job_type == JobType.GENERATION)
+        
+        jobs = query.order_by(Job.completed_at.desc()).all()
+        
+        if not jobs:
+            # No completed jobs - return "not started"
             return {
                 "project_uid": project_uid,
                 "status": "not_started",
@@ -396,70 +427,52 @@ async def get_project_status(
                 "current_phase": None,
                 "current_step": None,
                 "checkpoints": {
-                    "context_generation": {} if job_type == "context" else {},
-                    "website_generation": {} if job_type == "generation" else {}
-                } if not job_type else (
-                    {"context_generation": {}} if job_type == "context" else {"website_generation": {}}
-                ),
+                    "context_generation": {} if job_type in [None, "context"] else {},
+                    "website_generation": {} if job_type in [None, "generation"] else {}
+                },
                 "last_event_id": None,
                 "error": None
             }
         
-        # Return historical data from DB
-        checkpoints = project.project_status
+        # Build checkpoints from job history
+        checkpoints = {}
+        current_phase = None
+        current_step = None
+        overall_status = "completed"
         
-        # Filter by job_type if specified
-        if job_type == "context":
-            context_data = checkpoints.get("context_generation", {})
-            if not context_data:
-                # Context generation not started
-                return {
-                    "project_uid": project_uid,
-                    "status": "not_started",
-                    "progress": 0,
-                    "current_phase": None,
-                    "current_step": None,
-                    "checkpoints": {"context_generation": {}},
-                    "last_event_id": None,
-                    "error": None
-                }
-            checkpoints = {"context_generation": context_data}
-        elif job_type == "generation":
-            generation_data = checkpoints.get("website_generation", {})
-            if not generation_data:
-                # Website generation not started
-                return {
-                    "project_uid": project_uid,
-                    "status": "not_started",
-                    "progress": 0,
-                    "current_phase": None,
-                    "current_step": None,
-                    "checkpoints": {"website_generation": {}},
-                    "last_event_id": None,
-                    "error": None
-                }
-            checkpoints = {"website_generation": generation_data}
-        
-        # Find last completed step
-        current_phase = current_step = None
-        for phase in ["website_generation", "context_generation"]:
-            phase_data = checkpoints.get(phase, {})
-            for step in reversed(["deployment", "git_commit", "file_saved", "ai_generation", "ai_questions", "scraping", "web_search"]):
-                if phase_data.get(step, {}).get("status") == "completed":
-                    current_phase, current_step = phase, step
-                    break
-            if current_phase:
-                break
+        for job in jobs:
+            phase_key = "context_generation" if job.job_type == JobType.CONTEXT else "website_generation"
+            
+            if phase_key not in checkpoints:
+                checkpoints[phase_key] = {}
+            
+            # Convert checkpoints_history to checkpoint format
+            if job.checkpoints_history:
+                for checkpoint in job.checkpoints_history:
+                    step_name = checkpoint.get("checkpoint_name")
+                    checkpoints[phase_key][step_name] = {
+                        "status": checkpoint.get("status"),
+                        "timestamp": checkpoint.get("completed_at") or checkpoint.get("started_at")
+                    }
+                    
+                    # Track last completed step
+                    if checkpoint.get("status") == "completed":
+                        current_phase = phase_key
+                        current_step = step_name
+            
+            # Update overall status if any job failed
+            if job.job_status == "failed":
+                overall_status = "failed"
         
         return {
             "project_uid": project_uid,
-            "status": "completed",
-            "progress": 100,
+            "status": overall_status,
+            "progress": 100 if overall_status == "completed" else 0,
             "current_phase": current_phase,
             "current_step": current_step,
             "checkpoints": checkpoints,
             "last_event_id": None,
-            "error": None
+            "error": jobs[0].error_message if jobs and jobs[0].job_status == "failed" else None
         }
     
     except AppException:

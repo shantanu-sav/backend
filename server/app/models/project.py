@@ -77,7 +77,6 @@ class Project(Base):
     tags = Column(JSON, nullable=True)  # List of tags
     domains = Column(JSON, nullable=True)  # AI-generated domain names list
     project_metadata = Column(JSON, nullable=True)  # Project-specific metadata
-    project_status = Column(JSON, nullable=True)  # Checkpoint status tracking for context & generation phases
     
     # Ownership and workspace
     workspace_id = Column(Integer, ForeignKey("workspaces.id"), nullable=False)
@@ -106,6 +105,7 @@ class Project(Base):
     files_uploads = relationship("FileUpload", back_populates="project", cascade="all, delete-orphan")
     deployments = relationship("Deployment", foreign_keys="Deployment.project_id", back_populates="project", cascade="all, delete-orphan")
     deployment = relationship("Deployment", foreign_keys=[deployment_id])
+    jobs = relationship("Job", back_populates="project")
 
     def __repr__(self):
         return f"<Project(id={self.id}, project_uid='{self.project_uid}', name='{self.name}', workspace_id={self.workspace_id}, status='{self.status}',thumbnail_base64='{self.thumbnail_base64}')>"
