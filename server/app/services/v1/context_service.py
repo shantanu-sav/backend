@@ -6,6 +6,7 @@ from app.prompts.v1.question_prompt import question_prompt
 from app.prompts.v1.web_search import web_search
 from app.prompts.v1.fallback_business_prompt import fallback_business_prompt
 from app.prompts.v1.ai_domains import get_ai_domains_prompt
+from app.prompts.v1.validation_prompt import validation_prompt
 from app.core.exceptions import AppException
 from app.services.v1.memory_service import memory_service, MemoryPhase
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
@@ -76,7 +77,32 @@ class ContextService:
                 }
 
             
-            # Step 1: Generate business context
+            # Step 0: Validate and get response (combined in one prompt)
+            logger.info(f"Validating user prompt: '{user_prompt}'")
+            validation_formatted_prompt = validation_prompt.format(user_prompt=user_prompt)
+            validation_result = self.model_manager.query_model(
+                prompt=validation_formatted_prompt,
+                model_type="openai"
+            )
+            logger.info(f"Validation/Response result: {validation_result}")
+            
+            # Check if it's a business processing signal or a generated response
+            if "PROCEED_WITH_BUSINESS_PROCESSING" in validation_result:
+                # Business request - continue with web search
+                logger.info(f"Business request detected - proceeding with web search")
+            else:
+                # Generic message - validation prompt already generated the response
+                logger.info(f"Generic message detected - returning generated response immediately")
+                return {
+                    "success": True,
+                    "project_uid": project_uid,
+                    "questions": {"follow_up_questions": []},
+                    "message": validation_result.strip(),
+                    "type": "generic_greeting_response"
+                }
+            
+            # Step 1: Generate business context (only if validation passed)
+            logger.info(f"Business request validated - proceeding with web search")
             formatted_prompt = web_search.format(user_prompt=user_prompt)
             generated_content, metadata = self.model_manager.query_model(
                 prompt=formatted_prompt,

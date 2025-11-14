@@ -131,7 +131,7 @@ class ProjectSnapshotService:
             
             # Step 5: Capture context history
             try:
-                context_data = await self._capture_context_history(project_uid)
+                context_data = await self._capture_context_history(project_uid, user_id, workspace_id)
                 snapshot.context = context_data
                 logger.info(f"🧠 Captured context history")
             except Exception as e:
@@ -222,14 +222,14 @@ class ProjectSnapshotService:
                 "error": str(e),
                 "captured_at": datetime.utcnow().isoformat()
             }
-    
-    async def _capture_context_history(self, project_uid: str) -> Dict:
+
+    async def _capture_context_history(self, project_uid: str, user_id: int, workspace_id: int) -> Dict:
         """
         Capture context from memory service
         """
         try:
             # Get all phases memory
-            all_phases_context = memory_service.get_all_phases_memory(project_uid)
+            all_phases_context = memory_service.get_all_phases_memory(project_uid, workspace_id=workspace_id, user_id=user_id)
             
             # Get memory stats
             memory_stats = memory_service.get_memory_stats()
