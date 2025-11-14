@@ -80,11 +80,25 @@ class ContextService:
             # Step 0: Validate and get response (combined in one prompt)
             logger.info(f"Validating user prompt: '{user_prompt}'")
             validation_formatted_prompt = validation_prompt.format(user_prompt=user_prompt)
-            validation_result = self.model_manager.query_model(
+            validation_result, validation_metadata = self.model_manager.query_model(
                 prompt=validation_formatted_prompt,
                 model_type="openai"
             )
             logger.info(f"Validation/Response result: {validation_result}")
+            
+            # Log the validation AI API call
+            if db and user_id:
+                log_ai_api_call(
+                    db=db,
+                    user_id=user_id,
+                    ai_provider=validation_metadata.get("provider", "openai"),
+                    model=validation_metadata.get("model_name", "gpt-5"),
+                    prompt_type="validation",
+                    execution_seconds=validation_metadata.get("execution_time", 0.0),
+                    input_tokens=validation_metadata.get("input_tokens"),
+                    output_tokens=validation_metadata.get("output_tokens"),
+                    project_uid=project_uid
+                )
             
             # Check if it's a business processing signal or a generated response
             if "PROCEED_WITH_BUSINESS_PROCESSING" in validation_result:
