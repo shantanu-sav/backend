@@ -684,15 +684,12 @@ class StreamingService:
                                     
                             else:   
                                 logger.error(f"No artifacts to save for {project_uid}")
-                            # Send final completion event
-                            final_completion_event = parser.get_completion_event(project_uid, files_saved)
-                            final_completion_event["data"]["ischat"] = False
                         
-                        yield f"data: {json.dumps(final_completion_event)}\n\n"
+                        # Trigger Git operations BEFORE sending completion event
+                        # If Git/deploy fails, we send error event instead of completion
+                        git_deployment_success = True
+                        git_error_message = None
                         
-                        # Trigger Git operations synchronously AFTER yielding completion event
-                        # Worker receives completion event immediately (correct timestamp)
-                        # Generator continues with Git operations (won't block worker)
                         if not ischat and project_path and project_uid and saved_files:
                             logger.info(f"🔄 Starting Git operations for {project_uid}")
                             try:
@@ -714,9 +711,11 @@ class StreamingService:
                                     logger.info(f"✅ Git commit completed for {project_uid}")
                                 except Exception as git_err:
                                     logger.error(f"❌ Git commit failed after retries: {git_err}")
-                                    # Checkpoint status already updated by retry helper
+                                    git_deployment_success = False
+                                    git_error_message = f"Git commit failed: {str(git_err)}"
+                                    raise  # Re-raise to trigger outer exception handler
                                 
-                                # Pushed code to GitHub)
+                                # Push code to GitHub
                                 try:
                                     await streaming_operations.github_push_with_checkpoint(
                                         project_uid, 
@@ -726,10 +725,36 @@ class StreamingService:
                                     logger.info(f"✅ GitHub push completed for {project_uid}")
                                 except Exception as push_err:
                                     logger.error(f"❌ GitHub push failed: {push_err}")
-                                    # Checkpoint status already updated in github_push_with_checkpoint
+                                    git_deployment_success = False
+                                    git_error_message = f"GitHub push failed: {str(push_err)}"
+                                    raise  # Re-raise to trigger outer exception handler
                                 
                             except Exception as git_err:
                                 logger.error(f"❌ Git/GitHub operations failed for {project_uid}: {git_err}", exc_info=True)
+                                git_deployment_success = False
+                                if not git_error_message:
+                                    git_error_message = f"Git/GitHub operations failed: {str(git_err)}"
+                        
+                        # Send completion or error event based on Git/deploy success
+                        if git_deployment_success:
+                            # Send final completion event
+                            final_completion_event = parser.get_completion_event(project_uid, files_saved)
+                            final_completion_event["data"]["ischat"] = False
+                            yield f"data: {json.dumps(final_completion_event)}\n\n"
+                        else:
+                            # Send error event for Git/deploy failure
+                            error_event = {
+                                "event": "error",
+                                "data": {
+                                    "message_id": getattr(parser, 'message_id', 'unknown'),
+                                    "content": git_error_message or "Git/GitHub deployment failed after retries",
+                                    "is_done": True,
+                                    "error": True,
+                                    "ischat": ischat,
+                                    "project_uid": project_uid
+                                }
+                            }
+                            yield f"data: {json.dumps(error_event)}\n\n"
                         
                         break
                     

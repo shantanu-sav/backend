@@ -365,6 +365,29 @@ async def generate_website_task(
                         except Exception as e:
                             logger.warning(f"⚠️  Failed to update checkpoints: {e}")
                 
+                # Handle error event (Git/deploy failures after retries)
+                if event_data["type"] == "error" and not is_chat:
+                    error_message = event_data.get("data", {}).get("content", "Unknown error")
+                    logger.error(f"❌ Error event received for {project_uid}: {error_message}")
+                    
+                    # Update session status to FAILED
+                    try:
+                        await SessionService.update_status(project_uid, SessionStatus.FAILED, error=error_message)
+                        logger.info(f"❌ Session {project_uid} status updated to FAILED")
+                    except Exception as status_err:
+                        logger.error(f"❌ Failed to update session status: {status_err}")
+                    
+                    # Mark job as failed
+                    if job_id and db_job:
+                        try:
+                            JobService.fail_job(db_job, job_id, error_message)
+                            logger.info(f"❌ Job {job_id} marked as failed")
+                        except Exception as job_err:
+                            logger.warning(f"⚠️  Failed to update job status: {job_err}")
+                    
+                    # Break out of event loop on error
+                    break
+                
                 # No need to update checkpoints here - they're now updated in StreamingService
                 # when events are yielded (ai_generation, file_saved)
                 # git_commit and deployment are also updated by StreamingService during operations
