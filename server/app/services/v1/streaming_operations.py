@@ -262,14 +262,14 @@ class StreamingOperations:
             raise
 
     @staticmethod
-    async def github_deployment_with_checkpoint(
+    async def github_push_with_checkpoint(
         project_uid: str, 
         project_path: Path, 
         saved_files: List[str]
     ) -> Dict:
         """
-        GitHub deployment operation with checkpoint tracking.
-        Handles checkpoint status updates automatically.
+        GitHub push operation with checkpoint tracking.
+        Pushes code to GitHub repository (NOT deployment).
         
         Args:
             project_uid: Project unique identifier
@@ -277,44 +277,44 @@ class StreamingOperations:
             saved_files: List of saved file paths
             
         Returns:
-            Dict with GitHub deployment result
+            Dict with GitHub push result
         """
         try:
-            # Publish deployment PROCESSING checkpoint
+            # Publish git_commit PROCESSING checkpoint
             await SessionService.update_checkpoint(
                 project_uid=project_uid,
-                checkpoint_name="deployment",
+                checkpoint_name="git_commit",
                 status=CheckpointStatus.PROCESSING,
-                message="Deploying to GitHub...",
+                message="Pushing to GitHub...",
                 job_type="generation"
             )
             
-            # Execute GitHub deployment operation
+            # Execute GitHub Push operation (Git push only, NOT deployment)
             github_result = await StreamingOperations.github_deployment_operation(
                 project_uid, 
                 project_path, 
                 saved_files
             )
             
-            # Mark deployment as COMPLETED
+            # Mark git_commit as COMPLETED
             await SessionService.update_checkpoint(
                 project_uid=project_uid,
-                checkpoint_name="deployment",
+                checkpoint_name="git_commit",
                 status=CheckpointStatus.COMPLETED,
-                message=f"Deployed: {github_result.get('repo_url', 'success')}",
+                message=f"Successfully Pushed or Committed",
                 job_type="generation"
             )
             
-            logger.info(f"✅ GitHub deployment with checkpoint successful for {project_uid}")
+            logger.info(f"✅ GitHub push successful for {project_uid}")
             return github_result
             
         except Exception as e:
-            logger.warning(f"⚠️ GitHub deployment failed for {project_uid}: {e}")
+            logger.warning(f"⚠️ GitHub push failed for {project_uid}: {e}")
             await SessionService.update_checkpoint(
                 project_uid=project_uid,
-                checkpoint_name="deployment",
+                checkpoint_name="git_commit",
                 status=CheckpointStatus.FAILED,
-                message=f"Deployment failed: {str(e)}",
+                message=f"Push failed: {str(e)}",
                 job_type="generation"
             )
             raise
@@ -325,7 +325,7 @@ class StreamingOperations:
         project_path: Path
     ) -> Dict:
         """
-        Deploy to Vercel hosting platform.
+        Deploy to Vercel hosting platform with checkpoint tracking.
         
         Args:
             project_uid: Project unique identifier
@@ -340,6 +340,15 @@ class StreamingOperations:
         try:
             logger.info(f"🚀 Vercel deployment operation started for {project_uid}")
             
+            # Mark deployment as PROCESSING
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="deployment",
+                status=CheckpointStatus.PROCESSING,
+                message="Deploying to Vercel...",
+                job_type="generation"
+            )
+            
             # Initialize Vercel deployer
             vercel_deployer = VercelDeployer(
                 token=settings.vercel_token, 
@@ -351,7 +360,7 @@ class StreamingOperations:
                 project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
                 repo_path=project_path,
                 target="preview",
-                framework="nextjs",
+                framework=None,
                 root_directory="client",
                 wait_for_completion=True
             )
@@ -361,15 +370,41 @@ class StreamingOperations:
                 error_logs = vercel_result.get('build_errors') if vercel_result else 'No error logs'
                 error_msg = f"Vercel deployment failed with status: {status}"
                 logger.error(f"❌ {error_msg}\nLogs: {error_logs}")
+                
+                # Mark deployment as FAILED
+                await SessionService.update_checkpoint(
+                    project_uid=project_uid,
+                    checkpoint_name="deployment",
+                    status=CheckpointStatus.FAILED,
+                    message=f"Deployment failed: {status}",
+                    job_type="generation"
+                )
                 raise RuntimeError(error_msg)
             
             app_url = vercel_result.get('final_url')
             logger.info(f"✅ Vercel deployment successful: {app_url}")
             
+            # Mark deployment as COMPLETED
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="deployment",
+                status=CheckpointStatus.COMPLETED,
+                message=f"Successfully deployed",
+                job_type="generation"
+            )
+            
             return vercel_result
             
         except Exception as e:
             logger.error(f"❌ Vercel deployment operation failed for {project_uid}: {e}")
+            # Mark deployment as FAILED if not already marked
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="deployment",
+                status=CheckpointStatus.FAILED,
+                message=f"Deployment error: {str(e)}",
+                job_type="generation"
+            )
             raise
 
     @staticmethod

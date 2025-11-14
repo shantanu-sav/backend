@@ -392,6 +392,38 @@ class SessionService:
         
         return result
 
+    @staticmethod
+    async def clear_checkpoints(project_uid: str, job_type: str = "generation") -> bool:
+        """
+        Clear all checkpoints for a session (used for fresh generation/update requests).
+        
+        Args:
+            project_uid: Project UID (session identifier)
+            job_type: "context" or "generation"
+            
+        Returns:
+            True if cleared successfully
+        """
+        redis = await get_redis()
+        
+        # Use correct session key based on job type
+        if job_type == "context":
+            session_key = f"{SessionService.SESSION_PREFIX}:context_{project_uid}"
+        else:
+            session_key = f"{SessionService.SESSION_PREFIX}:{project_uid}"
+        
+        # Reset checkpoints to empty structure
+        empty_checkpoints = {
+            "context_generation": {},
+            "website_generation": {}
+        }
+        
+        await redis.hset(session_key, "checkpoints", json.dumps(empty_checkpoints))
+        await redis.hset(session_key, "updated_at", str(time.time()))
+        
+        logger.info(f"🧹 Checkpoints cleared for: {project_uid} ({job_type})")
+        return True
+
 
 
 

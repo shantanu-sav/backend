@@ -196,6 +196,14 @@ async def generate_website_task(
                 # Continue without recovered state - will retry checkpoint
         else:
             logger.info(f"🆕 Starting fresh generation (not a crash recovery)")
+            
+            # Clear old checkpoints from Redis for fresh generation (update request)
+            # This prevents showing old completed checkpoints from previous generation
+            try:
+                await SessionService.clear_checkpoints(project_uid)
+                logger.info(f"🧹 Cleared old checkpoints for fresh generation: {project_uid}")
+            except Exception as clear_err:
+                logger.warning(f"⚠️ Failed to clear old checkpoints: {clear_err}")
         
         # Send immediate "generation started" event
         await pubsub_handler.publish_to_stream_and_pubsub(
@@ -333,32 +341,29 @@ async def generate_website_task(
                             except Exception as e:
                                 logger.warning(f"⚠️  Failed to update checkpoint: {e}")
                 
-                # Mark deployment as completed when final "done" event is received
-                # This ensures all operations (including Vercel deployment) are finished
+                # Mark stream as done when final "done" event is received
                 if event_data["type"] == "done" and project_generated and not is_chat:
-                    logger.info(f"🏁 Stream done - marking deployment as completed for {project_uid}")
+                    logger.info(f"🏁 Stream done for {project_uid}")
+                    
+                    # Update session status to COMPLETED
                     try:
-                        await SessionService.update_checkpoint(
-                            project_uid=project_uid,
-                            checkpoint_name="deployment",
-                            status=CheckpointStatus.COMPLETED,
-                            message="Deployment completed",
-                            job_type="generation"
-                        )
-                        logger.info(f"✅ Deployment checkpoint marked as completed")
-                        
-                        # Complete job checkpoints
-                        if job_id and db_job:
-                            try:
-                                JobService.complete_checkpoint(db_job, job_id, "file_saved")
-                                JobService.start_checkpoint(db_job, job_id, "git_commit")
-                                JobService.complete_checkpoint(db_job, job_id, "git_commit")
-                                JobService.start_checkpoint(db_job, job_id, "deployment")
-                                JobService.complete_checkpoint(db_job, job_id, "deployment")
-                            except Exception as e:
-                                logger.warning(f"⚠️  Failed to update checkpoints: {e}")
-                    except Exception as checkpoint_err:
-                        logger.error(f"❌ Failed to update deployment checkpoint: {checkpoint_err}")
+                        await SessionService.update_status(project_uid, SessionStatus.COMPLETED)
+                        await SessionService.update_progress(project_uid, 100, 0, "final")
+                        logger.info(f"✅ Session {project_uid} status updated to COMPLETED")
+                    except Exception as status_err:
+                        logger.error(f"❌ Failed to update session status: {status_err}")
+                    
+                    # Deployment checkpoint is handled in vercel_deployment_operation()
+                    # Complete job checkpoints
+                    if job_id and db_job:
+                        try:
+                            JobService.complete_checkpoint(db_job, job_id, "file_saved")
+                            JobService.start_checkpoint(db_job, job_id, "git_commit")
+                            JobService.complete_checkpoint(db_job, job_id, "git_commit")
+                            JobService.start_checkpoint(db_job, job_id, "deployment")
+                            JobService.complete_checkpoint(db_job, job_id, "deployment")
+                        except Exception as e:
+                            logger.warning(f"⚠️  Failed to update checkpoints: {e}")
                 
                 # No need to update checkpoints here - they're now updated in StreamingService
                 # when events are yielded (ai_generation, file_saved)
@@ -378,10 +383,7 @@ async def generate_website_task(
                         event_id
                     )
             
-            # Mark as completed
-            await SessionService.update_status(session_id, SessionStatus.COMPLETED)
-            await SessionService.update_progress(session_id, 100, token_count, event_id)
-            
+            # Session status is already updated to COMPLETED when "done" event is received
             # Note: Git operations are handled by StreamingService after file generation
             # git_commit and deployment checkpoints are updated by StreamingService
             # during the actual Git and GitHub operations

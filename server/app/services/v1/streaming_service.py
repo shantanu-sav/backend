@@ -29,6 +29,7 @@ from app.prompts.v1.static_website_generation import StaticPromptHandler
 
 # import service
 from app.services.v1.session_service import SessionService
+from app.schemas.v1.session import CheckpointStatus, SessionStatus
 from .memory_service import memory_service
 from .stream_parser_service import StreamingContentParser
 from .memory_service import MemoryPhase
@@ -715,22 +716,17 @@ class StreamingService:
                                     logger.error(f"❌ Git commit failed after retries: {git_err}")
                                     # Checkpoint status already updated by retry helper
                                 
-                                # GitHub deployment with checkpoint retry logic
+                                # Pushed code to GitHub)
                                 try:
-                                    await execute_checkpoint_with_retry(
-                                        checkpoint_name="deployment",
-                                        project_uid=project_uid,
-                                        job_type="generation",
-                                        operation_func=lambda: streaming_operations.github_deployment_operation(
-                                            project_uid, 
-                                            project_path, 
-                                            saved_files
-                                        )
+                                    await streaming_operations.github_push_with_checkpoint(
+                                        project_uid, 
+                                        project_path, 
+                                        saved_files
                                     )
-                                    logger.info(f"✅ GitHub deployment completed for {project_uid}")
-                                except Exception as deploy_err:
-                                    logger.error(f"❌ GitHub deployment failed after retries: {deploy_err}")
-                                    # Checkpoint status already updated by retry helper
+                                    logger.info(f"✅ GitHub push completed for {project_uid}")
+                                except Exception as push_err:
+                                    logger.error(f"❌ GitHub push failed: {push_err}")
+                                    # Checkpoint status already updated in github_push_with_checkpoint
                                 
                             except Exception as git_err:
                                 logger.error(f"❌ Git/GitHub operations failed for {project_uid}: {git_err}", exc_info=True)
@@ -830,27 +826,18 @@ class StreamingService:
                 # Show preview event before deployment starts
                 yield f"data: {json.dumps(parser.get_preview_event(project_uid, files_saved))}\n\n"
 
-                # Save final done event with project path
+                # Deploy to Vercel with checkpoint tracking
                 logger.info(f"Deploying project {project_uid} from {project_path}")
-
-                vercel_result = verceldeployer.deploy(
-                            project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
-                            repo_path=project_path,
-                            target="preview",  # Use the custom or standard target
-                            framework="nextjs",
-                            root_directory="client",
-                            wait_for_completion=True
-                        )
-                # TOD deploy backend when available to FLY
-                    # result = deployer.deploy(
-                    #         project_path=project_path,
-                    #         app_name=project_uid,
-                    #         environment='preview'
-                    #     )
-                    #FLY CONFIG
-                    # if result and result['success']:
-                    #     logger.info(f"✅ Deployment successful for {project_uid}")
-                    #     app_url = copy.deepcopy(result['urls']['app_url'])
+                
+                try:
+                    vercel_result = await streaming_operations.vercel_deployment_operation(
+                        project_uid=project_uid,
+                        project_path=project_path
+                    )
+                    logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
+                except Exception as deploy_err:
+                    logger.error(f"❌ Deployment failed for {project_uid}: {deploy_err}")
+                    vercel_result = None
 
                 logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
                 if vercel_result and vercel_result['status'] == 'READY':
@@ -859,6 +846,9 @@ class StreamingService:
                     domains = vercel_result.get('domains', [])
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
                     logger.info(f"✅ Preview URL for {project_uid}: {app_url}")
+                    
+                    # Session status is updated to COMPLETED in generation_worker.py when "done" event is received
+                    # Deployment checkpoint is handled in vercel_deployment_operation()
 
                     # Clear LangChain memory after successful deployment
                     try:
