@@ -109,6 +109,11 @@ async def publish_to_production(
         vercel_project_name = f"{GITHUB_REPO_PREFIX}{project_uid}"
         
         try:
+            branch_tracking_result = vercel_deployer.add_branch_tracking(
+                project_name=vercel_project_name,
+                branch_name="main"
+            )
+            logger.info(f"Branch tracking added for main branch in project {vercel_project_name}: {branch_tracking_result}")
             # Get repo_id from Vercel project
             logger.info(f"Retrieving git info for Vercel project {vercel_project_name}")
             git_info = vercel_deployer.get_project_git_info(vercel_project_name)
