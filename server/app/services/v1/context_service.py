@@ -120,13 +120,18 @@ class ContextService:
                     # If parsing fails, use the original text
                     pass
                 
-                return {
-                    "success": True,
-                    "project_uid": project_uid,
-                    "questions": {"follow_up_questions": []},
-                    "message": message_text,
-                    "type": "generic_greeting_response"
+                yield {
+                    "event": "generic_response",
+                    "type": "generic_response",
+                    "data": {
+                        "success": True,
+                        "project_uid": project_uid,
+                        "questions": {"follow_up_questions": []},
+                        "message": message_text,
+                        "type": "generic_greeting_response"
+                    }
                 }
+                return
             
             # Step 1: Generate business context (only if validation passed)
             logger.info(f"Business request validated - proceeding with web search")

@@ -683,28 +683,27 @@ class StreamingService:
                                 if project_uid:
                                     logger.info(f"💾 Saving Artifacts for {project_uid}: {len(final_result['artifact'])} files")
                                     
-                                # Wrap file save with checkpoint retry logic
-                                try:
-                                    project_path, saved_files = await execute_checkpoint_with_retry(
-                                        checkpoint_name="file_saved",
-                                        project_uid=project_uid,
-                                        job_type="generation",
-                                        operation_func=lambda: streaming_operations.file_save_operation(
-                                            final_result['artifact'], 
-                                            project_uid
+                                    # Wrap file save with checkpoint retry logic
+                                    try:
+                                        project_path, saved_files = await execute_checkpoint_with_retry(
+                                            checkpoint_name="file_saved",
+                                            project_uid=project_uid,
+                                            job_type="generation",
+                                            operation_func=lambda: streaming_operations.file_save_operation(
+                                                final_result['artifact'], 
+                                                project_uid
+                                            )
                                         )
-                                    )
-                                    
+                                        
                                         logger.info(f"💾 Saved {len(saved_files)} files to {project_path}")
                                         files_saved = len(final_result['artifact'])
                                         
-                                except Exception as save_err:
-                                    logger.error(f"❌ File save failed after retries: {save_err}")
-                                    # Checkpoint status already updated by retry helper
-                                    project_path = None
-                                    saved_files = []
-                                    
-                            else:   
+                                    except Exception as save_err:
+                                        logger.error(f"❌ File save failed after retries: {save_err}")
+                                        # Checkpoint status already updated by retry helper
+                                        project_path = None
+                                        saved_files = []
+                                else:
                                     logger.error(f"No project_uid provided for saving artifacts")
                                 
                             
@@ -717,7 +716,7 @@ class StreamingService:
                             logger.info(f"🔄 Starting Git operations for {project_uid}")
                             try:
                                 base_dir = Path(STATIC_FILES_PATH) / project_uid
-                                copy_inspector_js(project_path)
+                                deployer._copy_inspector_js(project_path)
                                 
                                 # Git commit with checkpoint retry logic
                                 try:
@@ -761,8 +760,8 @@ class StreamingService:
                         # Send completion or error event based on Git/deploy success
                         if git_deployment_success:
                             # Send final completion event
-                                final_completion_event = parser.get_completion_event(project_uid, files_saved)
-                                final_completion_event["data"]["ischat"] = False
+                            final_completion_event = parser.get_completion_event(project_uid, files_saved)
+                            final_completion_event["data"]["ischat"] = False
                             yield f"data: {json.dumps(final_completion_event)}\n\n"
                         else:
                             # Send error event for Git/deploy failure
@@ -813,17 +812,6 @@ class StreamingService:
             
             await generation_task
             logger.info("✅ Generation task fully awaited")
-            if project_path and project_uid:
-                logger.info(f"🔚 Generation finished with project path updating GIT: {project_path}")
-                # Future-proof: Non-blocking Git integration (background task)
-                logger.info(f"🔄 Starting background Git operations for {project_uid}")
-                base_dir = Path(STATIC_FILES_PATH) / project_uid
-                #todo put the static project files in generated project/website
-                copy_template_files(project_path)
-                
-                await StreamingService._git_integration_async(project_uid, base_dir, saved_files)
-                
-                logger.info(f"🔄 Background Git operations started for {project_uid}")
 
         except Exception as e:
             logger.error(f"💥 Stream generation failed: {e}")
