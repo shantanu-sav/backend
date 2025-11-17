@@ -1692,7 +1692,7 @@ class VercelDeployer:
         try:
             # Add branch tracking to project
             payload = {"branch": branch_name}
-            response = self._make_request("PATCH", f"v9/projects/{project_name}/branch", payload)
+            response = self._make_request("PATCH", f"/v9/projects/{project_name}/branch", payload)
             logger.info(f"reposne for brnahc tracking{response}")
             logger.info(f"✅ Branch tracking for {branch_name} added successfully to project {project_name}")
             return response
@@ -1726,9 +1726,8 @@ class VercelDeployer:
             logger.info(f"Adding domain {domain_name} to project {project_name} (ID: {project_id})")
             
             # Add domain to project
-            payload = {"name": domain_name,
-                       "gitBranch": "main"}
-            response = self._make_request("POST", f"/v10/projects/{project_id}/domains", payload)
+            payload = {"name": domain_name}
+            response = self._make_request("POST", f"/v10/projects/{project_name}/domains", payload)
             
             logger.info(f"✅ Domain {domain_name} added successfully to project {project_name}")
             return response
