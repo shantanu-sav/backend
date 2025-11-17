@@ -1674,6 +1674,32 @@ class VercelDeployer:
             
         except Exception as e:
             raise VercelAPIError(f"Failed to delete custom environment: {e}")
+        
+    def add_branch_tracking(self, project_name: str, branch_name: str) -> Dict:
+        """
+        Add branch tracking to Vercel project.
+        
+        Args:
+            project_name: Name of the Vercel project
+            branch_name: Branch name to track
+            
+        Returns:
+            Branch tracking response data
+            
+        Raises:
+            VercelAPIError: If branch tracking addition fails
+        """
+        try:
+            # Add branch tracking to project
+            payload = {"branch": branch_name}
+            response = self._make_request("PATCH", f"/v9/projects/{project_name}/branch", payload)
+            logger.info(f"reposne for brnahc tracking{response}")
+            logger.info(f"✅ Branch tracking for {branch_name} added successfully to project {project_name}")
+            return response
+            
+        except VercelAPIError as e:
+            logger.error(f"Failed to add branch tracking {branch_name} to project {project_name}: {e}")
+            raise
 
     def add_domain_to_project(self, project_name: str, domain_name: str) -> Dict:
         """
@@ -1701,7 +1727,7 @@ class VercelDeployer:
             
             # Add domain to project
             payload = {"name": domain_name}
-            response = self._make_request("POST", f"/v10/projects/{project_id}/domains", payload)
+            response = self._make_request("POST", f"/v10/projects/{project_name}/domains", payload)
             
             logger.info(f"✅ Domain {domain_name} added successfully to project {project_name}")
             return response

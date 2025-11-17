@@ -20,9 +20,12 @@ from pydantic import BaseModel
 from typing import Optional
 from app.schemas.v1.domain import PublishRequest
 
-# Use existing deployer and git service
+# Use existing deployer and GitHub service
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
-from app.services.v1.git_service import git_service
+from app.services.v1.github_service import github_service
+
+from app.core.constants import DEPLOYMENT_TYPE_SAV, DEPLOYMENT_TYPE_EXTERNAL, DEPLOYMENT_TYPE_CASE
+
 
 router = APIRouter(prefix="/deploy", tags=["Deploy"])
 
@@ -51,15 +54,25 @@ async def publish_to_production(
     2. Merge dev branch into main branch  
     3. Deploy main branch to Vercel production (replaces previous production)
     4. Update project and deployment tracking in database
-    5. Optionally add custom domain to project and get DNS configuration
-    6. Handle both SAV domains (automatic DNS) and external domains (manual DNS)
+    5. Handle domain configuration based on deployment type:
+       - 'case': Deploy only, return Vercel URL
+       - 'sav': Deploy + connect domain + auto DNS setup, return domain URL
+       - 'external': Deploy + connect domain, return DNS instructions for manual setup
     
     Request Body:
-    - domain_name (optional): SAV domain for automatic DNS record creation
-    - external_domain (optional): External domain requiring manual DNS setup
+    - type: Deployment type ('case', 'sav', or 'external')
+    - domain_name (optional): Required for 'sav' and 'external' types
     """
     logger = logging.getLogger(__name__)
-    logger.info("Starting publish to production workflow")
+    logger.info(f"Starting publish to production workflow with type: {request_body.type}")
+    
+    # Validate domain_name is provided for sav and external types
+    if request_body.type in [DEPLOYMENT_TYPE_SAV, DEPLOYMENT_TYPE_EXTERNAL] and not request_body.domain_name:
+        raise HTTPException(
+            status_code=400,
+            detail=f"domain_name is required when type is '{request_body.type}'"
+        )
+    
     if not vercel_deployer:
         raise HTTPException(status_code=500, detail="Vercel deployer not available")
     
@@ -76,26 +89,31 @@ async def publish_to_production(
         
         logger.info(f"Starting publish workflow for project {project_uid}")
         
-        # Step 2: Merge dev branch to main branch first
-        merge_result = await git_service.merge_branch_async(
+        # Step 2: Publish dev to main using GitHub API (fast, no local clone)
+        merge_result = await github_service.publish_to_main_async(
             project_uid=project_uid,
             source_branch="development",
             target_branch="main"
         )
         
         if not merge_result.get("success"):
-            logger.error(f"Git merge failed for project {project_uid}: {merge_result.get('error')}")
+            logger.error(f"GitHub API merge failed for project {project_uid}: {merge_result.get('error')}")
             raise HTTPException(
                 status_code=400, 
                 detail=f"Failed to merge dev to main: {merge_result.get('error')}"
             )
         
-        logger.info(f"Git merge successful for project {project_uid}")
+        logger.info(f"✅ GitHub API merge successful for project {project_uid}")
         
         # Step 3: Deploy to Vercel using deploy_vercel_project
         vercel_project_name = f"{GITHUB_REPO_PREFIX}{project_uid}"
         
         try:
+            branch_tracking_result = vercel_deployer.add_branch_tracking(
+                project_name=vercel_project_name,
+                branch_name="main"
+            )
+            logger.info(f"Branch tracking added for main branch in project {vercel_project_name}: {branch_tracking_result}")
             # Get repo_id from Vercel project
             logger.info(f"Retrieving git info for Vercel project {vercel_project_name}")
             git_info = vercel_deployer.get_project_git_info(vercel_project_name)
@@ -148,14 +166,19 @@ async def publish_to_production(
                 detail="Invalid deployment result: missing status"
             )
         
-        # Step 5: Handle domain management if domain is provided and deployment is successful
+        # Step 5: Handle domain management based on deployment type
         domain_info = None
-        external_domain_info = None
+        final_url = deployment_url  # Default to Vercel deployment URL
         
-        # Handle SAV domain (with automatic DNS record creation)
-        if request_body.domain_name and deployment_status == "READY" and not request_body.external_domain:
+        # Type 'case': Deploy only, no domain configuration
+        if request_body.type == DEPLOYMENT_TYPE_CASE:
+            logger.info(f"Type is 'case' - returning deployment URL only for project {project_uid}")
+            final_url = deployment_url
+        
+        # Type 'sav': Deploy + connect domain + automatic DNS record creation
+        elif request_body.type == DEPLOYMENT_TYPE_SAV and request_body.domain_name and deployment_status == "READY":
             try:
-                logger.info(f"Processing domain {request_body.domain_name} for project {project_uid}")
+                logger.info(f"Type is 'sav' - processing domain {request_body.domain_name} with auto DNS for project {project_uid}")
                 
                 # Add domain to project
                 domain_result = vercel_deployer.add_domain_to_project(
@@ -198,26 +221,32 @@ async def publish_to_production(
                             "all_successful": False
                         }
                 
+                # Set final URL to domain URL
+                final_url = deployment_url
+                
                 domain_info = {
                     "domain_name": request_body.domain_name,
+                    "domain_type": DEPLOYMENT_TYPE_SAV,
                     "domain_added": True,
-                    "domain_production_url": f"https://{request_body.domain_name}" if request_body.domain_name else None
+                    "domain_production_url": f"https://{request_body.domain_name}"
                 }
                 
-                logger.info(f"Domain {request_body.domain_name} processed successfully with A records: {a_values}")
+                logger.info(f"SAV domain {request_body.domain_name} processed successfully")
                 
             except Exception as domain_error:
-                logger.error(f"Domain processing failed for {request_body.domain_name}: {str(domain_error)}")
+                logger.error(f"SAV domain processing failed for {request_body.domain_name}: {str(domain_error)}")
                 domain_info = {
                     "domain_name": request_body.domain_name,
+                    "domain_type": DEPLOYMENT_TYPE_SAV,
                     "domain_added": False,
                     "error": str(domain_error)
                 }
-
-        # Handle external domain (manual DNS setup required)
-        if request_body.external_domain and deployment_status == "READY":
+                # Keep final_url as deployment_url on domain failure
+        
+        # Type 'external': Deploy + connect domain + return manual DNS instructions
+        elif request_body.type == DEPLOYMENT_TYPE_EXTERNAL and request_body.domain_name and deployment_status == "READY":
             try:
-                logger.info(f"Processing external domain {request_body.domain_name} for project {project_uid}")
+                logger.info(f"Type is 'external' - processing domain {request_body.domain_name} with manual DNS for project {project_uid}")
                 
                 # Add domain to project
                 domain_result = vercel_deployer.add_domain_to_project(
@@ -241,11 +270,13 @@ async def publish_to_production(
                 
                 logger.info(f"Extracted IP addresses for external domain {request_body.domain_name}: {a_values}")
                 
-                # For external domains, we don't create DNS records automatically
-                # Instead, we return the IP addresses for manual setup
-                external_domain_info = {
+                # Set final URL to domain URL
+                final_url = deployment_url
+                
+                # For external domains, return DNS instructions for manual setup
+                domain_info = {
                     "domain_name": request_body.domain_name,
-                    "domain_type": "external",
+                    "domain_type": DEPLOYMENT_TYPE_EXTERNAL,
                     "domain_added": True,
                     "manual_dns_setup_required": True,
                     "dns_instructions": {
@@ -259,16 +290,16 @@ async def publish_to_production(
                             } for ip in a_values
                         ]
                     },
-                    "domain_production_url": f"https://{request_body.domain_name}" if request_body.external_domain else None
+                    "domain_production_url": f"https://{request_body.domain_name}"
                 }
 
                 logger.info(f"External domain {request_body.domain_name} processed successfully with IP addresses: {a_values}")
 
             except Exception as external_domain_error:
                 logger.error(f"External domain processing failed for {request_body.domain_name}: {str(external_domain_error)}")
-                external_domain_info = {
+                domain_info = {
                     "domain_name": request_body.domain_name,
-                    "domain_type": "external",
+                    "domain_type": DEPLOYMENT_TYPE_EXTERNAL,
                     "domain_added": False,
                     "error": str(external_domain_error)
                 }
@@ -288,33 +319,22 @@ async def publish_to_production(
                 )
                 db.add(prod_deployment)
             
-            # Determine the final production URL (domain takes priority over default deployment URL)
-            domain_production_url = None
-            if domain_info and domain_info.get("domain_added"):
-                domain_production_url = f"https://{request_body.domain_name}"
-            elif external_domain_info and external_domain_info.get("domain_added"):
-                domain_production_url = f"https://{request_body.domain_name}"
-            
-            # Choose final URLs based on domain configuration
-            final_published_url = domain_production_url if domain_production_url else deployment_url
-            final_prod_url = domain_production_url if domain_production_url else deployment_url
-            
             # Update deployment status based on Vercel result
             if deployment_status == "READY":
                 # Success case - update all fields
                 project.is_published = True
-                project.published_url = final_published_url
+                project.published_url = final_url
                 project.published_at = func.now()
                 
                 prod_deployment.status = DeploymentStatus.DEPLOYED
-                prod_deployment.prod_url = final_prod_url
+                prod_deployment.prod_url = final_url
                 prod_deployment.last_commit_hash = merge_result.get("commit_hash")
                 prod_deployment.last_commit_message = merge_result.get("commit_message")
                 prod_deployment.deployed_at = func.now()
                 
                 db.commit()
                 logger.info(f"Database updated successfully for project {project_uid}")
-                logger.info(f"Published URL: {final_published_url}")
+                logger.info(f"Published URL: {final_url}")
                 
             elif deployment_status in ["BUILDING", "QUEUED"]:
                 # In-progress case - update deployment status but not project published status
@@ -346,15 +366,16 @@ async def publish_to_production(
                 detail=f"Database error during deployment update: {str(db_error)}"
             )
         
-        # Return response based on deployment status
+        # Return response based on deployment status and type
         success_message = "Published successfully!" if deployment_status == "READY" else "Deployment in progress"
         
         response_data = {
             "success": True,
             "project_id": project.id,
+            "deployment_type": request_body.type,
             "merge_status": merge_result.get("message", "Merged successfully"),
             "deployment_status": deployment_status,
-            "production_url": deployment_url,
+            "production_url": final_url,
             "deployment_id": deployment_id,
             "commit_hash": merge_result.get("commit_hash"),
             "message": success_message
@@ -363,10 +384,6 @@ async def publish_to_production(
         # Add domain info to response if domain was processed
         if domain_info:
             response_data["domain"] = domain_info
-        
-        # Add external domain info to response if external domain was processed
-        if external_domain_info:
-            response_data["external_domain"] = external_domain_info
         
         return response_data
         
