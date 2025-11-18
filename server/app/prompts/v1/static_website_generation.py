@@ -385,7 +385,8 @@ SUGGESTIONS:
         "dev": "vite --host",
         "build": "vite build",
         "preview": "vite preview --host",
-        "lint": "eslint . --ext js,jsx,ts,tsx --report-unused-disable-directives --max-warnings 0"
+        "lint": "eslint . --ext js,jsx,ts,tsx --report-unused-disable-directives --max-warnings 0",
+        "postinstall": "patch-package || true"
       },
       "dependencies": {
         "react": "^18.2.0",
@@ -410,7 +411,8 @@ SUGGESTIONS:
         "@typescript-eslint/parser": "^6.14.0",
         "eslint-plugin-react": "^7.33.2",
         "eslint-plugin-react-hooks": "^4.6.0",
-        "eslint-plugin-react-refresh": "^0.4.5"
+        "eslint-plugin-react-refresh": "^0.4.5",
+        "patch-package": "^8.0.0"
       }
     }
   </savAction>
