@@ -201,11 +201,7 @@ AVAILABLE LIBRARIES:
 - recharts for charts and graphs
 - shadcn/ui for prebuilt components
 
-BUTTON STANDARDS (CRITICAL):
-- Default size: h-11 px-6 (44px height - accessibility standard), use h-14 px-8 for hero CTAs
-- Button+input combos: MUST use same height (h-11), wrap in flex items-center gap-3
-- All buttons: Include focus:outline-none focus:ring-4 focus:ring-blue-300/50 for accessibility, use flex items-center justify-center gap-2 for icon+text centering, apply transition-all duration-200 for smooth states
-- Example: <button className="h-11 px-6 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow-md hover:shadow-lg focus:outline-none focus:ring-4 focus:ring-blue-300/50 transition-all duration-200 flex items-center justify-center gap-2">Get Started</button>
+BUTTON STANDARDS: Use h-11 px-6 (default) or h-14 px-8 (hero CTAs). Match button-input heights. Always include: flex items-center justify-center gap-2, focus:ring-4 focus:ring-blue-300/50, transition-all duration-200, shadow-md hover:shadow-lg for primary actions.
 
 IMAGE HANDLING:
 - CLOUDINARY PRIORITY: ALWAYS use Cloudinary images from context FIRST if available - these are project-specific and optimized
