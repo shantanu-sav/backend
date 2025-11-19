@@ -25,13 +25,14 @@ from .api.v1.router.transcription_router import router as transcription_router
 from .api.v1.router.git_router import router as git_router
 from .api.v1.router.simple_deploy_router import router as simple_deploy_router
 from .api.v1.router.project_snapshot_router import router as project_snapshot_router
-from .core.config import settings
+from .core.config import settings, get_docs_config
 from .core.logging_config import setup_logging
 from .core.exceptions import (
     AppException,
     app_exception_handler,
     global_exception_handler,
 )
+from .core.constants import PRODUCTION_ENV
 from .middleware.request_id import RequestIDMiddleware, LoggingContextFilter
 import logging
 import uvicorn
@@ -56,14 +57,13 @@ if not any(isinstance(f, LoggingContextFilter) for f in root_logger.filters):
 
 logger = logging.getLogger(__name__)
 
-
-
 # Create FastAPI app
 app = FastAPI(
     title=settings.app_name,
     description="AI-powered website builder backend",
     version="1.0.0",
     debug=settings.debug,
+    **get_docs_config()
 )
 
 # Ensure app/static directory exists before mounting
@@ -120,6 +120,13 @@ app.include_router(project_snapshot_router)
 async def startup():
     """Initialize application resources on startup"""
     logger.info("🚀 Vibe Coder API starting up")
+    
+    # Log docs access config
+    env = settings.environment.lower()
+    if env == PRODUCTION_ENV:
+        logger.info("📖 Docs: DISABLED")
+    else:
+        logger.info("📖 Docs: ENABLED")
     
     # Initialize database
     try:

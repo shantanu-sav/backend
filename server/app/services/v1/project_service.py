@@ -22,6 +22,7 @@ from app.schemas.v1.project import (
 )
 from app.utils.model_manager import ModelManager
 from app.prompts.v1.name_generation import get_project_name_generation_prompt
+from app.prompts.v1.ai_domains import get_ai_domains_prompt
 import logging
 import random
 
@@ -625,3 +626,55 @@ class ProjectService:
         
         # Return updated project object (fetch minimal data)
         return self.get_project_by_uuid_and_user_id(project_uid, user_id)
+    
+    def get_project_domains(self, project_uid: str, user_info: dict) -> Optional[list]:
+        """Get domains for a project by UID with access control. Generate if not present."""
+        user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
+        
+        project = self.db.query(Project).filter(
+            and_(
+                Project.project_uid == project_uid,
+                Project.is_deleted == False
+            )
+        ).first()
+        
+        if not project:
+            return None
+        
+        # Check access
+        if not self._check_project_access(project, user_id):
+            raise HTTPException(status_code=403, detail="Access denied")
+        
+        # Return existing domains if present
+        if project.domains:
+            return project.domains
+        
+        # Use original_prompt or fallback to project name
+        prompt = project.original_prompt or project.name
+        if not prompt:
+            logging.warning(f"No original prompt or name available to generate domains for project {project_uid}")
+            return []
+        
+        try:
+            model_manager = ModelManager()
+            domain_prompt = get_ai_domains_prompt(prompt)
+            ai_domains_raw = model_manager.query_model_question(
+                prompt=domain_prompt,
+                model_type="openai"
+            )
+            
+            # Parse domains
+            ai_domains = ai_domains_raw.strip().split('\n') if ai_domains_raw else []
+            logging.info(f"Generated {len(ai_domains)} domains for project {project_uid}")
+            
+            # Save domains to project
+            if ai_domains:
+                project.domains = ai_domains
+                self.db.commit()
+                logging.info(f"✅ Saved {len(ai_domains)} domains to project {project_uid}")
+            
+            return ai_domains
+            
+        except Exception as e:
+            logging.error(f"Error generating domains for project {project_uid}: {e}")
+            return []
