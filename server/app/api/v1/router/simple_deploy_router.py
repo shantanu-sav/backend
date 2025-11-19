@@ -222,7 +222,7 @@ async def publish_to_production(
                         }
                 
                 # Set final URL to domain URL
-                final_url = deployment_url
+                final_url = f"https://{request_body.domain_name}"
                 
                 domain_info = {
                     "domain_name": request_body.domain_name,
@@ -271,7 +271,7 @@ async def publish_to_production(
                 logger.info(f"Extracted IP addresses for external domain {request_body.domain_name}: {a_values}")
                 
                 # Set final URL to domain URL
-                final_url = deployment_url
+                final_url = f"https://{request_body.domain_name}"
                 
                 # For external domains, return DNS instructions for manual setup
                 domain_info = {
