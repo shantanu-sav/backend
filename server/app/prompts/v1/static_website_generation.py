@@ -203,6 +203,8 @@ AVAILABLE LIBRARIES:
 
 BUTTON STANDARDS: Use h-11 px-6 (default) or h-14 px-8 (hero CTAs). Match button-input heights. Always include: flex items-center justify-center gap-2, focus:ring-4 focus:ring-blue-300/50, transition-all duration-200, shadow-md hover:shadow-lg for primary actions.
 
+ICON STANDARDS: Consistent sizes - w-5 h-5 (default text/buttons), w-6 h-6 (cards), w-12 h-12 (headers), w-16 h-16 (hero). Always wrap icon+text in flex items-center gap-3, add flex-shrink-0 to icons. Contact details: flex flex-col gap-4 wrapper, each item flex items-start gap-3.
+
 IMAGE HANDLING:
 - CLOUDINARY PRIORITY: ALWAYS use Cloudinary images from context FIRST if available - these are project-specific and optimized
 - STRICT PLACEMENT RULE: Ensure correct image placement in correct context (hero images for hero section, product images for product cards, etc.)
