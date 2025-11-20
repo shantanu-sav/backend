@@ -602,6 +602,8 @@ class ConversationMemoryService:
         # O(1) retrieval after cache build
         with self._cache_lock:
             return self._phase_cache.get(memory_key, {}).get(phase, "")
+    
+
 
     def replace_phase_memory(self, project_id: int, project_uid: str, phase: str, user_message: str, ai_response: str, user_id: int = None, workspace_id: int = None):
         """Replace phase content efficiently - removes old phase messages and adds new"""
@@ -754,6 +756,23 @@ class ConversationMemoryService:
         except Exception as e:
             logger.error(f"Failed to get all phases memory for {project_uid}: {e}")
             return ""
+        
+    def get_all_phases_memory_new(self, project_uid: str, workspace_id: int, user_id: int) -> dict:
+        """Get all context data directly from database - simple JSON fetch"""
+        try:
+            # Fetch all context history from database
+            context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
+            
+            if not context_data:
+                logger.warning(f"⚠️ No context data found in database for {project_uid}")
+                return {}
+            
+            logger.info(f"📦 Fetched all context data from DB for {project_uid}")
+            return context_data
+            
+        except Exception as e:
+            logger.error(f"❌ Error getting context from DB: {e}")
+            return {}
     
     # O(1) Cache Management Methods
     def _update_phase_cache(self, memory_key: str, phase: str, user_message: str, ai_response: str):

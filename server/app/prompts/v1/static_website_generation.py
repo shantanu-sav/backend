@@ -201,6 +201,10 @@ AVAILABLE LIBRARIES:
 - recharts for charts and graphs
 - shadcn/ui for prebuilt components
 
+BUTTON STANDARDS: Use h-11 px-6 (default) or h-14 px-8 (hero CTAs). Match button-input heights. Always include: flex items-center justify-center gap-2, focus:ring-4 focus:ring-blue-300/50, transition-all duration-200, shadow-md hover:shadow-lg for primary actions.
+
+ICON STANDARDS: Consistent sizes - w-5 h-5 (default text/buttons), w-6 h-6 (cards), w-12 h-12 (headers), w-16 h-16 (hero). Always wrap icon+text in flex items-center gap-3, add flex-shrink-0 to icons. Contact details: flex flex-col gap-4 wrapper, each item flex items-start gap-3.
+
 IMAGE HANDLING:
 - CLOUDINARY PRIORITY: ALWAYS use Cloudinary images from context FIRST if available - these are project-specific and optimized
 - STRICT PLACEMENT RULE: Ensure correct image placement in correct context (hero images for hero section, product images for product cards, etc.)
@@ -216,7 +220,7 @@ IMAGE HANDLING:
   - HIGHEST PRIORITY: If Logo URL is a favicon and "Logo URL:" is present in the context, use it as the main logo with appropriate sizing
   * SECOND PRIORITY: Always check context for cloudinary or other CDN links for logo images
   * FALLBACK: Use generic placeholder logo with proper business name
-- MANDATORY fallback handling with onError for all images including logos
+- MANDATORY: Add onError handler to all images with context-appropriate fallback (never show broken image icons)
 - Use lazy loading with loading="lazy" attribute
 - Include descriptive alt text for accessibility
 - Implement responsive sizing with object-fit classes
@@ -385,7 +389,8 @@ SUGGESTIONS:
         "dev": "vite --host",
         "build": "vite build",
         "preview": "vite preview --host",
-        "lint": "eslint . --ext js,jsx,ts,tsx --report-unused-disable-directives --max-warnings 0"
+        "lint": "eslint . --ext js,jsx,ts,tsx --report-unused-disable-directives --max-warnings 0",
+        "postinstall": "patch-package || true"
       },
       "dependencies": {
         "react": "^18.2.0",
@@ -410,7 +415,8 @@ SUGGESTIONS:
         "@typescript-eslint/parser": "^6.14.0",
         "eslint-plugin-react": "^7.33.2",
         "eslint-plugin-react-hooks": "^4.6.0",
-        "eslint-plugin-react-refresh": "^0.4.5"
+        "eslint-plugin-react-refresh": "^0.4.5",
+        "patch-package": "^8.0.0"
       }
     }
   </savAction>
