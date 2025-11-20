@@ -74,7 +74,7 @@ class ContextService:
             
             # Step 1: Generate business context
             formatted_prompt = web_search.format(user_prompt=user_prompt)
-            generated_content = self.model_manager.query_model(
+            generated_content = self.model_manager.query_with_web_search(
                 prompt=formatted_prompt,
                 model_type="openai"
             )
