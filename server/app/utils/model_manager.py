@@ -89,7 +89,7 @@ class ClaudeProvider(BaseProvider):
         if self.api_key:
             try:
                 self.model = ChatAnthropic(
-                    model="claude-sonnet-4-20250514",
+                    model="claude-opus-4-20250514",
                     anthropic_api_key=api_key,
                     temperature=settings.claude_temperature,
                     max_tokens=settings.claude_max_tokens,
