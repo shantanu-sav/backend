@@ -36,6 +36,7 @@ from app.services.v1.project_service import ProjectService
 # Configure basic logging to a file
 from .context_logging import *
 import logging
+import ast
 logger = get_logger(__name__)  # Use a module-specific logger
 logger.info("ContextService module loaded.")
 
@@ -107,11 +108,24 @@ class ContextService:
             else:
                 # Generic message - validation prompt already generated the response
                 logger.info(f"Generic message detected - returning generated response immediately")
+                
+                # Extract text from validation_result if it's a list of message objects
+                message_text = validation_result.strip()
+                try:
+                    # Try to parse if it's a JSON string representation of a list
+                    parsed_result = ast.literal_eval(validation_result)
+                    if isinstance(parsed_result, list) and len(parsed_result) > 0:
+                        if isinstance(parsed_result[0], dict) and 'text' in parsed_result[0]:
+                            message_text = parsed_result[0]['text']
+                except:
+                    # If parsing fails, use the original text
+                    pass
+                
                 return {
                     "success": True,
                     "project_uid": project_uid,
                     "questions": {"follow_up_questions": []},
-                    "message": validation_result.strip(),
+                    "message": message_text,
                     "type": "generic_greeting_response"
                 }
             
