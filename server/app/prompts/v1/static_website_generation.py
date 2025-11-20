@@ -220,7 +220,7 @@ IMAGE HANDLING:
   - HIGHEST PRIORITY: If Logo URL is a favicon and "Logo URL:" is present in the context, use it as the main logo with appropriate sizing
   * SECOND PRIORITY: Always check context for cloudinary or other CDN links for logo images
   * FALLBACK: Use generic placeholder logo with proper business name
-- MANDATORY fallback handling with onError for all images including logos
+- MANDATORY: Add onError handler to all images with context-appropriate fallback (never show broken image icons)
 - Use lazy loading with loading="lazy" attribute
 - Include descriptive alt text for accessibility
 - Implement responsive sizing with object-fit classes
