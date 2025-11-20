@@ -201,6 +201,8 @@ AVAILABLE LIBRARIES:
 - recharts for charts and graphs
 - shadcn/ui for prebuilt components
 
+BUTTON STANDARDS: Use h-11 px-6 (default) or h-14 px-8 (hero CTAs). Match button-input heights. Always include: flex items-center justify-center gap-2, focus:ring-4 focus:ring-blue-300/50, transition-all duration-200, shadow-md hover:shadow-lg for primary actions.
+
 IMAGE HANDLING:
 - CLOUDINARY PRIORITY: ALWAYS use Cloudinary images from context FIRST if available - these are project-specific and optimized
 - STRICT PLACEMENT RULE: Ensure correct image placement in correct context (hero images for hero section, product images for product cards, etc.)
