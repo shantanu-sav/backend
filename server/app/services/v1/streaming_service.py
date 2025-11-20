@@ -135,6 +135,7 @@ class StreamingService:
         chat_mode_content = ""  # Track chat mode content for JSON
         screenshot_service = ScreenshotService()  # Initialize screenshot service
         files_context = ""  # Load files context
+        is_generation_error = False  # Track if generation completed successfully
         logger.info(f"Stream: User ID {user_id} | Model: {model} | Project: {project_uid} | Chat: {ischat} | len(files): {len(files)}")
 
         # Load or create context memory - properly initialize with memory key
@@ -252,7 +253,7 @@ class StreamingService:
                         logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
                         # Neither WEB nor CHAT exists - get all phases at once
-                        context = memory_service.get_all_phases_memory(project_uid,workspace_id=workspace_id, user_id=user_id)
+                        context = memory_service.get_all_phases_memory_new(project_uid,workspace_id=workspace_id, user_id=user_id)
                         logger.info(f"🔄 Using all phases for {project_uid}")
 
                 except Exception as e:
@@ -368,6 +369,7 @@ class StreamingService:
             # Start generation in a background thread to avoid blocking the event loop
             generation_task = asyncio.create_task(asyncio.to_thread(_run_streaming))
             project_path = None
+            final_result = None  # Initialize to track artifacts
             
             # Heartbeat tracking for keep-alive
             last_heartbeat = time.time()
@@ -456,22 +458,43 @@ class StreamingService:
                                 }
                             }
                         else:
-                            logger.info("✅ Generation complete - get_final_result")
-                            # Implementation mode - generate and save files
+                            # Implementation mode - parse final result first
+                            logger.info("✅ Generation complete - parsing final result")
                             final_result = parser.get_final_result()
                             
-                            # Save artifact files to project folder (not streamed)
-                            files_saved = 0
-                            if final_result['artifact'] and project_uid:
-                                logger.info(f"💾 Saving Artifacts for {project_uid} {len(final_result['artifact'])} files")
-                                project_path, saved_files = await StreamingService._save_artifact_files(final_result['artifact'], project_uid)
-                                logger.info(f"💾 Saved artifacts to {project_path}")
-                                files_saved = len(final_result['artifact'])
-                            else:   
-                                logger.error(f"No artifacts to save for {project_uid}")
-                            # Send final completion event
-                            final_completion_event = parser.get_completion_event(project_uid, files_saved)
-                            final_completion_event["data"]["ischat"] = False
+                            # Check if artifacts were generated (more efficient than string search)
+                            if not final_result.get('artifact'):
+                                logger.info("✅ Generic response complete - no artifacts generated")
+                                final_completion_event = {
+                                    "event": "generic_completion",
+                                    "data": {
+                                        "message": "Generic response completed",
+                                        "response": ai_response_content,
+                                        "ischat": False,
+                                        "is_generic": True,
+                                        "project_uid": project_uid,
+                                        "files_saved": 0
+                                    }
+                                }
+                                yield f"data: {json.dumps(final_completion_event)}\n\n"
+                                return  # Exit early for generic responses
+                            else:
+                                # Artifacts found - save files
+                                logger.info(f"✅ Final result parsed - found {len(final_result['artifact'])} files")
+                                
+                                # Save artifact files to project folder (not streamed)
+                                files_saved = 0
+                                if project_uid:
+                                    logger.info(f"💾 Saving Artifacts for {project_uid}: {len(final_result['artifact'])} files")
+                                    project_path, saved_files = await StreamingService._save_artifact_files(final_result['artifact'], project_uid)
+                                    logger.info(f"💾 Saved artifacts to {project_path}")
+                                    files_saved = len(final_result['artifact'])
+                                else:   
+                                    logger.error(f"No project_uid provided for saving artifacts")
+                                
+                                # Send final completion event
+                                final_completion_event = parser.get_completion_event(project_uid, files_saved)
+                                final_completion_event["data"]["ischat"] = False
                         
                         yield f"data: {json.dumps(final_completion_event)}\n\n"
                         break
@@ -490,6 +513,7 @@ class StreamingService:
                             }
                         }
                         yield f"data: {json.dumps(error_event)}\n\n"
+                        is_generation_error = True
                         break
                         
                 except asyncio.TimeoutError as e:
@@ -536,6 +560,7 @@ class StreamingService:
                 }
             }
             yield f"data: {json.dumps(error_event)}\n\n"
+            is_generation_error = True
         
         finally:
             # Save chat history before cleanup with user prompt
@@ -545,11 +570,11 @@ class StreamingService:
             
             logger.info("🔚 Stream generation finished")
             
-            # Skip all deployment/preview logic in chat mode
-            if ischat:
+            # Skip all deployment/preview logic in chat mode or if no artifacts generated
+            if ischat or (final_result and not final_result.get('artifact') and not is_generation_error):
                 try:
                     logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
-                    memory_service.clear_conversation(project_uid=project_uid)
+                    # memory_service.clear_conversation(project_uid=project_uid)
                     logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
                 except Exception as e:
                     logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
