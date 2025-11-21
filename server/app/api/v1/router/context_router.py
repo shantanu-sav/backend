@@ -123,7 +123,11 @@ async def generate_website_context(
         # Determine if we should start a new job or just stream existing data
         should_enqueue_job = False
         
-        if existing_session is None:
+        # IMPORTANT: QA sessions always need to enqueue a new job to process answers
+        if isqa:
+            should_enqueue_job = True
+            logger.info(f"📝 QA session detected - enqueueing new job to process answers")
+        elif existing_session is None:
             # No session exists - create new and enqueue job
             should_enqueue_job = True
             logger.info(f"🆕 No existing session, creating new")
