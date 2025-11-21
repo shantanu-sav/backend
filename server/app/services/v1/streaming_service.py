@@ -17,6 +17,7 @@ from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.model_manager import ModelManager
 from app.utils.file_upload import FileUploadUtils
+from app.services.v1.ai_log_service import log_ai_api_call
 #deployment imports
 from deployment.deploy import ReactNodeDeployer
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
@@ -158,6 +159,12 @@ class StreamingService:
         screenshot_service = ScreenshotService()  # Initialize screenshot service
         files_context = ""  # Load files context
         is_generation_error = False  # Track if generation completed successfully
+        
+        # Track AI call metadata for logging
+        streaming_start_time = time.time()
+        input_token_count = 0
+        output_token_count = 0
+        
         logger.info(f"Stream: User ID {user_id} | Model: {model} | Project: {project_uid} | Chat: {ischat} | len(files): {len(files)}")
 
         # Load or create context memory - properly initialize with memory key
@@ -416,6 +423,29 @@ class StreamingService:
                                 yield f"data: {json.dumps(parser_event)}\n\n"
                     
                     elif event["type"] == "done":
+                        # Calculate streaming execution time
+                        streaming_execution_time = time.time() - streaming_start_time
+                        
+                        # Estimate token counts (rough estimation: ~4 chars per token)
+                        input_token_count = len(full_prompt) // 4
+                        output_token_count = len(ai_response_content) // 4
+                        
+                        # Log the AI streaming call
+                        if db and user_id:
+                            prompt_type = "chat_generation" if ischat else "website_generation"
+                            log_ai_api_call(
+                                db=db,
+                                user_id=user_id,
+                                ai_provider="claude",
+                                model="claude-sonnet-4",
+                                prompt_type=prompt_type,
+                                execution_seconds=streaming_execution_time,
+                                input_tokens=input_token_count,
+                                output_tokens=output_token_count,
+                                project_uid=project_uid
+                            )
+                            logger.info(f"📊 Logged AI streaming call: {input_token_count} input tokens, {output_token_count} output tokens, {streaming_execution_time:.2f}s")
+                        
                         # Save conversation to appropriate phase based on mode
                         logger.info("✅ Generation done - finalizing")
                         if project_uid and ai_response_content.strip():
