@@ -107,49 +107,96 @@ async def publish_to_production(
         
         # Step 3: Deploy to Vercel using deploy_vercel_project
         vercel_project_name = f"{GITHUB_REPO_PREFIX}{project_uid}"
+        # branch_tracking_result = vercel_deployer.add_branch_tracking(
+        #         project_name=vercel_project_name,
+        #         branch_name="main"
+        #     )
+        # logger.info(f"Branch tracking added for main branch in project {vercel_project_name}: {branch_tracking_result}")
+        
+        
+        # try:
+        #     branch_tracking_result = vercel_deployer.add_branch_tracking(
+        #         project_name=vercel_project_name,
+        #         branch_name="main"
+        #     )
+        #     logger.info(f"Branch tracking added for main branch in project {vercel_project_name}: {branch_tracking_result}")
+        #     # Get repo_id from Vercel project
+        #     logger.info(f"Retrieving git info for Vercel project {vercel_project_name}")
+        #     git_info = vercel_deployer.get_project_git_info(vercel_project_name)
+        #     logger.info(f"Retrieved git info for project {project_uid}: {git_info}")    
+        #     if not git_info or not git_info.get("repoId"):
+        #         logger.error(f"Could not get repo_id for project {project_uid}")
+        #         raise HTTPException(
+        #             status_code=500,
+        #             detail="GitHub repository not linked to Vercel project. Please link the repository first."
+        #         )
+            
+        #     repo_id = git_info.get("repoId")
+        #     logger.info(f"Deploying to Vercel with repo_id: {repo_id}")
+            
+        #     # Get commit SHA from merge result to ensure exact version deployment
+        #     commit_sha = merge_result.get("commit_sha") or merge_result.get("commit_hash")
+        #     logger.info(f"Deploying commit SHA: {commit_sha}")
+            
+        #     # Deploy using deploy_vercel_project with commit SHA
+        #     result = vercel_deployer.deploy_vercel_project(
+        #         project_name=vercel_project_name,
+        #         repo_id=repo_id,
+        #         branch="main",
+        #         commit_sha=commit_sha  # Ensure exact commit is deployed
+        #     )
+            
+        #     logger.info(f"Vercel deployment created for project {project_uid}: deployment_id={result.get('deployment_id')}")
+            
+        #     # Wait for deployment to complete
+        #     deployment_id = result.get("deployment_id")
+        #     if deployment_id:
+        #         logger.info(f"Waiting for deployment {deployment_id} to complete...")
+        #         deployment_status_result = vercel_deployer.wait_for_deployment(deployment_id, timeout=600)
+        #         deployment_status = deployment_status_result.get("status")
+        #         deployment_url = deployment_status_result.get("url")
+        #     else:
+        #         raise HTTPException(
+        #             status_code=500,
+        #             detail="Deployment created but no deployment ID returned"
+        #         )
+            
+        # except HTTPException:
+        #     raise
+        # except Exception as deploy_error:
+        #     logger.error(f"Vercel deployment failed for project {project_uid}: {str(deploy_error)}")
+        #     raise HTTPException(
+        #         status_code=500,
+        #         detail=f"Vercel deployment failed: {str(deploy_error)}"
+        #     )
+        
+        # # Step 4: Validate deployment result
+        # if not deployment_status:
+        #     raise HTTPException(
+        #         status_code=500,
+        #         detail="Invalid deployment result: missing status"
+        #     )
+        
         
         try:
-            branch_tracking_result = vercel_deployer.add_branch_tracking(
-                project_name=vercel_project_name,
-                branch_name="main"
-            )
-            logger.info(f"Branch tracking added for main branch in project {vercel_project_name}: {branch_tracking_result}")
-            # Get repo_id from Vercel project
-            logger.info(f"Retrieving git info for Vercel project {vercel_project_name}")
-            git_info = vercel_deployer.get_project_git_info(vercel_project_name)
-            logger.info(f"Retrieved git info for project {project_uid}: {git_info}")    
-            if not git_info or not git_info.get("repoId"):
-                logger.error(f"Could not get repo_id for project {project_uid}")
+            deployment_info = vercel_deployer.get_latest_production_deployment(vercel_project_name)
+            
+            if not deployment_info.get("success"):
+                logger.error(f"No production deployment found for project {project_uid}")
                 raise HTTPException(
-                    status_code=500,
-                    detail="GitHub repository not linked to Vercel project. Please link the repository first."
+                    status_code=404,
+                    detail=f"No production deployment found: {deployment_info.get('error')}"
                 )
             
-            repo_id = git_info.get("repoId")
-            logger.info(f"Deploying to Vercel with repo_id: {repo_id}")
+            deployment_url = deployment_info.get("url")
+            deployment_status = deployment_info.get("state")
+            logger.info(f"deployment_status:-{deployment_status}- deployment_url:-{deployment_url}-")
+            deployment_id = deployment_info.get("id")
             
-            # Deploy using deploy_vercel_project
-            result = vercel_deployer.deploy_vercel_project(
-                project_name=vercel_project_name,
-                repo_id=repo_id,
-                branch="main"
-            )
-            
-            logger.info(f"Vercel deployment created for project {project_uid}: deployment_id={result.get('deployment_id')}")
-            
-            # Wait for deployment to complete
-            deployment_id = result.get("deployment_id")
-            if deployment_id:
-                logger.info(f"Waiting for deployment {deployment_id} to complete...")
-                deployment_status_result = vercel_deployer.wait_for_deployment(deployment_id, timeout=600)
-                deployment_status = deployment_status_result.get("status")
-                deployment_url = deployment_status_result.get("url")
-            else:
-                raise HTTPException(
-                    status_code=500,
-                    detail="Deployment created but no deployment ID returned"
-                )
-            
+            # Ensure https:// prefix
+            if deployment_url and not deployment_url.startswith("http"):
+                deployment_url = f"https://{deployment_url}"
+                
         except HTTPException:
             raise
         except Exception as deploy_error:
@@ -158,14 +205,6 @@ async def publish_to_production(
                 status_code=500,
                 detail=f"Vercel deployment failed: {str(deploy_error)}"
             )
-        
-        # Step 4: Validate deployment result
-        if not deployment_status:
-            raise HTTPException(
-                status_code=500,
-                detail="Invalid deployment result: missing status"
-            )
-        
         # Step 5: Handle domain management based on deployment type
         domain_info = None
         final_url = deployment_url  # Default to Vercel deployment URL

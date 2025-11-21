@@ -250,12 +250,22 @@ class GitHubService:
                 origin = repo.create_remote('origin', remote_url)
                 logger.info(f"📝 Added remote origin for {repo_name}")
             
-            # Create and push development branch only
+            # Create and push branches
             try:
                 branches_pushed = []
                 current_branch = repo.active_branch.name
                 
-                # Ensure main branch exists
+                # Check if main branch exists on remote (to detect first push)
+                is_first_push = False
+                try:
+                    origin.fetch()
+                    remote_branches = [ref.name for ref in origin.refs]
+                    is_first_push = 'origin/main' not in remote_branches
+                except:
+                    # If fetch fails, assume it's first push
+                    is_first_push = True
+                
+                # Ensure main branch exists locally
                 if 'main' not in [head.name for head in repo.heads]:
                     # Create main branch from current HEAD
                     main_branch = repo.create_head('main')
@@ -273,7 +283,13 @@ class GitHubService:
                     repo.index.commit(f"Auto-commit before GitHub push - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
                     logger.info(f"✅ Committed local changes")
                 
-                # Push development branch to GitHub
+                # Push main branch only on first push
+                if is_first_push:
+                    origin.push(refspec="main:main", force=True)
+                    branches_pushed.append('main')
+                    logger.info(f"📤 Pushed main branch (first push)")
+                
+                # Always push development branch
                 origin.push(refspec="development:development", force=True)
                 branches_pushed.append('development')
                 
