@@ -273,7 +273,7 @@ class ContextService:
             # Generate AI domains from user prompt
             try:
                 domain_prompt = get_ai_domains_prompt(user_prompt)
-                ai_domains_raw = self.model_manager.query_model_question(
+                ai_domains_raw, domains_metadata = self.model_manager.query_model_question(
                     prompt=domain_prompt,
                     model_type="openai"
                 )
