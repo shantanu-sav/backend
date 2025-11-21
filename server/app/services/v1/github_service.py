@@ -261,7 +261,7 @@ class GitHubService:
                     origin.fetch()
                     remote_branches = [ref.name for ref in origin.refs]
                     is_first_push = 'origin/main' not in remote_branches
-                except:
+                except Exception:
                     # If fetch fails, assume it's first push
                     is_first_push = True
                 

@@ -1252,8 +1252,8 @@ class VercelDeployer:
                 # Disable preview deployments for the newly created project
                 try:
                     logger.info(f"🔒 Disabling automatic preview deployments for project {project_name}")
-                    disabel_result = self.disable_preview_deployments(project_name, deployment_disable=True)
-                    logger.info(f"Disable Result: {disabel_result}")
+                    disable_result = self.disable_preview_deployments(project_name, deployment_disable=True)
+                    logger.info(f"Disable Result: {disable_result}")
                     logger.info(f"✅ Preview deployments disabled successfully for {project_name}")
                 except Exception as e:
                     logger.warning(f"⚠️ Could not disable preview deployments: {e}")
@@ -1751,6 +1751,15 @@ class VercelDeployer:
     def disable_preview_deployments(self, project_name: str, deployment_disable: bool) -> Dict:
         """
         Enable or disable preview deployments for a Vercel project.
+        Args:
+            project_name: Name of the Vercel project.
+            deployment_disable: If True, disables preview deployments; if False, enables them.
+        
+        Returns:
+            Response data from the Vercel API.
+        
+        Raises:
+            VercelAPIError: If updating preview deployments fails.
         """
         try:
             # Update preview deployment setting
