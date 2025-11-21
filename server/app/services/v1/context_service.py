@@ -1,6 +1,7 @@
 import uuid
 import re
 from app.schemas.v1.project import ProjectUpdate
+from app.schemas.v1.session import SessionStatus
 from app.utils.model_manager import ModelManager
 from app.prompts.v1.question_prompt import question_prompt
 from app.prompts.v1.web_search import web_search
@@ -514,6 +515,12 @@ class ContextService:
                         logger.info(f"ℹ️ No new events to replay after {last_event_id} for {session_id}")
                 except Exception as e:
                     logger.error(f"Replay error: {e}")
+                
+                # Check if session is already complete after replay
+                session = await SessionService.get_session(session_id)
+                if session and session.status in [SessionStatus.COMPLETED, SessionStatus.FAILED, SessionStatus.STOPPED]:
+                    logger.info(f"🏁 Session {session_id} is in terminal state: {session.status.value} - exiting stream")
+                    return
             
             # Subscribe to live events
             pubsub = redis.pubsub()
