@@ -64,8 +64,9 @@ def get_all_checkpoints_with_defaults(actual_checkpoints: dict) -> dict:
             phase_data = actual_checkpoints[phase]
             for checkpoint_name, checkpoint_data in phase_data.items():
                 if checkpoint_name != "last_updated" and isinstance(checkpoint_data, dict):
-                    # Overlay actual checkpoint data
-                    default_structure[phase][checkpoint_name] = checkpoint_data
+                    # Overlay actual checkpoint data, but exclude db_ref from response
+                    cleaned_checkpoint = {k: v for k, v in checkpoint_data.items() if k != "db_ref"}
+                    default_structure[phase][checkpoint_name] = cleaned_checkpoint
     
     return default_structure
 
