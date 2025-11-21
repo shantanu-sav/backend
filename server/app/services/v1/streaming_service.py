@@ -214,11 +214,15 @@ class StreamingService:
                         replay_count = 0
                         batch = []
                         batch_size = 10  # Send events in batches of 10 for faster delivery
+                        last_event_type = None  # Track last event type to detect completion
                         
                         for event_id, event_data in events:
                             try:
+                                event_type = event_data["type"]
+                                last_event_type = event_type  # Track the last event
+                                
                                 sse_event = {
-                                    "event": event_data["type"],
+                                    "event": event_type,
                                     "data": event_data["data"]
                                 }
                                 
@@ -247,6 +251,11 @@ class StreamingService:
                             yield "".join(batch)
                         
                         logger.info(f"✅ Replayed ALL {replay_count} events for session {project_uid}")
+                        
+                        # Check if last event was terminal - if so, exit without subscribing to Pub/Sub
+                        if last_event_type in ["complete"]:
+                            logger.info(f"🏁 Terminal event '{last_event_type}' found in replay - stream complete, exiting")
+                            return
                     else:
                         logger.info(f"ℹ️ No events to replay for session {project_uid}")
                 else:
