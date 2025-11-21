@@ -1128,37 +1128,6 @@ class VercelDeployer:
             return projects
         except Exception as e:
             raise VercelAPIError(f"Failed to list projects: {e}")
-
-    # def deploy_vercel_project(self, project_name, repo_id, branch, commit_sha=None):
-    #     """
-    #     Deploy a Vercel project by project name, repository ID, and branch.
-        
-    #     Args:
-    #         project_name: Name of the Vercel project
-    #         repo_id: Repository ID linked to the project
-    #         branch: Git branch to deploy
-    #         commit_sha: Optional specific commit SHA to deploy (ensures exact version)"""
-    #     git_source = {
-    #         "type": "github",   # or "gitlab" / "bitbucket"
-    #         "repoId": repo_id,  # must be URL-encoded (e.g. "myuser%2Fmyrepo")
-    #         "ref": branch
-    #     }
-        
-    #     # Add commit SHA if provided to ensure exact version is deployed
-    #     if commit_sha:
-    #         git_source["sha"] = commit_sha
-            
-    #     payload = {
-    #             "name": project_name,
-    #             "target": "production",
-    #             "gitSource": git_source
-    #         }
-
-    #     response = self._make_request("POST", f"/v13/deployments", payload)
-    #     deployment_id = response.get("id")
-    #     deployment_url = response.get("url")
-    #     return {"deployment_id": deployment_id, "deployment_url": deployment_url}
-
             
     def deploy(
         self,
