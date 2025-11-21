@@ -768,7 +768,7 @@ class ProjectService:
         try:
             model_manager = ModelManager()
             domain_prompt = get_ai_domains_prompt(prompt)
-            ai_domains_raw = model_manager.query_model_question(
+            ai_domains_raw, domains_metadata = model_manager.query_model_question(
                 prompt=domain_prompt,
                 model_type="openai"
             )
