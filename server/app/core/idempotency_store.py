@@ -126,8 +126,9 @@ class IdempotencyStore:
             - "completed": Request was processed, return cached response
         """
         try:
-            redis = await self.redis_client.get_client()
-            cached_data = await redis.get(idempotency_key)
+            if not self.redis_client._redis:
+                await self.redis_client.initialize()
+            cached_data = await self.redis_client._redis.get(idempotency_key)
             
             if cached_data:
                 parsed = json.loads(cached_data)
@@ -163,7 +164,8 @@ class IdempotencyStore:
             return False
         
         try:
-            redis = await self.redis_client.get_client()
+            if not self.redis_client._redis:
+                await self.redis_client.initialize()
             
             in_progress_data = {
                 "state": "in_progress",
@@ -171,7 +173,7 @@ class IdempotencyStore:
                 "message": "Operation currently executing"
             }
             
-            await redis.setex(
+            await self.redis_client._redis.setex(
                 idempotency_key,
                 self.in_progress_ttl,
                 json.dumps(in_progress_data)
@@ -208,7 +210,9 @@ class IdempotencyStore:
             return False
         
         try:
-            redis = await self.redis_client.get_client()
+            if not self.redis_client._redis:
+                await self.redis_client.initialize()
+            redis = self.redis_client._redis
             
             # Determine TTL based on success/failure
             is_success = 200 <= status_code < 300
@@ -255,8 +259,9 @@ class IdempotencyStore:
             return False
         
         try:
-            redis = await self.redis_client.get_client()
-            deleted = await redis.delete(idempotency_key)
+            if not self.redis_client._redis:
+                await self.redis_client.initialize()
+            deleted = await self.redis_client._redis.delete(idempotency_key)
             
             if deleted:
                 logger.debug(f"🗑️ Deleted cached response: {idempotency_key}")
@@ -281,7 +286,9 @@ class IdempotencyStore:
             }
         
         try:
-            redis = await self.redis_client.get_client()
+            if not self.redis_client._redis:
+                await self.redis_client.initialize()
+            redis = self.redis_client._redis
             
             # Count keys by pattern (may be slow on large datasets)
             all_keys = await redis.keys("idempotency:*")

@@ -18,6 +18,7 @@ from app.utils.resume_helper import resume_from_checkpoint
 from app.services.v1.streaming_operations import streaming_operations
 from app.services.v1.job_service import JobService
 from app.models.job import JobType
+from arq.connections import RedisSettings
 
 logger = logging.getLogger(__name__)
 
@@ -561,7 +562,6 @@ class WorkerSettings:
 def get_redis_settings():
     """Get Redis settings from environment"""
     import os
-    from arq.connections import RedisSettings
     
     redis_host = os.getenv("REDIS_HOST", "redis")
     redis_port = int(os.getenv("REDIS_PORT", "6379"))
