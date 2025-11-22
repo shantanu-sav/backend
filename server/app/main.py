@@ -34,6 +34,8 @@ from .core.exceptions import (
 )
 from .core.constants import PRODUCTION_ENV
 from .middleware.request_id import RequestIDMiddleware, LoggingContextFilter
+from .middleware.idempotency import IdempotencyMiddleware
+from .core.redis_client import RedisClient
 import logging
 import uvicorn
 import os
@@ -70,9 +72,14 @@ app = FastAPI(
 os.makedirs("app/static", exist_ok=True)
 app.mount("/preview", StaticFiles(directory="app/static", html=True), name="preview")
 
-# Add middleware
+# Add middleware (order matters: first added = outermost = executed first)
+# 1. Request ID tracking (outermost - adds request_id to all logs)
 app.add_middleware(RequestIDMiddleware)
 
+# 2. Idempotency middleware (before business logic, after request tracking)
+app.add_middleware(IdempotencyMiddleware)
+
+# 3. CORS (allow cross-origin requests)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -127,6 +134,15 @@ async def startup():
         logger.info("📖 Docs: DISABLED")
     else:
         logger.info("📖 Docs: ENABLED")
+    
+    # Initialize Redis for idempotency and caching
+    try:
+        redis_client = RedisClient()
+        await redis_client.initialize()
+        logger.info("✅ Redis initialized successfully (idempotency enabled)")
+    except Exception as e:
+        logger.warning(f"⚠️ Redis initialization failed (idempotency will degrade gracefully): {e}")
+        # Don't fail startup for Redis issues - idempotency will gracefully degrade
     
     # Initialize database
     try:
