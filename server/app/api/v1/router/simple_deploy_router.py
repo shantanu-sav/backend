@@ -19,6 +19,7 @@ from app.core.constants import GITHUB_REPO_PREFIX
 from pydantic import BaseModel
 from typing import Optional
 from app.schemas.v1.domain import PublishRequest
+import time
 
 # Use existing deployer and GitHub service
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
@@ -106,6 +107,10 @@ async def publish_to_production(
         logger.info(f"✅ GitHub API merge successful for project {project_uid}")
         
         vercel_project_name = f"{GITHUB_REPO_PREFIX}{project_uid}"
+        
+        # Wait for Vercel to detect the new commit and start deployment
+        logger.info("⏳ Waiting 15 seconds for Vercel to detect new commit and get into ready state...")
+        time.sleep(15)
         
         # step 3: Get the latest production deployment info from Vercel
         try:
