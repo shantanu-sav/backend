@@ -105,6 +105,3 @@ async def execute_checkpoint_with_retry(
             # Wait before retry (configurable delay)
             logger.info(f"🔄 Waiting {retry_delay} seconds before retrying {checkpoint_name}...")
             await asyncio.sleep(retry_delay)
-
-
-            await asyncio.sleep(3)

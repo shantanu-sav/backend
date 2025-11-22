@@ -29,7 +29,6 @@ from app.prompts.v1.static_website_generation import StaticPromptHandler
 
 # import service
 from app.services.v1.session_service import SessionService
-from app.schemas.v1.session import CheckpointStatus, SessionStatus
 from .memory_service import memory_service
 from .stream_parser_service import StreamingContentParser
 from .memory_service import MemoryPhase
