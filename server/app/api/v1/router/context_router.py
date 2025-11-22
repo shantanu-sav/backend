@@ -161,6 +161,7 @@ async def generate_website_context(
                 workspace_id=workspace_id,
                 isqa=isqa,
                 questions=questions,
+                db=db,
                 _queue_name="arq:context"  # Route to context worker queue
             )
             logger.info(f"✅ Enqueued context job {job.job_id} for {project_uid}")

@@ -20,6 +20,23 @@ import time
 logger = logging.getLogger(__name__)
 
 
+class ModelCallResult:
+    """Container for model call results including metadata"""
+    def __init__(
+        self, 
+        content: str, 
+        execution_time: float,
+        input_tokens: Optional[int] = None,
+        output_tokens: Optional[int] = None,
+        model_name: str = ""
+    ):
+        self.content = content
+        self.execution_time = execution_time
+        self.input_tokens = input_tokens
+        self.output_tokens = output_tokens
+        self.model_name = model_name
+
+
 class BaseProvider(ABC):
     """Abstract base class for AI model providers."""
 
@@ -29,8 +46,8 @@ class BaseProvider(ABC):
         pass
 
     @abstractmethod
-    def generate(self, prompt: str) -> str:
-        """Generate content using the provider."""
+    def generate(self, prompt: str) -> ModelCallResult:
+        """Generate content using the provider and return result with metadata."""
         pass
 
 
@@ -58,7 +75,7 @@ class OpenAIProvider(BaseProvider):
             self.api_key and self.api_key != "your_openai_api_key_here" and self.model
         )
 
-    def generate(self, prompt: str) -> str:
+    def generate(self, prompt: str) -> ModelCallResult:
         if not self.model:
             raise Exception("OpenAI model not initialized")
 
@@ -69,15 +86,25 @@ class OpenAIProvider(BaseProvider):
 
         response = self.model.invoke(messages)
         end_time = time.time()
+        execution_time = end_time - start_time
 
         usage = getattr(response, "usage_metadata", {})
+        input_tokens = usage.get('input_tokens', 0)
+        output_tokens = usage.get('output_tokens', 0)
+        
         logger.info(
-            f"OpenAI - Time taken: {end_time - start_time:.2f}s, "
-            f"Input tokens: {usage.get('input_tokens', 'N/A')}, "
-            f"Output tokens: {usage.get('output_tokens', 'N/A')}"
+            f"OpenAI - Time taken: {execution_time:.2f}s, "
+            f"Input tokens: {input_tokens}, "
+            f"Output tokens: {output_tokens}"
         )
 
-        return str(response.content)
+        return ModelCallResult(
+            content=str(response.content),
+            execution_time=execution_time,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            model_name="gpt-4.1"
+        )
 
 
 class ClaudeProvider(BaseProvider):
@@ -105,7 +132,7 @@ class ClaudeProvider(BaseProvider):
             and self.model
         )
 
-    def generate(self, prompt: str) -> str:
+    def generate(self, prompt: str) -> ModelCallResult:
         if not self.model:
             raise Exception("Claude model not initialized")
 
@@ -119,15 +146,25 @@ class ClaudeProvider(BaseProvider):
 
         response = self.model.invoke(messages)
         end_time = time.time()
+        execution_time = end_time - start_time
 
         usage = getattr(response, "usage_metadata", {})
+        input_tokens = usage.get('input_tokens', 0)
+        output_tokens = usage.get('output_tokens', 0)
+        
         logger.info(
-            f"Claude - Time taken: {end_time - start_time:.2f}s, "
-            f"Input tokens: {usage.get('input_tokens', 'N/A')}, "
-            f"Output tokens: {usage.get('output_tokens', 'N/A')}"
+            f"Claude - Time taken: {execution_time:.2f}s, "
+            f"Input tokens: {input_tokens}, "
+            f"Output tokens: {output_tokens}"
         )
 
-        return str(response.content)
+        return ModelCallResult(
+            content=str(response.content),
+            execution_time=execution_time,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            model_name="claude-sonnet-4-20250514"
+        )
 
 
 class ModelManager:
@@ -162,8 +199,8 @@ class ModelManager:
             name for name, provider in self.providers.items() if provider.is_available()
         ]
 
-    def generate_content(self, prompt: str, model_type: str = "claude") -> str:
-        """Generate content using specified model."""
+    def generate_content(self, prompt: str, model_type: str = "claude") -> Tuple[str, Optional[Dict]]:
+        """Generate content using specified model and return content with metadata."""
         if model_type not in self.providers:
             raise ValueError(f"Unknown model type: {model_type}")
 
@@ -183,15 +220,24 @@ class ModelManager:
 
             full_prompt = "\n".join([msg.content for msg in formatted_prompt])
 
-            content = provider.generate(full_prompt)
+            result = provider.generate(full_prompt)
             logger.info(f"Successfully generated content with {model_type}")
-            return self._clean_response(content)
+            
+            metadata = {
+                "execution_time": result.execution_time,
+                "input_tokens": result.input_tokens,
+                "output_tokens": result.output_tokens,
+                "model_name": result.model_name,
+                "provider": model_type
+            }
+            
+            return self._clean_response(result.content), metadata
         except Exception as e:
             logger.error(f"Error generating content with {model_type}: {str(e)}")
             raise Exception(f"Error generating content with {model_type}: {str(e)}")
 
-    def generate_with_fallback(self, prompt: str, preferred_model: str = "openai") -> Tuple[str, str]:
-        """Generate content with fallback to other available models."""
+    def generate_with_fallback(self, prompt: str, preferred_model: str = "openai") -> Tuple[str, str, Optional[Dict]]:
+        """Generate content with fallback to other available models. Returns (content, model_used, metadata)."""
         available_models = self.get_available_models()
         
         if not available_models:
@@ -200,16 +246,16 @@ class ModelManager:
         # Try preferred model first
         if preferred_model in available_models:
             try:
-                content = self.generate_content(prompt, preferred_model)
-                return content, preferred_model
+                content, metadata = self.generate_content(prompt, preferred_model)
+                return content, preferred_model, metadata
             except Exception as e:
                 logger.warning(f"Preferred model {preferred_model} failed: {e}")
 
         # Use OpenAI as the first fallback if available
         if 'openai' in available_models and 'openai' != preferred_model:
             try:
-                content = self.generate_content(prompt, 'openai')
-                return content, 'openai'
+                content, metadata = self.generate_content(prompt, 'openai')
+                return content, 'openai', metadata
             except Exception as e:
                 logger.warning(f"OpenAI fallback failed: {e}")
 
@@ -217,16 +263,16 @@ class ModelManager:
         for model in available_models:
             if model != preferred_model and model != 'openai':
                 try:
-                    content = self.generate_content(prompt, model)
-                    return content, model
+                    content, metadata = self.generate_content(prompt, model)
+                    return content, model, metadata
                 except Exception as e:
                     logger.warning(f"Model {model} failed: {e}")
                     continue
 
         raise Exception("All available models failed to generate content")
 
-    def query_model_question(self, prompt: str, model_type: str = "openai") -> str:
-        """Direct query to model instance without web search - for question generation with fallback."""
+    def query_model_question(self, prompt: str, model_type: str = "openai") -> Tuple[str, Optional[Dict]]:
+        """Direct query to model instance without web search - for question generation with fallback. Returns (content, metadata)."""
         if model_type not in self.providers:
             raise ValueError(f"Unknown model type: {model_type}")
 
@@ -240,17 +286,21 @@ class ModelManager:
         try:
             logger.info(f"Querying {model_type} model directly for questions")
             
-            if model_type == "openai":
-                messages = [HumanMessage(content=prompt)]
-                response = provider.model.invoke(messages)
-                return str(response.content)
-            elif model_type == "claude":
-                messages = [HumanMessage(content=prompt)]
-                response = provider.model.invoke(messages)
-                return str(response.content)
-            else:
-                # Fallback to provider's generate method
-                return provider.generate(prompt)
+            start_time = time.time()
+            messages = [HumanMessage(content=prompt)]
+            response = provider.model.invoke(messages)
+            end_time = time.time()
+            
+            usage = getattr(response, "usage_metadata", {})
+            metadata = {
+                "execution_time": end_time - start_time,
+                "input_tokens": usage.get('input_tokens', 0),
+                "output_tokens": usage.get('output_tokens', 0),
+                "model_name": "gpt-4.1" if model_type == "openai" else "claude-sonnet-4",
+                "provider": model_type
+            }
+            
+            return str(response.content), metadata
                 
         except Exception as e:
             logger.error(f"Error querying {model_type} model for questions: {str(e)}")
@@ -260,17 +310,29 @@ class ModelManager:
                 try:
                     logger.info("Falling back to Claude for question generation")
                     claude_provider = self.providers["claude"]
+                    start_time = time.time()
                     messages = [HumanMessage(content=prompt)]
                     response = claude_provider.model.invoke(messages)
-                    return str(response.content)
+                    end_time = time.time()
+                    
+                    usage = getattr(response, "usage_metadata", {})
+                    metadata = {
+                        "execution_time": end_time - start_time,
+                        "input_tokens": usage.get('input_tokens', 0),
+                        "output_tokens": usage.get('output_tokens', 0),
+                        "model_name": "claude-sonnet-4",
+                        "provider": "claude"
+                    }
+                    
+                    return str(response.content), metadata
                 except Exception as claude_error:
                     logger.error(f"Claude fallback also failed: {claude_error}")
                     raise Exception(f"Both OpenAI and Claude failed for question generation: {str(e)}")
             
             raise Exception(f"Error querying {model_type} model for questions: {str(e)}")
 
-    def query_model(self, prompt: str, model_type: str = "openai") -> str:
-        """Direct query to OpenAI model with web search capabilities."""
+    def query_model(self, prompt: str, model_type: str = "openai") -> Tuple[str, Optional[Dict]]:
+        """Direct query to OpenAI model with web search capabilities. Returns (content, metadata)."""
         # Force use of OpenAI only for query_model
         if model_type != "openai":
             logger.warning(f"query_model only supports OpenAI, switching from {model_type} to openai")
@@ -289,6 +351,8 @@ class ModelManager:
         try:
             logger.info(f"Querying {model_type} model with native web search")
             time.sleep(10)
+            
+            start_time = time.time()
             # Create OpenAI model with native web search tools
             web_search_model = ChatOpenAI(
                 model="gpt-5",
@@ -300,16 +364,39 @@ class ModelManager:
             
             messages = [HumanMessage(content=prompt)]
             response = web_search_model.invoke(messages)
-            return str(response.content)
+            end_time = time.time()
+            
+            usage = getattr(response, "usage_metadata", {})
+            metadata = {
+                "execution_time": end_time - start_time,
+                "input_tokens": usage.get('input_tokens', 0),
+                "output_tokens": usage.get('output_tokens', 0),
+                "model_name": "gpt-5",
+                "provider": model_type
+            }
+            
+            return str(response.content), metadata
                 
         except Exception as e:
             logger.error(f"Error querying {model_type} model with web search: {str(e)}")
             # Fallback to regular model without web search
             try:
                 logger.info("Falling back to regular model without web search")
+                start_time = time.time()
                 messages = [HumanMessage(content=prompt)]
                 response = provider.model.invoke(messages)
-                return str(response.content)
+                end_time = time.time()
+                
+                usage = getattr(response, "usage_metadata", {})
+                metadata = {
+                    "execution_time": end_time - start_time,
+                    "input_tokens": usage.get('input_tokens', 0),
+                    "output_tokens": usage.get('output_tokens', 0),
+                    "model_name": "gpt-4.1",
+                    "provider": model_type
+                }
+                
+                return str(response.content), metadata
             except Exception as fallback_error:
                 logger.error(f"Fallback also failed: {fallback_error}")
                 raise Exception(f"Error querying {model_type} model: {str(e)}")
