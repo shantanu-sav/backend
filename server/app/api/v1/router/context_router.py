@@ -150,16 +150,6 @@ async def generate_website_context(
         
         # Create session and enqueue job only if needed
         if should_enqueue_job:
-            session_create = SessionCreate(
-                project_uid=project_uid,  # Store actual project_uid
-                user_id=user_id,
-                workspace_id=workspace_id,
-                prompt=request.prompt.strip() if not isqa else "QA Session",
-                is_chat=False,
-                session_id=session_id  # Use custom session_id for Redis key
-            )
-            await SessionService.create_session(session_create)
-            
             # Enqueue background job to context queue
             arq_pool = await get_arq_pool()
             job = await arq_pool.enqueue_job(
@@ -174,6 +164,17 @@ async def generate_website_context(
                 _queue_name="arq:context"  # Route to context worker queue
             )
             logger.info(f"✅ Enqueued context job {job.job_id} for {project_uid}")
+            
+            # Create session with job_id for tracking
+            session_create = SessionCreate(
+                project_uid=project_uid,  # Store actual project_uid
+                user_id=user_id,
+                workspace_id=workspace_id,
+                prompt=request.prompt.strip() if not isqa else "QA Session",
+                is_chat=False,
+                session_id=session_id  # Use custom session_id for Redis key
+            )
+            await SessionService.create_session(session_create, job_id=job.job_id)
         
         # Return streaming response (will replay from last_event_id if provided)
         return StreamingResponse(

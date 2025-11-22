@@ -4,6 +4,7 @@ Minimal job service for internal tracking of context and generation workers.
 from datetime import datetime
 from typing import Optional, Dict, Any
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 from app.models.job import Job, JobType, JobStatus, CheckpointStatus
 import logging
 
@@ -120,7 +121,7 @@ class JobService:
             job.current_checkpoint = checkpoint_name
             job.checkpoint_status = CheckpointStatus.RUNNING
             
-            # Add to history - create new list to trigger SQLAlchemy update
+            # Add to history - use append for O(1) efficiency
             checkpoint_entry = {
                 "checkpoint_name": checkpoint_name,
                 "status": "running",
@@ -130,13 +131,12 @@ class JobService:
             }
             
             if job.checkpoints_history is None:
-                job.checkpoints_history = [checkpoint_entry]
-            else:
-                # Create new list to ensure SQLAlchemy detects the change
-                job.checkpoints_history = list(job.checkpoints_history) + [checkpoint_entry]
+                job.checkpoints_history = []
+            
+            job.checkpoints_history.append(checkpoint_entry)
+            flag_modified(job, "checkpoints_history")  # Notify SQLAlchemy of change
             
             db.commit()
-            db.refresh(job)
             
             logger.debug(f"▶️  Checkpoint started: {job.id} - {checkpoint_name}")
             return job
@@ -172,34 +172,27 @@ class JobService:
             job.checkpoint_status = CheckpointStatus.COMPLETED
             job.completed_checkpoints = (job.completed_checkpoints or 0) + 1
             
-            # Update history - only modify the last checkpoint (O(1) operation)
+            # Update history - modify in place for efficiency
             if job.checkpoints_history and len(job.checkpoints_history) > 0:
-                # Create shallow copy of list for SQLAlchemy change detection
-                history = list(job.checkpoints_history)
-                last_checkpoint = history[-1]
+                last_checkpoint = job.checkpoints_history[-1]
                 
                 # Only update if it's actually running
                 if last_checkpoint.get("status") == "running":
-                    # Create new dict to avoid mutation issues
-                    completed_checkpoint = dict(last_checkpoint)
-                    completed_checkpoint["status"] = "completed"
-                    completed_checkpoint["completed_at"] = datetime.utcnow().isoformat()
+                    last_checkpoint["status"] = "completed"
+                    last_checkpoint["completed_at"] = datetime.utcnow().isoformat()
                     
                     # Calculate duration
-                    if completed_checkpoint.get("started_at"):
-                        started = datetime.fromisoformat(completed_checkpoint["started_at"])
+                    if last_checkpoint.get("started_at"):
+                        started = datetime.fromisoformat(last_checkpoint["started_at"])
                         duration_ms = int((datetime.utcnow() - started).total_seconds() * 1000)
-                        completed_checkpoint["duration_ms"] = duration_ms
+                        last_checkpoint["duration_ms"] = duration_ms
                     
                     if output:
-                        completed_checkpoint["output"] = output
+                        last_checkpoint["output"] = output
                     
-                    # Replace last item
-                    history[-1] = completed_checkpoint
-                    job.checkpoints_history = history
+                    flag_modified(job, "checkpoints_history")  # Notify SQLAlchemy of change
             
             db.commit()
-            db.refresh(job)
             
             logger.debug(f"✅ Checkpoint completed: {job.id} - {job.current_checkpoint}")
             return job
@@ -242,11 +235,9 @@ class JobService:
                 last_checkpoint["completed_at"] = datetime.utcnow().isoformat()
                 last_checkpoint["error"] = error_message
                 
-                # Trigger update
-                job.checkpoints_history = job.checkpoints_history.copy()
+                flag_modified(job, "checkpoints_history")  # Notify SQLAlchemy of change
             
             db.commit()
-            db.refresh(job)
             
             logger.warning(f"⚠️  Checkpoint failed: {job.id} - {job.current_checkpoint} - {error_message}")
             return job
