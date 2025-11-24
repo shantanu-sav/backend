@@ -622,6 +622,18 @@ class StreamingService:
                         prompt=summary_prompt,
                         model_type="openai"
                     )
+                    # Log the project summary generation AI call
+                    log_ai_api_call(
+                        db=db_session,
+                        user_id=user_id,
+                        ai_provider=summary_metadata.get("provider", "openai"),
+                        model=summary_metadata.get("model_name", "gpt-4.1"),
+                        prompt_type="project_summary_generation",
+                        execution_seconds=summary_metadata.get("execution_time", 0.0),
+                        input_tokens=summary_metadata.get("input_tokens"),
+                        output_tokens=summary_metadata.get("output_tokens"),
+                        project_uid=project_uid
+                    )
                     project_summary = project_summary.strip()
                     logger.info(f"✅ Generated project summary ({len(project_summary)} chars)")
                                         
