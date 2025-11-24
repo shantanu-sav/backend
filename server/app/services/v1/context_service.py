@@ -6,12 +6,16 @@ from app.prompts.v1.question_prompt import question_prompt
 from app.prompts.v1.web_search import web_search
 from app.prompts.v1.fallback_business_prompt import fallback_business_prompt
 from app.prompts.v1.ai_domains import get_ai_domains_prompt
+from app.prompts.v1.validation_prompt import validation_prompt
 from app.core.exceptions import AppException
 from app.services.v1.memory_service import memory_service, MemoryPhase
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
 import json
 import requests
 from .cloudinary_service import cloudinary_service
+from app.services.v1.ai_log_service import log_ai_api_call
+from sqlalchemy.orm import Session
+from typing import Optional
 from app.utils.context_utils import (
     replace_urls_with_cloudinary,
     extract_image_urls,
@@ -32,6 +36,7 @@ from app.services.v1.project_service import ProjectService
 # Configure basic logging to a file
 from .context_logging import *
 import logging
+import ast
 logger = get_logger(__name__)  # Use a module-specific logger
 logger.info("ContextService module loaded.")
 
@@ -44,10 +49,11 @@ class ContextService:
         user_prompt: str, 
         project_uid: str = None,
         project_id: int = None, 
-        user_id: str = None,
+        user_id: int = None,  # Changed to int for DB compatibility
         workspace_id: str = None,
         isqa: bool = False,
-        questions: str = None
+        questions: str = None,
+        db: Optional[Session] = None  # Add db session parameter
     ) -> dict:
         """Generate business context and follow-up questions"""
         try:           
@@ -72,14 +78,80 @@ class ContextService:
                 }
 
             
-            # Step 1: Generate business context
+            # Step 0: Validate and get response (combined in one prompt)
+            logger.info(f"Validating user prompt: '{user_prompt}'")
+            validation_formatted_prompt = validation_prompt.format(user_prompt=user_prompt)
+            validation_result, validation_metadata = self.model_manager.query_model(
+                prompt=validation_formatted_prompt,
+                model_type="openai"
+            )
+            logger.info(f"Validation/Response result: {validation_result}")
+            
+            # Log the validation AI API call
+            if db and user_id:
+                log_ai_api_call(
+                    db=db,
+                    user_id=user_id,
+                    ai_provider=validation_metadata.get("provider", "openai"),
+                    model=validation_metadata.get("model_name", "gpt-5"),
+                    prompt_type="validation",
+                    execution_seconds=validation_metadata.get("execution_time", 0.0),
+                    input_tokens=validation_metadata.get("input_tokens"),
+                    output_tokens=validation_metadata.get("output_tokens"),
+                    project_uid=project_uid
+                )
+            
+            # Check if it's a business processing signal or a generated response
+            if "PROCEED_WITH_BUSINESS_PROCESSING" in validation_result:
+                # Business request - continue with web search
+                logger.info(f"Business request detected - proceeding with web search")
+            else:
+                # Generic message - validation prompt already generated the response
+                logger.info(f"Generic message detected - returning generated response immediately")
+                
+                # Extract text from validation_result if it's a list of message objects
+                message_text = validation_result.strip()
+                try:
+                    # Try to parse if it's a JSON string representation of a list
+                    parsed_result = ast.literal_eval(validation_result)
+                    if isinstance(parsed_result, list) and len(parsed_result) > 0:
+                        if isinstance(parsed_result[0], dict) and 'text' in parsed_result[0]:
+                            message_text = parsed_result[0]['text']
+                except:
+                    # If parsing fails, use the original text
+                    pass
+                
+                return {
+                    "success": True,
+                    "project_uid": project_uid,
+                    "questions": {"follow_up_questions": []},
+                    "message": message_text,
+                    "type": "generic_greeting_response"
+                }
+            
+            # Step 1: Generate business context (only if validation passed)
+            logger.info(f"Business request validated - proceeding with web search")
             formatted_prompt = web_search.format(user_prompt=user_prompt)
-            generated_content = self.model_manager.query_model(
+            generated_content, metadata = self.model_manager.query_model(
                 prompt=formatted_prompt,
                 model_type="openai"
             )
             logger.info(f"Prompt: {formatted_prompt}")
             logger.info(f"Generated Content: {generated_content}")
+            
+            # Log the AI API call
+            if db and user_id:
+                log_ai_api_call(
+                    db=db,
+                    user_id=user_id,
+                    ai_provider=metadata.get("provider", "openai"),
+                    model=metadata.get("model_name", "gpt-5"),
+                    prompt_type="business_context_generation",
+                    execution_seconds=metadata.get("execution_time", 0.0),
+                    input_tokens=metadata.get("input_tokens"),
+                    output_tokens=metadata.get("output_tokens"),
+                    project_uid=project_uid
+                )
 
             # Check if no business data was found
             if (("No official data available online" in generated_content or 
@@ -93,8 +165,23 @@ class ContextService:
                 # Use OpenAI provider directly
                 openai_provider = self.model_manager.providers.get("openai")
                 if openai_provider and openai_provider.is_available():
-                    generated_content = openai_provider.generate(formatted_fallback_prompt)
+                    fallback_result = openai_provider.generate(formatted_fallback_prompt)
+                    generated_content = fallback_result.content
                     logger.info(f"Fallback Generated Content: {generated_content}")
+                    
+                    # Log the fallback AI call
+                    if db and user_id:
+                        log_ai_api_call(
+                            db=db,
+                            user_id=user_id,
+                            ai_provider="openai",
+                            model=fallback_result.model_name,
+                            prompt_type="business_context_generation",
+                            execution_seconds=fallback_result.execution_time,
+                            input_tokens=fallback_result.input_tokens,
+                            output_tokens=fallback_result.output_tokens,
+                            project_uid=project_uid
+                        )
                 else:
                     logger.error("OpenAI provider not available for fallback")
                     raise AppException(500, "OpenAI provider not available for fallback", "OPENAI_PROVIDER_ERROR")
@@ -186,7 +273,7 @@ class ContextService:
             # Generate AI domains from user prompt
             try:
                 domain_prompt = get_ai_domains_prompt(user_prompt)
-                ai_domains_raw = self.model_manager.query_model_question(
+                ai_domains_raw, domains_metadata = self.model_manager.query_model_question(
                     prompt=domain_prompt,
                     model_type="openai"
                 )
@@ -218,11 +305,26 @@ class ContextService:
             formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)
             logger.info(f"Full Prompt.... {formatted_question_prompt}")
 
-            generated_questions = self.model_manager.query_model_question(
+            generated_questions, question_metadata = self.model_manager.query_model_question(
                 prompt=formatted_question_prompt,
                 model_type="openai"
             )
             logger.info(f"Generated Questions (raw): {generated_questions}")
+            
+            # Log the question generation AI call
+            if db and user_id:
+                log_ai_api_call(
+                    db=db,
+                    user_id=user_id,
+                    ai_provider=question_metadata.get("provider", "openai"),
+                    model=question_metadata.get("model_name", "gpt-4.1"),
+                    prompt_type="question_generation",
+                    execution_seconds=question_metadata.get("execution_time", 0.0),
+                    input_tokens=question_metadata.get("input_tokens"),
+                    output_tokens=question_metadata.get("output_tokens"),
+                    project_uid=project_uid
+                )
+            
             cleaned_questions = clean_json_string(generated_questions)
             try:
                 parsed_once_questions = json.loads(cleaned_questions)
