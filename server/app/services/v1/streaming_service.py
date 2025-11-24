@@ -646,7 +646,7 @@ class StreamingService:
                             db_session.rollback()
                     
                 except Exception as summary_error:
-                    logger.error(f"❌ Project summary/domains generation failed: {summary_error}")
+                    logger.error(f"❌ Project summary generation failed: {summary_error}")
             
             # Skip all deployment/preview logic in chat mode or if no artifacts generated
             if ischat or (final_result and not final_result.get('artifact') and not is_generation_error):
