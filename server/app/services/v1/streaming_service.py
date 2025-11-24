@@ -11,9 +11,6 @@ from app.core.constants import GITHUB_REPO_PREFIX
 from app.core.redis_client import redis_client
 from app.core.redis_handlers import StreamHandler, HeartbeatHandler
 
-from langchain_anthropic import ChatAnthropic
-from langchain_core.messages import HumanMessage
-from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.model_manager import ModelManager
 from app.utils.file_upload import FileUploadUtils
@@ -61,25 +58,6 @@ from app.core.constants import (
     SSE_HEARTBEAT_INTERVAL
 )
 from app.core.config import settings
-
-class SSECallbackHandler(AsyncCallbackHandler):
-    """Efficient streaming handler inspired by bolt.diy"""
-    
-    def __init__(self, queue: asyncio.Queue):
-        self.queue = queue
-    
-    async def on_llm_new_token(self, token: str, **kwargs) -> None:
-        """Stream token immediately"""
-        await self.queue.put({"type": "token", "content": token})
-    
-    async def on_llm_error(self, error: Exception, **kwargs) -> None:
-        """Handle errors"""
-        await self.queue.put({"type": "error", "content": str(error)})
-    
-    async def on_llm_end(self, response, **kwargs) -> None:
-        """Signal completion"""
-        await self.queue.put({"type": "done"})
-
 
 class StreamingService:
     """Service for handling streaming generation with LangChain memory"""
@@ -549,28 +527,40 @@ class StreamingService:
             # Send initial connection heartbeat
             yield heartbeat_handler.get_heartbeat_sse()
             
-            # Initialize LLM with streaming using model manager
-            if model.lower() == "claude":
-                model_manager = ModelManager()
-                claude_provider = model_manager.providers['claude']
-                
-                if not claude_provider.is_available():
-                    raise ValueError("Claude model is not available or configured")
-                
-                # Get the base model and configure for streaming
-                llm = claude_provider.model
-                llm.streaming = True
-                llm.callbacks = [SSECallbackHandler(queue)]
-            else:
-                raise ValueError(f"Model {model} not supported")
-            
+            # Initialize streaming using model manager with automatic fallback
+            model_manager = ModelManager()
+            preferred_model = (model or "openai").lower()
+            logger.info(
+                f"🤖 Preferred streaming model '{preferred_model}' requested for project {project_uid}"
+            )
+            stream_iterator = model_manager.stream_with_fallback(
+                full_prompt,
+                preferred_model=preferred_model,
+                apply_template=False,
+            )
+
+            loop = asyncio.get_running_loop()
+
+            def _run_streaming():
+                try:
+                    for chunk in stream_iterator:
+                        if not chunk:
+                            continue
+                        loop.call_soon_threadsafe(
+                            queue.put_nowait,
+                            {"type": "token", "content": chunk},
+                        )
+                    loop.call_soon_threadsafe(queue.put_nowait, {"type": "done"})
+                except Exception as exc:
+                    loop.call_soon_threadsafe(
+                        queue.put_nowait, {"type": "error", "content": str(exc)}
+                    )
+
             # Debug logging for development only (sanitized)
             logger.info(f"📝 Prompt - {full_prompt} chars for project {project_uid}")
 
-            # Start generation
-            generation_task = asyncio.create_task(
-                llm.ainvoke([HumanMessage(content=full_prompt)])
-            )
+            # Start generation in a background thread to avoid blocking the event loop
+            generation_task = asyncio.create_task(asyncio.to_thread(_run_streaming))
             project_path = None
             final_result = None  # Initialize to track artifacts
             
