@@ -81,7 +81,7 @@ class ContextService:
             # Step 0: Validate and get response (combined in one prompt)
             logger.info(f"Validating user prompt: '{user_prompt}'")
             validation_formatted_prompt = validation_prompt.format(user_prompt=user_prompt)
-            validation_result, validation_metadata = self.model_manager.query_model(
+            validation_result, validation_metadata = self.model_manager.query_model_question(
                 prompt=validation_formatted_prompt,
                 model_type="openai"
             )
@@ -132,7 +132,7 @@ class ContextService:
             # Step 1: Generate business context (only if validation passed)
             logger.info(f"Business request validated - proceeding with web search")
             formatted_prompt = web_search.format(user_prompt=user_prompt)
-            generated_content, metadata = self.model_manager.query_model(
+            generated_content, metadata = self.model_manager.query_with_web_search(
                 prompt=formatted_prompt,
                 model_type="openai"
             )
