@@ -210,38 +210,32 @@ async def get_generated_content(
         preview_url = project.preview_url
         project_name = project.name
         
-        # Automatically sync with GitHub development branch with timeout
+        # Automatically sync with GitHub development branch (only if project files exist)
+        # Skip GitHub sync for projects with only generic conversation (no files generated yet)
         try:
-            sync_result = await asyncio.wait_for(
-                git_service.pull_development_branch_async(project_uid),
-                timeout=30.0  # 10 second timeout
-            )
+            from pathlib import Path
+            from app.core.constants import STATIC_FILES_PATH
             
-            if not sync_result.get("success"):
-                error_msg = sync_result.get('error', 'Unknown error')
-                logger.error(f"❌ GitHub sync failed for {project_uid}: {error_msg}")
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Chat history not found"
+            project_path = Path(STATIC_FILES_PATH) / project_uid
+            
+            # Only attempt GitHub sync if project directory exists (files have been generated)
+            if project_path.exists() and any(project_path.iterdir()):
+                sync_result = await asyncio.wait_for(
+                    git_service.pull_development_branch_async(project_uid),
+                    timeout=30.0
                 )
-            
-            logger.info(f"✅ Auto-synced {sync_result.get('files_updated', 0)} files for project {project_uid}")
+                
+                if sync_result.get("success"):
+                    logger.info(f"✅ Auto-synced {sync_result.get('files_updated', 0)} files for project {project_uid}")
+                else:
+                    logger.warning(f"⚠️ GitHub sync failed for {project_uid}: {sync_result.get('error', 'Unknown error')}")
+            else:
+                logger.info(f"ℹ️ No project files exist for {project_uid} - skipping GitHub sync (generic conversation only)")
                 
         except AsyncTimeoutError:
-            logger.error(f"⏱️ GitHub sync timeout for project {project_uid}")
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Chat history not found"
-            )
-        except HTTPException:
-            # Re-raise HTTP exceptions
-            raise
+            logger.warning(f"⏱️ GitHub sync timeout for project {project_uid} - continuing with cached data")
         except Exception as sync_error:
-            logger.error(f"❌ GitHub sync error for {project_uid}: {sync_error}")
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Chat history not found"
-            )
+            logger.warning(f"⚠️ GitHub sync error for {project_uid}: {sync_error} - continuing with cached data")
 
         # Single query to get chat history using project ID and workspace ID
         chat_record = ChatHistoryService.get_chat_history(db, project_id, user_id, workspace_id)

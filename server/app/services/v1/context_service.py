@@ -9,6 +9,7 @@ from app.prompts.v1.ai_domains import get_ai_domains_prompt
 from app.prompts.v1.validation_prompt import validation_prompt
 from app.core.exceptions import AppException
 from app.services.v1.memory_service import memory_service, MemoryPhase
+from app.services.v1.chat_history_service import ChatHistoryService
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
 import json
 import requests
@@ -120,6 +121,46 @@ class ContextService:
                 except:
                     # If parsing fails, use the original text
                     pass
+                
+                # Save generic conversation to chat history
+                import time
+                import uuid as uuid_module
+                message_id = f"aimsg_{str(uuid_module.uuid4()).replace('-', '')[:20]}"
+                current_timestamp = time.time()
+                
+                if db and user_id and project_id and workspace_id:
+                    import asyncio
+                    asyncio.create_task(
+                        ChatHistoryService.save_final_accumulated_data(
+                            project_id,
+                            user_id,
+                            workspace_id,
+                            {
+                                "chat_history": [
+                                    {
+                                        "message_id": message_id,
+                                        "sender": "user",
+                                        "prompt": user_prompt,
+                                        "time": current_timestamp
+                                    },
+                                    {
+                                        "message_id": message_id,
+                                        "sender": "assistant",
+                                        "ai_response": {
+                                            "thought": "",
+                                            "reasoning": "",
+                                            "suggestions": "",
+                                            "files": [],
+                                            "chat": "",
+                                            "generic_conversation": message_text  # Store the generic response
+                                        },
+                                        "time": current_timestamp
+                                    }
+                                ]
+                            }
+                        )
+                    )
+                    logger.info(f"Saved generic conversation to chat history for project {project_uid}")
                 
                 return {
                     "success": True,

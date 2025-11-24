@@ -596,6 +596,10 @@ class StreamingService:
             # Save chat history before cleanup with user prompt
             parser.user_prompt = prompt  # Pass the user prompt to parser
             parser.chat_mode_content = chat_mode_content if ischat else ""  # Pass chat content for chat mode
+            
+            # Pass full AI response for generic conversation detection
+            parser.full_ai_response = ai_response_content
+            
             parser.finalize_chat_history()
             
             logger.info("🔚 Stream generation finished")
