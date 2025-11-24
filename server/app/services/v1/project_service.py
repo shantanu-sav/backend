@@ -11,6 +11,7 @@ from app.models.project import Project, ProjectGeneration, ProjectStatus, Genera
 from app.models.workspace import Workspace
 from app.models.user import User
 from app.models.deployment import Deployment, DeploymentStatus
+from app.models.database import get_db
 from app.services.v1.user_service import UserService
 from app.core.constants import MAX_PROJECTS_PER_USER, MAX_REQUESTS_PER_PROJECT
 from app.schemas.v1.project import (
@@ -737,37 +738,28 @@ class ProjectService:
         # Return updated project object (fetch minimal data)
         return self.get_project_by_uuid_and_user_id(project_uid, user_id)
     
-    def get_project_domains(self, project_uid: str, user_info: dict) -> Optional[list]:
+    def get_project_domains(self, project_uid: str, user_info: dict, additional_context: Optional[str] = None) -> Optional[list]:
         """Get domains for a project by UID with access control. Generate if not present."""
         user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
-        
-        project = self.db.query(Project).filter(
-            and_(
-                Project.project_uid == project_uid,
-                Project.is_deleted == False
-            )
-        ).first()
+        project = self.get_project_by_uuid_and_user_id(project_uid, user_id)
         
         if not project:
             return None
         
-        # Check access
-        if not self._check_project_access(project, user_id):
-            raise HTTPException(status_code=403, detail="Access denied")
+        # Use project_summary first, then fallback to original_prompt or project name
+        summary_or_prompt = project.project_summary or project.original_prompt or project.name
         
-        # Return existing domains if present
-        if project.domains:
-            return project.domains
+        # Add additional context if provided
+        if additional_context:
+            summary_or_prompt = f"{summary_or_prompt}\n\nAdditional Context: {additional_context}"
         
-        # Use original_prompt or fallback to project name
-        prompt = project.original_prompt or project.name
-        if not prompt:
-            logging.warning(f"No original prompt or name available to generate domains for project {project_uid}")
+        if not summary_or_prompt:
+            logging.warning(f"No project summary, prompt, or name available to generate domains for project {project_uid}")
             return []
         
         try:
             model_manager = ModelManager()
-            domain_prompt = get_ai_domains_prompt(prompt)
+            domain_prompt = get_ai_domains_prompt(summary_or_prompt)
             ai_domains_raw, domains_metadata = model_manager.query_model_question(
                 prompt=domain_prompt,
                 model_type="openai"
@@ -777,10 +769,11 @@ class ProjectService:
             ai_domains = ai_domains_raw.strip().split('\n') if ai_domains_raw else []
             logging.info(f"Generated {len(ai_domains)} domains for project {project_uid}")
             
-            # Save domains to project
+            # Save domains to project synchronously (reliable and fast)
             if ai_domains:
                 project.domains = ai_domains
-                self.db.commit()
+                db = self.db if self.db else next(get_db())
+                db.commit()
                 logging.info(f"✅ Saved {len(ai_domains)} domains to project {project_uid}")
             
             return ai_domains

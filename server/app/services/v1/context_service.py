@@ -5,7 +5,6 @@ from app.utils.model_manager import ModelManager
 from app.prompts.v1.question_prompt import question_prompt
 from app.prompts.v1.web_search import web_search
 from app.prompts.v1.fallback_business_prompt import fallback_business_prompt
-from app.prompts.v1.ai_domains import get_ai_domains_prompt
 from app.prompts.v1.validation_prompt import validation_prompt
 from app.core.exceptions import AppException
 from app.services.v1.memory_service import memory_service, MemoryPhase
@@ -270,37 +269,6 @@ class ContextService:
                 phase=MemoryPhase.BUSINESS
             )
 
-            # Generate AI domains from user prompt
-            try:
-                domain_prompt = get_ai_domains_prompt(user_prompt)
-                ai_domains_raw, domains_metadata = self.model_manager.query_model_question(
-                    prompt=domain_prompt,
-                    model_type="openai"
-                )
-                
-                # Use raw domains directly
-                ai_domains = ai_domains_raw.strip().split('\n') if ai_domains_raw else []
-                logger.info(f"Generated AI domains: {len(ai_domains)} domains")
-                
-                # Save domains to project using update_project with internal_update=True
-                if project_uid and ai_domains:
-                    db = next(get_db())
-                    try:
-                        project_service = ProjectService(db)
-                        project_service.update_project(
-                            project_id=project_uid,
-                            project_data=ProjectUpdate(domains=ai_domains),
-                            internal_update=True
-                        )
-                        logger.info(f"✅ Saved {len(ai_domains)} domains to project {project_uid}")
-                    except Exception as update_error:
-                        logger.error(f"Error updating project with domains: {update_error}")
-                    finally:
-                        db.close()
-                    
-            except Exception as e:
-                logger.error(f"Error generating AI domains: {e}")
-                ai_domains = []
             
             formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)
             logger.info(f"Full Prompt.... {formatted_question_prompt}")

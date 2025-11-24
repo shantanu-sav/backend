@@ -37,6 +37,7 @@ class ProjectUpdate(BaseModel):
     status: Optional[ProjectStatus] = None
     original_prompt: Optional[str] = None
     current_content: Optional[str] = None
+    project_summary: Optional[str] = None
     tags: Optional[List[str]] = None
     project_metadata: Optional[Dict[str, Any]] = None
     is_published: Optional[bool] = None
@@ -51,6 +52,7 @@ class ProjectResponse(ProjectBase):
     slug: str
     status: ProjectStatus
     current_content: Optional[str]
+    project_summary: Optional[str] = None
     workspace_id: int
     creator_id: int
     is_published: bool
