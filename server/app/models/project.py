@@ -72,6 +72,7 @@ class Project(Base):
     # Content
     original_prompt = Column(Text, nullable=True)
     current_content = Column(Text, nullable=True)  # Latest generated content
+    project_summary = Column(Text, nullable=True)  # AI-generated 3-5 line project summary
     
     # Metadata
     tags = Column(JSON, nullable=True)  # List of tags

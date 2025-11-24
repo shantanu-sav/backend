@@ -6,10 +6,10 @@ from app.utils.model_manager import ModelManager
 from app.prompts.v1.question_prompt import question_prompt
 from app.prompts.v1.web_search import web_search
 from app.prompts.v1.fallback_business_prompt import fallback_business_prompt
-from app.prompts.v1.ai_domains import get_ai_domains_prompt
 from app.prompts.v1.validation_prompt import validation_prompt
 from app.core.exceptions import AppException
 from app.services.v1.memory_service import memory_service, MemoryPhase
+from app.services.v1.chat_history_service import ChatHistoryService
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
 from app.utils.retry_helper import execute_checkpoint_with_retry
 import json
@@ -18,6 +18,9 @@ from .cloudinary_service import cloudinary_service
 from app.services.v1.ai_log_service import log_ai_api_call
 from sqlalchemy.orm import Session
 from typing import Optional
+import time
+import uuid as uuid_module
+import asyncio
 from app.utils.context_utils import (
     replace_urls_with_cloudinary,
     extract_image_urls,
@@ -138,6 +141,42 @@ class ContextService:
                 except:
                     # If parsing fails, use the original text
                     pass
+                
+                # Save generic conversation to chat history
+                message_id = f"aimsg_{str(uuid_module.uuid4()).replace('-', '')[:20]}"
+                current_timestamp = time.time()
+                
+                if db and user_id and project_id and workspace_id:
+                    asyncio.create_task(
+                        ChatHistoryService.save_final_accumulated_data(
+                            project_id,
+                            user_id,
+                            workspace_id,
+                            {
+                                "chat_history": [
+                                    {
+                                        "message_id": message_id,
+                                        "sender": "user",
+                                        "prompt": user_prompt,
+                                        "time": current_timestamp
+                                    },
+                                    {
+                                        "message_id": message_id,
+                                        "sender": "assistant",
+                                        "ai_response": {
+                                            "thought": "",
+                                            "reasoning": "",
+                                            "suggestions": "",
+                                            "files": [],
+                                            "chat": message_text  # Store the response in chat key
+                                        },
+                                        "time": current_timestamp
+                                    }
+                                ]
+                            }
+                        )
+                    )
+                    logger.info(f"Saved generic conversation to chat history for project {project_uid}")
                 
                 yield {
                     "event": "generic_response",
@@ -305,37 +344,6 @@ class ContextService:
                 phase=MemoryPhase.BUSINESS
             )
 
-            # Generate AI domains from user prompt
-            try:
-                domain_prompt = get_ai_domains_prompt(user_prompt)
-                ai_domains_raw, domains_metadata = self.model_manager.query_model_question(
-                    prompt=domain_prompt,
-                    model_type="openai"
-                )
-                
-                # Use raw domains directly
-                ai_domains = ai_domains_raw.strip().split('\n') if ai_domains_raw else []
-                logger.info(f"Generated AI domains: {len(ai_domains)} domains")
-                
-                # Save domains to project using update_project with internal_update=True
-                if project_uid and ai_domains:
-                    db = next(get_db())
-                    try:
-                        project_service = ProjectService(db)
-                        project_service.update_project(
-                            project_id=project_uid,
-                            project_data=ProjectUpdate(domains=ai_domains),
-                            internal_update=True
-                        )
-                        logger.info(f"✅ Saved {len(ai_domains)} domains to project {project_uid}")
-                    except Exception as update_error:
-                        logger.error(f"Error updating project with domains: {update_error}")
-                    finally:
-                        db.close()
-                    
-            except Exception as e:
-                logger.error(f"Error generating AI domains: {e}")
-                ai_domains = []
             
             formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)
             logger.info(f"Full Prompt.... {formatted_question_prompt}")

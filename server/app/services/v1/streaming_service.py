@@ -24,6 +24,8 @@ from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
 from app.prompts.v1.inspector_prompt import InspectorPrompt
 from app.prompts.v1.static_website_generation import StaticPromptHandler
+from app.prompts.v1.project_summary import get_project_summary_prompt
+from app.models.database import get_db
 
 # import service
 from app.services.v1.session_service import SessionService
@@ -689,6 +691,8 @@ class StreamingService:
                             # Check if artifacts were generated (more efficient than string search)
                             if not final_result.get('artifact'):
                                 logger.info("✅ Generic response complete - no artifacts generated")
+                                # Add generic response to chat_mode_content for chat history
+                                chat_mode_content = ai_response_content.strip()
                                 final_completion_event = {
                                     "event": "generic_completion",
                                     "data": {
@@ -860,10 +864,69 @@ class StreamingService:
         finally:
             # Save chat history before cleanup with user prompt
             parser.user_prompt = prompt  # Pass the user prompt to parser
-            parser.chat_mode_content = chat_mode_content if ischat else ""  # Pass chat content for chat mode
+            parser.chat_mode_content = chat_mode_content  # Pass chat content (populated in chat mode or for generic responses)
+    
             parser.finalize_chat_history()
             
             logger.info("🔚 Stream generation finished")
+            
+            # Generate/update project summary (non-chat mode only)
+            if not ischat and project_uid and not is_generation_error:
+                try:
+                    logger.info(f"📝 Starting project summary generation for {project_uid}")
+                    
+                    # Get existing project summary from memory
+                    existing_summary = memory_service.get_phase_memory(
+                        project_uid, 
+                        MemoryPhase.PROJECT_SUMMARY,
+                        workspace_id=workspace_id,
+                        user_id=user_id
+                    )
+                    
+                    # Generate or update project summary
+                    summary_prompt = get_project_summary_prompt(prompt, existing_summary if existing_summary else None)
+                    model_manager = ModelManager()
+                    project_summary, summary_metadata = model_manager.query_model_question(
+                        prompt=summary_prompt,
+                        model_type="openai"
+                    )
+                    # Log the project summary generation AI call
+                    log_ai_api_call(
+                        db=db_session,
+                        user_id=user_id,
+                        ai_provider=summary_metadata.get("provider", "openai"),
+                        model=summary_metadata.get("model_name", "gpt-4.1"),
+                        prompt_type="project_summary_generation",
+                        execution_seconds=summary_metadata.get("execution_time", 0.0),
+                        input_tokens=summary_metadata.get("input_tokens"),
+                        output_tokens=summary_metadata.get("output_tokens"),
+                        project_uid=project_uid
+                    )
+                    project_summary = project_summary.strip()
+                    logger.info(f"✅ Generated project summary ({len(project_summary)} chars)")
+                                        
+                    # Save project summary to database
+                    try:
+                        db_session = db if db else next(get_db())
+                        
+                        project_service = ProjectService(db_session)
+                        project_obj = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
+                        if project_obj:
+                            project_obj.project_summary = project_summary
+                            db_session.commit()
+                            logger.info(f"💾 Saved project summary to database for {project_uid}")
+                        else:
+                            logger.warning(f"⚠️ Project not found for saving summary: {project_uid}")
+                        
+                        if not db:  # Only close if we created it
+                            db_session.close()
+                    except Exception as db_error:
+                        logger.error(f"❌ Failed to save project summary to database: {db_error}")
+                        if db_session:
+                            db_session.rollback()
+                    
+                except Exception as summary_error:
+                    logger.error(f"❌ Project summary generation failed: {summary_error}")
             
             # Skip all deployment/preview logic in chat mode or if no artifacts generated
             if ischat or (final_result and not final_result.get('artifact') and not is_generation_error):
