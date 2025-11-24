@@ -17,6 +17,9 @@ from .cloudinary_service import cloudinary_service
 from app.services.v1.ai_log_service import log_ai_api_call
 from sqlalchemy.orm import Session
 from typing import Optional
+import time
+import uuid as uuid_module
+import asyncio
 from app.utils.context_utils import (
     replace_urls_with_cloudinary,
     extract_image_urls,
@@ -123,13 +126,10 @@ class ContextService:
                     pass
                 
                 # Save generic conversation to chat history
-                import time
-                import uuid as uuid_module
                 message_id = f"aimsg_{str(uuid_module.uuid4()).replace('-', '')[:20]}"
                 current_timestamp = time.time()
                 
                 if db and user_id and project_id and workspace_id:
-                    import asyncio
                     asyncio.create_task(
                         ChatHistoryService.save_final_accumulated_data(
                             project_id,
