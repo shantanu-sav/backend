@@ -123,7 +123,7 @@ class OpenAIProvider(BaseProvider):
             execution_time=execution_time,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
-            model_name="gpt-4.1"
+            model_name="gpt-5.1"
         )
 
     def stream(self, prompt: str) -> Iterator[str]:
@@ -198,7 +198,7 @@ class ClaudeProvider(BaseProvider):
         if self.api_key:
             try:
                 self.model = ChatAnthropic(
-                    model="claude-sonnet-4-20250514",
+                    model="claude-sonnet-4-5-20250929",
                     anthropic_api_key=api_key,
                     temperature=settings.claude_temperature,
                     max_tokens=settings.claude_max_tokens,
@@ -252,7 +252,7 @@ class ClaudeProvider(BaseProvider):
             execution_time=execution_time,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
-            model_name="claude-sonnet-4-20250514"
+            model_name="claude-sonnet-4-5-20250929"
         )
 
     def stream(self, prompt: str) -> Iterator[str]:
@@ -557,7 +557,7 @@ class ModelManager:
                 "execution_time": end_time - start_time,
                 "input_tokens": usage.get('input_tokens', 0),
                 "output_tokens": usage.get('output_tokens', 0),
-                "model_name": "gpt-4.1" if model_type == "openai" else "claude-sonnet-4",
+                "model_name": "gpt-5.1" if model_type == "openai" else "claude-sonnet-4",
                 "provider": model_type
             }
             
@@ -581,7 +581,7 @@ class ModelManager:
                         "execution_time": end_time - start_time,
                         "input_tokens": usage.get('input_tokens', 0),
                         "output_tokens": usage.get('output_tokens', 0),
-                        "model_name": "claude-sonnet-4",
+                        "model_name": "claude-sonnet-4.5",
                         "provider": "claude"
                     }
                     
@@ -653,7 +653,7 @@ class ModelManager:
                     "execution_time": end_time - start_time,
                     "input_tokens": usage.get('input_tokens', 0),
                     "output_tokens": usage.get('output_tokens', 0),
-                    "model_name": "gpt-4.1",
+                    "model_name": "gpt-5.1",
                     "provider": model_type
                 }
                 
