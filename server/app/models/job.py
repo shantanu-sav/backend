@@ -38,6 +38,10 @@ class Job(Base):
     # Primary key
     id = Column(Integer, primary_key=True, index=True)
     
+    # ARQ job tracking
+    arq_job_id = Column(String(255), nullable=True, index=True)  # ARQ job ID for queue tracking
+    arq_queue_name = Column(String(100), nullable=True)  # Queue name (e.g., "arq:context", "arq:generation")
+    
     # Job identification
     job_type = Column(SQLEnum(JobType), nullable=False, index=True)
     job_name = Column(String(255), nullable=False)

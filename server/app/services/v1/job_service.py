@@ -25,7 +25,9 @@ class JobService:
         chat_history_id: Optional[int] = None,
         project_id: Optional[int] = None,
         input_data: Optional[Dict[str, Any]] = None,
-        description: Optional[str] = None
+        description: Optional[str] = None,
+        arq_job_id: Optional[str] = None,
+        arq_queue_name: Optional[str] = None
     ) -> Job:
         """
         Create a new job record.
@@ -41,6 +43,8 @@ class JobService:
             project_id: Optional project reference
             input_data: Optional input parameters as dict
             description: Optional description
+            arq_job_id: Optional ARQ job ID for tracking background queue job
+            arq_queue_name: Optional ARQ queue name (e.g., "arq:context")
             
         Returns:
             Created Job instance
@@ -58,6 +62,8 @@ class JobService:
                 chat_history_id=chat_history_id,
                 project_id=project_id,
                 input_data=input_data,
+                arq_job_id=arq_job_id,
+                arq_queue_name=arq_queue_name,
                 checkpoints_history=[]
             )
             

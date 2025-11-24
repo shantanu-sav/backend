@@ -29,6 +29,8 @@ def upgrade() -> None:
     op.create_table(
         'jobs',
         sa.Column('id', sa.Integer(), nullable=False),
+        sa.Column('arq_job_id', sa.String(length=255), nullable=True),
+        sa.Column('arq_queue_name', sa.String(length=100), nullable=True),
         sa.Column('job_type', sa.Enum('CONTEXT', 'GENERATION', name='jobtype'), nullable=False),
         sa.Column('job_name', sa.String(length=255), nullable=False),
         sa.Column('description', sa.Text(), nullable=True),
@@ -55,6 +57,7 @@ def upgrade() -> None:
     
     # Create indexes
     op.create_index(op.f('ix_jobs_id'), 'jobs', ['id'], unique=False)
+    op.create_index(op.f('ix_jobs_arq_job_id'), 'jobs', ['arq_job_id'], unique=False)
     op.create_index(op.f('ix_jobs_job_type'), 'jobs', ['job_type'], unique=False)
     op.create_index(op.f('ix_jobs_job_status'), 'jobs', ['job_status'], unique=False)
     op.create_index(op.f('ix_jobs_checkpoint_status'), 'jobs', ['checkpoint_status'], unique=False)
@@ -94,6 +97,7 @@ def downgrade() -> None:
     op.drop_index(op.f('ix_jobs_checkpoint_status'), table_name='jobs')
     op.drop_index(op.f('ix_jobs_job_status'), table_name='jobs')
     op.drop_index(op.f('ix_jobs_job_type'), table_name='jobs')
+    op.drop_index(op.f('ix_jobs_arq_job_id'), table_name='jobs')
     op.drop_index(op.f('ix_jobs_id'), table_name='jobs')
     
     # Drop table

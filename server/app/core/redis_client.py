@@ -303,7 +303,10 @@ class RedisClient:
                 else:
                     logger.error(f"Redis operation failed after {max_retries} attempts: {e}")
         
-        raise last_exception
+        if last_exception is not None:
+            raise last_exception
+        else:
+            raise RuntimeError("Redis operation failed, but no exception was captured.")
     
     def _is_transient_error(self, error: Exception) -> bool:
         """
