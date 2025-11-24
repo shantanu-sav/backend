@@ -605,7 +605,7 @@ class StreamingService:
             # Generate/update project summary (non-chat mode only)
             if not ischat and project_uid and not is_generation_error:
                 try:
-                    logger.info(f"📝 Starting project summary and AI domains generation for {project_uid}")
+                    logger.info(f"📝 Starting project summary generation for {project_uid}")
                     
                     # Get existing project summary from memory
                     existing_summary = memory_service.get_phase_memory(
