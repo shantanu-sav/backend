@@ -132,7 +132,7 @@ class ContextService:
             # Step 1: Generate business context (only if validation passed)
             logger.info(f"Business request validated - proceeding with web search")
             formatted_prompt = web_search.format(user_prompt=user_prompt)
-            generated_content, metadata = self.model_manager.query_model(
+            generated_content, metadata = self.model_manager.query_with_web_search(
                 prompt=formatted_prompt,
                 model_type="openai"
             )
