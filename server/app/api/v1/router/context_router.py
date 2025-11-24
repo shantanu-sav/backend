@@ -71,7 +71,8 @@ async def generate_website_context(
                 user_id=user_id,
                 workspace_id=workspace_id,
                 isqa=isqa,
-                questions=questions
+                questions=questions,
+                db=db
             )
             
             return response
