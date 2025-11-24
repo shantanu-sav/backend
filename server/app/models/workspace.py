@@ -61,6 +61,7 @@ class Workspace(Base):
     members = relationship("WorkspaceMember", back_populates="workspace", cascade="all, delete-orphan")
     projects = relationship("Project", back_populates="workspace", cascade="all, delete-orphan")
     knowledge_items = relationship("KnowledgeItem", back_populates="workspace")
+    jobs = relationship("Job", back_populates="workspace")
     
     def __repr__(self):
         return f"<Workspace(id={self.id}, name='{self.name}', slug='{self.slug}')>"
