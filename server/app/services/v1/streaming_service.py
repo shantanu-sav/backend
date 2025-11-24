@@ -495,6 +495,8 @@ class StreamingService:
                             # Check if artifacts were generated (more efficient than string search)
                             if not final_result.get('artifact'):
                                 logger.info("✅ Generic response complete - no artifacts generated")
+                                # Add generic response to chat_mode_content for chat history
+                                chat_mode_content = ai_response_content.strip()
                                 final_completion_event = {
                                     "event": "generic_completion",
                                     "data": {
@@ -595,11 +597,8 @@ class StreamingService:
         finally:
             # Save chat history before cleanup with user prompt
             parser.user_prompt = prompt  # Pass the user prompt to parser
-            parser.chat_mode_content = chat_mode_content if ischat else ""  # Pass chat content for chat mode
-            
-            # Pass full AI response for generic conversation detection
-            parser.full_ai_response = ai_response_content
-            
+            parser.chat_mode_content = chat_mode_content  # Pass chat content (populated in chat mode or for generic responses)
+    
             parser.finalize_chat_history()
             
             logger.info("🔚 Stream generation finished")

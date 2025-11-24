@@ -52,14 +52,12 @@ class StreamingContentParser:
         
         self.user_prompt = ""  # Store user prompt for chat history
         self.chat_mode_content = ""  # Store chat mode content
-        self.full_ai_response = ""  # Store full AI response to detect generic prompts
         self.accumulated_chat_data = {
             "message_id": self.message_id,
             "thought": "",
             "reasoning": "",
             "suggestions": "",
             "files": [],
-            "generic_conversation": "",  # Store full AI response for generic/unstructured content
             "timestamp": time.time()
         }
         
@@ -349,17 +347,6 @@ class StreamingContentParser:
         # Use simple timestamp instead of complex formatting
         current_timestamp = time.time()
         
-        # Detect if this is a generic prompt (no structured content)
-        has_structured_content = (
-            self.accumulated_chat_data["thought"].strip() or 
-            self.accumulated_chat_data["reasoning"].strip() or 
-            self.accumulated_chat_data["files"]
-        )
-        
-        # Only populate generic_conversation if there's NO structured content
-        if not has_structured_content and self.full_ai_response.strip():
-            self.accumulated_chat_data["generic_conversation"] = self.full_ai_response.strip()
-        
         if self.user_id and self.project_id and self.workspace_id:
             logger.info(f"Finalizing chat history for user_id={self.user_id}, project_id={self.project_id}, workspace_id={self.workspace_id}")
             asyncio.create_task(
@@ -383,8 +370,7 @@ class StreamingContentParser:
                                     "reasoning": self.accumulated_chat_data["reasoning"].strip(),
                                     "suggestions": self.accumulated_chat_data["suggestions"].strip(),
                                     "files": self.accumulated_chat_data["files"],
-                                    "chat": self.chat_mode_content.strip(),  # Kept for backward compatibility
-                                    "generic_conversation": self.accumulated_chat_data["generic_conversation"].strip()  # Only for generic prompts
+                                    "chat": self.chat_mode_content.strip()
                                 },
                                 "time": current_timestamp
                             }

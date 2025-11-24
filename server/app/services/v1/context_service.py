@@ -151,8 +151,7 @@ class ContextService:
                                             "reasoning": "",
                                             "suggestions": "",
                                             "files": [],
-                                            "chat": "",
-                                            "generic_conversation": message_text  # Store the generic response
+                                            "chat": message_text  # Store the response in chat key
                                         },
                                         "time": current_timestamp
                                     }
