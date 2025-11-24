@@ -602,7 +602,7 @@ class StreamingService:
             
             logger.info("🔚 Stream generation finished")
             
-            # Generate/update project summary and AI domains (non-chat mode only)
+            # Generate/update project summary (non-chat mode only)
             if not ischat and project_uid and not is_generation_error:
                 try:
                     logger.info(f"📝 Starting project summary and AI domains generation for {project_uid}")
