@@ -27,7 +27,7 @@ mock_modules = {
 
 # Create mock classes
 class MockModelManager:
-    def query_model(self, *args, **kwargs):
+    def query_with_web_search(self, *args, **kwargs):
         return "mock response"
 
 class MockMemoryService:
