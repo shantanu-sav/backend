@@ -27,6 +27,7 @@ class MemoryPhase:
     WEB = "web"
     CHAT = "chat"
     FILES = "files"
+    PROJECT_SUMMARY = "project_summary"
 
 
 class ConversationMemoryService:

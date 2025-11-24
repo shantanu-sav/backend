@@ -181,12 +181,13 @@ async def delete_project(
 @router.get("/{project_uid}/domains")
 async def get_project_domains(
     project_uid: str,
+    additional_context: Optional[str] = None,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
-    """Get domains for a project by UID"""
+    """Get domains for a project by UID. Optional additional_context parameter to add more context for domain generation."""
     service = ProjectService(db)
-    domains = service.get_project_domains(project_uid, user_info)
+    domains = service.get_project_domains(project_uid, user_info, additional_context)
     
     if domains is None:
         raise HTTPException(status_code=404, detail="Project not found")
