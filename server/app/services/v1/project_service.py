@@ -742,7 +742,7 @@ class ProjectService:
         """Get domains for a project by UID with access control. Generate if not present."""
         user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
         project = self.get_project_by_uuid_and_user_id(project_uid, user_id)
-        
+        db_session = None
         if not project:
             return None
         
@@ -772,8 +772,8 @@ class ProjectService:
             # Save domains to project synchronously (reliable and fast)
             if ai_domains:
                 project.domains = ai_domains
-                db = self.db if self.db else next(get_db())
-                db.commit()
+                db_session = self.db if self.db else next(get_db())
+                db_session.commit()
                 logging.info(f"✅ Saved {len(ai_domains)} domains to project {project_uid}")
             
             return ai_domains
