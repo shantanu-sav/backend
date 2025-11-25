@@ -55,3 +55,52 @@ class ProjectFilesResponse(BaseModel):
     failedFiles: List[FileError] = Field(default_factory=list, description="List of files that failed to fetch")
     allSucceeded: bool = Field(..., description="Whether all files were successfully fetched (false if any failed)")
     githubRateLimit: Optional[GitHubRateLimit] = Field(None, description="GitHub API rate limit information")
+
+
+class FileUpdate(BaseModel):
+    """Schema for file update request"""
+    name: str = Field(..., description="Full path in repository (e.g., 'src/App.tsx')")
+    value: str = Field(..., description="New file content")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "name": "src/App.tsx",
+                "value": "import React from 'react';\n\nfunction App() {\n  return <div>Hello</div>;\n}"
+            }
+        }
+
+
+class FilesUpdateRequest(BaseModel):
+    """Schema for bulk files update request"""
+    files: List[FileUpdate] = Field(..., min_items=1, description="List of files to update")
+    commitMessage: Optional[str] = Field("Update files via code editor", description="Git commit message")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "files": [
+                    {"name": "src/App.tsx", "value": "import React from 'react';\n\nfunction App() {...}"},
+                    {"name": "src/index.css", "value": "body { margin: 0; }"}
+                ],
+                "commitMessage": "Update App component and styles"
+            }
+        }
+
+
+class FileUpdateResult(BaseModel):
+    """Schema for individual file update result"""
+    name: str = Field(..., description="File path")
+    success: bool = Field(..., description="Whether update succeeded")
+    error: Optional[str] = Field(None, description="Error message if failed")
+
+
+class FilesUpdateResponse(BaseModel):
+    """Schema for bulk files update response"""
+    success: bool = Field(..., description="Overall success status")
+    updatedFiles: int = Field(..., description="Number of successfully updated files")
+    failedFiles: int = Field(..., description="Number of failed file updates")
+    results: List[FileUpdateResult] = Field(..., description="Detailed results per file")
+    commitSha: Optional[str] = Field(None, description="Git commit SHA if successful")
+    message: str = Field(..., description="Summary message")
+    githubRateLimit: Optional[GitHubRateLimit] = Field(None, description="GitHub API rate limit information")

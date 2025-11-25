@@ -166,3 +166,254 @@ class CodeEditorService:
                 "error": str(e),
                 "errorType": "unknown"
             }
+    
+    def update_project_files(
+        self,
+        project_uid: str,
+        files: list,
+        commit_message: str = "Update files via code editor"
+    ) -> Dict:
+        """
+        Update multiple files in GitHub repository with a single commit.
+        Always updates the development branch.
+        
+        Args:
+            project_uid: Unique identifier of the project
+            files: List of dicts with 'name' and 'value' keys
+            commit_message: Git commit message
+        
+        Returns:
+            Dict with update results and metadata
+        """
+        try:
+            branch = "development"  # Always use development branch
+            repo_name = self.github_service._get_repo_name(project_uid)
+            owner = self.github_service._get_repo_owner()
+            
+            logger.info(f"📝 Updating {len(files)} files in {owner}/{repo_name}:{branch}")
+            
+            # Get current branch reference
+            ref_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/ref/heads/{branch}"
+            ref_response = requests.get(ref_url, headers=self.github_service.headers, timeout=10)
+            
+            if ref_response.status_code != 200:
+                return {
+                    "success": False,
+                    "updatedFiles": 0,
+                    "failedFiles": len(files),
+                    "results": [{"name": f["name"], "success": False, "error": f"Branch '{branch}' not found"} for f in files],
+                    "commitSha": None,
+                    "message": f"Branch '{branch}' not found",
+                    "githubRateLimit": None
+                }
+            
+            current_commit_sha = ref_response.json()["object"]["sha"]
+            
+            # Get current commit to get tree SHA
+            commit_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/commits/{current_commit_sha}"
+            commit_response = requests.get(commit_url, headers=self.github_service.headers, timeout=10)
+            
+            if commit_response.status_code != 200:
+                return {
+                    "success": False,
+                    "updatedFiles": 0,
+                    "failedFiles": len(files),
+                    "results": [{"name": f["name"], "success": False, "error": "Failed to get current commit"} for f in files],
+                    "commitSha": None,
+                    "message": "Failed to get current commit",
+                    "githubRateLimit": None
+                }
+            
+            base_tree_sha = commit_response.json()["tree"]["sha"]
+            
+            # Create blobs for each file
+            results = []
+            tree_items = []
+            
+            for file_data in files:
+                file_path = file_data["name"]
+                file_content = file_data["value"]
+                
+                try:
+                    # Create blob
+                    blob_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/blobs"
+                    blob_data = {
+                        "content": file_content,
+                        "encoding": "utf-8"
+                    }
+                    blob_response = requests.post(
+                        blob_url,
+                        headers=self.github_service.headers,
+                        json=blob_data,
+                        timeout=10
+                    )
+                    
+                    if blob_response.status_code == 201:
+                        blob_sha = blob_response.json()["sha"]
+                        tree_items.append({
+                            "path": file_path,
+                            "mode": "100644",  # Regular file
+                            "type": "blob",
+                            "sha": blob_sha
+                        })
+                        results.append({
+                            "name": file_path,
+                            "success": True,
+                            "error": None
+                        })
+                        logger.debug(f"✅ Created blob for: {file_path}")
+                    else:
+                        error_msg = blob_response.json().get("message", "Failed to create blob")
+                        results.append({
+                            "name": file_path,
+                            "success": False,
+                            "error": error_msg
+                        })
+                        logger.error(f"❌ Failed to create blob for {file_path}: {error_msg}")
+                
+                except Exception as file_error:
+                    results.append({
+                        "name": file_path,
+                        "success": False,
+                        "error": str(file_error)
+                    })
+                    logger.error(f"❌ Error processing {file_path}: {file_error}")
+            
+            # If no files were successfully processed, return early
+            if not tree_items:
+                return {
+                    "success": False,
+                    "updatedFiles": 0,
+                    "failedFiles": len(files),
+                    "results": results,
+                    "commitSha": None,
+                    "message": "All file updates failed",
+                    "githubRateLimit": None
+                }
+            
+            # Create new tree
+            tree_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/trees"
+            tree_data = {
+                "base_tree": base_tree_sha,
+                "tree": tree_items
+            }
+            tree_response = requests.post(
+                tree_url,
+                headers=self.github_service.headers,
+                json=tree_data,
+                timeout=10
+            )
+            
+            if tree_response.status_code != 201:
+                return {
+                    "success": False,
+                    "updatedFiles": 0,
+                    "failedFiles": len(files),
+                    "results": results,
+                    "commitSha": None,
+                    "message": "Failed to create tree",
+                    "githubRateLimit": None
+                }
+            
+            new_tree_sha = tree_response.json()["sha"]
+            
+            # Create new commit
+            new_commit_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/commits"
+            new_commit_data = {
+                "message": commit_message,
+                "tree": new_tree_sha,
+                "parents": [current_commit_sha]
+            }
+            new_commit_response = requests.post(
+                new_commit_url,
+                headers=self.github_service.headers,
+                json=new_commit_data,
+                timeout=10
+            )
+            
+            if new_commit_response.status_code != 201:
+                return {
+                    "success": False,
+                    "updatedFiles": 0,
+                    "failedFiles": len(files),
+                    "results": results,
+                    "commitSha": None,
+                    "message": "Failed to create commit",
+                    "githubRateLimit": None
+                }
+            
+            new_commit_sha = new_commit_response.json()["sha"]
+            
+            # Update branch reference
+            update_ref_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/refs/heads/{branch}"
+            update_ref_data = {
+                "sha": new_commit_sha,
+                "force": False
+            }
+            update_ref_response = requests.patch(
+                update_ref_url,
+                headers=self.github_service.headers,
+                json=update_ref_data,
+                timeout=10
+            )
+            
+            if update_ref_response.status_code != 200:
+                return {
+                    "success": False,
+                    "updatedFiles": 0,
+                    "failedFiles": len(files),
+                    "results": results,
+                    "commitSha": new_commit_sha,
+                    "message": "Commit created but failed to update branch reference",
+                    "githubRateLimit": None
+                }
+            
+            # Count successes and failures
+            updated_count = sum(1 for r in results if r["success"])
+            failed_count = len(files) - updated_count
+            
+            logger.info(f"✅ Successfully updated {updated_count}/{len(files)} files with commit {new_commit_sha[:8]}")
+            
+            return {
+                "success": True,
+                "updatedFiles": updated_count,
+                "failedFiles": failed_count,
+                "results": results,
+                "commitSha": new_commit_sha,
+                "message": f"Successfully updated {updated_count} file(s) in commit {new_commit_sha[:8]}",
+                "githubRateLimit": None
+            }
+            
+        except requests.exceptions.Timeout:
+            logger.error("⏱️ Timeout updating files")
+            return {
+                "success": False,
+                "updatedFiles": 0,
+                "failedFiles": len(files),
+                "results": [{"name": f["name"], "success": False, "error": "Request timeout"} for f in files],
+                "commitSha": None,
+                "message": "Request timeout",
+                "githubRateLimit": None
+            }
+        except requests.exceptions.RequestException as e:
+            logger.error(f"⚠️ Network error updating files: {e}")
+            return {
+                "success": False,
+                "updatedFiles": 0,
+                "failedFiles": len(files),
+                "results": [{"name": f["name"], "success": False, "error": f"Network error: {str(e)}"} for f in files],
+                "commitSha": None,
+                "message": f"Network error: {str(e)}",
+                "githubRateLimit": None
+            }
+        except Exception as e:
+            logger.error(f"❌ Error updating files: {e}")
+            return {
+                "success": False,
+                "updatedFiles": 0,
+                "failedFiles": len(files),
+                "results": [{"name": f["name"], "success": False, "error": str(e)} for f in files],
+                "commitSha": None,
+                "message": str(e),
+                "githubRateLimit": None
+            }

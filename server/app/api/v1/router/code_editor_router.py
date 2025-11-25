@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.database import get_db
 from app.core.security import verify_token
-from app.schemas.v1.code_editor import ProjectFilesResponse, FileItem
+from app.schemas.v1.code_editor import ProjectFilesResponse, FileItem, FilesUpdateRequest, FilesUpdateResponse
 from app.services.v1.code_editor_service import CodeEditorService
 from app.services.v1.project_service import ProjectService
 from app.services.v1.user_service import UserService
@@ -144,5 +144,71 @@ async def get_single_file_content(
         raise
     except Exception as e:
         logger.error(f"Error fetching single file: {e}")
+        logger.error(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
+@router.put("/{project_uid}/files")
+async def update_project_files(
+    project_uid: str,
+    update_request: "FilesUpdateRequest",
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Update multiple files in GitHub repository with a single commit.
+    
+    Creates a new commit with all file changes. Files are updated atomically - 
+    either all succeed or none are committed.
+    
+    Args:
+        project_uid: Unique identifier of the project
+        update_request: Request body with files to update
+    
+    Returns:
+        FilesUpdateResponse: Update results with commit SHA
+    """
+    from app.schemas.v1.code_editor import FilesUpdateRequest, FilesUpdateResponse
+    
+    try:
+        # Get user from JWT token
+        user_service = UserService(db)
+        user = user_service.get_user_from_user_info(user_info)
+        
+        # Verify user has access to project
+        project_service = ProjectService(db)
+        project = project_service.get_project_by_uid(project_uid, user.id)
+        
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # Validate files
+        if not update_request.files or len(update_request.files) == 0:
+            raise HTTPException(status_code=400, detail="No files provided for update")
+        
+        # Convert Pydantic models to dicts
+        files_data = [{"name": f.name, "value": f.value} for f in update_request.files]
+        
+        # Update files in GitHub (always uses development branch)
+        code_editor_service = CodeEditorService()
+        result = code_editor_service.update_project_files(
+            project_uid=project_uid,
+            files=files_data,
+            commit_message=update_request.commitMessage
+        )
+        
+        # Check for errors
+        if not result.get("success", False):
+            raise HTTPException(
+                status_code=400,
+                detail=result.get("message", "Failed to update files")
+            )
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error updating project files: {e}")
         logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
