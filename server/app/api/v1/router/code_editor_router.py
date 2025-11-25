@@ -1,0 +1,148 @@
+"""
+Code Editor API routes for file operations
+"""
+import logging
+import traceback
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from app.models.database import get_db
+from app.core.security import verify_token
+from app.schemas.v1.code_editor import ProjectFilesResponse, FileItem
+from app.services.v1.code_editor_service import CodeEditorService
+from app.services.v1.project_service import ProjectService
+from app.services.v1.user_service import UserService
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/code-editor", tags=["Code Editor"])
+
+
+@router.get("/{project_uid}/files", response_model=ProjectFilesResponse)
+async def get_project_files(
+    project_uid: str,
+    branch: str = Query("development", description="Git branch to fetch files from"),
+    size_limit_mb: float = Query(1.0, ge=0.1, le=10.0, description="Maximum file size in MB (0.1 to 10)"),
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Get all project files from GitHub repository with complete metadata.
+    
+    Returns files with:
+    - name: Full file path (e.g., "src/App.tsx")
+    - type: File extension (e.g., "tsx", "json")
+    - size: File size in bytes
+    - lastModified: Last modified date (ISO format)
+    - value: File content (excluded for binary/large files)
+    - binary: Whether file is binary
+    - sizeExceeded: Whether file exceeds size limit
+    
+    Args:
+        project_uid: Unique identifier of the project
+        branch: Git branch name (default: "development")
+        size_limit_mb: Maximum file size to fetch content in MB (default: 1.0)
+    
+    Returns:
+        ProjectFilesResponse: Object with files array and metadata
+    """
+    try:
+        # Get user from JWT token
+        user_service = UserService(db)
+        user = user_service.get_user_from_user_info(user_info)
+        
+        # Verify user has access to project
+        project_service = ProjectService(db)
+        project = project_service.get_project_by_uid(project_uid, user.id)
+        
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # Convert size limit to bytes
+        size_limit_bytes = int(size_limit_mb * 1024 * 1024)
+        
+        # Get files from GitHub
+        code_editor_service = CodeEditorService()
+        result = code_editor_service.get_project_files(
+            project_uid=project_uid,
+            branch=branch,
+            size_limit_bytes=size_limit_bytes
+        )
+        
+        # Check for errors
+        if not result.get("success", True):
+            raise HTTPException(
+                status_code=400, 
+                detail=result.get("error", "Failed to fetch project files")
+            )
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching project files: {e}")
+        logger.error(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
+@router.get("/{project_uid}/files/content", response_model=FileItem)
+async def get_single_file_content(
+    project_uid: str,
+    path: str = Query(..., description="File path in repository (e.g., 'src/App.tsx')"),
+    branch: str = Query("development", description="Git branch to fetch file from"),
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Get a single file content from GitHub repository.
+    Useful for retrying failed files or fetching individual files on-demand.
+    
+    Args:
+        project_uid: Unique identifier of the project
+        path: File path in repository
+        branch: Git branch name (default: "development")
+    
+    Returns:
+        FileItem: Single file with metadata and content
+    """
+    try:
+        # Get user from JWT token
+        user_service = UserService(db)
+        user = user_service.get_user_from_user_info(user_info)
+        
+        # Verify user has access to project
+        project_service = ProjectService(db)
+        project = project_service.get_project_by_uid(project_uid, user.id)
+        
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # Get file content
+        code_editor_service = CodeEditorService()
+        result = code_editor_service.get_single_file_content(
+            project_uid=project_uid,
+            file_path=path,
+            branch=branch
+        )
+        
+        # Check for errors
+        if not result.get("success", False):
+            error_type = result.get("errorType", "unknown")
+            status_code = result.get("statusCode", 500)
+            
+            if error_type == "not_found":
+                raise HTTPException(status_code=404, detail=result.get("error", "File not found"))
+            elif error_type == "permission_denied":
+                raise HTTPException(status_code=403, detail=result.get("error", "Access denied"))
+            else:
+                raise HTTPException(status_code=status_code, detail=result.get("error", "Failed to fetch file"))
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching single file: {e}")
+        logger.error(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")

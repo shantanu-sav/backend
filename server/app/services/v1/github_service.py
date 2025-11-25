@@ -422,6 +422,263 @@ class GitHubService:
             logger.error(f"❌ Failed to get repository tree for {project_uid}: {e}")
             return {"success": False, "error": str(e)}
 
+    def get_project_files_formatted(
+        self, 
+        project_uid: str, 
+        branch: str = "development",
+        size_limit_bytes: int = 1048576  # 1MB default
+    ) -> Dict:
+        """
+        Get project files from GitHub with complete metadata and robust error handling
+        
+        Args:
+            project_uid: Unique identifier of the project
+            branch: Branch name to fetch from (default: development)
+            size_limit_bytes: Maximum file size to fetch content (default: 1MB)
+            
+        Returns:
+            Dict with files array, error details, and metadata
+            Format: {
+                "files": [...],
+                "totalFiles": 100,
+                "fetchedFiles": 98,
+                "failedFiles": [{path, error, errorType, retriable}],
+                "allSucceeded": False,
+                "githubRateLimit": {...}
+            }
+        """
+        files = []
+        failed_files = []
+        total_files = 0
+        rate_limit_info = None
+        
+        try:
+            if not self.token:
+                return {"success": False, "error": "GitHub token not configured"}
+
+            repo_name = self._get_repo_name(project_uid)
+            owner = self._get_repo_owner()
+            
+            logger.info(f"📥 Fetching repository files from {owner}/{repo_name} branch: {branch}")
+            
+            # Get the tree recursively from the specified branch
+            tree_url = f"{self.base_url}/repos/{owner}/{repo_name}/git/trees/{branch}?recursive=1"
+            tree_response = requests.get(tree_url, headers=self.headers, timeout=10)
+            
+            # Extract rate limit information from headers
+            if 'X-RateLimit-Limit' in tree_response.headers:
+                import time
+                reset_timestamp = int(tree_response.headers.get('X-RateLimit-Reset', 0))
+                remaining = int(tree_response.headers.get('X-RateLimit-Remaining', 0))
+                current_time = int(time.time())
+                reset_in_seconds = max(0, reset_timestamp - current_time)
+                reset_in_minutes = reset_in_seconds // 60
+                
+                rate_limit_info = {
+                    "limit": int(tree_response.headers.get('X-RateLimit-Limit', 0)),
+                    "remaining": remaining,
+                    "reset": reset_timestamp,
+                    "resetIn": f"{reset_in_minutes} minutes" if reset_in_minutes > 0 else "now"
+                }
+            
+            # Handle tree fetch errors
+            if tree_response.status_code == 404:
+                return {
+                    "success": False,
+                    "error": f"Repository or branch '{branch}' not found",
+                    "errorType": "not_found"
+                }
+            elif tree_response.status_code == 403:
+                if rate_limit_info and rate_limit_info["remaining"] == 0:
+                    return {
+                        "success": False,
+                        "error": f"GitHub API rate limit exceeded. Resets in {rate_limit_info['resetIn']}",
+                        "errorType": "rate_limit",
+                        "githubRateLimit": rate_limit_info
+                    }
+                return {
+                    "success": False,
+                    "error": "Access denied to repository",
+                    "errorType": "permission_denied"
+                }
+            elif tree_response.status_code != 200:
+                error_msg = tree_response.json().get("message", "Unknown error") if tree_response.content else f"HTTP {tree_response.status_code}"
+                return {
+                    "success": False,
+                    "error": f"Failed to fetch tree: {error_msg}",
+                    "errorType": "network_error"
+                }
+            
+            tree_data = tree_response.json()
+            
+            # Count total files (excluding .git/)
+            total_files = sum(1 for item in tree_data.get("tree", []) 
+                            if item["type"] == "blob" and not item["path"].startswith('.git/'))
+            
+            logger.info(f"📊 Found {total_files} files in repository")
+            
+            # Filter for files only (not directories) and fetch their content
+            for item in tree_data.get("tree", []):
+                if item["type"] == "blob":  # Only files, not directories
+                    file_path = item["path"]
+                    file_size = item.get("size", 0)
+                    
+                    # Skip certain files
+                    if file_path.startswith('.git/'):
+                        continue
+                    
+                    # Extract file metadata
+                    file_name = Path(file_path).name
+                    file_extension = Path(file_path).suffix[1:] if Path(file_path).suffix else "file"
+                    
+                    # Check if file exceeds size limit
+                    if file_size > size_limit_bytes:
+                        files.append({
+                            "name": file_path,
+                            "type": file_extension,
+                            "size": file_size,
+                            "lastModified": None,
+                            "binary": False,
+                            "sizeExceeded": True
+                        })
+                        logger.debug(f"⚠️ Skipping large file: {file_path} ({file_size} bytes)")
+                        continue
+                    
+                    # Get file content with error handling
+                    try:
+                        content_url = f"{self.base_url}/repos/{owner}/{repo_name}/contents/{file_path}?ref={branch}"
+                        content_response = requests.get(content_url, headers=self.headers, timeout=10)
+                        
+                        if content_response.status_code == 200:
+                            content_data = content_response.json()
+                            
+                            # Get last modified date if available
+                            last_modified = None
+                            if "last_modified" in content_data:
+                                last_modified = content_data["last_modified"]
+                            
+                            # Try to decode content
+                            if content_data.get("encoding") == "base64":
+                                try:
+                                    # Decode base64 content
+                                    file_content = base64.b64decode(content_data["content"]).decode('utf-8')
+                                    files.append({
+                                        "name": file_path,
+                                        "type": file_extension,
+                                        "size": file_size,
+                                        "lastModified": last_modified,
+                                        "value": file_content,
+                                        "binary": False,
+                                        "sizeExceeded": False
+                                    })
+                                    logger.debug(f"✅ Fetched file: {file_path}")
+                                except UnicodeDecodeError:
+                                    # Binary file - cannot decode as UTF-8
+                                    files.append({
+                                        "name": file_path,
+                                        "type": file_extension,
+                                        "size": file_size,
+                                        "lastModified": last_modified,
+                                        "binary": True,
+                                        "sizeExceeded": False
+                                    })
+                                    logger.debug(f"📦 Binary file detected: {file_path}")
+                                except Exception as decode_error:
+                                    logger.warning(f"⚠️ Failed to decode file {file_path}: {decode_error}")
+                                    failed_files.append({
+                                        "path": file_path,
+                                        "error": f"Failed to decode file: {str(decode_error)}",
+                                        "errorType": "decode_error",
+                                        "retriable": False,
+                                        "statusCode": None
+                                    })
+                        elif content_response.status_code == 404:
+                            logger.warning(f"⚠️ File not found: {file_path}")
+                            failed_files.append({
+                                "path": file_path,
+                                "error": "File not found",
+                                "errorType": "not_found",
+                                "retriable": False,
+                                "statusCode": 404
+                            })
+                        elif content_response.status_code == 403:
+                            logger.warning(f"⚠️ Access denied to file: {file_path}")
+                            failed_files.append({
+                                "path": file_path,
+                                "error": "Access denied or rate limit exceeded",
+                                "errorType": "rate_limit" if rate_limit_info and rate_limit_info["remaining"] == 0 else "permission_denied",
+                                "retriable": True if rate_limit_info and rate_limit_info["remaining"] == 0 else False,
+                                "statusCode": 403
+                            })
+                        else:
+                            logger.warning(f"⚠️ Failed to fetch {file_path}: HTTP {content_response.status_code}")
+                            failed_files.append({
+                                "path": file_path,
+                                "error": f"HTTP {content_response.status_code}",
+                                "errorType": "network_error",
+                                "retriable": True,
+                                "statusCode": content_response.status_code
+                            })
+                    
+                    except requests.exceptions.Timeout:
+                        logger.warning(f"⏱️ Timeout fetching file: {file_path}")
+                        failed_files.append({
+                            "path": file_path,
+                            "error": "Request timeout",
+                            "errorType": "network_error",
+                            "retriable": True,
+                            "statusCode": None
+                        })
+                    except requests.exceptions.RequestException as req_error:
+                        logger.warning(f"⚠️ Network error fetching {file_path}: {req_error}")
+                        failed_files.append({
+                            "path": file_path,
+                            "error": f"Network error: {str(req_error)}",
+                            "errorType": "network_error",
+                            "retriable": True,
+                            "statusCode": None
+                        })
+                    except Exception as e:
+                        logger.error(f"❌ Unexpected error fetching {file_path}: {e}")
+                        failed_files.append({
+                            "path": file_path,
+                            "error": f"Unexpected error: {str(e)}",
+                            "errorType": "unknown",
+                            "retriable": False,
+                            "statusCode": None
+                        })
+            
+            fetched_count = len(files)
+            failed_count = len(failed_files)
+            partial_success = failed_count > 0
+            
+            logger.info(f"✅ Fetched {fetched_count}/{total_files} files from {owner}/{repo_name}:{branch}")
+            if failed_count > 0:
+                logger.warning(f"⚠️ Failed to fetch {failed_count} files")
+            
+            return {
+                "files": files,
+                "totalFiles": total_files,
+                "fetchedFiles": fetched_count,
+                "failedFiles": failed_files,
+                "allSucceeded": not partial_success,
+                "githubRateLimit": rate_limit_info
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to get project files for {project_uid}: {e}")
+            return {
+                "success": False,
+                "error": str(e),
+                "errorType": "unknown",
+                "files": files,
+                "totalFiles": total_files,
+                "fetchedFiles": len(files),
+                "failedFiles": failed_files,
+                "allSucceeded": False,
+                "githubRateLimit": rate_limit_info
+            }
+
     # Git Branch Management Methods
     async def create_git_backup_branch_async(self, project_uid: str, project_path: Path) -> Optional[str]:
         """
