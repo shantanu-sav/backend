@@ -549,6 +549,7 @@ async def get_generated_content(
         workspace_id = project.workspace_id
         preview_url = project.preview_url
         project_name = project.name
+        dev_mode = project.dev_mode
         
         # Automatically sync with GitHub development branch with timeout
         try:
@@ -607,6 +608,7 @@ async def get_generated_content(
             "project_uid": project_uid,
             "preview_url": preview_url,
             "project_name": project_name,
+            "dev_mode": dev_mode,
             "chat_history": chat_history_data,
             "workspace_id": chat_record.workspace_id,
             "created_at": chat_record.created_at.isoformat(),

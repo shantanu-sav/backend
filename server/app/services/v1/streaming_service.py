@@ -482,6 +482,12 @@ class StreamingService:
                 full_prompt = DiscussionPrompts.get_discussion_prompt(prompt, context=combined_context)
                 logger.info(f"🗣️ Using discussion mode for session {project_uid} - no file generation")
             else:
+                # Get dev mode status from project
+                dev_mode_enabled = None
+                if project and hasattr(project, 'dev_mode'):
+                    dev_mode_enabled = project.dev_mode
+                    logger.info(f"🔧 Dev mode status for project {project_uid}: {dev_mode_enabled}")
+                
                 # Use implementation prompt with context from previous conversations, existing files, AND uploaded files
                 combined_context = context
                 if existing_files_context:
@@ -518,8 +524,8 @@ class StreamingService:
                         else:
                             combined_context = error_section
                 
-                full_prompt = StaticPromptHandler.get_system_prompt(prompt, context=combined_context)
-                logger.info(f"🚀 Using implementation mode for project {project_uid} with context, existing files, and uploaded files")
+                full_prompt = StaticPromptHandler.get_system_prompt(prompt, context=combined_context, dev_mode=dev_mode_enabled)
+                logger.info(f"🚀 Using implementation mode for project {project_uid} with context, existing files, uploaded files, and dev_mode={dev_mode_enabled}")
             
             logger.info(f"🚀 Starting generation for project {project_uid} | Chat: {ischat}")
             
@@ -883,6 +889,9 @@ class StreamingService:
                         user_id=user_id
                     )
                     
+                    # Initialize database session first
+                    db_session = db if db else next(get_db())
+                    
                     # Generate or update project summary
                     summary_prompt = get_project_summary_prompt(prompt, existing_summary if existing_summary else None)
                     model_manager = ModelManager()
@@ -907,7 +916,6 @@ class StreamingService:
                                         
                     # Save project summary to database
                     try:
-                        db_session = db if db else next(get_db())
                         
                         project_service = ProjectService(db_session)
                         project_obj = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)

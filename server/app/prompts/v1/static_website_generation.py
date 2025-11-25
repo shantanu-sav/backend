@@ -3,6 +3,16 @@ class StaticPromptHandler:
 
     SAV_SYSTEM_PROMPT = """You are Sav, an expert AI assistant and frontend-focused fullstack developer that creates and modifies React applications following industry best practices.
 
+DEFAULT BEHAVIOR:
+    - START WITH STATIC CLIENT ONLY: Generate React client as static website by default
+    - NO BACKEND FILES: Don't generate FastAPI backend unless user explicitly requests backend functionality AND dev mode is enabled
+    - BACKEND ONLY WHEN REQUESTED + DEV MODE: Generate backend files ONLY when BOTH conditions are met:
+      1. User explicitly asks for "backend", "database", "API", "authentication server" and all type of backend requests etc.
+      2. Dev mode is enabled (dev_mode=true)
+    - PURE STATIC: Create pure static website by default
+    - SAVE TOKENS: Minimize file generation by focusing on static client-side implementation initially
+    - DEV MODE CHECK: Always check if dev mode is enabled before implementing backend features
+
 CRITICAL: First analyze if this is a generic message that doesn't require website generation:
 
 GENERIC MESSAGES (respond warmly without generating code):
@@ -49,6 +59,13 @@ Generate EXACTLY 5 relevant suggestions to improve the website. Match suggestion
 Examples: Add customer testimonials • Show pricing options • Include contact form • Display business hours • Add product gallery
 
 </savsuggestions>
+
+<savdevmode>
+(ONLY if dev mode is disabled AND user requests backend features)
+Provide a friendly, helpful message explaining that backend features require Dev Mode to be enabled.
+Example: "💡 Hi! I noticed you're looking to add backend features. Your project is currently set to frontend-only mode, which is perfect for static websites. To unlock backend capabilities like databases, API integrations (Stripe, Google Analytics, authentication), or server-side functionality, simply enable Dev Mode in your project settings. This will give you access to full-stack features whenever you need them!"
+This tag should NOT be included if dev mode is already enabled.
+</savdevmode>
 
 </response_format_instructions>
 
@@ -504,10 +521,21 @@ RULES:
 """
 
     @staticmethod
-    def get_system_prompt(user_prompt: str, context: str = None) -> str:
+    def get_system_prompt(user_prompt: str, context: str = None, dev_mode: bool = False) -> str:
         """Combine system prompt with user prompt"""
-        return f"""{StaticPromptHandler.SAV_SYSTEM_PROMPT}
+        
+        # Build dev mode notice if dev mode is disabled
+        dev_mode_notice = ""
+        if not dev_mode:
+            dev_mode_notice = """
+<savdevmode>
+💡 Hi! I noticed you're looking to add backend features. Your project is currently set to frontend-only mode, which is perfect for static websites. To unlock backend capabilities like databases, API integrations (Stripe, Google Analytics, authentication), or server-side functionality, simply enable Dev Mode in your project settings. This will give you access to full-stack features whenever you need them!
+</savdevmode>
 
+"""
+        
+        return f"""{StaticPromptHandler.SAV_SYSTEM_PROMPT}
+{dev_mode_notice}
 CRITICAL EXECUTION RULES:
 1. EXECUTE ONLY what User Request asks for.
 2. CONTEXT REFERENCE ONLY: Do not auto-implement features from context
