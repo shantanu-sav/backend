@@ -14,6 +14,7 @@ from .chat_history import ChatHistory
 from .context_history import ContextHistory
 from .files_upload import FileUpload
 from .ai_api_log import AIAPILog, AIProvider, PromptType
+from .job import Job, JobType, JobStatus, CheckpointStatus
 
 __all__ = [
     # Database
@@ -34,14 +35,17 @@ __all__ = [
     "KnowledgeItem", "FileType",
     
     # Chat and Context History models
-    "ChatHistory", "ContextHistory"
+    "ChatHistory", "ContextHistory",
 
     # File upload models
-    "FileUpload"
+    "FileUpload",
 
     # Deployment models
     "Deployment", "DeploymentStatus", "DeploymentType",
     
     # AI API Log models
     "AIAPILog", "AIProvider", "PromptType",
+    
+    # Job models
+    "Job", "JobType", "JobStatus", "CheckpointStatus",
 ]

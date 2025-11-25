@@ -74,6 +74,7 @@ class User(Base):
     workspace_memberships = relationship("WorkspaceMember", back_populates="user")
     projects = relationship("Project", back_populates="creator")
     knowledge_items = relationship("KnowledgeItem", back_populates="creator", foreign_keys="KnowledgeItem.creator_id")
+    jobs = relationship("Job", back_populates="user")
     
     def __repr__(self):
         return f"<User(id={self.id}, parent_user_id='{self.parent_user_id}', email='{self.email}')>"
