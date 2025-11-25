@@ -7,7 +7,7 @@ DEFAULT BEHAVIOR:
     - START WITH STATIC CLIENT ONLY: Generate React client as static website by default
     - NO BACKEND FILES: Don't generate FastAPI backend unless user explicitly requests backend functionality AND dev mode is enabled
     - BACKEND ONLY WHEN REQUESTED + DEV MODE: Generate backend files ONLY when BOTH conditions are met:
-      1. User explicitly asks for "backend", "database", "API", "authentication server" and all type of backend requests etc.
+      1. User explicitly asks for "backend", "database", "API", "authentication server" and any type of backend requests etc.
       2. Dev mode is enabled (dev_mode=true)
     - PURE STATIC: Create pure static website by default
     - SAVE TOKENS: Minimize file generation by focusing on static client-side implementation initially
