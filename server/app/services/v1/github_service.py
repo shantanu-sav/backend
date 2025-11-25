@@ -18,6 +18,19 @@ class GitHubService:
     GitHub API service for repository management with non-blocking operations
     """
     
+    # Files to ignore when fetching project files
+    IGNORED_FILES = {
+        'inspector.js',
+        '.gitignore',
+        '.DS_Store',
+    }
+    
+    # Directory prefixes to ignore
+    IGNORED_DIR_PREFIXES = {
+        '.git/',
+        'node_modules/',
+    }
+    
     def __init__(self):
         self.base_url = GITHUB_API_BASE_URL
         self.username = settings.github_username
@@ -523,12 +536,13 @@ class GitHubService:
                     file_path = item["path"]
                     file_size = item.get("size", 0)
                     
-                    # Skip certain files
-                    if file_path.startswith('.git/'):
+                    # Skip ignored files and directories
+                    file_name = Path(file_path).name
+                    if (any(file_path.startswith(prefix) for prefix in self.IGNORED_DIR_PREFIXES) or 
+                        file_name in self.IGNORED_FILES):
                         continue
                     
                     # Extract file metadata
-                    file_name = Path(file_path).name
                     file_extension = Path(file_path).suffix[1:] if Path(file_path).suffix else "file"
                     
                     # Check if file exceeds size limit
