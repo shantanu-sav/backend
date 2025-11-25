@@ -259,23 +259,6 @@ async def generate_website_stream(
         else:
             logger.info(f"🆕 No existing session, will create new job")
         
-        # Create or reset session in Redis only if starting new job
-        if should_enqueue_job:
-            # Create new session (or overwrite existing completed/failed/stopped session)
-            session_create = SessionCreate(
-                project_uid=project_uid,
-                user_id=user_id,
-                workspace_id=workspace_id,
-                prompt=request.prompt.strip(),
-                is_chat=isChat
-            )
-            await SessionService.create_session(session_create)
-            action = "Creating" if not existing_session else "Resetting"
-            logger.info(f"✅ {action} session for {project_uid}")
-        elif existing_session:
-            # Just streaming existing session
-            logger.info(f"♻️ Streaming existing session (last_event_id: {existing_session.last_event_id})")
-        
         # Enqueue background job only if should_enqueue_job is True
         if should_enqueue_job:
             arq_pool = await get_arq_pool()
@@ -306,8 +289,24 @@ async def generate_website_stream(
                 errors=request.errors
             )
             logger.info(f"✅ Enqueued job {job.job_id} for project {project_uid}")
+            
+            # Create session with job_id for tracking
+            session_create = SessionCreate(
+                project_uid=project_uid,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                prompt=request.prompt.strip(),
+                is_chat=isChat
+            )
+            await SessionService.create_session(session_create, job_id=job.job_id)
+            action = "Creating" if not existing_session else "Resetting"
+            logger.info(f"✅ {action} session for {project_uid}")
         else:
-            logger.info(f"🔄 Resuming active generation for project {project_uid} (status: {existing_session.status})")
+            # Just streaming existing session
+            if existing_session:
+                logger.info(f"♻️ Streaming existing session (last_event_id: {existing_session.last_event_id})")
+            else:
+                logger.info(f"⚠️ No session to stream - this shouldn't happen")
 
         # Return streaming response from Redis
         return StreamingResponse(

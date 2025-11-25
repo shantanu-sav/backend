@@ -174,6 +174,7 @@ def get_next_checkpoint(current_checkpoint: str, job_type: str = "context") -> s
         if current_index < len(workflow) - 1:
             return workflow[current_index + 1].value
     except (ValueError, IndexError):
+        # If the checkpoint is not found or is the last in the workflow, return None
         pass
     
     return None
@@ -197,6 +198,7 @@ def get_previous_checkpoint(current_checkpoint: str, job_type: str = "context") 
         if current_index > 0:
             return workflow[current_index - 1].value
     except (ValueError, IndexError):
+        # If the checkpoint is not found or is the first in the workflow, return None
         pass
     
     return None

@@ -370,7 +370,7 @@ class StreamingContentParser:
                                     "reasoning": self.accumulated_chat_data["reasoning"].strip(),
                                     "suggestions": self.accumulated_chat_data["suggestions"].strip(),
                                     "files": self.accumulated_chat_data["files"],
-                                    "chat": self.chat_mode_content.strip()  # Add chat data for chat mode
+                                    "chat": self.chat_mode_content.strip()
                                 },
                                 "time": current_timestamp
                             }
