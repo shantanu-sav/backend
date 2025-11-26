@@ -251,11 +251,19 @@ class StreamingService:
             
             try:
                 while True:
-                    # Non-blocking check for messages with short 500ms timeout for responsive event delivery
-                    message = await asyncio.wait_for(
-                        pubsub.get_message(ignore_subscribe_messages=True),
-                        timeout=0.5  # Short 500ms timeout for responsive event delivery
-                    )
+                    # Send heartbeat to keep connection alive during worker processing
+                    if heartbeat_handler.should_send_heartbeat():
+                        yield heartbeat_handler.get_heartbeat_sse()
+                    
+                    # Non-blocking check for messages with short timeout for responsive event delivery
+                    try:
+                        message = await asyncio.wait_for(
+                            pubsub.get_message(ignore_subscribe_messages=True),
+                            timeout=0.5  # Short 500ms timeout for responsive event delivery
+                        )
+                    except asyncio.TimeoutError:
+                        # No message - continue to next iteration for heartbeat check
+                        continue
                     
                     if message and message["type"] == "message":
                         event_data = json.loads(message["data"])
