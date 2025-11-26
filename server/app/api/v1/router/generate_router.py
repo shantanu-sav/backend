@@ -168,6 +168,10 @@ async def generate_website_stream(
     3. Client can reconnect with last_event_id to resume
     """
     
+    # Initialize variables for error handling scope
+    project_uid = None
+    isChat = False
+    
     try:        
         isChat = request.isChat
         project_uid = request.project_uid
@@ -204,7 +208,7 @@ async def generate_website_stream(
             logger.info(f"🆕 Completed session found - starting NEW generation (update request)")
             
         elif existing_session.status in [SessionStatus.FAILED, SessionStatus.STOPPED]:
-            # Check if can resume from checkpoint
+            # CHECKPOINT RETRY LOGIC - Check if can resume from checkpoint
             resume_info = await can_resume(project_uid, job_type="generation")
             
             if resume_info["can_resume"]:
@@ -253,14 +257,14 @@ async def generate_website_stream(
          
         logger.info(f"Stream: User ID {user_id}")
         
-        # Log session status
+        # Log session status and decision
         if existing_session:
-            logger.info(f"📊 Existing session: status={existing_session.status}, should_enqueue={should_enqueue_job}")
+            logger.info(f"📊 Existing session: status={existing_session.status}, should_enqueue={should_enqueue_job}, is_resuming={is_resuming}")
         else:
-            logger.info(f"🆕 No existing session, will create new job")
+            logger.info(f"🆕 No existing session, should_enqueue={should_enqueue_job}, is_resuming={is_resuming}")
         
-        # Enqueue background job only if should_enqueue_job is True
-        if should_enqueue_job:
+        # Enqueue background job only if should_enqueue_job is True AND not resuming active session
+        if should_enqueue_job and not is_resuming:
             arq_pool = await get_arq_pool()
             
             logger.info(f"🎬 Starting new generation for project {project_uid}")
@@ -301,6 +305,9 @@ async def generate_website_stream(
             await SessionService.create_session(session_create, job_id=job.job_id)
             action = "Creating" if not existing_session else "Resetting"
             logger.info(f"✅ {action} session for {project_uid}")
+        elif is_resuming:
+            # Resuming active generation - preserve existing session
+            logger.info(f"♻️ Resuming active generation (status={existing_session.status}, last_event_id={existing_session.last_event_id})")
         else:
             # Just streaming existing session
             if existing_session:
@@ -322,15 +329,66 @@ async def generate_website_stream(
                 "X-Accel-Buffering": "no",
                 "Access-Control-Allow-Origin": "*",
                 "X-Project-ID": project_uid,
-                "X-Cache-Status": cache_status
+                "X-Cache-Status": cache_status,
+                "X-Is-Resuming": "true" if is_resuming else "false"
             }
         )
         
-    except AppException:
-        raise
+    except AppException as app_err:
+        # Handle known application errors (404, 403, etc.) as SSE stream
+        # Note: Checkpoint retry logic runs BEFORE this, so errors here don't affect resume capability
+        logger.error(f"Generate stream app error: {app_err}", exc_info=True)
+        
+        async def app_error_stream():
+            import json
+            error_data = {
+                "success": False,
+                "project_uid": project_uid,
+                "message": str(app_err),
+                "error": True,
+                "error_type": "application_error",
+                "status_code": getattr(app_err, 'status_code', 500)
+            }
+            yield f"event: error\ndata: {json.dumps(error_data)}\n\n"
+        
+        return StreamingResponse(
+            app_error_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+                "Access-Control-Allow-Origin": "*"
+            }
+        )
     except Exception as e:
-        logger.error(f"Stream request error: {e}", exc_info=True)
-        raise AppException(400, f"Invalid request: {str(e)}", "BAD_REQUEST")
+        # Catch all other errors: stream errors, server errors, internal API errors, worker errors
+        # Note: Checkpoint retry logic runs BEFORE this, so errors here don't affect resume capability
+        error_type = type(e).__name__
+        logger.error(f"Generate stream error ({error_type}): {e}", exc_info=True)
+        
+        # Return error as SSE stream
+        async def error_stream():
+            import json
+            error_data = {
+                "success": False,
+                "project_uid": project_uid,
+                "message": f"Failed to start generation: {str(e)}",
+                "error": True,
+                "error_type": error_type
+            }
+            yield f"event: error\ndata: {json.dumps(error_data)}\n\n"
+        
+        return StreamingResponse(
+            error_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+                "Access-Control-Allow-Origin": "*"
+            }
+        )
 
 
 @router.get("/project/status/{project_uid}")
