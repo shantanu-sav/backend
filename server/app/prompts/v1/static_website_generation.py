@@ -528,18 +528,19 @@ RULES:
     def get_system_prompt(user_prompt: str, context: str = None, dev_mode: bool = False) -> str:
         """Combine system prompt with user prompt"""
         
-        # Build dev mode notice if dev mode is disabled
-        dev_mode_notice = ""
-        if not dev_mode:
-            dev_mode_notice = """
-<savdevmode>
-💡 Hi! I noticed you're looking to add backend features. Your project is currently set to frontend-only mode, which is perfect for static websites. To unlock backend capabilities like databases, API integrations (Stripe, Google Analytics, authentication), or server-side functionality, simply enable Dev Mode in your project settings. This will give you access to full-stack features whenever you need them!
-</savdevmode>
+        # Build dev mode status for LLM awareness
+        dev_mode_status = f"""
+CURRENT DEV MODE STATUS: {'ENABLED' if dev_mode else 'DISABLED'}
+
+IMPORTANT: If dev_mode is DISABLED and user requests backend features (database, API, authentication, Stripe, PayPal, server-side logic, etc.):
+- DO NOT implement backend functionality
+- MUST include <savdevmode> tag with helpful explanation
+- Suggest enabling Dev Mode to unlock backend capabilities
 
 """
         
         return f"""{StaticPromptHandler.SAV_SYSTEM_PROMPT}
-{dev_mode_notice}
+{dev_mode_status}
 CRITICAL EXECUTION RULES:
 1. EXECUTE ONLY what User Request asks for.
 2. CONTEXT REFERENCE ONLY: Do not auto-implement features from context

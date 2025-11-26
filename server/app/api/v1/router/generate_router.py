@@ -276,6 +276,7 @@ async def generate_website_stream(
                 "workspace_id": project.workspace_id,
                 "creator_id": project.creator_id,
                 "name": project.name,
+                "dev_mode": project.dev_mode if hasattr(project, 'dev_mode') else False,
                 # Add other necessary fields
             }
             
