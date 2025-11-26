@@ -99,7 +99,7 @@ class Project(Base):
     requests_count = Column(Integer, default=0, nullable=False)  # Track generation requests
     
     # Development mode flag
-    dev_mode = Column(Boolean, default=False, nullable=False)  # Enable backend/database features
+    dev_mode = Column(Boolean, default=False, nullable=True)  # Enable backend/database features
     
     # Relationships
     workspace = relationship("Workspace", back_populates="projects")

@@ -18,8 +18,8 @@ depends_on = None
 
 def upgrade() -> None:
     """Add dev_mode column to projects table"""
-    # Add dev_mode column with default value False
-    op.add_column('projects', sa.Column('dev_mode', sa.Boolean(), nullable=False, server_default=sa.false()))
+    # Add dev_mode column as nullable with default value False
+    op.add_column('projects', sa.Column('dev_mode', sa.Boolean(), nullable=True, server_default=sa.false()))
 
 
 def downgrade() -> None:
