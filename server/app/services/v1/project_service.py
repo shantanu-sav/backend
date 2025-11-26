@@ -212,16 +212,6 @@ class ProjectService:
             )
         )
         
-        # Create subquery to check for deployed projects (avoids duplicates from multiple deployments)
-        deployed_projects_subquery = self.db.query(Deployment.project_id).filter(
-            Deployment.status == DeploymentStatus.DEPLOYED
-        ).subquery()
-        
-        # Filter to show only projects that have at least one deployed deployment
-        query = query.filter(Project.id.in_(
-            self.db.query(deployed_projects_subquery.c.project_id)
-        ))
-        
         # Apply filters
         if filters:
             # Search filter
