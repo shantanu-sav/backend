@@ -253,14 +253,14 @@ async def generate_website_stream(
          
         logger.info(f"Stream: User ID {user_id}")
         
-        # Log session status
+        # Log session status and decision
         if existing_session:
-            logger.info(f"📊 Existing session: status={existing_session.status}, should_enqueue={should_enqueue_job}")
+            logger.info(f"📊 Existing session: status={existing_session.status}, should_enqueue={should_enqueue_job}, is_resuming={is_resuming}")
         else:
-            logger.info(f"🆕 No existing session, will create new job")
+            logger.info(f"🆕 No existing session, should_enqueue={should_enqueue_job}, is_resuming={is_resuming}")
         
-        # Enqueue background job only if should_enqueue_job is True
-        if should_enqueue_job:
+        # Enqueue background job only if should_enqueue_job is True AND not resuming active session
+        if should_enqueue_job and not is_resuming:
             arq_pool = await get_arq_pool()
             
             logger.info(f"🎬 Starting new generation for project {project_uid}")
@@ -301,6 +301,9 @@ async def generate_website_stream(
             await SessionService.create_session(session_create, job_id=job.job_id)
             action = "Creating" if not existing_session else "Resetting"
             logger.info(f"✅ {action} session for {project_uid}")
+        elif is_resuming:
+            # Resuming active generation - preserve existing session
+            logger.info(f"♻️ Resuming active generation (status={existing_session.status}, last_event_id={existing_session.last_event_id})")
         else:
             # Just streaming existing session
             if existing_session:
@@ -322,7 +325,8 @@ async def generate_website_stream(
                 "X-Accel-Buffering": "no",
                 "Access-Control-Allow-Origin": "*",
                 "X-Project-ID": project_uid,
-                "X-Cache-Status": cache_status
+                "X-Cache-Status": cache_status,
+                "X-Is-Resuming": "true" if is_resuming else "false"
             }
         )
         
