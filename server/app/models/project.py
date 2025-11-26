@@ -98,6 +98,9 @@ class Project(Base):
     # Request tracking for quota limits
     requests_count = Column(Integer, default=0, nullable=False)  # Track generation requests
     
+    # Development mode flag
+    dev_mode = Column(Boolean, default=False, nullable=True)  # Enable backend/database features
+    
     # Relationships
     workspace = relationship("Workspace", back_populates="projects")
     creator = relationship("User", back_populates="projects")
