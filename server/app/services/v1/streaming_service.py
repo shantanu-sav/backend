@@ -610,6 +610,9 @@ class StreamingService:
                 try:
                     logger.info(f"📝 Starting project summary generation for {project_uid}")
                     
+                    # Get or create database session first
+                    db_session = db if db else next(get_db())
+                    
                     # Get existing project summary from memory
                     existing_summary = memory_service.get_phase_memory(
                         project_uid, 
@@ -625,25 +628,28 @@ class StreamingService:
                         prompt=summary_prompt,
                         model_type="openai"
                     )
-                    # Log the project summary generation AI call
-                    log_ai_api_call(
-                        db=db_session,
-                        user_id=user_id,
-                        ai_provider=summary_metadata.get("provider", "openai"),
-                        model=summary_metadata.get("model_name", "gpt-4.1"),
-                        prompt_type="project_summary_generation",
-                        execution_seconds=summary_metadata.get("execution_time", 0.0),
-                        input_tokens=summary_metadata.get("input_tokens"),
-                        output_tokens=summary_metadata.get("output_tokens"),
-                        project_uid=project_uid
-                    )
+                    
                     project_summary = project_summary.strip()
                     logger.info(f"✅ Generated project summary ({len(project_summary)} chars)")
+                    
+                    # Log the project summary generation AI call
+                    try:
+                        log_ai_api_call(
+                            db=db_session,
+                            user_id=user_id,
+                            ai_provider=summary_metadata.get("provider", "openai"),
+                            model=summary_metadata.get("model_name", "gpt-4.1"),
+                            prompt_type="project_summary_generation",
+                            execution_seconds=summary_metadata.get("execution_time", 0.0),
+                            input_tokens=summary_metadata.get("input_tokens"),
+                            output_tokens=summary_metadata.get("output_tokens"),
+                            project_uid=project_uid
+                        )
+                    except Exception as log_error:
+                        logger.warning(f"⚠️ Failed to log AI call for summary generation: {log_error}")
                                         
                     # Save project summary to database
                     try:
-                        db_session = db if db else next(get_db())
-                        
                         project_service = ProjectService(db_session)
                         project_obj = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
                         if project_obj:
@@ -659,6 +665,8 @@ class StreamingService:
                         logger.error(f"❌ Failed to save project summary to database: {db_error}")
                         if db_session:
                             db_session.rollback()
+                            if not db:  # Only close if we created it
+                                db_session.close()
                     
                 except Exception as summary_error:
                     logger.error(f"❌ Project summary generation failed: {summary_error}")
