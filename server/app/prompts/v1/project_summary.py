@@ -14,16 +14,31 @@ def get_project_summary_prompt(user_prompt: str, existing_summary: str = None) -
     Returns:
         str: Formatted prompt for project summary generation
     """
-    existing_context = f"\n\nEXISTING PROJECT SUMMARY:\n{existing_summary}" if existing_summary else ""
-    
-    return f"""Generate a concise 3-5 line project summary based on the user's request.{existing_context}
+    if existing_summary:
+        return f"""Analyze if this is a COMPLETE CHANGE or FEATURE UPDATE, then generate the summary accordingly.
+
+EXISTING: {existing_summary}
+NEW REQUEST: {user_prompt}
+
+COMPLETE CHANGE (generate new summary ignoring existing):
+- Different business/industry, rebranding, total redesign
+- Examples: "change to restaurant site", "make it a gym website", "convert to portfolio"
+
+FEATURE UPDATE (preserve core identity, add new features):
+- Adding functionality, content, or minor changes
+- Examples: "add contact form", "include testimonials", "add payment gateway"
+
+Return 3-5 lines: Clear project purpose, target audience, key features, and industry. Use present tense, active voice.
+
+Project summary:"""
+    else:
+        return f"""Generate a concise 3-5 line project summary based on the user's request.
 
 USER REQUEST: {user_prompt}
 
 Requirements:
 - Clearly state the project's core purpose, target audience, and main features
 - Include the industry/domain and key functionality
-- If updating, incorporate new information while maintaining continuity
 - Use clear, professional language in present tense and active voice
 - Highlight what makes the project unique or valuable
 - Make it descriptive enough for generating relevant domain names
