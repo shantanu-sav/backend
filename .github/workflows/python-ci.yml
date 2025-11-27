@@ -70,6 +70,10 @@ jobs:
       NEON_ORG_ID : ${{ secrets.NEON_ORG_ID }}
       REPO_TOKEN : ${{ secrets.REPO_TOKEN }}
       VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      REDIS_HOST: ${{ secrets.REDIS_HOST }}
+      REDIS_URL: ${{ secrets.REDIS_URL }}
+      SUPERVISOR_USERNAME: ${{ secrets.SUPERVISOR_USERNAME }}
+      SUPERVISOR_PASSWORD: ${{ secrets.SUPERVISOR_PASSWORD }}
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
