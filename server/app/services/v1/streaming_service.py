@@ -883,6 +883,9 @@ class StreamingService:
                 try:
                     logger.info(f"📝 Starting project summary generation for {project_uid}")
                     
+                    # Get or create database session
+                    db_session = db if db else next(get_db())
+                    
                     # Get existing project summary from memory
                     existing_summary = memory_service.get_phase_memory(
                         project_uid, 
@@ -915,8 +918,6 @@ class StreamingService:
                                         
                     # Save project summary to database
                     try:
-                        db_session = db if db else next(get_db())
-                        
                         project_service = ProjectService(db_session)
                         project_obj = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
                         if project_obj:
@@ -925,13 +926,12 @@ class StreamingService:
                             logger.info(f"💾 Saved project summary to database for {project_uid}")
                         else:
                             logger.warning(f"⚠️ Project not found for saving summary: {project_uid}")
-                        
-                        if not db:  # Only close if we created it
-                            db_session.close()
                     except Exception as db_error:
                         logger.error(f"❌ Failed to save project summary to database: {db_error}")
-                        if db_session:
+                        try:
                             db_session.rollback()
+                        except:
+                            logger.error("❌ Failed to rollback database session after summary save error")
                     
                 except Exception as summary_error:
                     logger.error(f"❌ Project summary generation failed: {summary_error}")
