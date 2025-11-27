@@ -113,6 +113,20 @@ jobs:
       ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      CLOUDINARY_CLOUD_NAME : ${{ secrets.CLOUDINARY_CLOUD_NAME }}  
+      CLOUDINARY_API_KEY : ${{ secrets.CLOUDINARY_API_KEY }}  
+      CLOUDINARY_API_SECRET : ${{ secrets.CLOUDINARY_API_SECRET }}
+      DOMAIN_MICROSERVICE_URL : ${{ secrets.DOMAIN_MICROSERVICE_URL }}  
+      INTERNAL_API_KEY : ${{ secrets.INTERNAL_API_KEY }}
+      NEON_API_KEY : ${{ secrets.NEON_API_KEY }}
+      NEON_ORG_ID : ${{ secrets.NEON_ORG_ID }}
+      REPO_TOKEN : ${{ secrets.REPO_TOKEN }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      REDIS_HOST: ${{ secrets.REDIS_HOST }}
+      REDIS_URL: ${{ secrets.REDIS_URL }}
+      SUPERVISOR_USERNAME: ${{ secrets.SUPERVISOR_USERNAME }}
+      SUPERVISOR_PASSWORD: ${{ secrets.SUPERVISOR_PASSWORD }}
     
     steps:
     - name: Checkout code
