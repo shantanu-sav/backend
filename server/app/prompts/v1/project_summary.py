@@ -15,20 +15,36 @@ def get_project_summary_prompt(user_prompt: str, existing_summary: str = None) -
         str: Formatted prompt for project summary generation
     """
     if existing_summary:
-        return f"""Analyze if this is a COMPLETE CHANGE or FEATURE UPDATE, then generate the summary accordingly.
+        return f"""Analyze the request type and decide: KEEP existing, UPDATE existing, or REPLACE completely.
 
 EXISTING: {existing_summary}
 NEW REQUEST: {user_prompt}
 
-COMPLETE CHANGE (generate new summary ignoring existing):
-- Different business/industry, rebranding, total redesign
-- Examples: "change to restaurant site", "make it a gym website", "convert to portfolio"
+DECISION RULES:
 
-FEATURE UPDATE (preserve core identity, add new features):
-- Adding functionality, content, or minor changes
-- Examples: "add contact form", "include testimonials", "add payment gateway"
+1. IGNORE & KEEP UNCHANGED (DO NOT modify summary for these):
+   - UI/Design changes: "remove logo", "change header", "update footer", "change colors", "add button"
+   - Minor styling: "make it responsive", "fix layout", "adjust spacing"
+   → Return the EXISTING summary exactly as-is, word for word
 
-Return 3-5 lines: Clear project purpose, target audience, key features, and industry. Use present tense, active voice.
+2. UPDATE EXISTING (add significant feature to existing business):
+   - Major service integration: "add payment gateway", "integrate AI chatbot", "add e-commerce"
+   - Core functionality
+   - Business name changes: "rename to [NewName]"
+   → Keep core purpose, update with new major feature/name
+
+3. REPLACE COMPLETELY (different product/business):
+   - Completely different application: Calculator → Snake game, Portfolio → E-commerce
+   - Different industry: Restaurant → Gym, Blog → Social network
+   - Different core purpose: Any request that makes the existing business irrelevant
+   → Generate BRAND NEW summary, ignore existing completely
+
+CRITICAL DETECTION EXAMPLES:
+- Calculator website + "make snake game" → REPLACE (completely different app)
+- AI builder + "remove logo" → KEEP UNCHANGED (just UI change)
+- Ecommerce + "add payment gateway" → UPDATE (major feature for same business)
+
+Return 3-5 lines: Clear project purpose, target audience, key features, industry. Use present tense, active voice.
 
 Project summary:"""
     else:
