@@ -8,8 +8,6 @@ This module provides:
 - Circuit breaker pattern for fault tolerance
 - Health monitoring and retry logic
 """
-
-import os
 import logging
 import time
 import asyncio
@@ -19,10 +17,11 @@ import redis.asyncio as redis
 from redis.exceptions import (
     ConnectionError,
     TimeoutError,
-    BusyLoadingError,
-    AuthenticationError,
-    ResponseError
+    BusyLoadingError
 )
+from urllib.parse import urlparse
+from app.core.constants import REDIS_PORT, REDIS_DB
+from app.core.config import settings
 from arq import create_pool
 from arq.connections import RedisSettings
 
@@ -184,17 +183,12 @@ class RedisClient:
         if self._redis is not None:
             return  # Already initialized
         
-        redis_host = os.getenv("REDIS_HOST", "redis")
-        redis_port = int(os.getenv("REDIS_PORT", 6379))
-        redis_db = int(os.getenv("REDIS_DB", 0))
-        redis_password = os.getenv("REDIS_PASSWORD", None)
-        
-        logger.info(f"🔧 Redis Client Config: host={redis_host}, port={redis_port}, db={redis_db}")
+        redis_url = settings.redis_url
+        logger.info(f"🔧 Redis Client Config: Using REDIS_URL={redis_url}")
         
         # Create async Redis client with connection pool
         self._redis = await redis.from_url(
-            f"redis://{redis_host}:{redis_port}/{redis_db}",
-            password=redis_password,
+            redis_url,
             encoding="utf-8",
             decode_responses=True,
             max_connections=50,  # Connection pool size
@@ -203,7 +197,7 @@ class RedisClient:
             retry_on_timeout=True,
         )
         
-        logger.info(f"✅ Redis client initialized: {redis_host}:{redis_port}")
+        logger.info(f"✅ Redis client initialized from URL")
         
         # Test connection
         try:
@@ -344,22 +338,17 @@ class RedisClient:
         if self._arq_pool is not None:
             return  # Already initialized
         
-        redis_host = os.getenv("REDIS_HOST", "redis")
-        redis_port = int(os.getenv("REDIS_PORT", 6379))
-        redis_db = int(os.getenv("REDIS_DB", 0))
-        redis_password = os.getenv("REDIS_PASSWORD", None)
+        # Parse REDIS_URL for ARQ RedisSettings
+        redis_config = parse_redis_url(settings.redis_url)
+        
+        logger.info(f"🔧 ARQ Redis Config: host={redis_config['host']}, port={redis_config['port']}, db={redis_config['database']}")
         
         # Create ARQ Redis pool
         self._arq_pool = await create_pool(
-            RedisSettings(
-                host=redis_host,
-                port=redis_port,
-                database=redis_db,
-                password=redis_password,
-            )
+            RedisSettings(**redis_config)
         )
         
-        logger.info(f"✅ ARQ pool initialized: {redis_host}:{redis_port}")
+        logger.info(f"✅ ARQ pool initialized: {redis_config['host']}:{redis_config['port']}")
     
     @property
     def redis(self) -> redis.Redis:
@@ -389,6 +378,17 @@ class RedisClient:
         if self._arq_pool:
             await self._arq_pool.close()
             logger.info("ARQ pool closed")
+
+
+def parse_redis_url(redis_url: str) -> dict:
+    """Parse Redis URL into components for ARQ RedisSettings"""
+    parsed = urlparse(redis_url)
+    return {
+        'host': parsed.hostname,
+        'port': parsed.port or REDIS_PORT,
+        'database': int(parsed.path.strip('/')) if parsed.path and parsed.path != '/' else REDIS_DB,
+        'password': parsed.password
+    }
 
 
 # Global singleton instance

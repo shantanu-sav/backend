@@ -22,6 +22,8 @@ from app.models.database import get_db
 from app.services.v1.chat_history_service import ChatHistoryService
 from app.services.v1.job_service import JobService
 from app.models.job import JobType
+from app.core.config import settings
+from app.core.redis_client import parse_redis_url
 
 logger = logging.getLogger(__name__)
 
@@ -591,18 +593,13 @@ class WorkerSettings:
 
 
 def get_redis_settings():
-    """Get Redis settings from environment"""
-    redis_host = os.getenv("REDIS_HOST", "redis")
-    redis_port = int(os.getenv("REDIS_PORT", 6379))
-    redis_db = int(os.getenv("REDIS_DB", 0))
-    redis_password = os.getenv("REDIS_PASSWORD") or None
+    """Get Redis settings from environment"""    
+    # Parse REDIS_URL
+    redis_config = parse_redis_url(settings.redis_url)
     
-    return RedisSettings(
-        host=redis_host,
-        port=redis_port,
-        database=redis_db,
-        password=redis_password
-    )
+    logger.info(f"🔧 ARQ Redis Config: host={redis_config['host']}, port={redis_config['port']},db={redis_config['database']}")
+    
+    return RedisSettings(**redis_config)
 
 
 WorkerSettings.redis_settings = get_redis_settings()

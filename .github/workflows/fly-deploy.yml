@@ -73,7 +73,11 @@ jobs:
           NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
           NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"\
           REPO_TOKEN="${{ secrets.REPO_TOKEN || secrets.REPO_TOKEN }}" \
-          VERCEL_TOKEN="${{ secrets.VERCEL_TOKEN || secrets.VERCEL_TOKEN }}"
+          VERCEL_TOKEN="${{ secrets.VERCEL_TOKEN || secrets.VERCEL_TOKEN }}"\
+          REDIS_HOST="${{ secrets.STAGING_REDIS_HOST || secrets.REDIS_HOST }}" \
+          REDIS_URL="${{ secrets.STAGING_REDIS_URL || secrets.REDIS_URL }}" \
+          SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
+          SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}"
 
         echo "✅ Staging secrets set!"
         echo "🚀 Deploying to staging..."
@@ -159,7 +163,11 @@ jobs:
             NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
             NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"\
             REPO_TOKEN="${{ secrets.REPO_TOKEN || secrets.REPO_TOKEN }}" \
-            VERCEL_TOKEN="${{ secrets.VERCEL_TOKEN || secrets.VERCEL_TOKEN }}"
+            VERCEL_TOKEN="${{ secrets.VERCEL_TOKEN || secrets.VERCEL_TOKEN }}"\
+            REDIS_HOST="${{ secrets.DEV_REDIS_HOST || secrets.REDIS_HOST }}" \
+            REDIS_URL="${{ secrets.DEV_REDIS_URL || secrets.REDIS_URL }}" \
+            SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
+            SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}"
           echo "✅ Develop secrets set!"
           echo "🚀 Deploying to Develop..."
           flyctl deploy --app "$DEVELOP_APP" --config server/fly.develop.toml --remote-only --build-arg NO_CACHE=1
