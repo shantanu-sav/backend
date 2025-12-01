@@ -108,38 +108,87 @@ async def publish_to_production(
         
         vercel_project_name = f"{GITHUB_REPO_PREFIX}{project_uid}"
         
-        # Wait for Vercel to detect the new commit and start deployment
-        logger.info("⏳ Waiting 15 seconds for Vercel to detect new commit and get into ready state...")
-        time.sleep(15)
+        # step 3: Get the latest production deployment info from Vercel with retry logic
+        max_retries = 30
+        retry_delay = 2  # seconds
+        deployment_info = None
+        deployment_url = None
+        deployment_status = None
+        deployment_id = None
         
-        # step 3: Get the latest production deployment info from Vercel
-        try:
-            deployment_info = vercel_deployer.get_latest_production_deployment(vercel_project_name)
-            
-            if not deployment_info.get("success"):
-                logger.error(f"No production deployment found for project {project_uid}")
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"No production deployment found: {deployment_info.get('error')}"
-                )
-            
-            deployment_url = deployment_info.get("url")
-            deployment_status = deployment_info.get("state")
-            logger.info(f"deployment_status:-{deployment_status}- deployment_url:-{deployment_url}-")
-            deployment_id = deployment_info.get("id")
-            
-            # Ensure https:// prefix
-            if deployment_url and not deployment_url.startswith("http"):
-                deployment_url = f"https://{deployment_url}"
+        logger.info(f"⏳ Polling Vercel for deployment to reach READY state (max {max_retries} retries)...")
+        
+        for attempt in range(1, max_retries + 1):
+            try:
+                deployment_info = vercel_deployer.get_latest_production_deployment(vercel_project_name)
                 
-        except HTTPException:
-            raise
-        except Exception as deploy_error:
-            logger.error(f"Vercel deployment failed for project {project_uid}: {str(deploy_error)}")
+                if not deployment_info.get("success"):
+                    logger.warning(f"Attempt {attempt}/{max_retries}: No production deployment found - {deployment_info.get('error')}")
+                    if attempt < max_retries:
+                        time.sleep(retry_delay)
+                        continue
+                    else:
+                        logger.error(f"Failed to get deployment info after {max_retries} attempts")
+                        raise HTTPException(
+                            status_code=404,
+                            detail=f"No production deployment found: {deployment_info.get('error')}"
+                        )
+                
+                deployment_url = deployment_info.get("url")
+                deployment_status = deployment_info.get("state")
+                deployment_id = deployment_info.get("id")
+                
+                logger.info(f"Attempt {attempt}/{max_retries}: deployment_status={deployment_status}, deployment_url={deployment_url}")
+                
+                # If deployment is ready, break the retry loop
+                if deployment_status == "READY":
+                    logger.info(f"✅ Deployment reached READY state on attempt {attempt}")
+                    break
+                
+                # If still building/queued, retry
+                if deployment_status in ["BUILDING", "QUEUED"]:
+                    if attempt < max_retries:
+                        logger.info(f"Deployment still {deployment_status}, retrying in {retry_delay}s...")
+                        time.sleep(retry_delay)
+                        continue
+                    else:
+                        logger.warning(f"Max retries reached, deployment still in {deployment_status} state")
+                        break
+                
+                # Unknown status - log and continue
+                logger.warning(f"Unknown deployment status: {deployment_status}")
+                if attempt < max_retries:
+                    time.sleep(retry_delay)
+                    continue
+                else:
+                    break
+                    
+            except HTTPException:
+                raise
+            except Exception as deploy_error:
+                logger.warning(f"Attempt {attempt}/{max_retries}: Error fetching deployment info - {str(deploy_error)}")
+                if attempt < max_retries:
+                    time.sleep(retry_delay)
+                    continue
+                else:
+                    logger.error(f"Vercel deployment polling failed after {max_retries} attempts: {str(deploy_error)}")
+                    raise HTTPException(
+                        status_code=500,
+                        detail=f"Vercel deployment polling failed: {str(deploy_error)}"
+                    )
+        
+        # Validate we got deployment info after all retries
+        if not deployment_info or not deployment_info.get("success"):
+            logger.error(f"Failed to retrieve valid deployment info for project {project_uid}")
             raise HTTPException(
                 status_code=500,
-                detail=f"Vercel deployment failed: {str(deploy_error)}"
+                detail="Failed to retrieve deployment information from Vercel"
             )
+        
+        # Ensure https:// prefix
+        if deployment_url and not deployment_url.startswith("http"):
+            deployment_url = f"https://{deployment_url}"
+        
         # Step 5: Handle domain management based on deployment type
         domain_info = None
         final_url = deployment_url  # Default to Vercel deployment URL
