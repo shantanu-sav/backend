@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
 from app.core.security import verify_token
 from app.utils.model_manager import ModelManager
 from app.services.v1.model_service import model_service
@@ -18,6 +19,9 @@ from app.models.database import get_db
 # Import services
 from app.services.v1.user_service import UserService
 from app.services.v1.project_service import ProjectService
+from app.core.redis_client import get_arq_pool
+from app.services.v1.session_service import SessionService
+from app.schemas.v1.session import SessionCreate, SessionStatus
 
 
 
@@ -27,68 +31,175 @@ router = APIRouter(prefix="/vibe", tags=["Generation"])
 # Initialize model manager instead of model_service
 model_manager = ModelManager()
 
+@router.get("/context/status/{project_uid}")
+async def get_context_status(
+    project_uid: str,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Get current context generation status for a project.
+    
+    Returns:
+    - status: QUEUED, PROCESSING, COMPLETED, STOPPED, FAILED
+    - progress: 0-100
+    - last_event_id: Last event ID for resume
+    - error: Error message if failed
+    """
+    try:
+        # Get user ID for verification
+        service = UserService(db)
+        user_id = service.get_user_from_user_info(user_info).id
+        
+        # Get session using context session ID
+        session_id = f"context_{project_uid}"
+        session_data = await SessionService.get_session(session_id)
+        
+        if not session_data:
+            raise AppException(404, "No active context generation found for this project", "NOT_FOUND")
+        
+        # Verify ownership
+        if session_data.user_id != user_id:
+            raise AppException(403, "Unauthorized access to project", "FORBIDDEN")
+        
+        logger.info(f"📊 Context status: project_uid={project_uid}, status={session_data.status}, progress={session_data.progress}")
+        
+        # Return status
+        return {
+            "project_uid": project_uid,
+            "status": session_data.status,
+            "progress": session_data.progress,
+            "last_event_id": session_data.last_event_id,
+            "error": session_data.error,
+            "created_at": session_data.created_at,
+            "updated_at": session_data.updated_at
+        }
+    
+    except AppException:
+        raise
+    except Exception as e:
+        logger.error(f"Context status check error: {e}")
+        raise AppException(500, "Failed to fetch context status", "INTERNAL_ERROR")
+
+
 @router.post("/gencontext")
 async def generate_website_context(
     request: ContextGenerationRequest,
+    last_event_id: str = Query(None),
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token),
-    project_uid: str = None  # Optional URL parameter
+    project_uid: str = None
 ):
-    """ Generate or retrieve website context using AI models.
-
-    - **project_uid**: Pass existing project_uid to get cached conversation context
-    - **ischat**: Chat mode (true) vs Implementation mode (false)
-    - Memory is automatically retrieved based on project_uid
     """
-
+    Generate business context with streaming progress.
+    
+    - **project_uid**: Project identifier
+    - **last_event_id**: Resume from this event ID (optional)
+    
+    Flow:
+    1. Create session and enqueue background job
+    2. Return SSE stream from Redis (replay + live)
+    3. Client can reconnect with last_event_id to resume
+    """
     try:
-        # Use project_uid as primary key for memory
-        # GET current user
+        # Get user and project
         service = UserService(db)
         user_id = service.get_user_from_user_info(user_info).id
         project_uid = request.project_uid or project_uid
-        # Get Project Details and check request limits
+        
         project_service = ProjectService(db)
         project = project_service.check_and_increment_request_count(project_uid, user_id)
-
         workspace_id = project.workspace_id
-        # Get question answering mode
+        
         isqa = request.isqa
         questions = request.qa
-        # Log clean info
-        cache_status = "cached" if (project_uid or request.project_uid) else "new"
-        mode = "isqa" if isqa else "context_generating"
-        logger.info(f"Stream: {user_info} | {mode} | Project: {project_uid} ({cache_status})")
         
-       
-        logger.info(f"User ID: {user_id}")
-        # Use context service to generate business context
-        try:
-            response = await context_service.generate_business_context(
-                user_prompt=request.prompt,
+        logger.info(f"Context request: project_uid={project_uid}, isqa={isqa}, last_event_id={last_event_id}")
+        
+        # Check if session exists (resume vs new)
+        session_id = f"context_{project_uid}"
+        existing_session = await SessionService.get_session(session_id)
+        
+        # Determine if we should start a new job or just stream existing data
+        should_enqueue_job = False
+        
+        # IMPORTANT: QA sessions always need to enqueue a new job to process answers
+        if isqa:
+            should_enqueue_job = True
+            logger.info(f"📝 QA session detected - enqueueing new job to process answers")
+        elif existing_session is None:
+            # No session exists - create new and enqueue job
+            should_enqueue_job = True
+            logger.info(f"🆕 No existing session, creating new")
+        elif existing_session.status in [SessionStatus.PROCESSING, SessionStatus.QUEUED]:
+            # Session is active - just stream (user reconnecting)
+            should_enqueue_job = False
+            logger.info(f"♻️ Active session found (status={existing_session.status}), streaming existing")
+        elif existing_session.status == SessionStatus.COMPLETED:
+            # Session completed successfully - just replay events, never restart
+            should_enqueue_job = False
+            logger.info(f"📼 Completed session found, replaying events only")
+        elif existing_session.status in [SessionStatus.FAILED, SessionStatus.STOPPED]:
+            # Session failed or stopped - allow restart
+            should_enqueue_job = True
+            logger.info(f"� {existing_session.status} session found, restarting job")
+        else:
+            # Unknown status - create new session
+            should_enqueue_job = True
+            logger.info(f"⚠️ Unknown session status ({existing_session.status}), creating new")
+        
+        # Create session and enqueue job only if needed
+        if should_enqueue_job:
+            # Enqueue background job to context queue
+            arq_pool = await get_arq_pool()
+            job = await arq_pool.enqueue_job(
+                'context_generation_task',
                 project_uid=project_uid,
-                project_id=project.id,
+                prompt=request.prompt.strip(),
                 user_id=user_id,
+                project_id=project.id,
                 workspace_id=workspace_id,
                 isqa=isqa,
                 questions=questions,
-                db=db
+                db=db,
+                _queue_name="arq:context"  # Route to context worker queue
             )
+            logger.info(f"✅ Enqueued context job {job.job_id} for {project_uid}")
             
-            return response
-            
-        except Exception as model_error:
-            logger.error(f"Context service error: {model_error}")
-            # Return fallback response with proper structure
-            return {
-                "success": False,
-                "project_uid": project_uid,
-                "response": "Unable to generate context at this time.",
-                "questions": "",
-                "message": "Fallback questions provided due to service error",
-                "type": "fallback"
+            # Create session with job_id for tracking
+            session_create = SessionCreate(
+                project_uid=project_uid,  # Store actual project_uid
+                user_id=user_id,
+                workspace_id=workspace_id,
+                prompt=request.prompt.strip() if not isqa else "QA Session",
+                is_chat=False,
+                session_id=session_id  # Use custom session_id for Redis key
+            )
+            await SessionService.create_session(session_create, job_id=job.job_id)
+        
+        # Return streaming response (will replay from last_event_id if provided)
+        return StreamingResponse(
+            context_service.stream_from_redis(
+                project_uid=project_uid,
+                user_id=user_id,
+                last_event_id=last_event_id
+            ),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+                "Access-Control-Allow-Origin": "*",
+                "X-Project-ID": project_uid
             }
+        )
         
     except Exception as e:
         logger.error(f"Context request error: {e}")
-        raise AppException(400, "Invalid request", "BAD_REQUEST")
+        return {
+            "success": False,
+            "project_uid": project_uid,
+            "response": "Unable to generate context at this time.",
+            "questions": "",
+            "message": "Fallback questions provided due to service error"
+        }

@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y \
     chromium-driver \
     git \
     build-essential \
+    supervisor \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
 
@@ -47,23 +48,24 @@ COPY scraper/ ./scraper
 COPY server/alembic.ini ./alembic.ini
 COPY server/alembic/ ./alembic
 
+# Copy supervisor configuration
+COPY supervisor/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
+
 # Create necessary directories
 RUN mkdir -p /app/logs /app/crawl_results
 
-# Expose port
-EXPOSE 8000
+# Expose ports
+EXPOSE 8000 9001
 
-# Create startup script
+# Create startup script that runs migrations.
 RUN echo '#!/bin/bash\n\
 set -e\n\
-echo "Checking for new migrations..."\n\
-alembic check || echo "Migration check complete"\n\
-echo "Running migrations..."\n\
+echo "Running database migrations..."\n\
 alembic upgrade head\n\
-echo "Starting application..."\n\
-exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4' > /app/start.sh
+echo "Starting Supervisor..."\n\
+exec /usr/bin/supervisord -c /etc/supervisor/conf.d/supervisord.conf' > /app/start.sh
 
 RUN chmod +x /app/start.sh
 
-# Run the startup script
+# Run startup script
 CMD ["/app/start.sh"]
