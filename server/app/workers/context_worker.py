@@ -129,6 +129,11 @@ async def context_generation_task(
     published_events = 0  # Successfully published events
     failed_publishes = 0  # Failed publish attempts
     
+    # Ensure Redis connection is healthy before starting work
+    if not await redis_client.ensure_connection():
+        logger.error(f"❌ Redis unavailable for context worker {project_uid}")
+        raise RuntimeError("Redis connection unavailable - cannot start worker")
+    
     # Initialize Redis handlers for streaming and pub/sub
     stream_handler = StreamHandler(redis_client)  # For Redis Streams (persistent)
     pubsub_handler = PubSubHandler(redis_client)  # For Redis Pub/Sub (real-time)
