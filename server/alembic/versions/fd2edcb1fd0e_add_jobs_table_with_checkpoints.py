@@ -27,17 +27,19 @@ def upgrade() -> None:
     op.execute("CREATE TYPE IF NOT EXISTS checkpointstatus AS ENUM ('PENDING', 'RUNNING', 'COMPLETED', 'FAILED')")
     
     # Create jobs table
+    # Note: create_type=False prevents SQLAlchemy from auto-creating ENUM types
+    # since we already created them manually above with IF NOT EXISTS
     op.create_table(
         'jobs',
         sa.Column('id', sa.Integer(), nullable=False),
         sa.Column('arq_job_id', sa.String(length=255), nullable=True),
         sa.Column('arq_queue_name', sa.String(length=100), nullable=True),
-        sa.Column('job_type', sa.Enum('CONTEXT', 'GENERATION', name='jobtype'), nullable=False),
+        sa.Column('job_type', sa.Enum('CONTEXT', 'GENERATION', name='jobtype', create_type=False), nullable=False),
         sa.Column('job_name', sa.String(length=255), nullable=False),
         sa.Column('description', sa.Text(), nullable=True),
-        sa.Column('job_status', sa.Enum('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', name='jobstatus'), nullable=False, server_default='PENDING'),
+        sa.Column('job_status', sa.Enum('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', name='jobstatus', create_type=False), nullable=False, server_default='PENDING'),
         sa.Column('current_checkpoint', sa.String(length=255), nullable=True),
-        sa.Column('checkpoint_status', sa.Enum('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', name='checkpointstatus'), nullable=False, server_default='PENDING'),
+        sa.Column('checkpoint_status', sa.Enum('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', name='checkpointstatus', create_type=False), nullable=False, server_default='PENDING'),
         sa.Column('completed_checkpoints', sa.Integer(), nullable=True, server_default='0'),
         sa.Column('failed_checkpoints', sa.Integer(), nullable=True, server_default='0'),
         sa.Column('checkpoints_history', sa.JSON(), nullable=True),
