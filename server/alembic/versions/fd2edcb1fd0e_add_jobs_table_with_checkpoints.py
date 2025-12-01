@@ -21,9 +21,10 @@ depends_on: Union[str, Sequence[str], None] = None
 def upgrade() -> None:
     """Upgrade schema - Create jobs table."""
     # Create ENUM types (use IF NOT EXISTS to handle idempotency)
-    op.execute("CREATE TYPE IF NOT EXISTS jobtype AS ENUM ('context', 'generation')")
-    op.execute("CREATE TYPE IF NOT EXISTS jobstatus AS ENUM ('pending', 'running', 'completed', 'failed', 'cancelled')")
-    op.execute("CREATE TYPE IF NOT EXISTS checkpointstatus AS ENUM ('pending', 'running', 'completed', 'failed')")
+    # Note: Values match the sa.Enum() definitions in the table (uppercase)
+    op.execute("CREATE TYPE IF NOT EXISTS jobtype AS ENUM ('CONTEXT', 'GENERATION')")
+    op.execute("CREATE TYPE IF NOT EXISTS jobstatus AS ENUM ('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED')")
+    op.execute("CREATE TYPE IF NOT EXISTS checkpointstatus AS ENUM ('PENDING', 'RUNNING', 'COMPLETED', 'FAILED')")
     
     # Create jobs table
     op.create_table(
