@@ -159,6 +159,14 @@ class Settings(BaseSettings):
     vercel_token: str = Field(..., env="VERCEL_TOKEN")
     vercel_team_id: str = Field(VERCEL_TEAM_ID, env="VERCEL_TEAM_ID")
 
+    # Redis Configuration
+    redis_host: str = Field(..., env="REDIS_HOST")
+    redis_url: str = Field(..., env="REDIS_URL")
+
+    # Supervisor Configuration
+    supervisor_username: str = Field(..., env="SUPERVISOR_USERNAME")
+    supervisor_password: str = Field(..., env="SUPERVISOR_PASSWORD")
+
     # Environment and docs access control  
     environment: str = environment
 
