@@ -40,6 +40,8 @@ from .core.redis_client import RedisClient
 import logging
 import uvicorn
 import os
+from .core.redis_client import redis_client
+import asyncio
 
 
 # Configure logging using settings
@@ -124,6 +126,26 @@ app.include_router(ai_log_router)
 # app.include_router(memory_status_router)  # Add memory status router
 
 
+# Background task for Redis health monitoring
+async def redis_health_monitor():
+    """Periodically check Redis connection and attempt reconnection if needed"""
+    while True:
+        try:
+            await asyncio.sleep(60)  # Check every 60 seconds
+            
+            # Try to ensure connection
+            is_healthy = await redis_client.ensure_connection()
+            
+            if is_healthy:
+                logger.debug("🔄 Redis health check: OK")
+            else:
+                logger.warning("⚠️ Redis health check: FAILED - Connection unavailable")
+                
+        except Exception as e:
+            logger.error(f"❌ Redis health monitor error: {e}")
+            await asyncio.sleep(10)  # Wait before retry on error
+
+
 # Startup and shutdown events
 @app.on_event("startup")
 async def startup():
@@ -142,6 +164,12 @@ async def startup():
         redis_client = RedisClient()
         await redis_client.initialize()
         logger.info("✅ Redis initialized successfully (idempotency enabled)")
+        
+        # Start background health monitor
+        import asyncio
+        asyncio.create_task(redis_health_monitor())
+        logger.info("✅ Redis health monitor started")
+        
     except Exception as e:
         logger.warning(f"⚠️ Redis initialization failed (idempotency will degrade gracefully): {e}")
         # Don't fail startup for Redis issues - idempotency will gracefully degrade

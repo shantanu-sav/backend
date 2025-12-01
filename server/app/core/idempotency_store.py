@@ -37,6 +37,7 @@ Usage:
     await idempotency_store.cache_response(key, result, status_code=201)
 """
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -126,8 +127,12 @@ class IdempotencyStore:
             - "completed": Request was processed, return cached response
         """
         try:
-            if not self.redis_client._redis:
-                await self.redis_client.initialize()
+            # Only check connection if previously unavailable (avoids ping overhead)
+            if not self._redis_available or not self.redis_client._redis:
+                if not await self.redis_client.ensure_connection():
+                    self._redis_available = False
+                    return None
+            
             cached_data = await self.redis_client._redis.get(idempotency_key)
             
             if cached_data:
@@ -135,13 +140,25 @@ class IdempotencyStore:
                 logger.info(
                     f"✅ Cache hit: {idempotency_key} (state: {parsed.get('state')})"
                 )
+                # Reset availability flag after successful operation
+                self._redis_available = True
                 return parsed
             
+            # No cache hit, but Redis is working
+            self._redis_available = True
             return None
             
-        except Exception as e:
-            logger.warning(f"Redis unavailable for cache check: {e}")
+        except (ConnectionError, TimeoutError) as e:
+            # Connection-specific errors - mark failure and trigger immediate recheck
+            logger.warning(f"Redis connection error during cache check: {e}")
             self._redis_available = False
+            self.redis_client._consecutive_successes = 0  # Force immediate recheck
+            # Attempt async reconnect for next request
+            asyncio.create_task(self.redis_client.ensure_connection())
+            return None
+        except Exception as e:
+            # Non-connection errors - don't mark unavailable
+            logger.warning(f"Redis error for cache check: {e}")
             return None
     
     async def mark_in_progress(
@@ -160,12 +177,12 @@ class IdempotencyStore:
         Returns:
             bool: True if marked successfully, False if Redis unavailable
         """
-        if not self._redis_available:
-            return False
-        
         try:
-            if not self.redis_client._redis:
-                await self.redis_client.initialize()
+            # Only check connection if previously unavailable (avoids ping overhead)
+            if not self._redis_available or not self.redis_client._redis:
+                if not await self.redis_client.ensure_connection():
+                    self._redis_available = False
+                    return False
             
             in_progress_data = {
                 "state": "in_progress",
@@ -180,8 +197,16 @@ class IdempotencyStore:
             )
             
             logger.debug(f"🔄 Marked in-progress: {idempotency_key}")
+            # Reset availability flag after successful operation
+            self._redis_available = True
             return True
             
+        except (ConnectionError, TimeoutError) as e:
+            logger.warning(f"Redis connection error marking in-progress: {e}")
+            self._redis_available = False
+            self.redis_client._consecutive_successes = 0  # Force immediate recheck
+            asyncio.create_task(self.redis_client.ensure_connection())
+            return False
         except Exception as e:
             logger.warning(f"Failed to mark in-progress: {e}")
             return False
@@ -206,12 +231,13 @@ class IdempotencyStore:
         Returns:
             bool: True if cached successfully, False if Redis unavailable
         """
-        if not self._redis_available:
-            return False
-        
         try:
-            if not self.redis_client._redis:
-                await self.redis_client.initialize()
+            # Only check connection if previously unavailable (avoids ping overhead)
+            if not self._redis_available or not self.redis_client._redis:
+                if not await self.redis_client.ensure_connection():
+                    self._redis_available = False
+                    return False
+            
             redis = self.redis_client._redis
             
             # Determine TTL based on success/failure
@@ -236,8 +262,16 @@ class IdempotencyStore:
                 f"💾 Cached response: {idempotency_key} "
                 f"(status={status_code}, ttl={ttl}s)"
             )
+            # Reset availability flag after successful operation
+            self._redis_available = True
             return True
             
+        except (ConnectionError, TimeoutError) as e:
+            logger.error(f"Redis connection error caching response: {e}")
+            self._redis_available = False
+            self.redis_client._consecutive_successes = 0  # Force immediate recheck
+            asyncio.create_task(self.redis_client.ensure_connection())
+            return False
         except Exception as e:
             logger.error(f"Failed to cache response: {e}")
             return False
@@ -255,21 +289,27 @@ class IdempotencyStore:
         Returns:
             bool: True if deleted, False if not found or Redis unavailable
         """
-        if not self._redis_available:
-            return False
-        
         try:
-            if not self.redis_client._redis:
-                await self.redis_client.initialize()
+            # Only check connection if previously unavailable (avoids ping overhead)
+            if not self._redis_available or not self.redis_client._redis:
+                if not await self.redis_client.ensure_connection():
+                    self._redis_available = False
+                    return False
+            
             deleted = await self.redis_client._redis.delete(idempotency_key)
             
             if deleted:
                 logger.debug(f"🗑️ Deleted cached response: {idempotency_key}")
+                # Reset availability flag after successful operation
+                self._redis_available = True
                 return True
+            
+            self._redis_available = True
             return False
             
         except Exception as e:
             logger.warning(f"Failed to delete cached response: {e}")
+            self._redis_available = False
             return False
     
     async def get_stats(self) -> Dict[str, Any]:
