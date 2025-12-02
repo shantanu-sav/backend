@@ -21,84 +21,64 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     """Upgrade schema - Create jobs table."""
-    # Create ENUM types directly using Alembic's execute with IF NOT EXISTS check
-    op.execute("CREATE TYPE IF NOT EXISTS jobtype AS ENUM ('CONTEXT', 'GENERATION')")
-    op.execute("CREATE TYPE IF NOT EXISTS jobstatus AS ENUM ('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED')")
-    op.execute("CREATE TYPE IF NOT EXISTS checkpointstatus AS ENUM ('PENDING', 'RUNNING', 'COMPLETED', 'FAILED')")
+    # Drop table if it exists (in case of failed previous migration)
+    op.execute("DROP TABLE IF EXISTS jobs CASCADE")
     
-    # Create jobs table using postgresql.ENUM to reference existing types
-    op.create_table(
-        'jobs',
-        sa.Column('id', sa.Integer(), nullable=False),
-        sa.Column('job_type', postgresql.ENUM('CONTEXT', 'GENERATION', name='jobtype', create_type=False), nullable=False),
-        sa.Column('job_name', sa.String(length=255), nullable=False),
-        sa.Column('description', sa.Text(), nullable=True),
-        sa.Column('job_status', postgresql.ENUM('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', name='jobstatus', create_type=False), nullable=False, server_default='PENDING'),
-        sa.Column('current_checkpoint', sa.String(length=255), nullable=True),
-        sa.Column('checkpoint_status', postgresql.ENUM('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', name='checkpointstatus', create_type=False), nullable=False, server_default='PENDING'),
-        sa.Column('completed_checkpoints', sa.Integer(), nullable=True, server_default='0'),
-        sa.Column('failed_checkpoints', sa.Integer(), nullable=True, server_default='0'),
-        sa.Column('checkpoints_history', sa.JSON(), nullable=True),
-        sa.Column('context_history_id', sa.Integer(), nullable=True),
-        sa.Column('chat_history_id', sa.Integer(), nullable=True),
-        sa.Column('project_id', sa.Integer(), nullable=True),
-        sa.Column('workspace_id', sa.Integer(), nullable=True),
-        sa.Column('user_id', sa.Integer(), nullable=False),
-        sa.Column('input_data', sa.JSON(), nullable=True),
-        sa.Column('output_data', sa.JSON(), nullable=True),
-        sa.Column('error_message', sa.Text(), nullable=True),
-        sa.Column('started_at', sa.DateTime(timezone=True), nullable=True),
-        sa.Column('completed_at', sa.DateTime(timezone=True), nullable=True),
-        sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-        sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-        sa.PrimaryKeyConstraint('id')
-    )
-
-    # Create indexes
-    op.create_index(op.f('ix_jobs_id'), 'jobs', ['id'], unique=False)
-    op.create_index(op.f('ix_jobs_job_type'), 'jobs', ['job_type'], unique=False)
-    op.create_index(op.f('ix_jobs_job_status'), 'jobs', ['job_status'], unique=False)
-    op.create_index(op.f('ix_jobs_checkpoint_status'), 'jobs', ['checkpoint_status'], unique=False)
-    op.create_index(op.f('ix_jobs_context_history_id'), 'jobs', ['context_history_id'], unique=False)
-    op.create_index(op.f('ix_jobs_chat_history_id'), 'jobs', ['chat_history_id'], unique=False)
-    op.create_index(op.f('ix_jobs_project_id'), 'jobs', ['project_id'], unique=False)
-    op.create_index(op.f('ix_jobs_workspace_id'), 'jobs', ['workspace_id'], unique=False)
-    op.create_index(op.f('ix_jobs_user_id'), 'jobs', ['user_id'], unique=False)
-
-    # Composite index for fast status queries (project_id + job_status + completed_at DESC)
-    op.create_index('ix_jobs_project_status_completed', 'jobs', ['project_id', 'job_status', sa.text('completed_at DESC')], unique=False)
-
-    # Create foreign key constraints
-    op.create_foreign_key('fk_jobs_context_history_id', 'jobs', 'context_history', ['context_history_id'], ['id'])
-    op.create_foreign_key('fk_jobs_chat_history_id', 'jobs', 'chat_history', ['chat_history_id'], ['id'])
-    op.create_foreign_key('fk_jobs_project_id', 'jobs', 'projects', ['project_id'], ['id'])
-    op.create_foreign_key('fk_jobs_workspace_id', 'jobs', 'workspaces', ['workspace_id'], ['id'])
-    op.create_foreign_key('fk_jobs_user_id', 'jobs', 'users', ['user_id'], ['id'])
+    # Drop ENUM types if they exist (clean slate)
+    op.execute("DROP TYPE IF EXISTS checkpointstatus")
+    op.execute("DROP TYPE IF EXISTS jobstatus")
+    op.execute("DROP TYPE IF EXISTS jobtype")
+    
+    # Create ENUM types fresh
+    op.execute("CREATE TYPE jobtype AS ENUM ('CONTEXT', 'GENERATION')")
+    op.execute("CREATE TYPE jobstatus AS ENUM ('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED')")
+    op.execute("CREATE TYPE checkpointstatus AS ENUM ('PENDING', 'RUNNING', 'COMPLETED', 'FAILED')")
+    
+    # Create jobs table using raw SQL type references
+    op.execute("""
+        CREATE TABLE jobs (
+            id SERIAL PRIMARY KEY,
+            job_type jobtype NOT NULL,
+            job_name VARCHAR(255) NOT NULL,
+            description TEXT,
+            job_status jobstatus NOT NULL DEFAULT 'PENDING',
+            current_checkpoint VARCHAR(255),
+            checkpoint_status checkpointstatus NOT NULL DEFAULT 'PENDING',
+            completed_checkpoints INTEGER DEFAULT 0,
+            failed_checkpoints INTEGER DEFAULT 0,
+            checkpoints_history JSONB,
+            context_history_id INTEGER REFERENCES context_history(id),
+            chat_history_id INTEGER REFERENCES chat_history(id),
+            project_id INTEGER REFERENCES projects(id),
+            workspace_id INTEGER REFERENCES workspaces(id),
+            user_id INTEGER NOT NULL REFERENCES users(id),
+            input_data JSONB,
+            output_data JSONB,
+            error_message TEXT,
+            started_at TIMESTAMPTZ,
+            completed_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        );
+        
+        -- Create indexes
+        CREATE INDEX ix_jobs_id ON jobs(id);
+        CREATE INDEX ix_jobs_job_type ON jobs(job_type);
+        CREATE INDEX ix_jobs_job_status ON jobs(job_status);
+        CREATE INDEX ix_jobs_checkpoint_status ON jobs(checkpoint_status);
+        CREATE INDEX ix_jobs_context_history_id ON jobs(context_history_id);
+        CREATE INDEX ix_jobs_chat_history_id ON jobs(chat_history_id);
+        CREATE INDEX ix_jobs_project_id ON jobs(project_id);
+        CREATE INDEX ix_jobs_workspace_id ON jobs(workspace_id);
+        CREATE INDEX ix_jobs_user_id ON jobs(user_id);
+        CREATE INDEX ix_jobs_project_status_completed ON jobs(project_id, job_status, completed_at DESC);
+    """)
 
 
 def downgrade() -> None:
     """Downgrade schema - Drop jobs table."""
-    # Drop foreign key constraints
-    op.drop_constraint('fk_jobs_user_id', 'jobs', type_='foreignkey')
-    op.drop_constraint('fk_jobs_workspace_id', 'jobs', type_='foreignkey')
-    op.drop_constraint('fk_jobs_project_id', 'jobs', type_='foreignkey')
-    op.drop_constraint('fk_jobs_chat_history_id', 'jobs', type_='foreignkey')
-    op.drop_constraint('fk_jobs_context_history_id', 'jobs', type_='foreignkey')
-
-    # Drop indexes
-    op.drop_index('ix_jobs_project_status_completed', table_name='jobs')
-    op.drop_index(op.f('ix_jobs_user_id'), table_name='jobs')
-    op.drop_index(op.f('ix_jobs_workspace_id'), table_name='jobs')
-    op.drop_index(op.f('ix_jobs_project_id'), table_name='jobs')
-    op.drop_index(op.f('ix_jobs_chat_history_id'), table_name='jobs')
-    op.drop_index(op.f('ix_jobs_context_history_id'), table_name='jobs')
-    op.drop_index(op.f('ix_jobs_checkpoint_status'), table_name='jobs')
-    op.drop_index(op.f('ix_jobs_job_status'), table_name='jobs')
-    op.drop_index(op.f('ix_jobs_job_type'), table_name='jobs')
-    op.drop_index(op.f('ix_jobs_id'), table_name='jobs')
-
-    # Drop table
-    op.drop_table('jobs')
+    # Drop table (foreign keys and indexes will be dropped automatically)
+    op.execute("DROP TABLE IF EXISTS jobs")
 
     # Drop ENUM types
     op.execute("DROP TYPE IF EXISTS checkpointstatus")
