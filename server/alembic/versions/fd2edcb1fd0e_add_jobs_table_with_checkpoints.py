@@ -20,16 +20,46 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     """Upgrade schema - Create jobs table."""
+    # Create ENUM types if they don't exist (using DO block for conditional creation)
+    conn = op.get_bind()
+    
+    # Check and create jobtype enum
+    conn.execute(sa.text("""
+        DO $$ BEGIN
+            CREATE TYPE jobtype AS ENUM ('CONTEXT', 'GENERATION');
+        EXCEPTION
+            WHEN duplicate_object THEN null;
+        END $$;
+    """))
+    
+    # Check and create jobstatus enum
+    conn.execute(sa.text("""
+        DO $$ BEGIN
+            CREATE TYPE jobstatus AS ENUM ('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED');
+        EXCEPTION
+            WHEN duplicate_object THEN null;
+        END $$;
+    """))
+    
+    # Check and create checkpointstatus enum
+    conn.execute(sa.text("""
+        DO $$ BEGIN
+            CREATE TYPE checkpointstatus AS ENUM ('PENDING', 'RUNNING', 'COMPLETED', 'FAILED');
+        EXCEPTION
+            WHEN duplicate_object THEN null;
+        END $$;
+    """))
+    
     # Create jobs table
     op.create_table(
         'jobs',
         sa.Column('id', sa.Integer(), nullable=False),
-        sa.Column('job_type', sa.Enum('CONTEXT', 'GENERATION', name='jobtype'), nullable=False),
+        sa.Column('job_type', sa.Enum('CONTEXT', 'GENERATION', name='jobtype', create_type=False), nullable=False),
         sa.Column('job_name', sa.String(length=255), nullable=False),
         sa.Column('description', sa.Text(), nullable=True),
-        sa.Column('job_status', sa.Enum('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', name='jobstatus'), nullable=False, server_default='PENDING'),
+        sa.Column('job_status', sa.Enum('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', name='jobstatus', create_type=False), nullable=False, server_default='PENDING'),
         sa.Column('current_checkpoint', sa.String(length=255), nullable=True),
-        sa.Column('checkpoint_status', sa.Enum('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', name='checkpointstatus'), nullable=False, server_default='PENDING'),
+        sa.Column('checkpoint_status', sa.Enum('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', name='checkpointstatus', create_type=False), nullable=False, server_default='PENDING'),
         sa.Column('completed_checkpoints', sa.Integer(), nullable=True, server_default='0'),
         sa.Column('failed_checkpoints', sa.Integer(), nullable=True, server_default='0'),
         sa.Column('checkpoints_history', sa.JSON(), nullable=True),
