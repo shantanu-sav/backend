@@ -58,7 +58,12 @@ Note: only If backend is implemented (when dev mode is enabled), include one sen
 <savsuggestions>
 Generate EXACTLY 5 relevant suggestions to improve the website. Match suggestions to website content and purpose. Use clear, friendly language that users can understand and act on.
 
-Examples: Add customer testimonials • Show pricing options • Include contact form • Display business hours • Add product gallery
+Example:
+• Add a contact form
+• Set up business hours
+• Add a blog section
+• Plan user login feature
+• Add product gallery
 
 Note: only If backend features are implemented (when dev mode is enabled), include one backend-related suggestion (e.g., "Add user authentication" or "Set up payment processing with Stripe").
 </savsuggestions>

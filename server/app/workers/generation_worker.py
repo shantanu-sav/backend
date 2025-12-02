@@ -6,7 +6,6 @@ but writes events to Redis Stream + Pub/Sub instead of yielding directly to clie
 """
 
 import json
-import time
 import logging
 from arq import cron
 from app.core.redis_client import get_redis, redis_client
@@ -18,6 +17,9 @@ from app.utils.resume_helper import resume_from_checkpoint
 from app.services.v1.streaming_operations import streaming_operations
 from app.services.v1.job_service import JobService
 from app.models.job import JobType
+from arq.connections import RedisSettings
+from app.core.config import settings
+from app.core.redis_client import parse_redis_url
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +115,11 @@ async def generate_website_task(
         errors: Error context
         db: Database session
     """
+    # Ensure Redis connection is healthy before starting work
+    if not await redis_client.ensure_connection():
+        logger.error(f"❌ Redis unavailable for worker session {project_uid}")
+        raise RuntimeError("Redis connection unavailable - cannot start worker")
+    
     redis = await get_redis()
     token_count = 0
     event_count = 0
@@ -560,22 +567,13 @@ class WorkerSettings:
 # Set redis_settings at module level (will be evaluated when module is imported)
 def get_redis_settings():
     """Get Redis settings from environment"""
-    import os
-    from arq.connections import RedisSettings
     
-    redis_host = os.getenv("REDIS_HOST", "redis")
-    redis_port = int(os.getenv("REDIS_PORT", "6379"))
-    redis_db = int(os.getenv("REDIS_DB", "0"))
-    redis_password = os.getenv("REDIS_PASSWORD") or None
+    # Parse REDIS_URL
+    redis_config = parse_redis_url(settings.redis_url)
     
-    logger.info(f"🔧 ARQ Redis Config: host={redis_host}, port={redis_port}, db={redis_db}")
+    logger.info(f"🔧 ARQ Redis Config: host={redis_config['host']}, port={redis_config['port']}, db={redis_config['database']}")
     
-    return RedisSettings(
-        host=redis_host,
-        port=redis_port,
-        database=redis_db,
-        password=redis_password
-    )
+    return RedisSettings(**redis_config)
 
 
 # Configure redis_settings

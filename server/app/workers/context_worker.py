@@ -22,6 +22,8 @@ from app.models.database import get_db
 from app.services.v1.chat_history_service import ChatHistoryService
 from app.services.v1.job_service import JobService
 from app.models.job import JobType
+from app.core.config import settings
+from app.core.redis_client import parse_redis_url
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +128,11 @@ async def context_generation_task(
     event_count = 0  # Total events processed
     published_events = 0  # Successfully published events
     failed_publishes = 0  # Failed publish attempts
+    
+    # Ensure Redis connection is healthy before starting work
+    if not await redis_client.ensure_connection():
+        logger.error(f"❌ Redis unavailable for context worker {project_uid}")
+        raise RuntimeError("Redis connection unavailable - cannot start worker")
     
     # Initialize Redis handlers for streaming and pub/sub
     stream_handler = StreamHandler(redis_client)  # For Redis Streams (persistent)
@@ -591,18 +598,13 @@ class WorkerSettings:
 
 
 def get_redis_settings():
-    """Get Redis settings from environment"""
-    redis_host = os.getenv("REDIS_HOST", "redis")
-    redis_port = int(os.getenv("REDIS_PORT", 6379))
-    redis_db = int(os.getenv("REDIS_DB", 0))
-    redis_password = os.getenv("REDIS_PASSWORD") or None
+    """Get Redis settings from environment"""    
+    # Parse REDIS_URL
+    redis_config = parse_redis_url(settings.redis_url)
     
-    return RedisSettings(
-        host=redis_host,
-        port=redis_port,
-        database=redis_db,
-        password=redis_password
-    )
+    logger.info(f"🔧 ARQ Redis Config: host={redis_config['host']}, port={redis_config['port']},db={redis_config['database']}")
+    
+    return RedisSettings(**redis_config)
 
 
 WorkerSettings.redis_settings = get_redis_settings()

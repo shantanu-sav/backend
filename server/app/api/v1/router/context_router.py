@@ -202,15 +202,19 @@ async def generate_website_context(
         # Note: Checkpoint retry logic runs BEFORE this, so errors here don't affect resume capability
         logger.error(f"Context request app error: {app_err}", exc_info=True)
         
+        # Capture variables for nested function
+        error_message = str(app_err)
+        error_status_code = getattr(app_err, 'status_code', 500)
+        
         async def app_error_stream():
             import json
             error_data = {
                 "success": False,
                 "project_uid": project_uid,
-                "message": str(app_err),
+                "message": error_message,
                 "error": True,
                 "error_type": "application_error",
-                "status_code": getattr(app_err, 'status_code', 500)
+                "status_code": error_status_code
             }
             yield f"event: error\ndata: {json.dumps(error_data)}\n\n"
         
@@ -228,6 +232,7 @@ async def generate_website_context(
         # Catch all other errors: stream errors, server errors, internal API errors, worker errors
         # Note: Checkpoint retry logic runs BEFORE this, so errors here don't affect resume capability
         error_type = type(e).__name__
+        error_message = f"Failed to start context generation: {str(e)}"
         logger.error(f"Context request error ({error_type}): {e}", exc_info=True)
         
         # Return error as SSE stream
@@ -236,7 +241,7 @@ async def generate_website_context(
             error_data = {
                 "success": False,
                 "project_uid": project_uid,
-                "message": f"Failed to start context generation: {str(e)}",
+                "message": error_message,
                 "error": True,
                 "error_type": error_type
             }
