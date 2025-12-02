@@ -9,7 +9,6 @@ from app.schemas.v1.generate import (
     AvailableModelsResponse,
 )
 import logging
-import uuid
 import asyncio
 from asyncio import TimeoutError as AsyncTimeoutError
 
@@ -24,15 +23,52 @@ from app.services.v1.streaming_service import StreamingService
 from app.services.v1 import model_service
 from app.services.v1.project_service import ProjectService
 from app.services.v1.chat_history_service import ChatHistoryService
+from app.utils.resume_helper import can_resume
 
 #import tables
 from app.models.project import Project
+from app.core.redis_client import get_arq_pool
+from app.services.v1.session_service import SessionService
+from app.schemas.v1.session import SessionCreate, SessionStatus
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/vibe", tags=["Generation"])
 
 # Initialize model manager instead of model_service
 model_manager = ModelManager()
+
+
+def get_all_checkpoints_with_defaults(actual_checkpoints: dict) -> dict:
+    """
+    Return all checkpoints with 'not_started' as default, overlaying actual data.
+    This ensures all checkpoints appear in response even if not yet touched.
+    """
+    # Define all possible checkpoints with default "not_started" status
+    default_structure = {
+        "context_generation": {
+            "web_search": {"status": "not_started"},
+            "scraping": {"status": "not_started"},
+            "questions": {"status": "not_started"}
+        },
+        "website_generation": {
+            "ai_generation": {"status": "not_started"},
+            "file_saved": {"status": "not_started"},
+            "git_commit": {"status": "not_started"},
+            "deployment": {"status": "not_started"}
+        }
+    }
+    
+    # Overlay actual checkpoint data
+    for phase in ["context_generation", "website_generation"]:
+        if phase in actual_checkpoints:
+            phase_data = actual_checkpoints[phase]
+            for checkpoint_name, checkpoint_data in phase_data.items():
+                if checkpoint_name != "last_updated" and isinstance(checkpoint_data, dict):
+                    # Overlay actual checkpoint data, but exclude db_ref from response
+                    cleaned_checkpoint = {k: v for k, v in checkpoint_data.items() if k != "db_ref"}
+                    default_structure[phase][checkpoint_name] = cleaned_checkpoint
+    
+    return default_structure
 
 
 @router.post("/generate", response_model=GenerateResponse)
@@ -115,22 +151,88 @@ async def preview_website(
 @router.post("/generate/stream")
 async def generate_website_stream(
     request: GenerateRequest,
+    last_event_id: str = None,  # For resume support
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
     """
-    Streaming endpoint with LangChain memory-based context
+    Event-driven streaming endpoint with resume capability.
     
     - **project_uid**: Used by LangChain memory for conversation context
     - **ischat**: Chat mode (true) vs Implementation mode (false)
-    - LangChain memory automatically provides context for existing projects
+    - **last_event_id**: Resume from this event ID (optional query param)
+    
+    Flow:
+    1. Create session and enqueue background job
+    2. Return SSE stream from Redis (replay + live)
+    3. Client can reconnect with last_event_id to resume
     """
     
-    try:
-        
+    # Initialize variables for error handling scope
+    project_uid = None
+    isChat = False
+    
+    try:        
         isChat = request.isChat
         project_uid = request.project_uid
         files = request.files or []
+        
+        # Log resume parameters
+        logger.info(f"📥 Stream request: project_uid={project_uid}, last_event_id={last_event_id}")
+        
+        # Check if session already exists (resume vs new generation)
+        existing_session = await SessionService.get_session(project_uid) if project_uid else None
+        
+        # Determine if we should start a new job or just stream existing data
+        should_enqueue_job = False
+        
+        # If last_event_id is provided, user is resuming/reconnecting - never start new job
+        if last_event_id:
+            should_enqueue_job = False
+            logger.info(f"🔄 Resume request (last_event_id={last_event_id}), streaming existing events")
+            
+        elif existing_session is None:
+            # No session exists - create new and enqueue job
+            should_enqueue_job = True
+            logger.info(f"🆕 No existing session, creating new")
+            
+        elif existing_session.status in [SessionStatus.PROCESSING, SessionStatus.QUEUED]:
+            # Session is active - just stream (user reconnecting without last_event_id)
+            should_enqueue_job = False
+            logger.info(f"♻️ Active session found (status={existing_session.status}), streaming existing")
+            
+        elif existing_session.status == SessionStatus.COMPLETED:
+            # Completed session - if called without last_event_id, it's a NEW update request
+            # UI only calls this endpoint if they want to start new generation (not view completed)
+            should_enqueue_job = True
+            logger.info(f"🆕 Completed session found - starting NEW generation (update request)")
+            
+        elif existing_session.status in [SessionStatus.FAILED, SessionStatus.STOPPED]:
+            # CHECKPOINT RETRY LOGIC - Check if can resume from checkpoint
+            resume_info = await can_resume(project_uid, job_type="generation")
+            
+            if resume_info["can_resume"]:
+                # Resume from last completed checkpoint
+                should_enqueue_job = True
+                resume_from = resume_info["resume_from_checkpoint"]
+                logger.info(f"🔄 Resuming from checkpoint: {resume_from}")
+                
+                # Update session to PROCESSING for resume
+                await SessionService.update_status(project_uid, SessionStatus.PROCESSING)
+            else:
+                # Cannot resume - start fresh
+                should_enqueue_job = True
+                logger.info(f"🔁 Cannot resume, restarting job from beginning")
+        else:
+            # Unknown status - create new session
+            should_enqueue_job = True
+            logger.info(f"⚠️ Unknown session status ({existing_session.status}), creating new")
+        
+        is_resuming = existing_session is not None and existing_session.status in [
+            SessionStatus.PROCESSING, 
+            SessionStatus.QUEUED
+        ]
+        
         # Simple logging without update/new distinction
         cache_status = "cached" if project_uid else "new"
         mode = "Chat" if isChat else "Implementation"
@@ -140,28 +242,85 @@ async def generate_website_stream(
         service = UserService(db)
         user_id = service.get_user_from_user_info(user_info).id
         project_service = ProjectService(db)
+        
         # Check request limits and increment count
-        project = project_service.check_and_increment_request_count(project_uid, user_id)
-        workspace_id = project.workspace_id
+        try:
+            project = project_service.check_and_increment_request_count(project_uid, user_id)
+            logger.info(f"✅ Project found: {project.project_uid if hasattr(project, 'project_uid') else 'N/A'}")
+            workspace_id = project.workspace_id
+        except Exception as e:
+            logger.error(f"❌ Failed to get project: {e}", exc_info=True)
+            raise AppException(404, f"Project not found: {project_uid}", "NOT_FOUND")
 
         if workspace_id is None:
-            raise AppException(400, f"{workspace_id} Workspace ID NOT FOUND", "BAD_REQUEST") 
+            raise AppException(400, f"Workspace ID NOT FOUND for project {project_uid}", "BAD_REQUEST") 
          
         logger.info(f"Stream: User ID {user_id}")
+        
+        # Log session status and decision
+        if existing_session:
+            logger.info(f"📊 Existing session: status={existing_session.status}, should_enqueue={should_enqueue_job}, is_resuming={is_resuming}")
+        else:
+            logger.info(f"🆕 No existing session, should_enqueue={should_enqueue_job}, is_resuming={is_resuming}")
+        
+        # Enqueue background job only if should_enqueue_job is True AND not resuming active session
+        if should_enqueue_job and not is_resuming:
+            arq_pool = await get_arq_pool()
+            
+            logger.info(f"🎬 Starting new generation for project {project_uid}")
 
-        return StreamingResponse(
-            StreamingService.generate_sse_events(
+            # Serialize project for worker (dict instead of SQLAlchemy object)
+            project_dict = {
+                "id": project.id,
+                "project_uid": project.project_uid,
+                "workspace_id": project.workspace_id,
+                "creator_id": project.creator_id,
+                "name": project.name,
+                # Add other necessary fields
+            }
+            
+            job = await arq_pool.enqueue_job(
+                'generate_website_task',
+                project_uid=project_uid,
                 prompt=request.prompt.strip(),
                 user_id=user_id,
                 model=request.model.lower(),
-                project_uid=project_uid,
-                project=project,
+                project=project_dict,
                 workspace_id=workspace_id,
-                ischat=isChat,
+                is_chat=isChat,
                 selected_element=request.selected_element,
-                db=db,
                 files=files,
                 errors=request.errors
+            )
+            logger.info(f"✅ Enqueued job {job.job_id} for project {project_uid}")
+            
+            # Create session with job_id for tracking
+            session_create = SessionCreate(
+                project_uid=project_uid,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                prompt=request.prompt.strip(),
+                is_chat=isChat
+            )
+            await SessionService.create_session(session_create, job_id=job.job_id)
+            action = "Creating" if not existing_session else "Resetting"
+            logger.info(f"✅ {action} session for {project_uid}")
+        elif is_resuming:
+            # Resuming active generation - preserve existing session
+            logger.info(f"♻️ Resuming active generation (status={existing_session.status}, last_event_id={existing_session.last_event_id})")
+        else:
+            # Just streaming existing session
+            if existing_session:
+                logger.info(f"♻️ Streaming existing session (last_event_id: {existing_session.last_event_id})")
+            else:
+                logger.info(f"⚠️ No session to stream - this shouldn't happen")
+
+        # Return streaming response from Redis
+        return StreamingResponse(
+            StreamingService.stream_from_redis(
+                project_uid=project_uid,
+                user_id=user_id,
+                last_event_id=last_event_id
             ),
             media_type="text/event-stream",
             headers={
@@ -170,13 +329,257 @@ async def generate_website_stream(
                 "X-Accel-Buffering": "no",
                 "Access-Control-Allow-Origin": "*",
                 "X-Project-ID": project_uid,
-                "X-Cache-Status": cache_status
+                "X-Cache-Status": cache_status,
+                "X-Is-Resuming": "true" if is_resuming else "false"
             }
         )
         
+    except AppException as app_err:
+        # Handle known application errors (404, 403, etc.) as SSE stream
+        # Note: Checkpoint retry logic runs BEFORE this, so errors here don't affect resume capability
+        logger.error(f"Generate stream app error: {app_err}", exc_info=True)
+        
+        # Capture variables for nested function
+        error_message = str(app_err)
+        error_status_code = getattr(app_err, 'status_code', 500)
+        
+        async def app_error_stream():
+            import json
+            error_data = {
+                "success": False,
+                "project_uid": project_uid,
+                "message": error_message,
+                "error": True,
+                "error_type": "application_error",
+                "status_code": error_status_code
+            }
+            yield f"event: error\ndata: {json.dumps(error_data)}\n\n"
+        
+        return StreamingResponse(
+            app_error_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+                "Access-Control-Allow-Origin": "*"
+            }
+        )
     except Exception as e:
-        logger.error(f"Stream request error: {e}")
-        raise AppException(400, "Invalid request", "BAD_REQUEST")
+        # Catch all other errors: stream errors, server errors, internal API errors, worker errors
+        # Note: Checkpoint retry logic runs BEFORE this, so errors here don't affect resume capability
+        error_type = type(e).__name__
+        error_message = f"Failed to start generation: {str(e)}"
+        logger.error(f"Generate stream error ({error_type}): {e}", exc_info=True)
+        
+        # Return error as SSE stream
+        async def error_stream():
+            import json
+            error_data = {
+                "success": False,
+                "project_uid": project_uid,
+                "message": error_message,
+                "error": True,
+                "error_type": error_type
+            }
+            yield f"event: error\ndata: {json.dumps(error_data)}\n\n"
+        
+        return StreamingResponse(
+            error_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+                "Access-Control-Allow-Origin": "*"
+            }
+        )
+
+
+@router.get("/project/status/{project_uid}")
+async def get_project_status(
+    project_uid: str,
+    job_type: str = None,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Fast status check with checkpoint tracking.
+    Optimized for minimal latency - Redis first, DB fallback only if needed.
+    """
+    try:
+        from app.services.v1.session_service import SessionService
+        
+        # Get user ID - single query
+        user_id = UserService(db).get_user_from_user_info(user_info).id
+        
+        # Determine which sessions to check based on job_type
+        session_ids_to_check = []
+        if job_type == "context":
+            session_ids_to_check = [f"context_{project_uid}"]
+        elif job_type == "generation":
+            session_ids_to_check = [project_uid]
+        else:
+            # Check both if no job_type specified
+            session_ids_to_check = [f"context_{project_uid}", project_uid]
+        
+        # Try Redis first - check all relevant sessions
+        session_data = None
+        session_id = None
+        
+        for sid in session_ids_to_check:
+            session_data = await SessionService.get_session(sid)
+            if session_data:
+                session_id = sid
+                # Prioritize PROCESSING status
+                if session_data.status == SessionStatus.PROCESSING:
+                    break
+        
+        logger.info(f"🔍 Redis lookup: session_id={session_id}, found={session_data is not None}")
+        
+        if session_data:
+            # Fast path: Active session in Redis
+            if session_data.user_id != user_id:
+                raise AppException(403, "Unauthorized", "FORBIDDEN")
+            
+            # Get checkpoints from Redis
+            checkpoints = await SessionService.get_all_checkpoints(project_uid)
+            
+            # Overlay actual checkpoints onto default structure with all checkpoints
+            checkpoints = get_all_checkpoints_with_defaults(checkpoints)
+            
+            logger.info(f"📊 Checkpoints found: {list(checkpoints.keys()) if checkpoints else 'None'}")
+            
+            # Filter if needed
+            if job_type == "context":
+                checkpoints = {"context_generation": checkpoints.get("context_generation", {})}
+            elif job_type == "generation":
+                checkpoints = {"website_generation": checkpoints.get("website_generation", {})}
+            
+            # Find current step (fast lookup)
+            current_phase = current_step = None
+            last_completed_phase = last_completed_step = None
+            
+            for phase, steps_map in [("context_generation", ["web_search", "scraping", "ai_questions"]),
+                                      ("website_generation", ["ai_generation", "file_saved", "git_commit", "deployment"])]:
+                phase_data = checkpoints.get(phase, {})
+                for step in steps_map:
+                    step_data = phase_data.get(step, {})
+                    if step_data.get("status") == "processing":
+                        # Prioritize processing status - return immediately
+                        current_phase, current_step = phase, step
+                        break
+                    elif step_data.get("status") == "completed":
+                        # Track last completed checkpoint across all phases
+                        last_completed_phase, last_completed_step = phase, step
+                
+                # If found processing, stop searching
+                if current_phase and current_step:
+                    break
+            
+            # If no processing step, use last completed
+            if not current_phase:
+                current_phase, current_step = last_completed_phase, last_completed_step
+            
+            return {
+                "project_uid": project_uid,
+                "status": session_data.status.value,
+                "progress": session_data.progress,
+                "current_phase": current_phase,
+                "current_step": current_step,
+                "checkpoints": checkpoints,
+                "last_event_id": session_data.last_event_id,
+                "error": session_data.error
+            }
+        
+        # Slow path: Check DB for historical data from jobs table (only if no Redis session)
+        from app.models.project import Project
+        from app.models.job import Job, JobType
+        
+        project = db.query(Project).filter(
+            Project.project_uid == project_uid,
+            Project.creator_id == user_id
+        ).first()
+        
+        if not project:
+            raise AppException(404, "Project not found", "NOT_FOUND")
+        
+        # Get latest completed jobs from jobs table
+        query = db.query(Job).filter(
+            Job.project_id == project.id,
+            Job.job_status.in_(["completed", "failed"])
+        )
+        
+        # Filter by job_type if specified
+        if job_type == "context":
+            query = query.filter(Job.job_type == JobType.CONTEXT)
+        elif job_type == "generation":
+            query = query.filter(Job.job_type == JobType.GENERATION)
+        
+        jobs = query.order_by(Job.completed_at.desc()).all()
+        
+        if not jobs:
+            # No completed jobs - return "not started"
+            return {
+                "project_uid": project_uid,
+                "status": "not_started",
+                "progress": 0,
+                "current_phase": None,
+                "current_step": None,
+                "checkpoints": {
+                    "context_generation": {} if job_type in [None, "context"] else {},
+                    "website_generation": {} if job_type in [None, "generation"] else {}
+                },
+                "last_event_id": None,
+                "error": None
+            }
+        
+        # Build checkpoints from job history
+        checkpoints = {}
+        current_phase = None
+        current_step = None
+        overall_status = "completed"
+        
+        for job in jobs:
+            phase_key = "context_generation" if job.job_type == JobType.CONTEXT else "website_generation"
+            
+            if phase_key not in checkpoints:
+                checkpoints[phase_key] = {}
+            
+            # Convert checkpoints_history to checkpoint format
+            if job.checkpoints_history:
+                for checkpoint in job.checkpoints_history:
+                    step_name = checkpoint.get("checkpoint_name")
+                    checkpoints[phase_key][step_name] = {
+                        "status": checkpoint.get("status"),
+                        "timestamp": checkpoint.get("completed_at") or checkpoint.get("started_at")
+                    }
+                    
+                    # Track last completed step
+                    if checkpoint.get("status") == "completed":
+                        current_phase = phase_key
+                        current_step = step_name
+            
+            # Update overall status if any job failed
+            if job.job_status == "failed":
+                overall_status = "failed"
+        
+        return {
+            "project_uid": project_uid,
+            "status": overall_status,
+            "progress": 100 if overall_status == "completed" else 0,
+            "current_phase": current_phase,
+            "current_step": current_step,
+            "checkpoints": checkpoints,
+            "last_event_id": None,
+            "error": jobs[0].error_message if jobs and jobs[0].job_status == "failed" else None
+        }
+    
+    except AppException:
+        raise
+    except Exception as e:
+        logger.error(f"Status check error: {e}")
+        raise AppException(500, "Failed to fetch status", "INTERNAL_ERROR")
     
 
 

@@ -35,9 +35,13 @@ from .core.exceptions import (
 )
 from .core.constants import PRODUCTION_ENV
 from .middleware.request_id import RequestIDMiddleware, LoggingContextFilter
+from .middleware.idempotency import IdempotencyMiddleware
+from .core.redis_client import RedisClient
 import logging
 import uvicorn
 import os
+from .core.redis_client import redis_client
+import asyncio
 
 
 # Configure logging using settings
@@ -71,9 +75,14 @@ app = FastAPI(
 os.makedirs("app/static", exist_ok=True)
 app.mount("/preview", StaticFiles(directory="app/static", html=True), name="preview")
 
-# Add middleware
+# Add middleware (order matters: first added = outermost = executed first)
+# 1. Request ID tracking (outermost - adds request_id to all logs)
 app.add_middleware(RequestIDMiddleware)
 
+# 2. Idempotency middleware (before business logic, after request tracking)
+app.add_middleware(IdempotencyMiddleware)
+
+# 3. CORS (allow cross-origin requests)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -117,6 +126,26 @@ app.include_router(ai_log_router)
 # app.include_router(memory_status_router)  # Add memory status router
 
 
+# Background task for Redis health monitoring
+async def redis_health_monitor():
+    """Periodically check Redis connection and attempt reconnection if needed"""
+    while True:
+        try:
+            await asyncio.sleep(60)  # Check every 60 seconds
+            
+            # Try to ensure connection
+            is_healthy = await redis_client.ensure_connection()
+            
+            if is_healthy:
+                logger.debug("🔄 Redis health check: OK")
+            else:
+                logger.warning("⚠️ Redis health check: FAILED - Connection unavailable")
+                
+        except Exception as e:
+            logger.error(f"❌ Redis health monitor error: {e}")
+            await asyncio.sleep(10)  # Wait before retry on error
+
+
 # Startup and shutdown events
 @app.on_event("startup")
 async def startup():
@@ -129,6 +158,21 @@ async def startup():
         logger.info("📖 Docs: DISABLED")
     else:
         logger.info("📖 Docs: ENABLED")
+    
+    # Initialize Redis for idempotency and caching
+    try:
+        redis_client = RedisClient()
+        await redis_client.initialize()
+        logger.info("✅ Redis initialized successfully (idempotency enabled)")
+        
+        # Start background health monitor
+        import asyncio
+        asyncio.create_task(redis_health_monitor())
+        logger.info("✅ Redis health monitor started")
+        
+    except Exception as e:
+        logger.warning(f"⚠️ Redis initialization failed (idempotency will degrade gracefully): {e}")
+        # Don't fail startup for Redis issues - idempotency will gracefully degrade
     
     # Initialize database
     try:
