@@ -50,6 +50,7 @@ def upgrade() -> None:
         END $$;
     """))
     
+    
     # Create jobs table
     op.create_table(
         'jobs',
