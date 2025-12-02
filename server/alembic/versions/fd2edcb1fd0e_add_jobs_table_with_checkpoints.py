@@ -50,6 +50,8 @@ def upgrade() -> None:
         END $$;
     """))
     
+    # Commit the transaction so SQLAlchemy can see the new types
+    conn.commit()
     
     # Create jobs table
     op.create_table(
