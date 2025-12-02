@@ -115,6 +115,11 @@ async def generate_website_task(
         errors: Error context
         db: Database session
     """
+    # Ensure Redis connection is healthy before starting work
+    if not await redis_client.ensure_connection():
+        logger.error(f"❌ Redis unavailable for worker session {project_uid}")
+        raise RuntimeError("Redis connection unavailable - cannot start worker")
+    
     redis = await get_redis()
     token_count = 0
     event_count = 0
