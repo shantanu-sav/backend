@@ -11,9 +11,6 @@ import copy
 from app.core.constants import GITHUB_REPO_PREFIX
 
 
-from langchain_anthropic import ChatAnthropic
-from langchain_core.messages import HumanMessage
-from langchain_core.callbacks import AsyncCallbackHandler
 
 from app.utils.model_manager import ModelManager
 from app.utils.file_upload import FileUploadUtils
@@ -27,6 +24,8 @@ from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
 from app.prompts.v1.inspector_prompt import InspectorPrompt
 from app.prompts.v1.static_website_generation import StaticPromptHandler
+from app.prompts.v1.project_summary import get_project_summary_prompt
+from app.models.database import get_db
 
 # import service
 from .memory_service import memory_service
@@ -58,25 +57,6 @@ from app.core.constants import (
     SSE_HEARTBEAT_INTERVAL
 )
 from app.core.config import settings
-
-class SSECallbackHandler(AsyncCallbackHandler):
-    """Efficient streaming handler inspired by bolt.diy"""
-    
-    def __init__(self, queue: asyncio.Queue):
-        self.queue = queue
-    
-    async def on_llm_new_token(self, token: str, **kwargs) -> None:
-        """Stream token immediately"""
-        await self.queue.put({"type": "token", "content": token})
-    
-    async def on_llm_error(self, error: Exception, **kwargs) -> None:
-        """Handle errors"""
-        await self.queue.put({"type": "error", "content": str(error)})
-    
-    async def on_llm_end(self, response, **kwargs) -> None:
-        """Signal completion"""
-        await self.queue.put({"type": "done"})
-
 
 class StreamingService:
     """Service for handling streaming generation with LangChain memory"""
@@ -363,28 +343,40 @@ class StreamingService:
             initial_heartbeat, _ = await StreamingService._send_heartbeat(project_uid, "connected")
             yield initial_heartbeat
             
-            # Initialize LLM with streaming using model manager
-            if model.lower() == "claude":
-                model_manager = ModelManager()
-                claude_provider = model_manager.providers['claude']
-                
-                if not claude_provider.is_available():
-                    raise ValueError("Claude model is not available or configured")
-                
-                # Get the base model and configure for streaming
-                llm = claude_provider.model
-                llm.streaming = True
-                llm.callbacks = [SSECallbackHandler(queue)]
-            else:
-                raise ValueError(f"Model {model} not supported")
-            
+            # Initialize streaming using model manager with automatic fallback
+            model_manager = ModelManager()
+            preferred_model = (model or "openai").lower()
+            logger.info(
+                f"🤖 Preferred streaming model '{preferred_model}' requested for project {project_uid}"
+            )
+            stream_iterator = model_manager.stream_with_fallback(
+                full_prompt,
+                preferred_model=preferred_model,
+                apply_template=False,
+            )
+
+            loop = asyncio.get_running_loop()
+
+            def _run_streaming():
+                try:
+                    for chunk in stream_iterator:
+                        if not chunk:
+                            continue
+                        loop.call_soon_threadsafe(
+                            queue.put_nowait,
+                            {"type": "token", "content": chunk},
+                        )
+                    loop.call_soon_threadsafe(queue.put_nowait, {"type": "done"})
+                except Exception as exc:
+                    loop.call_soon_threadsafe(
+                        queue.put_nowait, {"type": "error", "content": str(exc)}
+                    )
+
             # Debug logging for development only (sanitized)
             logger.info(f"📝 Prompt - {full_prompt} chars for project {project_uid}")
 
-            # Start generation
-            generation_task = asyncio.create_task(
-                llm.ainvoke([HumanMessage(content=full_prompt)])
-            )
+            # Start generation in a background thread to avoid blocking the event loop
+            generation_task = asyncio.create_task(asyncio.to_thread(_run_streaming))
             project_path = None
             final_result = None  # Initialize to track artifacts
             
@@ -505,6 +497,8 @@ class StreamingService:
                             # Check if artifacts were generated (more efficient than string search)
                             if not final_result.get('artifact'):
                                 logger.info("✅ Generic response complete - no artifacts generated")
+                                # Add generic response to chat_mode_content for chat history
+                                chat_mode_content = ai_response_content.strip()
                                 final_completion_event = {
                                     "event": "generic_completion",
                                     "data": {
@@ -605,10 +599,77 @@ class StreamingService:
         finally:
             # Save chat history before cleanup with user prompt
             parser.user_prompt = prompt  # Pass the user prompt to parser
-            parser.chat_mode_content = chat_mode_content if ischat else ""  # Pass chat content for chat mode
+            parser.chat_mode_content = chat_mode_content  # Pass chat content (populated in chat mode or for generic responses)
+    
             parser.finalize_chat_history()
             
             logger.info("🔚 Stream generation finished")
+            
+            # Generate/update project summary (non-chat mode only)
+            if not ischat and project_uid and not is_generation_error:
+                try:
+                    logger.info(f"📝 Starting project summary generation for {project_uid}")
+                    
+                    # Get or create database session first
+                    db_session = db if db else next(get_db())
+                    
+                    # Get existing project summary from memory
+                    existing_summary = memory_service.get_phase_memory(
+                        project_uid, 
+                        MemoryPhase.PROJECT_SUMMARY,
+                        workspace_id=workspace_id,
+                        user_id=user_id
+                    )
+                    
+                    # Generate or update project summary
+                    summary_prompt = get_project_summary_prompt(prompt, existing_summary if existing_summary else None)
+                    model_manager = ModelManager()
+                    project_summary, summary_metadata = model_manager.query_model_question(
+                        prompt=summary_prompt,
+                        model_type="openai"
+                    )
+                    
+                    project_summary = project_summary.strip()
+                    logger.info(f"✅ Generated project summary ({len(project_summary)} chars)")
+                    
+                    # Log the project summary generation AI call
+                    try:
+                        log_ai_api_call(
+                            db=db_session,
+                            user_id=user_id,
+                            ai_provider=summary_metadata.get("provider", "openai"),
+                            model=summary_metadata.get("model_name", "gpt-4.1"),
+                            prompt_type="project_summary_generation",
+                            execution_seconds=summary_metadata.get("execution_time", 0.0),
+                            input_tokens=summary_metadata.get("input_tokens"),
+                            output_tokens=summary_metadata.get("output_tokens"),
+                            project_uid=project_uid
+                        )
+                    except Exception as log_error:
+                        logger.warning(f"⚠️ Failed to log AI call for summary generation: {log_error}")
+                                        
+                    # Save project summary to database
+                    try:
+                        project_service = ProjectService(db_session)
+                        project_obj = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
+                        if project_obj:
+                            project_obj.project_summary = project_summary
+                            db_session.commit()
+                            logger.info(f"💾 Saved project summary to database for {project_uid}")
+                        else:
+                            logger.warning(f"⚠️ Project not found for saving summary: {project_uid}")
+                        
+                        if not db:  # Only close if we created it
+                            db_session.close()
+                    except Exception as db_error:
+                        logger.error(f"❌ Failed to save project summary to database: {db_error}")
+                        if db_session:
+                            db_session.rollback()
+                            if not db:  # Only close if we created it
+                                db_session.close()
+                    
+                except Exception as summary_error:
+                    logger.error(f"❌ Project summary generation failed: {summary_error}")
             
             # Skip all deployment/preview logic in chat mode or if no artifacts generated
             if ischat or (final_result and not final_result.get('artifact') and not is_generation_error):
