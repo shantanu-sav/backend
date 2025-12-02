@@ -9,6 +9,7 @@ from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 
 # revision identifiers, used by Alembic.
@@ -20,49 +21,21 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     """Upgrade schema - Create jobs table."""
-    # Create ENUM types if they don't exist (using DO block for conditional creation)
-    conn = op.get_bind()
+    # Create ENUM types directly using Alembic's execute with IF NOT EXISTS check
+    op.execute("CREATE TYPE IF NOT EXISTS jobtype AS ENUM ('CONTEXT', 'GENERATION')")
+    op.execute("CREATE TYPE IF NOT EXISTS jobstatus AS ENUM ('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED')")
+    op.execute("CREATE TYPE IF NOT EXISTS checkpointstatus AS ENUM ('PENDING', 'RUNNING', 'COMPLETED', 'FAILED')")
     
-    # Check and create jobtype enum
-    conn.execute(sa.text("""
-        DO $$ BEGIN
-            CREATE TYPE jobtype AS ENUM ('CONTEXT', 'GENERATION');
-        EXCEPTION
-            WHEN duplicate_object THEN null;
-        END $$;
-    """))
-    
-    # Check and create jobstatus enum
-    conn.execute(sa.text("""
-        DO $$ BEGIN
-            CREATE TYPE jobstatus AS ENUM ('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED');
-        EXCEPTION
-            WHEN duplicate_object THEN null;
-        END $$;
-    """))
-    
-    # Check and create checkpointstatus enum
-    conn.execute(sa.text("""
-        DO $$ BEGIN
-            CREATE TYPE checkpointstatus AS ENUM ('PENDING', 'RUNNING', 'COMPLETED', 'FAILED');
-        EXCEPTION
-            WHEN duplicate_object THEN null;
-        END $$;
-    """))
-    
-    # Commit the transaction so SQLAlchemy can see the new types
-    conn.commit()
-    
-    # Create jobs table
+    # Create jobs table using postgresql.ENUM to reference existing types
     op.create_table(
         'jobs',
         sa.Column('id', sa.Integer(), nullable=False),
-        sa.Column('job_type', sa.Enum('CONTEXT', 'GENERATION', name='jobtype', create_type=False), nullable=False),
+        sa.Column('job_type', postgresql.ENUM('CONTEXT', 'GENERATION', name='jobtype', create_type=False), nullable=False),
         sa.Column('job_name', sa.String(length=255), nullable=False),
         sa.Column('description', sa.Text(), nullable=True),
-        sa.Column('job_status', sa.Enum('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', name='jobstatus', create_type=False), nullable=False, server_default='PENDING'),
+        sa.Column('job_status', postgresql.ENUM('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', name='jobstatus', create_type=False), nullable=False, server_default='PENDING'),
         sa.Column('current_checkpoint', sa.String(length=255), nullable=True),
-        sa.Column('checkpoint_status', sa.Enum('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', name='checkpointstatus', create_type=False), nullable=False, server_default='PENDING'),
+        sa.Column('checkpoint_status', postgresql.ENUM('PENDING', 'RUNNING', 'COMPLETED', 'FAILED', name='checkpointstatus', create_type=False), nullable=False, server_default='PENDING'),
         sa.Column('completed_checkpoints', sa.Integer(), nullable=True, server_default='0'),
         sa.Column('failed_checkpoints', sa.Integer(), nullable=True, server_default='0'),
         sa.Column('checkpoints_history', sa.JSON(), nullable=True),
