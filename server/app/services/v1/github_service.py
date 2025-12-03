@@ -7,7 +7,7 @@ from typing import Dict, List, Optional, Callable, Any
 from pathlib import Path
 from datetime import datetime
 from app.core.config import settings
-from app.core.constants import GITHUB_API_BASE_URL
+from app.core.constants import GITHUB_API_BASE_URL, FILE_CONTENT_SIZE_LIMIT
 
 from git import Repo, GitCommandError, InvalidGitRepositoryError
 
@@ -455,7 +455,7 @@ class GitHubService:
         self, 
         project_uid: str, 
         branch: str = "development",
-        size_limit_bytes: int = 1048576  # 1MB default
+        size_limit_bytes: int = FILE_CONTENT_SIZE_LIMIT
     ) -> Dict:
         """
         Get project files from GitHub with complete metadata and robust error handling
@@ -463,7 +463,7 @@ class GitHubService:
         Args:
             project_uid: Unique identifier of the project
             branch: Branch name to fetch from (default: development)
-            size_limit_bytes: Maximum file size to fetch content (default: 1MB)
+            size_limit_bytes: Maximum file size to fetch content (default: FILE_CONTENT_SIZE_LIMIT)
             
         Returns:
             Dict with files array, error details, and metadata
@@ -472,8 +472,7 @@ class GitHubService:
                 "totalFiles": 100,
                 "fetchedFiles": 98,
                 "failedFiles": [{path, error, errorType, retriable}],
-                "allSucceeded": False,
-                "githubRateLimit": {...}
+                "allSucceeded": False
             }
         """
         files = []
@@ -522,8 +521,7 @@ class GitHubService:
                     return {
                         "success": False,
                         "error": f"GitHub API rate limit exceeded. Resets in {rate_limit_info['resetIn']}",
-                        "errorType": "rate_limit",
-                        "githubRateLimit": rate_limit_info
+                        "errorType": "rate_limit"
                     }
                 return {
                     "success": False,
@@ -691,8 +689,7 @@ class GitHubService:
                 "totalFiles": total_files,
                 "fetchedFiles": fetched_count,
                 "failedFiles": failed_files,
-                "allSucceeded": not partial_success,
-                "githubRateLimit": rate_limit_info
+                "allSucceeded": not partial_success
             }
             
         except Exception as e:
@@ -705,8 +702,7 @@ class GitHubService:
                 "totalFiles": total_files,
                 "fetchedFiles": len(files),
                 "failedFiles": failed_files,
-                "allSucceeded": False,
-                "githubRateLimit": rate_limit_info
+                "allSucceeded": False
             }
 
     # Git Branch Management Methods

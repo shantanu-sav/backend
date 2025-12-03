@@ -6,6 +6,7 @@ import base64
 import requests
 from typing import Dict, Optional
 from pathlib import Path
+from app.core.constants import FILE_CONTENT_SIZE_LIMIT
 from app.services.v1.github_service import GitHubService
 
 logger = logging.getLogger(__name__)
@@ -21,7 +22,7 @@ class CodeEditorService:
         self, 
         project_uid: str, 
         branch: str = "development",
-        size_limit_bytes: int = 1048576  # 1MB default
+        size_limit_bytes: int = FILE_CONTENT_SIZE_LIMIT
     ) -> Dict:
         """
         Get all project files from GitHub repository with complete metadata.
@@ -29,7 +30,7 @@ class CodeEditorService:
         Args:
             project_uid: Unique identifier of the project
             branch: Branch name to fetch from (default: development)
-            size_limit_bytes: Maximum file size to fetch content (default: 1MB)
+            size_limit_bytes: Maximum file size to fetch content (default: FILE_CONTENT_SIZE_LIMIT)
             
         Returns:
             Dict with files array, error details, and metadata
@@ -50,8 +51,7 @@ class CodeEditorService:
                 "totalFiles": 0,
                 "fetchedFiles": 0,
                 "failedFiles": [],
-                "allSucceeded": False,
-                "githubRateLimit": None
+                "allSucceeded": False
             }
     
     def get_single_file_content(
@@ -203,8 +203,7 @@ class CodeEditorService:
                     "failedFiles": len(files),
                     "results": [{"name": f["name"], "success": False, "error": f"Branch '{branch}' not found"} for f in files],
                     "commitSha": None,
-                    "message": f"Branch '{branch}' not found",
-                    "githubRateLimit": None
+                    "message": f"Branch '{branch}' not found"
                 }
             
             current_commit_sha = ref_response.json()["object"]["sha"]
@@ -220,8 +219,7 @@ class CodeEditorService:
                     "failedFiles": len(files),
                     "results": [{"name": f["name"], "success": False, "error": "Failed to get current commit"} for f in files],
                     "commitSha": None,
-                    "message": "Failed to get current commit",
-                    "githubRateLimit": None
+                    "message": "Failed to get current commit"
                 }
             
             base_tree_sha = commit_response.json()["tree"]["sha"]
@@ -287,8 +285,7 @@ class CodeEditorService:
                     "failedFiles": len(files),
                     "results": results,
                     "commitSha": None,
-                    "message": "All file updates failed",
-                    "githubRateLimit": None
+                    "message": "All file updates failed"
                 }
             
             # Create new tree
@@ -311,8 +308,7 @@ class CodeEditorService:
                     "failedFiles": len(files),
                     "results": results,
                     "commitSha": None,
-                    "message": "Failed to create tree",
-                    "githubRateLimit": None
+                    "message": "Failed to create tree"
                 }
             
             new_tree_sha = tree_response.json()["sha"]
@@ -338,8 +334,7 @@ class CodeEditorService:
                     "failedFiles": len(files),
                     "results": results,
                     "commitSha": None,
-                    "message": "Failed to create commit",
-                    "githubRateLimit": None
+                    "message": "Failed to create commit"
                 }
             
             new_commit_sha = new_commit_response.json()["sha"]
@@ -364,8 +359,7 @@ class CodeEditorService:
                     "failedFiles": len(files),
                     "results": results,
                     "commitSha": new_commit_sha,
-                    "message": "Commit created but failed to update branch reference",
-                    "githubRateLimit": None
+                    "message": "Commit created but failed to update branch reference"
                 }
             
             # Count successes and failures
@@ -380,8 +374,7 @@ class CodeEditorService:
                 "failedFiles": failed_count,
                 "results": results,
                 "commitSha": new_commit_sha,
-                "message": f"Successfully updated {updated_count} file(s) in commit {new_commit_sha[:8]}",
-                "githubRateLimit": None
+                "message": f"Successfully updated {updated_count} file(s) in commit {new_commit_sha[:8]}"
             }
             
         except requests.exceptions.Timeout:
@@ -392,8 +385,7 @@ class CodeEditorService:
                 "failedFiles": len(files),
                 "results": [{"name": f["name"], "success": False, "error": "Request timeout"} for f in files],
                 "commitSha": None,
-                "message": "Request timeout",
-                "githubRateLimit": None
+                "message": "Request timeout"
             }
         except requests.exceptions.RequestException as e:
             logger.error(f"⚠️ Network error updating files: {e}")
@@ -403,8 +395,7 @@ class CodeEditorService:
                 "failedFiles": len(files),
                 "results": [{"name": f["name"], "success": False, "error": f"Network error: {str(e)}"} for f in files],
                 "commitSha": None,
-                "message": f"Network error: {str(e)}",
-                "githubRateLimit": None
+                "message": f"Network error: {str(e)}"
             }
         except Exception as e:
             logger.error(f"❌ Error updating files: {e}")
@@ -414,6 +405,5 @@ class CodeEditorService:
                 "failedFiles": len(files),
                 "results": [{"name": f["name"], "success": False, "error": str(e)} for f in files],
                 "commitSha": None,
-                "message": str(e),
-                "githubRateLimit": None
+                "message": str(e)
             }

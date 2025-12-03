@@ -23,6 +23,9 @@ ALLOWED_FILE_EXTENSIONS = ['.html', '.css', '.js', '.jsx', '.ts', '.tsx', '.json
 MAX_UPLOADED_FILE_SIZE_BYTES = 1024 * 1024  # 1MB limit for uploaded files
 MAX_PROMPT_WORDS = 1000  # Maximum words allowed in prompts/content
 
+# File content size limit for fetching from GitHub
+FILE_CONTENT_SIZE_LIMIT = 1048576  # 1MB limit for file content fetching
+
 # Git/GitHub Configuration Constants
 GITHUB_API_BASE_URL = "https://api.github.com"
 GITHUB_USERNAME = "vibesav"

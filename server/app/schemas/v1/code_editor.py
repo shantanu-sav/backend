@@ -54,7 +54,6 @@ class ProjectFilesResponse(BaseModel):
     fetchedFiles: int = Field(..., description="Number of successfully fetched files")
     failedFiles: List[FileError] = Field(default_factory=list, description="List of files that failed to fetch")
     allSucceeded: bool = Field(..., description="Whether all files were successfully fetched (false if any failed)")
-    githubRateLimit: Optional[GitHubRateLimit] = Field(None, description="GitHub API rate limit information")
 
 
 class FileUpdate(BaseModel):
@@ -103,4 +102,3 @@ class FilesUpdateResponse(BaseModel):
     results: List[FileUpdateResult] = Field(..., description="Detailed results per file")
     commitSha: Optional[str] = Field(None, description="Git commit SHA if successful")
     message: str = Field(..., description="Summary message")
-    githubRateLimit: Optional[GitHubRateLimit] = Field(None, description="GitHub API rate limit information")

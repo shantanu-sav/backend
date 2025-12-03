@@ -250,7 +250,7 @@ class StreamingContentParser:
             return after_start.strip()
     
     def _extract_devmode_content(self) -> str:
-        """Extract devmode content separately from main section flow"""
+        """Extract devmode content separately from main section flow (excluding tags)"""
         start_pattern = self.patterns['devmode_marker']
         end_pattern = self.patterns['devmode_end']
         
@@ -258,15 +258,16 @@ class StreamingContentParser:
         if not start_match:
             return ""
         
-        # Get content after the opening tag
+        # Get content after the opening tag (excluding the tag itself)
         after_start = self.buffer[start_match.end():]
         
         # Find the closing tag
         end_match = end_pattern.search(after_start)
         if end_match:
+            # Return content between tags, excluding both opening and closing tags
             return after_start[:end_match.start()].strip()
         else:
-            # Return all content after devmode start (streaming case)
+            # Return all content after devmode start (streaming case, excluding opening tag)
             return after_start.strip()
     
     def _extract_section_content(self, section_name: str) -> str:
