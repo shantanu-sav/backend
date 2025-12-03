@@ -49,6 +49,11 @@ class SessionData(BaseModel):
     token_count: int = 0
     error: Optional[str] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    
+    @property
+    def prompt(self) -> Optional[str]:
+        """Get prompt from metadata"""
+        return self.metadata.get("prompt")
 
 
 class SessionResponse(BaseModel):

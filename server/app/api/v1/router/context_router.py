@@ -71,6 +71,7 @@ async def get_context_status(
             "progress": session_data.progress,
             "last_event_id": session_data.last_event_id,
             "error": session_data.error,
+            "prompt": session_data.prompt if hasattr(session_data, 'prompt') else None,
             "created_at": session_data.created_at,
             "updated_at": session_data.updated_at
         }

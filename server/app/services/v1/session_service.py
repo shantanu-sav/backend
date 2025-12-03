@@ -47,7 +47,8 @@ class SessionService:
         existing = await redis.exists(session_key)
         if existing:
             logger.warning(f"⚠️ Overwriting existing session: {session_data.project_uid}")
-            # Don't raise error - allow overwrite for new generation on same project
+            # Delete old session to ensure clean overwrite
+            await redis.delete(session_key)
         
         # Prepare session data
         session_dict = {
@@ -190,6 +191,29 @@ class SessionService:
             "updated_at": str(time.time())
         })
         
+        return True
+    
+    @staticmethod
+    async def update_session_job_id(project_uid: str, job_id: str) -> bool:
+        """
+        Update session with job_id after job is enqueued.
+        
+        Args:
+            project_uid: Project UID (session identifier)
+            job_id: ARQ job ID
+            
+        Returns:
+            True if updated successfully
+        """
+        redis = await get_redis()
+        session_key = f"{SessionService.SESSION_PREFIX}:{project_uid}"
+        
+        await redis.hset(session_key, mapping={
+            "job_id": job_id,
+            "updated_at": str(time.time())
+        })
+        
+        logger.info(f"📝 Session {project_uid} updated with job_id: {job_id}")
         return True
     
     @staticmethod
