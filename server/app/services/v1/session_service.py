@@ -47,7 +47,8 @@ class SessionService:
         existing = await redis.exists(session_key)
         if existing:
             logger.warning(f"⚠️ Overwriting existing session: {session_data.project_uid}")
-            # Don't raise error - allow overwrite for new generation on same project
+            # Delete old session to ensure clean overwrite
+            await redis.delete(session_key)
         
         # Prepare session data
         session_dict = {

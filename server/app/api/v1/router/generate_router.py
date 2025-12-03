@@ -489,7 +489,8 @@ async def get_project_status(
                 "current_step": current_step,
                 "checkpoints": checkpoints,
                 "last_event_id": session_data.last_event_id,
-                "error": session_data.error
+                "error": session_data.error,
+                "prompt": session_data.prompt if hasattr(session_data, 'prompt') else None
             }
         
         # Slow path: Check DB for historical data from jobs table (only if no Redis session)
@@ -531,7 +532,8 @@ async def get_project_status(
                     "website_generation": {} if job_type in [None, "generation"] else {}
                 },
                 "last_event_id": None,
-                "error": None
+                "error": None,
+                "prompt": None
             }
         
         # Build checkpoints from job history
@@ -572,7 +574,8 @@ async def get_project_status(
             "current_step": current_step,
             "checkpoints": checkpoints,
             "last_event_id": None,
-            "error": jobs[0].error_message if jobs and jobs[0].job_status == "failed" else None
+            "error": jobs[0].error_message if jobs and jobs[0].job_status == "failed" else None,
+            "prompt": jobs[0].input_data.get("prompt") if jobs and jobs[0].input_data else None
         }
     
     except AppException:
