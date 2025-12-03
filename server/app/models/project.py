@@ -101,6 +101,9 @@ class Project(Base):
     # Idempotency key for request deduplication (added for stateless operations)
     idempotency_key = Column(String(255), nullable=True, index=True)
     
+    # Development mode flag
+    dev_mode = Column(Boolean, default=False, nullable=True)  # Enable backend/database features
+    
     # Relationships
     workspace = relationship("Workspace", back_populates="projects")
     creator = relationship("User", back_populates="projects")

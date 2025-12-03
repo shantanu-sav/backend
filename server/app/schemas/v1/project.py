@@ -44,6 +44,7 @@ class ProjectUpdate(BaseModel):
     published_url: Optional[str] = None
     thumbnail_base64: Optional[str] = None
     domains: Optional[List[str]] = None
+    dev_mode: Optional[bool] = None
 
 
 class ProjectResponse(ProjectBase):
@@ -62,6 +63,7 @@ class ProjectResponse(ProjectBase):
     published_at: Optional[datetime]
     project_uid: str
     thumbnail_base64: Optional[str] = None
+    dev_mode: bool = False
     
     # Relationships
     workspace_name: Optional[str] = None
@@ -147,3 +149,17 @@ class ProjectSummary(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# Dev Mode Schemas
+class DevModeUpdate(BaseModel):
+    """Schema for updating dev mode status"""
+    dev_mode: bool = Field(..., description="Enable or disable dev mode")
+
+
+class DevModeResponse(BaseModel):
+    """Schema for dev mode response"""
+    project_uid: str
+    dev_mode: bool
+    message: str
+    updated_at: datetime

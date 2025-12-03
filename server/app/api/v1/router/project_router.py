@@ -17,7 +17,9 @@ from app.schemas.v1.project import (
     ProjectFilter,
     ProjectGenerationCreate,
     ProjectGenerationResponse,
-    ProjectGenerationList
+    ProjectGenerationList,
+    DevModeUpdate,
+    DevModeResponse
 )
 from app.services.v1.project_service import ProjectService
 import logging
@@ -222,3 +224,27 @@ async def clone_project(
         raise HTTPException(status_code=404, detail="Project not found")
     
     return cloned_project
+
+
+@router.put("/{project_uid}/devmode", response_model=DevModeResponse)
+async def update_dev_mode(
+    project_uid: str,
+    dev_mode_data: DevModeUpdate,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Enable or disable dev mode for a project.
+    
+    Dev mode enables backend features (database, external APIs like Stripe, Google Analytics).
+    When disabled, only frontend-only apps are generated.
+    """
+    service = ProjectService(db)
+    project = service.update_dev_mode(project_uid, dev_mode_data.dev_mode, user_info)
+    
+    return DevModeResponse(
+        project_uid=project.project_uid,
+        dev_mode=project.dev_mode,
+        message=f"Dev mode {'enabled' if project.dev_mode else 'disabled'} successfully",
+        updated_at=project.updated_at
+    )
