@@ -186,26 +186,28 @@ async def generate_website_stream(
         # Determine if we should start a new job or just stream existing data
         should_enqueue_job = False
         
-        # If last_event_id is provided, user is resuming/reconnecting - never start new job
-        if last_event_id:
-            should_enqueue_job = False
-            logger.info(f"🔄 Resume request (last_event_id={last_event_id}), streaming existing events")
-            
-        elif existing_session is None:
-            # No session exists - create new and enqueue job
+        # PRIORITY 1: Check if session exists first
+        if existing_session is None:
+            # No session exists - always create new job regardless of last_event_id
             should_enqueue_job = True
             logger.info(f"🆕 No existing session, creating new")
             
+        # PRIORITY 2: Check session status before considering last_event_id
         elif existing_session.status in [SessionStatus.PROCESSING, SessionStatus.QUEUED]:
-            # Session is active - just stream (user reconnecting without last_event_id)
+            # Session is active - just stream (reconnect scenario)
             should_enqueue_job = False
             logger.info(f"♻️ Active session found (status={existing_session.status}), streaming existing")
             
         elif existing_session.status == SessionStatus.COMPLETED:
-            # Completed session - if called without last_event_id, it's a NEW update request
-            # UI only calls this endpoint if they want to start new generation (not view completed)
-            should_enqueue_job = True
-            logger.info(f"🆕 Completed session found - starting NEW generation (update request)")
+            # Completed session
+            if last_event_id:
+                # User wants to replay completed session
+                should_enqueue_job = False
+                logger.info(f"📼 Replaying completed session (last_event_id={last_event_id})")
+            else:
+                # No last_event_id - it's a NEW update request
+                should_enqueue_job = True
+                logger.info(f"🆕 Completed session found - starting NEW generation (update request)")
             
         elif existing_session.status in [SessionStatus.FAILED, SessionStatus.STOPPED]:
             # CHECKPOINT RETRY LOGIC - Check if can resume from checkpoint
@@ -279,6 +281,19 @@ async def generate_website_stream(
                 # Add other necessary fields
             }
             
+            # Create session FIRST (before job) to avoid race condition
+            # Otherwise worker may start and streaming may try to read non-existent session
+            session_create = SessionCreate(
+                project_uid=project_uid,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                prompt=request.prompt.strip(),
+                is_chat=isChat
+            )
+            await SessionService.create_session(session_create, job_id=None)  # job_id updated after enqueue
+            action = "Creating" if not existing_session else "Resetting"
+            logger.info(f"✅ {action} session for {project_uid}")
+            
             job = await arq_pool.enqueue_job(
                 'generate_website_task',
                 project_uid=project_uid,
@@ -294,17 +309,8 @@ async def generate_website_stream(
             )
             logger.info(f"✅ Enqueued job {job.job_id} for project {project_uid}")
             
-            # Create session with job_id for tracking
-            session_create = SessionCreate(
-                project_uid=project_uid,
-                user_id=user_id,
-                workspace_id=workspace_id,
-                prompt=request.prompt.strip(),
-                is_chat=isChat
-            )
-            await SessionService.create_session(session_create, job_id=job.job_id)
-            action = "Creating" if not existing_session else "Resetting"
-            logger.info(f"✅ {action} session for {project_uid}")
+            # Update session with job_id for tracking
+            await SessionService.update_session_job_id(project_uid, job.job_id)
         elif is_resuming:
             # Resuming active generation - preserve existing session
             logger.info(f"♻️ Resuming active generation (status={existing_session.status}, last_event_id={existing_session.last_event_id})")
