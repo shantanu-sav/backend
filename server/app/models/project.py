@@ -98,6 +98,9 @@ class Project(Base):
     # Request tracking for quota limits
     requests_count = Column(Integer, default=0, nullable=False)  # Track generation requests
     
+    # Idempotency key for request deduplication (added for stateless operations)
+    idempotency_key = Column(String(255), nullable=True, index=True)
+    
     # Relationships
     workspace = relationship("Workspace", back_populates="projects")
     creator = relationship("User", back_populates="projects")

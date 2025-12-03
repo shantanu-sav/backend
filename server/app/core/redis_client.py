@@ -8,8 +8,6 @@ This module provides:
 - Circuit breaker pattern for fault tolerance
 - Health monitoring and retry logic
 """
-
-import os
 import logging
 import time
 import asyncio
@@ -19,10 +17,11 @@ import redis.asyncio as redis
 from redis.exceptions import (
     ConnectionError,
     TimeoutError,
-    BusyLoadingError,
-    AuthenticationError,
-    ResponseError
+    BusyLoadingError
 )
+from urllib.parse import urlparse
+from app.core.constants import REDIS_PORT, REDIS_DB
+from app.core.config import settings
 from arq import create_pool
 from arq.connections import RedisSettings
 
@@ -177,24 +176,35 @@ class RedisClient:
             cls._instance._health_cache_ttl = 10.0  # Cache health for 10s
             cls._instance._success_count = 0
             cls._instance._failure_count = 0
+            cls._instance._last_health_check = 0.0  # Track last connection check
+            cls._instance._health_check_interval = 3.0  # Check every 3 seconds (balanced)
+            cls._instance._consecutive_successes = 0  # Track operation health
         return cls._instance
     
-    async def initialize(self):
-        """Initialize Redis connection pool"""
-        if self._redis is not None:
+    async def initialize(self, force_reconnect: bool = False):
+        """Initialize Redis connection pool
+        
+        Args:
+            force_reconnect: If True, close existing connection and create new one
+        """
+        if self._redis is not None and not force_reconnect:
             return  # Already initialized
         
-        redis_host = os.getenv("REDIS_HOST", "redis")
-        redis_port = int(os.getenv("REDIS_PORT", 6379))
-        redis_db = int(os.getenv("REDIS_DB", 0))
-        redis_password = os.getenv("REDIS_PASSWORD", None)
+        # Close existing connection if reconnecting
+        if force_reconnect and self._redis is not None:
+            try:
+                await self._redis.close()
+                logger.info("🔄 Closed existing Redis connection for reconnect")
+            except Exception as e:
+                logger.warning(f"Error closing existing connection: {e}")
+            self._redis = None
         
-        logger.info(f"🔧 Redis Client Config: host={redis_host}, port={redis_port}, db={redis_db}")
+        redis_url = settings.redis_url
+        logger.info(f"🔧 Redis Client Config: Using REDIS_URL={redis_url}")
         
         # Create async Redis client with connection pool
         self._redis = await redis.from_url(
-            f"redis://{redis_host}:{redis_port}/{redis_db}",
-            password=redis_password,
+            redis_url,
             encoding="utf-8",
             decode_responses=True,
             max_connections=50,  # Connection pool size
@@ -203,11 +213,15 @@ class RedisClient:
             retry_on_timeout=True,
         )
         
-        logger.info(f"✅ Redis client initialized: {redis_host}:{redis_port}")
+        logger.info(f"✅ Redis client initialized from URL")
         
-        # Test connection
+        # Test connection and reset circuit breaker on success
         try:
             await self.check_health()
+            # Reset circuit breaker after successful reconnection
+            if force_reconnect:
+                self._circuit_breaker.reset()
+                logger.info("✅ Circuit breaker reset after successful reconnection")
         except Exception as e:
             logger.warning(f"Initial health check failed: {e}")
     
@@ -344,22 +358,17 @@ class RedisClient:
         if self._arq_pool is not None:
             return  # Already initialized
         
-        redis_host = os.getenv("REDIS_HOST", "redis")
-        redis_port = int(os.getenv("REDIS_PORT", 6379))
-        redis_db = int(os.getenv("REDIS_DB", 0))
-        redis_password = os.getenv("REDIS_PASSWORD", None)
+        # Parse REDIS_URL for ARQ RedisSettings
+        redis_config = parse_redis_url(settings.redis_url)
+        
+        logger.info(f"🔧 ARQ Redis Config: host={redis_config['host']}, port={redis_config['port']}, db={redis_config['database']}")
         
         # Create ARQ Redis pool
         self._arq_pool = await create_pool(
-            RedisSettings(
-                host=redis_host,
-                port=redis_port,
-                database=redis_db,
-                password=redis_password,
-            )
+            RedisSettings(**redis_config)
         )
         
-        logger.info(f"✅ ARQ pool initialized: {redis_host}:{redis_port}")
+        logger.info(f"✅ ARQ pool initialized: {redis_config['host']}:{redis_config['port']}")
     
     @property
     def redis(self) -> redis.Redis:
@@ -367,6 +376,62 @@ class RedisClient:
         if self._redis is None:
             raise RuntimeError("Redis client not initialized. Call initialize() first.")
         return self._redis
+    
+    async def ensure_connection(self) -> bool:
+        """Ensure Redis connection is alive, reconnect if needed.
+        
+        HYBRID APPROACH - Balanced reliability and performance:
+        - Uses 3-second cached health status (faster than every-request ping)
+        - Circuit breaker provides immediate failure detection
+        - Failed operations trigger immediate recheck
+        
+        Fast path conditions (skips ping):
+        - Connection verified within last 3 seconds
+        - Circuit breaker is CLOSED (no recent failures)
+        - At least 5 consecutive successful operations
+        
+        Returns:
+            bool: True if connection is healthy, False otherwise
+        """
+        current_time = time.time()
+        
+        # FAST PATH: Connection recently verified, circuit breaker healthy, and stable operations
+        # Reduces overhead while maintaining quick failure detection (3s max delay)
+        if (
+            self._redis is not None
+            and (current_time - self._last_health_check) < self._health_check_interval
+            and self._circuit_breaker.state == CircuitState.CLOSED
+            and self._consecutive_successes >= 5  # Require stability before caching
+        ):
+            return True
+        
+        # SLOW PATH: Verify connection health with ping
+        try:
+            if self._redis is not None:
+                await asyncio.wait_for(self._redis.ping(), timeout=2.0)
+                # Connection is healthy, update cache and counters
+                self._last_health_check = current_time
+                self._consecutive_successes += 1
+                if self._circuit_breaker.state != CircuitState.CLOSED:
+                    self._circuit_breaker.reset()
+                    logger.info("✅ Circuit breaker reset - Redis connection restored")
+                return True
+        except (asyncio.TimeoutError, ConnectionError, TimeoutError, Exception) as e:
+            logger.warning(f"⚠️ Redis connection check failed: {type(e).__name__}: {e}. Attempting reconnect...")
+            self._consecutive_successes = 0  # Reset on failure
+            
+        # Connection lost or never initialized, try to reconnect
+        try:
+            await self.initialize(force_reconnect=True)
+            await asyncio.wait_for(self._redis.ping(), timeout=2.0)
+            self._last_health_check = current_time
+            self._consecutive_successes = 1  # Start counting again
+            logger.info("✅ Redis reconnection successful")
+            return True
+        except Exception as e:
+            logger.error(f"❌ Redis reconnection failed: {type(e).__name__}: {e}")
+            self._consecutive_successes = 0
+            return False
     
     @property
     def arq(self):
@@ -389,6 +454,17 @@ class RedisClient:
         if self._arq_pool:
             await self._arq_pool.close()
             logger.info("ARQ pool closed")
+
+
+def parse_redis_url(redis_url: str) -> dict:
+    """Parse Redis URL into components for ARQ RedisSettings"""
+    parsed = urlparse(redis_url)
+    return {
+        'host': parsed.hostname,
+        'port': parsed.port or REDIS_PORT,
+        'database': int(parsed.path.strip('/')) if parsed.path and parsed.path != '/' else REDIS_DB,
+        'password': parsed.password
+    }
 
 
 # Global singleton instance

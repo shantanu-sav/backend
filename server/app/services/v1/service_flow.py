@@ -29,22 +29,34 @@ def parse_user_string(s):
         'status': parts[4]
     }
 
-def intialize_flow(user_data: Dict[str, Any], user_info: dict, db: Optional[Session] = None ) -> Dict[str, int]:
+def intialize_flow(user_data: Dict[str, Any], user_info: dict, db: Optional[Session] = None, idempotency_key: Optional[str] = None) -> Dict[str, int]:
     """
     Creates a user, workspace, project, and establishes relations among them.
+    
     :param user_data: dict with user details (e.g., {'name': ..., 'email': ...})
+    :param user_info: JWT user information
     :param db: Optional database session
+    :param idempotency_key: Optional idempotency key for audit trail
     :return: dict with created objects' IDs
-    based of user
+    
+    Flow:
     1) create user if not exists
-    2) create a workspace for user.
-    3) create a project for user.
+    2) create a workspace for user
+    3) create a project for user
+    
     This is just called once when we have a new user or existing user to create a project.
-
+    
+    Note: Idempotency is handled automatically by IdempotencyMiddleware.
+    The idempotency_key parameter is optional and only used to store in database for audit.
     """
+    import logging
+    logger = logging.getLogger(__name__)
+    logger.info(f"🔧 SERVICE_FLOW Function called with idempotency_key: {idempotency_key}")
+    
     # Create database session
     if db is None:
         db = SessionLocal()
+        logger.info(f"🔧 SERVICE_FLOW Created new database session")
     try:
         # Create User
         #check user_data contains same user_id as jwt add
@@ -83,8 +95,19 @@ def intialize_flow(user_data: Dict[str, Any], user_info: dict, db: Optional[Sess
         )
         project = project_service.create_project(projcreate, user_info=user_info, initialize=True)
         db.flush()  # Get project.id 
+        
+        # Store idempotency key in project for audit trail (optional)
+        logger.info(f"📝 SERVICE_FLOW Received idempotency_key parameter: {idempotency_key}")
+        if idempotency_key:
+            logger.info(f"💾 Storing idempotency_key in project: {idempotency_key}")
+            project.idempotency_key = idempotency_key
+            db.add(project)
+            logger.info(f"✅ Project updated with idempotency_key: {project.idempotency_key}")
+        else:
+            logger.warning(f"⚠️ No idempotency_key provided, skipping storage")
 
         db.commit()
+        logger.info(f"✅ Database committed, project_uid: {project.project_uid}")
 
         return {
             "user_id": user.id,

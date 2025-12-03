@@ -251,11 +251,19 @@ class StreamingService:
             
             try:
                 while True:
-                    # Non-blocking check for messages with short 500ms timeout for responsive event delivery
-                    message = await asyncio.wait_for(
-                        pubsub.get_message(ignore_subscribe_messages=True),
-                        timeout=0.5  # Short 500ms timeout for responsive event delivery
-                    )
+                    # Send heartbeat to keep connection alive during worker processing
+                    if heartbeat_handler.should_send_heartbeat():
+                        yield heartbeat_handler.get_heartbeat_sse()
+                    
+                    # Non-blocking check for messages with short timeout for responsive event delivery
+                    try:
+                        message = await asyncio.wait_for(
+                            pubsub.get_message(ignore_subscribe_messages=True),
+                            timeout=0.5  # Short 500ms timeout for responsive event delivery
+                        )
+                    except asyncio.TimeoutError:
+                        # No message - continue to next iteration for heartbeat check
+                        continue
                     
                     if message and message["type"] == "message":
                         event_data = json.loads(message["data"])
@@ -875,6 +883,9 @@ class StreamingService:
                 try:
                     logger.info(f"📝 Starting project summary generation for {project_uid}")
                     
+                    # Get or create database session first
+                    db_session = db if db else next(get_db())
+                    
                     # Get existing project summary from memory
                     existing_summary = memory_service.get_phase_memory(
                         project_uid, 
@@ -890,25 +901,28 @@ class StreamingService:
                         prompt=summary_prompt,
                         model_type="openai"
                     )
-                    # Log the project summary generation AI call
-                    log_ai_api_call(
-                        db=db_session,
-                        user_id=user_id,
-                        ai_provider=summary_metadata.get("provider", "openai"),
-                        model=summary_metadata.get("model_name", "gpt-4.1"),
-                        prompt_type="project_summary_generation",
-                        execution_seconds=summary_metadata.get("execution_time", 0.0),
-                        input_tokens=summary_metadata.get("input_tokens"),
-                        output_tokens=summary_metadata.get("output_tokens"),
-                        project_uid=project_uid
-                    )
+                    
                     project_summary = project_summary.strip()
                     logger.info(f"✅ Generated project summary ({len(project_summary)} chars)")
+                    
+                    # Log the project summary generation AI call
+                    try:
+                        log_ai_api_call(
+                            db=db_session,
+                            user_id=user_id,
+                            ai_provider=summary_metadata.get("provider", "openai"),
+                            model=summary_metadata.get("model_name", "gpt-4.1"),
+                            prompt_type="project_summary_generation",
+                            execution_seconds=summary_metadata.get("execution_time", 0.0),
+                            input_tokens=summary_metadata.get("input_tokens"),
+                            output_tokens=summary_metadata.get("output_tokens"),
+                            project_uid=project_uid
+                        )
+                    except Exception as log_error:
+                        logger.warning(f"⚠️ Failed to log AI call for summary generation: {log_error}")
                                         
                     # Save project summary to database
                     try:
-                        db_session = db if db else next(get_db())
-                        
                         project_service = ProjectService(db_session)
                         project_obj = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
                         if project_obj:
@@ -917,13 +931,12 @@ class StreamingService:
                             logger.info(f"💾 Saved project summary to database for {project_uid}")
                         else:
                             logger.warning(f"⚠️ Project not found for saving summary: {project_uid}")
-                        
-                        if not db:  # Only close if we created it
-                            db_session.close()
                     except Exception as db_error:
                         logger.error(f"❌ Failed to save project summary to database: {db_error}")
-                        if db_session:
+                        try:
                             db_session.rollback()
+                        except:
+                            logger.error("❌ Failed to rollback database session after summary save error")
                     
                 except Exception as summary_error:
                     logger.error(f"❌ Project summary generation failed: {summary_error}")
