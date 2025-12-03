@@ -1,0 +1,546 @@
+"""
+Supabase Database API Service Module
+
+This module provides reusable functions for interacting with the Supabase API
+to manage database projects, branches, and connection URIs.
+"""
+
+import logging
+import requests
+from typing import Dict, List, Optional, Any
+from dataclasses import dataclass
+import time
+
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+# Supabase API Base URL constant
+SUPABASE_BASE_URL = "https://api.supabase.com/v1"
+
+
+@dataclass
+class SupabaseConfig:
+    """Configuration class for Supabase API settings"""
+    api_key: str
+    org_id: str
+
+    @classmethod
+    def from_settings(cls) -> 'SupabaseConfig':
+        """Create configuration from application settings"""
+        return cls(
+            api_key=settings.supabase_api_key,
+            org_id=settings.supabase_org_id
+        )
+
+
+class SupabaseAPIError(Exception):
+    """Custom exception for Supabase API errors"""
+    
+    def __init__(self, message: str, status_code: int = None, response_body: str = None):
+        self.message = message
+        self.status_code = status_code
+        self.response_body = response_body
+        super().__init__(self.message)
+
+    def __str__(self):
+        return f"SupabaseAPIError: {self.message} (Status: {self.status_code})"
+
+
+class SupabaseDBService:
+    """Service class for Supabase database operations"""
+    
+    def __init__(self, config: Optional[SupabaseConfig] = None):
+        """Initialize the Supabase DB service with configuration"""
+        self.config = config or SupabaseConfig.from_settings()
+        self._validate_config()
+        self.headers = {
+            'Authorization': f'Bearer {self.config.api_key}',
+            'Content-Type': 'application/json'
+        }
+        logger.info("SupabaseDBService initialized successfully")
+    
+    def _validate_config(self) -> None:
+        """Validate the configuration parameters"""
+        if not self.config.api_key:
+            raise ValueError("SUPABASE_API_KEY is required but not configured")
+        if not self.config.org_id:
+            raise ValueError("SUPABASE_ORG_ID is required but not configured")
+    
+    def _make_request(self, method: str, endpoint: str, **kwargs) -> Dict[str, Any]:
+        """Make HTTP request to Supabase API with error handling"""
+        url = f"{SUPABASE_BASE_URL.rstrip('/')}/{endpoint.lstrip('/')}"
+        
+        try:
+            logger.debug(f"Making {method} request to {url}")
+            response = requests.request(method, url, headers=self.headers, timeout=30, **kwargs)
+            
+            if response.status_code in [200, 201]:
+                logger.debug(f"Request successful: {response.status_code}")
+                return response.json()
+            else:
+                error_msg = f"Supabase API error: Status {response.status_code}"
+                logger.error(f"{error_msg} - URL: {url} - Response: {response.text}")
+                raise SupabaseAPIError(
+                    message=error_msg,
+                    status_code=response.status_code,
+                    response_body=response.text
+                )
+        except requests.RequestException as e:
+            logger.error(f"Request failed: {str(e)} - URL: {url}")
+            raise SupabaseAPIError(f"Request failed: {str(e)}")
+    
+    def create_project(self, project_name: str, db_password: str, region: str = "us-east-1") -> Dict[str, Any]:
+        """
+        Create a new Supabase project
+        
+        Args:
+            project_name (str): Name for the new project
+            db_password (str): Database password (must be at least 6 characters)
+            region (str): AWS region for the project (default: us-east-1)
+            
+        Returns:
+            Dict containing project information including project_id
+            
+        Raises:
+            SupabaseAPIError: If project creation fails
+        """
+        payload = {
+            'name': project_name,
+            'organization_id': self.config.org_id,
+            'db_pass': db_password,
+            'region': region
+        }
+        
+        logger.info(f"Creating Supabase project: {project_name} in region {region}")
+        response_data = self._make_request('POST', 'projects', json=payload)
+        
+        project_id = response_data.get('id')
+        
+        if not project_id:
+            raise SupabaseAPIError("Project ID not found in response")
+        
+        logger.info(f"Project '{project_name}' created successfully with ID: {project_id}")
+        
+        return {
+            'project_id': project_id,
+            'project_name': project_name,
+            'project_data': response_data
+        }
+    
+    def get_all_projects(self) -> List[Dict[str, Any]]:
+        """
+        Get all projects for the organization
+        
+        Returns:
+            List of dictionaries containing project information
+            
+        Raises:
+            SupabaseAPIError: If fetching projects fails
+        """
+        logger.info(f"Fetching all projects for organization {self.config.org_id}")
+        response_data = self._make_request('GET', 'projects')
+        
+        # Response might be a list directly or wrapped in a data key
+        projects = response_data if isinstance(response_data, list) else response_data.get('data', [])
+        
+        logger.info(f"Found {len(projects)} projects")
+        return projects
+    
+    def get_project(self, project_id: str) -> Dict[str, Any]:
+        """
+        Get project details
+        
+        Args:
+            project_id (str): ID of the project
+            
+        Returns:
+            Dict containing project information
+            
+        Raises:
+            SupabaseAPIError: If fetching project fails
+        """
+        logger.info(f"Fetching project details for {project_id}")
+        response_data = self._make_request('GET', f'projects/{project_id}')
+        
+        return response_data
+    
+    def create_branch(self, project_id: str, branch_name: str) -> Dict[str, Any]:
+        """
+        Create a new branch for a given project
+        
+        Note: Supabase branches work differently than Neon. This creates a preview branch.
+        
+        Args:
+            project_id (str): ID of the project
+            branch_name (str): Name for the new branch
+            
+        Returns:
+            Dict containing branch information including branch_id
+            
+        Raises:
+            SupabaseAPIError: If branch creation fails
+        """
+        payload = {
+            'branch_name': branch_name,
+            'git_branch': branch_name  # Git branch to track (if using Git integration)
+        }
+        
+        logger.info(f"Creating preview branch '{branch_name}' for project {project_id}")
+        response_data = self._make_request('POST', f'projects/{project_id}/branches', json=payload)
+        print(f" DEV Branch creation response data: {response_data}")
+        branch_id = response_data.get('id')
+        
+        if not branch_id:
+            raise SupabaseAPIError("Branch ID not found in response")
+        
+        logger.info(f"Branch '{branch_name}' created successfully with ID: {branch_id}")
+        
+        return {
+            'branch_id': branch_id,
+            'branch_name': branch_name,
+            'project_id': project_id,
+            'branch_data': response_data
+        }
+    
+    def get_branches(self, project_id: str) -> List[Dict[str, str]]:
+        """
+        Get all branches for a given project
+        
+        Args:
+            project_id (str): ID of the project
+            
+        Returns:
+            List of dictionaries containing branch information
+            
+        Raises:
+            SupabaseAPIError: If fetching branches fails
+        """
+        logger.info(f"Fetching branches for project {project_id}")
+        response_data = self._make_request('GET', f'projects/{project_id}/branches')
+        print(f" Branches response data: {response_data}")
+        branches = response_data if isinstance(response_data, list) else response_data.get('branches', [])
+        
+        branch_list = []
+        for branch in branches:
+            branch_info = {
+                'id': branch.get('id'),
+                'name': branch.get('name') or branch.get('branch_name'),
+                'created_at': branch.get('created_at'),
+                'status': branch.get('status'),
+                'is_default': branch.get('is_default', False)
+            }
+            branch_list.append(branch_info)
+            logger.debug(f"Branch Name: {branch_info['name']}, Branch ID: {branch_info['id']}")
+        
+        logger.info(f"Found {len(branch_list)} branches for project {project_id}")
+        return branch_list
+    
+    def get_branch_by_name(self, project_id: str, branch_name: str) -> Optional[Dict[str, str]]:
+        """
+        Get a specific branch by name
+        
+        Args:
+            project_id (str): ID of the project
+            branch_name (str): Name of the branch to find
+            
+        Returns:
+            Dict containing branch information or None if not found
+        """
+        branches = self.get_branches(project_id)
+        
+        for branch in branches:
+            if branch['name'] == branch_name:
+                logger.info(f"Found branch '{branch_name}' with ID: {branch['id']}")
+                return branch
+        
+        logger.warning(f"Branch '{branch_name}' not found in project {project_id}")
+        return None
+    
+    def get_connection_uri(self, project_id: str, branch_name: str = None) -> str:
+        """
+        Get connection URI for a specific project/branch
+        
+        Args:
+            project_id (str): ID of the project
+            branch_name (str): Name of the branch (optional, defaults to main project)
+            
+        Returns:
+            Connection URI string
+            
+        Raises:
+            SupabaseAPIError: If fetching connection URI fails
+        """
+        logger.info(f"Fetching connection URI for project {project_id}")
+        
+        # Get project details which include connection info
+        project_data = self.get_project(project_id)
+        
+        # Supabase provides different connection strings
+        # For PostgreSQL direct connection
+        db_host = project_data.get('db_host')
+        db_name = project_data.get('db_name') or 'postgres'
+        db_user = project_data.get('db_user') or 'postgres'
+        db_port = project_data.get('db_port') or 5432
+        
+        if branch_name and branch_name != 'main':
+            # For preview branches, connection might be different
+            # This depends on Supabase's preview branch implementation
+            db_host = f"{branch_name}.{db_host}"
+        
+        if not db_host:
+            raise SupabaseAPIError("Database host not found in project data")
+        
+        # Note: Password needs to be stored separately as Supabase doesn't return it
+        connection_uri = f"postgresql://{db_user}:[PASSWORD]@{db_host}:{db_port}/{db_name}"
+        
+        logger.info(f"Connection URI template retrieved for project {project_id}")
+        return connection_uri
+    
+    def get_connection_uris_for_all_branches(self, project_id: str) -> Dict[str, str]:
+        """
+        Get connection URIs for all branches in a project
+        
+        Args:
+            project_id (str): ID of the project
+            
+        Returns:
+            Dictionary mapping branch names to connection URIs
+        """
+        branches = self.get_branches(project_id)
+        connection_uris = {}
+        
+        for branch in branches:
+            try:
+                branch_name = branch['name']
+                uri = self.get_connection_uri(
+                    project_id=project_id,
+                    branch_name=branch_name
+                )
+                connection_uris[branch_name] = uri
+            except SupabaseAPIError as e:
+                logger.error(f"Failed to get URI for branch {branch['name']}: {e.message}")
+                connection_uris[branch['name']] = None
+        
+        return connection_uris
+    
+    def create_project_with_dev_branch(self, project_name: str, db_password: str, region: str = "us-east-1") -> Dict[str, Any]:
+        """
+        Convenience method to create a project with both main and dev branches and test connectivity
+        
+        Args:
+            project_name (str): Name for the new project
+            db_password (str): Database password
+            region (str): AWS region (default: us-east-1)
+            
+        Returns:
+            Dictionary containing project, branch information, and connectivity test results
+        """
+        # Create project
+        project_info = self.create_project(project_name, db_password, region)
+        print(f"Project info first: {project_info}")
+        project_id = project_info['project_id']
+        
+        # Wait for project to be ready
+        logger.info("Waiting for project to be ready...")
+        time.sleep(30)  # Supabase projects take time to provision
+        
+        # Check project status
+        max_retries = 10
+        for i in range(max_retries):
+            try:
+                project_data = self.get_project(project_id)
+                status = project_data.get('status')
+                
+                if status == 'ACTIVE_HEALTHY':
+                    logger.info("✅ Project is active and healthy")
+                    break
+                else:
+                    logger.info(f"Project status: {status}, waiting... ({i+1}/{max_retries})")
+                    time.sleep(10)
+            except Exception as e:
+                logger.warning(f"Error checking project status: {e}")
+                time.sleep(10)
+        
+        # Create dev branch
+        try:
+            dev_branch_info = self.create_branch(project_id, 'development')
+            print(f"Dev branch info: {dev_branch_info}")
+            # Get all branches
+            branches = self.get_branches(project_id)
+            print(f"All branches: {branches}")
+            
+            # Get connection URIs
+            connection_uris = self.get_connection_uris_for_all_branches(project_id)
+            print(f"Connection URIs: {connection_uris}")
+            # Note: We need to inject the actual password into URIs
+            for branch_name, uri in connection_uris.items():
+                if uri:
+                    connection_uris[branch_name] = uri.replace('[PASSWORD]', db_password)
+            
+            # Test database connectivity for both branches
+            connectivity_tests = {}
+            
+            # Test MAIN (PROD) database connectivity
+            if connection_uris.get('main'):
+                print("Testing MAIN (PROD) database connectivity...")
+                main_test_result = self.test_database_connection(connection_uris['main'])
+                connectivity_tests['main'] = main_test_result
+                
+                if main_test_result['success']:
+                    print("✅ MAIN (PROD) database connectivity test PASSED!")
+                else:
+                    print(f"❌ MAIN (PROD) database connectivity test FAILED: {main_test_result['error']}")
+            
+            # Test DEV database connectivity
+            if connection_uris.get('dev'):
+                print("Testing DEV database connectivity...")
+                dev_test_result = self.test_database_connection(connection_uris['dev'])
+                connectivity_tests['dev'] = dev_test_result
+                
+                if dev_test_result['success']:
+                    print("✅ DEV database connectivity test PASSED!")
+                else:
+                    print(f"❌ DEV database connectivity test FAILED: {dev_test_result['error']}")
+            
+            # Determine overall success based on branch creation and connectivity tests
+            all_tests_passed = (
+                connectivity_tests.get('main', {}).get('success', False) and
+                connectivity_tests.get('dev', {}).get('success', False)
+            )
+            
+            if all_tests_passed:
+                logger.info("🎉 Project created successfully with working DEV and PROD databases!")
+            else:
+                logger.warning("⚠️ Project created but some connectivity tests failed. Check the connectivity_tests for details.")
+            
+            return {
+                'project': project_info,
+                'dev_branch': dev_branch_info,
+                'all_branches': branches,
+                'connection_uris': connection_uris,
+                'connectivity_tests': connectivity_tests,
+                'all_tests_passed': all_tests_passed,
+                'success': True
+            }
+        
+        except SupabaseAPIError as e:
+            logger.error(f"Failed to create dev branch: {e.message}")
+            # Still try to test main branch connectivity if project was created
+            connection_uris = self.get_connection_uris_for_all_branches(project_id)
+            
+            # Inject password into URIs
+            for branch_name, uri in connection_uris.items():
+                if uri:
+                    connection_uris[branch_name] = uri.replace('[PASSWORD]', db_password)
+            
+            connectivity_tests = {}
+            
+            if connection_uris.get('main'):
+                logger.info("Testing MAIN (PROD) database connectivity...")
+                main_test_result = self.test_database_connection(connection_uris['main'])
+                connectivity_tests['main'] = main_test_result
+            
+            return {
+                'project': project_info,
+                'dev_branch': None,
+                'all_branches': self.get_branches(project_id),
+                'connection_uris': connection_uris,
+                'connectivity_tests': connectivity_tests,
+                'all_tests_passed': False,
+                'success': False,
+                'error': str(e)
+            }
+
+    def delete_project(self, project_id: str) -> bool:
+        """
+        Delete a Supabase project
+        
+        Args:
+            project_id (str): ID of the project to delete
+            
+        Returns:
+            bool: True if successful
+            
+        Raises:
+            SupabaseAPIError: If deletion fails
+        """
+        logger.info(f"Deleting Supabase project: {project_id}")
+        self._make_request('DELETE', f'projects/{project_id}')
+        logger.info(f"Project {project_id} deleted successfully")
+        return True
+    
+    def test_database_connection(self, connection_string: str) -> Dict[str, Any]:
+        """
+        Test database connectivity with a simple query
+        
+        Args:
+            connection_string (str): PostgreSQL connection string
+            
+        Returns:
+            Dict containing test results
+        """
+        try:
+            import psycopg2
+        except ImportError:
+            return {
+                'success': False,
+                'error': 'psycopg2 library not installed. Install with: pip install psycopg2-binary',
+                'details': {}
+            }
+        
+        results = {
+            'success': False,
+            'connection_test': False,
+            'query_test': False,
+            'error': None,
+            'details': {}
+        }
+        
+        conn = None
+        cursor = None
+        
+        try:
+            # Test 1: Connect to database
+            logger.info("Testing database connection...")
+            conn = psycopg2.connect(connection_string)
+            results['connection_test'] = True
+            results['details']['connection'] = "Successfully connected to PostgreSQL database"
+            logger.info("✓ Connected to PostgreSQL database successfully!")
+            
+            # Test 2: Execute simple query to verify connectivity
+            cursor = conn.cursor()
+            logger.info("Testing database query execution...")
+            cursor.execute("SELECT 1;")
+            result = cursor.fetchone()
+            
+            if result and result[0] == 1:
+                results['query_test'] = True
+                results['details']['query_test'] = "Successfully executed test query"
+                logger.info("✓ Database query test passed!")
+                
+                # All tests passed
+                results['success'] = True
+                results['details']['summary'] = "Database connectivity test passed successfully!"
+            else:
+                results['error'] = "Query test failed: unexpected result"
+                logger.error("❌ Database query test failed: unexpected result")
+            
+        except psycopg2.Error as e:
+            error_msg = f"PostgreSQL error: {str(e)}"
+            logger.error(error_msg)
+            results['error'] = error_msg
+            results['details']['error_details'] = str(e)
+            
+        finally:
+            # Clean up connections
+            try:
+                if cursor and not cursor.closed:
+                    cursor.close()
+                if conn and not conn.closed:
+                    conn.close()
+                logger.info("Database connection closed")
+            except Exception as e:
+                logger.error(f"Error closing database connection: {e}")
+        
+        return results
