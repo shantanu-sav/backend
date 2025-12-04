@@ -125,45 +125,62 @@ class StreamHandler:
         """
         stream_key = f"{stream_prefix}:{session_id}"
         
+        # Normalize "0" to "0-0" for reading from beginning
+        if last_event_id == "0":
+            last_event_id = "0-0"
+        
+        # For "0-0" (read from beginning), use XRANGE which is inclusive
+        # This fixes Upstash/Fly Redis where XREAD with "0-0" skips events
+        use_xrange = last_event_id == "0-0"
+        
         async def _xread_operation():
             redis = self.redis_client.redis
-            results = await redis.xread(
-                {stream_key: last_event_id},
-                count=count
-            )
             
-            # Parse results
+            if use_xrange:
+                # XRANGE is inclusive - reads FROM start including first event
+                messages = await redis.xrange(stream_key, min="-", max="+", count=count)
+            else:
+                # XREAD is exclusive - reads AFTER the given ID (normal resume behavior)
+                results = await redis.xread(
+                    {stream_key: last_event_id},
+                    count=count
+                )
+                # Extract messages from XREAD result
+                messages = []
+                if results:
+                    for _, msgs in results:
+                        messages.extend(msgs)
+            
+            # Parse results (same format for both XRANGE and XREAD)
             events = []
-            if results:
-                for _, messages in results:
-                    for event_id, raw_data in messages:
-                        # Handle bytes vs string (different Redis client versions)
-                        event_id_str = event_id.decode() if isinstance(event_id, bytes) else event_id
-                        
-                        # Parse event data
-                        event_type = raw_data.get(b"type") or raw_data.get("type")
-                        event_json = raw_data.get(b"data") or raw_data.get("data")
-                        event_timestamp = raw_data.get(b"timestamp") or raw_data.get("timestamp")
-                        
-                        # Decode bytes if needed
-                        if isinstance(event_type, bytes):
-                            event_type = event_type.decode()
-                        if isinstance(event_json, bytes):
-                            event_json = event_json.decode()
-                        if isinstance(event_timestamp, bytes):
-                            event_timestamp = event_timestamp.decode()
-                        
-                        # Parse JSON data
-                        try:
-                            parsed_data = json.loads(event_json)
-                        except (json.JSONDecodeError, TypeError):
-                            parsed_data = event_json
-                        
-                        events.append((event_id_str, {
-                            "type": event_type,
-                            "data": parsed_data,
-                            "timestamp": event_timestamp
-                        }))
+            for event_id, raw_data in messages:
+                # Handle bytes vs string (different Redis client versions)
+                event_id_str = event_id.decode() if isinstance(event_id, bytes) else event_id
+                
+                # Parse event data
+                event_type = raw_data.get(b"type") or raw_data.get("type")
+                event_json = raw_data.get(b"data") or raw_data.get("data")
+                event_timestamp = raw_data.get(b"timestamp") or raw_data.get("timestamp")
+                
+                # Decode bytes if needed
+                if isinstance(event_type, bytes):
+                    event_type = event_type.decode()
+                if isinstance(event_json, bytes):
+                    event_json = event_json.decode()
+                if isinstance(event_timestamp, bytes):
+                    event_timestamp = event_timestamp.decode()
+                
+                # Parse JSON data
+                try:
+                    parsed_data = json.loads(event_json)
+                except (json.JSONDecodeError, TypeError):
+                    parsed_data = event_json
+                
+                events.append((event_id_str, {
+                    "type": event_type,
+                    "data": parsed_data,
+                    "timestamp": event_timestamp
+                }))
             
             logger.debug(f"📖 Read {len(events)} events from stream '{stream_key}'")
             return events
