@@ -1128,30 +1128,6 @@ class VercelDeployer:
             return projects
         except Exception as e:
             raise VercelAPIError(f"Failed to list projects: {e}")
-
-    def deploy_vercel_project(self, project_name, repo_id, branch):
-        """
-        Deploy a Vercel project by project name, repository ID, and branch.
-        
-        Args:
-            project_name: Name of the Vercel project
-            repo_id: Repository ID linked to the project
-            branch: Git branch to deploy"""
-        payload = {
-                "name": project_name,
-                "target": "production",
-                "gitSource": {
-                    "type": "github",   # or "gitlab" / "bitbucket"
-                    "repoId": repo_id,  # must be URL-encoded (e.g. "myuser%2Fmyrepo")
-                    "ref": branch
-                }
-            }
-
-        response = self._make_request("POST", f"/v13/deployments", payload)
-        deployment_id = response.get("id")
-        deployment_url = response.get("url")
-        return {"deployment_id": deployment_id, "deployment_url": deployment_url}
-
             
     def deploy(
         self,
@@ -1272,6 +1248,15 @@ class VercelDeployer:
                     # production_branch=git_info["branch"]
                 )
                 logger.info(f"✅ Project created: {project_name} (ID: {project.get('id')})")
+                
+                # Disable preview deployments for the newly created project
+                try:
+                    logger.info(f"🔒 Disabling automatic preview deployments for project {project_name}")
+                    disable_result = self.disable_preview_deployments(project_name, deployment_disable=True)
+                    logger.info(f"Disable Result: {disable_result}")
+                    logger.info(f"✅ Preview deployments disabled successfully for {project_name}")
+                except Exception as e:
+                    logger.warning(f"⚠️ Could not disable preview deployments: {e}")
                 
                 # Note: Vercel may automatically create a production deployment when linking repository
                 if target == "preview":
@@ -1463,6 +1448,68 @@ class VercelDeployer:
             
         except Exception as e:
             raise VercelAPIError(f"Failed to get deployments: {e}")
+
+    def get_latest_production_deployment(self, project_name: str) -> Dict:
+        """
+        Get the latest production deployment for a project.
+        
+        Args:
+            project_name: Name of the project
+            
+        Returns:
+            Dict containing latest production deployment data with keys:
+            - id: Deployment ID
+            - url: Deployment URL
+            - state: Deployment state (READY, ERROR, BUILDING, etc.)
+            - created: Timestamp when deployment was created
+            - ready: Timestamp when deployment became ready
+            - target: Deployment target (should be 'production')
+            - meta: Metadata including branch, commit SHA, etc.
+        """
+        try:
+            project = self.get_project(project_name)
+            project_id = project.get("id")
+            
+            # Get deployments filtered by production target
+            response = self._make_request(
+                "GET", 
+                f"/v6/deployments?projectId={project_id}&target=production"
+            )
+            deployments = response.get("deployments", [])
+            logger.info(f"production deployment data: {deployments}")
+            
+            if not deployments:
+                logger.warning(f"No production deployments found for project '{project_name}'")
+                return {
+                    "success": False,
+                    "error": "No production deployments found"
+                }
+            
+            latest = deployments[0]
+            
+            result = {
+                "success": True,
+                "id": latest.get("id"),
+                "url": latest.get("url"),
+                "state": latest.get("state"),
+                "readyState": latest.get("readyState"),
+                "created": latest.get("created"),
+                "ready": latest.get("ready"),
+                "target": latest.get("target"),
+                "meta": latest.get("meta", {}),
+                "creator": latest.get("creator", {}),
+                "inspectorUrl": latest.get("inspectorUrl")
+            }
+            
+            logger.info(f"✅ Found latest production deployment for '{project_name}': {result['id']} ({result['state']})")
+            return result
+            
+        except Exception as e:
+            logger.error(f"Failed to get latest production deployment for '{project_name}': {e}")
+            return {
+                "success": False,
+                "error": str(e)
+            }
 
     def create_custom_environment(
         self,
@@ -1700,6 +1747,34 @@ class VercelDeployer:
         except VercelAPIError as e:
             logger.error(f"Failed to add branch tracking {branch_name} to project {project_name}: {e}")
             raise
+        
+    def disable_preview_deployments(self, project_name: str, deployment_disable: bool) -> Dict:
+        """
+        Enable or disable preview deployments for a Vercel project.
+        Args:
+            project_name: Name of the Vercel project.
+            deployment_disable: If True, disables preview deployments; if False, enables them.
+        
+        Returns:
+            Response data from the Vercel API.
+        
+        Raises:
+            VercelAPIError: If updating preview deployments fails.
+        """
+        try:
+            # Update preview deployment setting
+            payload = {"previewDeploymentsDisabled": deployment_disable}
+            response = self._make_request("PATCH", f"/v9/projects/{project_name}", payload)
+            
+            status = "disabled" if deployment_disable else "enabled"
+            logger.info(f"✅ Preview deployments {status} successfully for project {project_name}")
+            return response
+            
+        except VercelAPIError as e:
+            logger.error(f"Failed to update preview deployments for project {project_name}: {e}")
+            raise
+        
+        
 
     def add_domain_to_project(self, project_name: str, domain_name: str) -> Dict:
         """
