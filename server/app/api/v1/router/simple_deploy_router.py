@@ -19,7 +19,7 @@ from app.core.constants import GITHUB_REPO_PREFIX
 from pydantic import BaseModel
 from typing import Optional
 from app.schemas.v1.domain import PublishRequest
-import asyncio
+import time
 
 # Use existing deployer and GitHub service
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
@@ -116,9 +116,6 @@ async def publish_to_production(
         deployment_status = None
         deployment_id = None
         
-        logger.info(f"⏳ Waiting 5 seconds before starting deployment polling...")
-        await asyncio.sleep(5)
-        
         logger.info(f"⏳ Polling Vercel for deployment to reach READY state (max {max_retries} retries)...")
         
         for attempt in range(1, max_retries + 1):
@@ -128,7 +125,7 @@ async def publish_to_production(
                 if not deployment_info.get("success"):
                     logger.warning(f"Attempt {attempt}/{max_retries}: No production deployment found - {deployment_info.get('error')}")
                     if attempt < max_retries:
-                        await asyncio.sleep(retry_delay)
+                        time.sleep(retry_delay)
                         continue
                     else:
                         logger.error(f"Failed to get deployment info after {max_retries} attempts")
@@ -152,7 +149,7 @@ async def publish_to_production(
                 if deployment_status in ["BUILDING", "QUEUED"]:
                     if attempt < max_retries:
                         logger.info(f"Deployment still {deployment_status}, retrying in {retry_delay}s...")
-                        await asyncio.sleep(retry_delay)
+                        time.sleep(retry_delay)
                         continue
                     else:
                         logger.warning(f"Max retries reached, deployment still in {deployment_status} state")
@@ -161,7 +158,7 @@ async def publish_to_production(
                 # Unknown status - log and continue
                 logger.warning(f"Unknown deployment status: {deployment_status}")
                 if attempt < max_retries:
-                    await asyncio.sleep(retry_delay)
+                    time.sleep(retry_delay)
                     continue
                 else:
                     break
@@ -171,7 +168,7 @@ async def publish_to_production(
             except Exception as deploy_error:
                 logger.warning(f"Attempt {attempt}/{max_retries}: Error fetching deployment info - {str(deploy_error)}")
                 if attempt < max_retries:
-                    await asyncio.sleep(retry_delay)
+                    time.sleep(retry_delay)
                     continue
                 else:
                     logger.error(f"Vercel deployment polling failed after {max_retries} attempts: {str(deploy_error)}")
