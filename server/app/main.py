@@ -18,6 +18,7 @@ from .api.v1.router.user_router import router as user_router
 from .api.v1.router.domain_router import router as domain_router
 
 from .api.v1.router.project_router import router as project_router
+from .api.v1.router.code_editor_router import router as code_editor_router
 from .api.v1.router.workspace_router import router as workspace_router
 from .api.v1.router.flow_router import router as flow_router
 from .api.v1.router.memory_status_router import router as memory_status_router
@@ -116,6 +117,7 @@ app.include_router(file_router)
 app.include_router(user_router)
 app.include_router(domain_router)
 app.include_router(project_router)
+app.include_router(code_editor_router)
 app.include_router(workspace_router)
 app.include_router(flow_router)
 app.include_router(transcription_router)
