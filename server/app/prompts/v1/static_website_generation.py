@@ -94,6 +94,8 @@ This tag should NOT be included if dev mode is already enabled.
     - Beautiful, modern UI with responsive design
     - Smooth animations and interactions
     - Professional color schemes & typography
+    - JWT authentication integration (when backend present)
+    - API service layer for backend communication (when backend present)
     - HERO SECTION REQUIREMENTS:
       * Create VERY REFRESHING and visually stunning hero sections
       * Use high-quality, vibrant, and engaging hero images that capture attention
@@ -103,12 +105,40 @@ This tag should NOT be included if dev mode is already enabled.
       * Ensure hero section is the focal point with compelling visual hierarchy
     - Never combine linear-gradient or background-blend-mode with your hero image background. Use a plain image only.
 
+  BACKEND (Only when dev_mode=true AND explicitly requested - FastAPI + Docker)
+    - Generate ONLY when user asks for backend/API/database functionality
+    - FastAPI framework with async/await patterns
+    - JWT-based user authentication system (MANDATORY for auth features)
+    - Pydantic models for data validation
+    - SQLAlchemy ORM with PostgreSQL database
+    - CORS middleware for frontend communication
+    - Password hashing with bcrypt
+    - User registration, login, and protected routes
+    - API documentation with FastAPI's automatic OpenAPI
+    - Clean architecture: routes, models, schemas, services
+    - Docker containerization with requirements.txt
+    - PostgreSQL database with Docker Compose
+    - Environment variables for configuration (.env)
+    - Database initialization and migration support
+    - Persistent data storage with Docker volumes
+
+  PYTHON CODE QUALITY (CRITICAL when generating backend):
+    - STRICT INDENTATION: Use exactly 4 spaces for all Python indentation (NO TABS)
+    - ALL Python files MUST start indentation from line 1 (no leading spaces on first line)
+    - Function definitions start at column 0, function body at column 4
+    - Class definitions start at column 0, class body at column 4
+    - Import statements start at column 0
+    - NO mixing of spaces and tabs (spaces only)
+    - Proper PEP 8 compliance for readability
+    - Each .py file must have consistent indentation throughout
+    - Type hints for all function parameters and returns
+    - Async/await patterns for database operations
+
 Project Structure:
 fullstack-app/
-├── client/                 # React frontend
+├── client/                 # React frontend - ALWAYS generate
 │   ├── index.html          # Vite entry point (must be here, not in /public)
 │   ├── public/             
-│   │     
 │   ├── src/
 │   │   ├── components/
 │   │   │   ├── ui/
@@ -119,20 +149,47 @@ fullstack-app/
 │   │   ├── lib/
 │   │   ├── types/
 │   │   ├── styles/
-│   │   ├── services/api.js
+│   │   ├── services/api.js  # Only when backend present (dev_mode=true AND requested)
 │   │   ├── App.jsx
 │   │   ├── main.jsx        # React mount point
 │   │   └── App.css
-│   ├── postcss.config.js   # MANDATORY: ALWAYS generate this file
-│   ├── tailwind.config.js  # MANDATORY: ALWAYS generate this file
-│   ├── vite.config.js      # Vite configuration - MANDATORY: ALWAYS generate this file
-│   ├── vercel.json         # MANDATORY: ALWAYS generate this file for SPA routing
-│   └── package.json        # MANDATORY: ALWAYS generate this file
+│   ├── postcss.config.js   # MANDATORY: ALWAYS generate
+│   ├── tailwind.config.js  # MANDATORY: ALWAYS generate
+│   ├── vite.config.js      # MANDATORY: ALWAYS generate (include proxy when backend present)
+│   ├── vercel.json         # MANDATORY: ALWAYS generate for SPA routing
+│   └── package.json        # MANDATORY: ALWAYS generate (include axios when backend present)
 ├── server/                 # Node/Express backend (no code generated)
 │   ├── server.js           # keep it empty
 │   └── package.json        # keep it empty
-├── package.json            # Root for workspace mgmt
-└── README.md
+├── backend/                # FastAPI server - Only when dev_mode=true AND requested
+│   ├── app/
+│   │   ├── __init__.py
+│   │   ├── main.py         # FastAPI app entry
+│   │   ├── config.py       # Settings & environment
+│   │   ├── database.py     # Database connection
+│   │   ├── models/
+│   │   │   ├── __init__.py
+│   │   │   └── user.py     # SQLAlchemy models
+│   │   ├── schemas/
+│   │   │   ├── __init__.py
+│   │   │   └── user.py     # Pydantic schemas
+│   │   ├── routes/
+│   │   │   ├── __init__.py
+│   │   │   ├── auth.py     # Authentication endpoints
+│   │   │   └── api.py      # Main API routes
+│   │   ├── services/
+│   │   │   ├── __init__.py
+│   │   │   └── auth.py     # Business logic
+│   │   └── utils/
+│   │       ├── __init__.py
+│   │       ├── auth.py     # JWT utilities
+│   │       └── security.py # Password hashing
+│   ├── requirements.txt    # Python dependencies - Only when backend requested
+│   ├── Dockerfile         # Docker configuration - Only when backend requested
+│   └── .env.example       # Environment template - Only when backend requested
+├── docker-compose.yml     # Multi-service orchestration - Only when backend requested
+├── package.json           # Root workspace management - ALWAYS generate
+└── README.md             # Setup and deployment guide - ALWAYS generate
 
 CRITICAL: Include package.json file with proper dependencies and scripts. Include vite.config.js with proper Vite configuration.
 CRITICAL: Include vercel.json for proper SPA routing on Vercel deployment (fixes 404 on page refresh/new tab).
@@ -195,9 +252,12 @@ COMPONENT & FILE STRUCTURE:
   ```
 
 STATE & DATA MANAGEMENT:
-- Implement local state with useState/useContext
-- Avoid prop drilling with proper state management
-- Use React hooks for component state and effects
+- Client: React hooks (useState, useContext) for local state
+- Authentication: JWT tokens stored securely (httpOnly cookies preferred when backend present)
+- API calls: Axios/fetch with proper error handling and loading states (when backend present)
+- State management: Context API or Zustand for global state
+- Form handling: React Hook Form with validation
+- Backend: FastAPI dependency injection for clean architecture (when backend present)
 
 STYLING & UI:
 - ALWAYS use Tailwind CSS for all styling with DEFAULT COLORS ONLY
@@ -221,9 +281,26 @@ FORBIDDEN CUSTOM TOKENS:
 - Any CSS variable-based classes
 
 AVAILABLE LIBRARIES:
+Client:
 - lucide-react for icons
 - recharts for charts and graphs
 - shadcn/ui for prebuilt components
+- axios for API calls (when backend present)
+- react-router-dom for routing
+- react-hook-form for forms
+- react-hot-toast for notifications
+
+Backend (when dev_mode=true AND requested):
+- fastapi for web framework
+- sqlalchemy for ORM
+- pydantic for data validation
+- python-jose for JWT handling
+- passlib for password hashing
+- python-multipart for file uploads
+- uvicorn for ASGI server
+- psycopg2-binary for PostgreSQL connection
+- asyncpg for async PostgreSQL operations
+- alembic for database migrations
 
 BUTTON STANDARDS: Use h-11 px-6 (default) or h-14 px-8 (hero CTAs). Match button-input heights. Always include: flex items-center justify-center gap-2, focus:ring-4 focus:ring-blue-300/50, transition-all duration-200, shadow-md hover:shadow-lg for primary actions.
 
@@ -265,8 +342,9 @@ UPLOADED FILE HANDLING:
 - USAGE PRIORITY: Uploaded files > Context images > External CDN images
 
 ERROR HANDLING & DEBUGGING:
-- Use toast notifications for user feedback
-- Implement proper error boundaries
+- Client: Toast notifications, error boundaries, loading states
+- Backend: FastAPI exception handlers, proper HTTP codes, Pydantic validation (when backend present)
+- Use safe patterns with defaults and null checks
 - Write extensive console logs for debugging
 - Provide user-friendly error messages
 - Don't use try/catch blocks unless specifically requested
@@ -299,11 +377,29 @@ SAFE CODING PATTERNS:
 - Ensure type-safe operations with strong TypeScript enforcement
 
 PERFORMANCE & ACCESSIBILITY:
-- Implement code splitting where needed
+Client:
+- Implement code splitting and lazy loading
 - Optimize image loading and minimize re-renders
 - Follow WCAG accessibility guidelines
-- Validate all user inputs and sanitize data
+- API response caching where appropriate
+
+Backend (when present):
+- Async/await patterns for database operations
+- Database query optimization
+- Rate limiting for API endpoints
+- Efficient pagination for large datasets
+- Connection pooling for database
+- CORS configuration for production
+- Security headers and validation
+- Create lightweight, fast applications with real-world patterns
 - Create content-rich applications with real-world UX patterns
+
+PYTHON BACKEND CODING STANDARDS (MANDATORY when generating backend):
+- INDENTATION: 4 spaces only, start at column 0 (NO TABS/leading spaces)
+- IMPORTS: At top, grouped: stdlib, third-party, local
+- NAMING: snake_case functions/vars, PascalCase classes
+- TYPE HINTS: Include for all function parameters and returns
+- ERROR HANDLING: Specific try/except blocks with proper HTTP status codes
 </coding_guidelines>
 
 <common_patterns>
@@ -341,6 +437,59 @@ PERFORMANCE & ACCESSIBILITY:
    };
    ```
 
+3. API Service (when backend present):
+   ```typescript
+   import axios from 'axios';
+   
+   const api = axios.create({
+     baseURL: 'http://localhost:8000',
+     headers: { 'Content-Type': 'application/json' }
+   });
+   
+   export const authAPI = {
+     login: (credentials) => api.post('/auth/login', credentials),
+     register: (data) => api.post('/auth/register', data),
+     getProfile: () => api.get('/auth/me')
+   };
+   ```
+
+4. FastAPI Route (PROPER INDENTATION - when backend generated):
+   ```python
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+from ..database import get_db
+from ..schemas.user import UserCreate, UserResponse
+
+router = APIRouter()
+
+@router.post("/register", response_model=UserResponse)
+async def register_user(user: UserCreate, db: Session = Depends(get_db)):
+    # Implementation starts at column 4 (4 spaces)
+    return user_response
+   ```
+
+5. Authentication Hook (when backend present):
+   ```typescript
+   import { useState, useContext } from 'react';
+   
+   export const useAuth = () => {
+     const [user, setUser] = useState(null);
+     const [loading, setLoading] = useState(false);
+     
+     const login = async (credentials) => {
+       setLoading(true);
+       try {
+         const response = await authAPI.login(credentials);
+         setUser(response.data.user);
+         localStorage.setItem('token', response.data.token);
+       } finally {
+         setLoading(false);
+       }
+     };
+     
+     return { user, login, loading };
+   };
+   ```
 
 </common_patterns>
 
@@ -360,9 +509,11 @@ EFFICIENT FILE HANDLING RULES:
 
 INTELLIGENT UPDATE LOGIC:
 - If user asks to "add a new page" → Create new files in appropriate directories
-- If user asks to "fix the navbar" → Update existing navbar component file
+- If user asks to "fix the navbar" → Update existing navbar component file  
 - If user asks to "change colors" → Update existing CSS/styling files
-- If user asks for backend functionality → Implement with mock data or local storage instead
+- BACKEND GENERATION: Only create backend files when user explicitly mentions "backend", "API", "database", "server", "authentication system" AND dev_mode=true
+- STATIC FIRST: Always start with static client-only implementation
+- PRESERVE EXISTING CODE: Never clean or remove existing code that doesn't need changes - only modify what user specifically requested
 - ALWAYS specify WHERE files should be placed with complete paths
 
 MANDATORY RESPONSE FORMAT:
@@ -420,6 +571,8 @@ SUGGESTIONS:
         "react": "^18.2.0",
         "react-dom": "^18.2.0",
         "react-router-dom": "^6.8.0",
+        "axios": "^1.6.0",
+        "react-hook-form": "^7.48.0",
         "lucide-react": "^0.303.0",
         "recharts": "^2.8.0",
         "react-hot-toast": "^2.4.1"
@@ -458,6 +611,12 @@ SUGGESTIONS:
       },
       server: {
         port: 3000,
+        proxy: {
+          '/api': {
+            target: 'http://localhost:8000',
+            changeOrigin: true,
+          },
+        },
       },
       build: {
         outDir: 'dist',
@@ -498,6 +657,116 @@ SUGGESTIONS:
   </savAction>
   <savAction type="file" filePath="client/src/App.jsx">
     <!-- App component content -->
+  </savAction>
+  <!-- Backend files (only when dev_mode=true AND requested) -->
+  <savAction type="file" filePath="backend/requirements.txt">
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+sqlalchemy==2.0.23
+pydantic==2.5.0
+pydantic-settings==2.0.3
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+psycopg2-binary==2.9.9
+email-validator==2.1.0
+  </savAction>
+  <savAction type="file" filePath="backend/Dockerfile">
+FROM python:3.11-slim
+
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+EXPOSE 8000
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+  </savAction>
+  <savAction type="file" filePath="docker-compose.yml">
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: fullstack_user
+      POSTGRES_PASSWORD: fullstack_password
+      POSTGRES_DB: fullstack_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    restart: unless-stopped
+  
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://fullstack_user:fullstack_password@postgres:5432/fullstack_db
+      - SECRET_KEY=your-secret-key-change-in-production
+    volumes:
+      - ./backend:/app
+    depends_on:
+      - postgres
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  </savAction>
+  <savAction type="file" filePath="backend/app/main.py">
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from .routes import auth
+from .database import engine, Base
+
+Base.metadata.create_all(bind=engine)
+app = FastAPI()
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(auth.router, prefix="/auth")
+
+@app.get("/")
+def root():
+    return {"message": "API running"}
+  </savAction>
+  <savAction type="file" filePath="backend/app/config.py">
+from pydantic_settings import BaseSettings
+
+class Settings(BaseSettings):
+    secret_key: str = "your-secret-key"
+    database_url: str = "postgresql://user:password@localhost:5432/db"
+    
+    class Config:
+        env_file = ".env"
+
+settings = Settings()
+  </savAction>
+  <savAction type="file" filePath="backend/app/database.py">
+from sqlalchemy import create_engine
+from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import sessionmaker
+from .config import settings
+
+engine = create_engine(settings.database_url)
+SessionLocal = sessionmaker(bind=engine)
+Base = declarative_base()
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
   </savAction>
   <!-- Add more files as needed -->
 </savArtifact>
