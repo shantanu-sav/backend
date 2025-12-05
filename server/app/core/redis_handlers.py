@@ -81,10 +81,13 @@ class StreamHandler:
         # Execute with retry and circuit breaker
         async def _xadd_operation():
             redis = self.redis_client.redis
+            # Upstash Redis requires approximate=True for MAXLEN
+            # This ensures compatibility with both local Redis and Upstash
             event_id = await redis.xadd(
                 stream_key,
                 event_payload,
-                maxlen=maxlen
+                maxlen=maxlen,
+                approximate=True  # Required for Upstash/Fly Redis
             )
             logger.debug(
                 f"✅ Added event to stream '{stream_key}': "
