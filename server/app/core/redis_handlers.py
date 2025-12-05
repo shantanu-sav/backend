@@ -81,10 +81,13 @@ class StreamHandler:
         # Execute with retry and circuit breaker
         async def _xadd_operation():
             redis = self.redis_client.redis
+            # Upstash Redis requires approximate=True for MAXLEN
+            # This ensures compatibility with both local Redis and Upstash
             event_id = await redis.xadd(
                 stream_key,
                 event_payload,
-                maxlen=maxlen
+                maxlen=maxlen,
+                approximate=True  # Required for Upstash/Fly Redis
             )
             logger.debug(
                 f"✅ Added event to stream '{stream_key}': "
@@ -138,9 +141,12 @@ class StreamHandler:
             
             if use_xrange:
                 # XRANGE is inclusive - reads FROM start including first event
+                logger.info(f"🔍 Using XRANGE to read from beginning: stream='{stream_key}', count={count}")
                 messages = await redis.xrange(stream_key, min="-", max="+", count=count)
+                logger.info(f"📦 XRANGE returned {len(messages)} messages")
             else:
                 # XREAD is exclusive - reads AFTER the given ID (normal resume behavior)
+                logger.info(f"🔍 Using XREAD to resume: stream='{stream_key}', last_event_id='{last_event_id}', count={count}")
                 results = await redis.xread(
                     {stream_key: last_event_id},
                     count=count
@@ -150,6 +156,7 @@ class StreamHandler:
                 if results:
                     for _, msgs in results:
                         messages.extend(msgs)
+                logger.info(f"📦 XREAD returned {len(messages)} messages")
             
             # Parse results (same format for both XRANGE and XREAD)
             events = []
@@ -215,12 +222,28 @@ class StreamHandler:
         async def _xinfo_operation():
             redis = self.redis_client.redis
             try:
-                stream_info = await redis.xinfo_stream(stream_key)
+                # Use XLEN for Upstash Redis compatibility (XINFO STREAM not supported)
+                logger.debug(f"🔍 Checking stream length for '{stream_key}' using XLEN")
+                length = await redis.xlen(stream_key)
+                logger.info(f"📊 Stream '{stream_key}' has {length} events (XLEN)")
                 
-                # Handle both bytes and string keys (different Redis versions)
-                length = stream_info.get(b'length') or stream_info.get('length', 0)
-                first_entry = stream_info.get(b'first-entry') or stream_info.get('first-entry')
-                last_entry = stream_info.get(b'last-entry') or stream_info.get('last-entry')
+                if length > 0:
+                    # Get first and last entry using XRANGE (more compatible than XINFO)
+                    logger.debug(f"🔍 Getting first/last entries for '{stream_key}'")
+                    first_entries = await redis.xrange(stream_key, min="-", max="+", count=1)
+                    last_entries = await redis.xrevrange(stream_key, max="+", min="-", count=1)
+                    
+                    first_entry = first_entries[0] if first_entries else None
+                    last_entry = last_entries[0] if last_entries else None
+                    
+                    if first_entry:
+                        logger.debug(f"📌 First entry: {first_entry[0] if isinstance(first_entry, tuple) else first_entry}")
+                    if last_entry:
+                        logger.debug(f"📌 Last entry: {last_entry[0] if isinstance(last_entry, tuple) else last_entry}")
+                else:
+                    logger.warning(f"⚠️ Stream '{stream_key}' exists but has 0 events")
+                    first_entry = None
+                    last_entry = None
                 
                 return {
                     "exists": True,
@@ -229,7 +252,7 @@ class StreamHandler:
                     "last_entry": last_entry
                 }
             except Exception as e:
-                logger.debug(f"Stream '{stream_key}' doesn't exist or error: {e}")
+                logger.warning(f"❌ Stream '{stream_key}' error: {type(e).__name__}: {e}")
                 return {
                     "exists": False,
                     "length": 0,
