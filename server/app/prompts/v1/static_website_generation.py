@@ -252,7 +252,7 @@ ERROR HANDLING & DEBUGGING:
 - ALWAYS add <script src="/inspector.js"></script> tag in index.html files
 - ALWAYS add <script src="/savBadge.js"></script> tag in index.html files
 
-REACT 18 MOUNTING (CRITICAL):
+REACT MOUNTING (CRITICAL):
 - CORRECT: import ReactDOM from 'react-dom/client' then ReactDOM.createRoot(element).render(...)
 - FORBIDDEN: ReactDOM.createRoot(element).createRoot(...) - causes "createRoot is not a function" error
 - ALWAYS use single createRoot call, never chain it twice
