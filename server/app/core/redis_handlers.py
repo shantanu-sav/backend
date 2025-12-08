@@ -264,6 +264,39 @@ class StreamHandler:
             count=max_count,
             stream_prefix=stream_prefix
         )
+    
+    async def clear_stream(
+        self,
+        session_id: str,
+        stream_prefix: str = "events"
+    ) -> bool:
+        """
+        Delete (clear) a Redis Stream completely.
+        
+        Args:
+            session_id: Session/project identifier
+            stream_prefix: Stream key prefix (default: "events")
+            
+        Returns:
+            True if stream was deleted, False if it didn't exist
+            
+        Example:
+            deleted = await handler.clear_stream("abc123")
+            if deleted:
+                print("Stream cleared successfully")
+        """
+        stream_key = f"{stream_prefix}:{session_id}"
+        
+        async def _delete_operation():
+            redis = self.redis_client.redis
+            result = await redis.delete(stream_key)
+            if result:
+                logger.info(f"🗑️ Cleared Redis stream '{stream_key}'")
+            else:
+                logger.debug(f"Stream '{stream_key}' doesn't exist, nothing to clear")
+            return bool(result)
+        
+        return await self.redis_client.execute_with_retry(_delete_operation)
 
 
 class PubSubHandler:
