@@ -272,11 +272,12 @@ async def generate_website_stream(
         if should_enqueue_job and not is_resuming:
             # Clear old Redis stream BEFORE starting new job
             stream_handler = StreamHandler(redis_client)
+            logger.info(f"🧹 Attempting to clear stream: events:generation_{project_uid}")
             cleared = await stream_handler.clear_stream(f"generation_{project_uid}", stream_prefix="events")
             if cleared:
                 logger.info(f"🗑️ Cleared old event stream before new generation: {project_uid}")
             else:
-                logger.debug(f"No old stream to clear for: {project_uid}")
+                logger.warning(f"⚠️ No old stream to clear (or clearing failed) for: {project_uid}")
             
             arq_pool = await get_arq_pool()
             
