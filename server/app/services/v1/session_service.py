@@ -255,10 +255,10 @@ class SessionService:
         
         # Delete session data
         session_key = f"{SessionService.SESSION_PREFIX}:{project_uid}"
-        events_key = f"events:{project_uid}"
+        stream_key = f"events:generation_{project_uid}"
         stop_key = f"stop:{project_uid}"
         
-        await redis.delete(session_key, events_key, stop_key)
+        await redis.delete(session_key, stream_key, stop_key)
         
         logger.info(f"🗑️ Session deleted: {project_uid}")
         return True

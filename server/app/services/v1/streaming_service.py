@@ -144,18 +144,19 @@ class StreamingService:
                 yield f"data: {json.dumps(error_event)}\n\n"
                 return
             
-            # Send status update
-            status_event = {
-                "type": "status",
-                "data": {
-                    "status": session.status.value,
-                    "message": f"Generation {session.status.value}",
-                    "progress": session.progress
+            # Send status update (only if session exists)
+            if session:
+                status_event = {
+                    "type": "status",
+                    "data": {
+                        "status": session.status.value,
+                        "message": f"Generation {session.status.value}",
+                        "progress": session.progress
+                    }
                 }
-            }
-            yield f"id: status-{int(time.time())}\n"
-            yield f"event: status\n"
-            yield f"data: {json.dumps(status_event['data'])}\n\n"
+                yield f"id: status-{int(time.time())}\n"
+                yield f"event: status\n"
+                yield f"data: {json.dumps(status_event['data'])}\n\n"
             
             # DEBUG: Check last_event_id truthiness
             logger.info(f"🔍 Before replay check: last_event_id={last_event_id!r}, bool={bool(last_event_id)}")
@@ -170,22 +171,25 @@ class StreamingService:
                 stream_handler = StreamHandler(redis_client)
                 heartbeat_handler = HeartbeatHandler(interval=SSE_HEARTBEAT_INTERVAL)
                 
+                # Use generation_ prefix for stream key
+                stream_session_id = f"generation_{project_uid}"
+                
                 # Check if stream exists first
                 try:
-                    stream_info = await stream_handler.get_stream_info(project_uid)
+                    stream_info = await stream_handler.get_stream_info(stream_session_id)
                     total_events = stream_info.get('length', 0)
-                    logger.info(f"📊 Redis Stream 'events:{project_uid}' has {total_events} total events")
+                    logger.info(f"📊 Redis Stream 'events:generation_{project_uid}' has {total_events} total events")
                 except Exception as e:
-                    logger.warning(f"⚠️ Stream 'events:{project_uid}' doesn't exist yet or error getting info: {e}")
+                    logger.warning(f"⚠️ Stream 'events:generation_{project_uid}' doesn't exist yet or error getting info: {e}")
                     total_events = 0
                 
                 if total_events > 0:
-                    # Read events from last_event_id (can be "0-0" for all events or specific ID for resume)
+                    # Read events from last_event_id (using same method as gencontext)
                     logger.info(f"🔍 Reading events from '{last_event_id}' ({total_events} total events)...")
-                    events = await stream_handler.read_all_events(
-                        project_uid, 
+                    events = await stream_handler.read_events(
+                        session_id=stream_session_id,
                         last_event_id=last_event_id,
-                        max_count=5000
+                        count=5000
                     )
                     
                     logger.info(f"📦 Retrieved {len(events)} events from Redis Stream")
@@ -247,7 +251,8 @@ class StreamingService:
             logger.info(f"📡 Subscribing to live events for session {project_uid}")
             
             pubsub = redis.pubsub()
-            await pubsub.subscribe(f"events:{project_uid}")
+            stream_session_id = f"generation_{project_uid}"
+            await pubsub.subscribe(f"events:{stream_session_id}")
             
             try:
                 while True:
@@ -288,7 +293,8 @@ class StreamingService:
                         yield heartbeat_handler.get_heartbeat_sse()
             
             finally:
-                await pubsub.unsubscribe(f"events:{project_uid}")
+                stream_session_id = f"generation_{project_uid}"
+                await pubsub.unsubscribe(f"events:{stream_session_id}")
                 await pubsub.close()
                 logger.info(f"🔌 Unsubscribed from session {project_uid}")
         
@@ -756,7 +762,7 @@ class StreamingService:
                             logger.info(f"🔄 Starting Git operations for {project_uid}")
                             try:
                                 base_dir = Path(STATIC_FILES_PATH) / project_uid
-                                deployer._copy_inspector_js(project_path)
+                                copy_template_files(project_path)
                                 
                                 # Git commit with checkpoint retry logic
                                 try:
@@ -893,6 +899,9 @@ class StreamingService:
                         workspace_id=workspace_id,
                         user_id=user_id
                     )
+                    
+                    # Initialize database session first
+                    db_session = db if db else next(get_db())
                     
                     # Generate or update project summary
                     summary_prompt = get_project_summary_prompt(prompt, existing_summary if existing_summary else None)

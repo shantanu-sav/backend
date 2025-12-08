@@ -128,8 +128,8 @@ async def generate_website_task(
     job_id = None  # Track job ID for database
     db_job = None  # Database session for job tracking
     
-    # Use project_uid as session_id
-    session_id = project_uid
+    # Use prefixed session_id for stream (matches context pattern)
+    session_id = f"generation_{project_uid}"
     
     # Initialize handlers
     stream_handler = StreamHandler(redis_client)
@@ -226,8 +226,8 @@ async def generate_website_task(
             maxlen=5000
         )
         
-        # Update session status to processing
-        await SessionService.update_status(session_id, SessionStatus.PROCESSING)
+        # Update session status to processing (use project_uid for session metadata)
+        await SessionService.update_status(project_uid, SessionStatus.PROCESSING)
         
         # Mark job as running
         if job_id and db_job:
@@ -293,10 +293,10 @@ async def generate_website_task(
             
             # Process each event from the generator
             async for sse_event in event_generator:
-                # Check stop flag
-                if await redis.exists(f"stop:{session_id}"):
+                # Check stop flag (stop key uses project_uid)
+                if await redis.exists(f"stop:{project_uid}"):
                     logger.info(f"⛔ Stop requested for session {session_id}")
-                    await SessionService.update_status(session_id, SessionStatus.STOPPED)
+                    await SessionService.update_status(project_uid, SessionStatus.STOPPED)
                     
                     # Cancel job
                     if job_id and db_job:
@@ -407,7 +407,7 @@ async def generate_website_task(
                 if event_count % 50 == 0:
                     progress = min(int((token_count / 2000) * 100), 99)
                     await SessionService.update_progress(
-                        session_id,
+                        project_uid,
                         progress,
                         token_count,
                         event_id
@@ -473,7 +473,7 @@ async def generate_website_task(
         
         # Update session with error
         await SessionService.update_status(
-            session_id,
+            project_uid,
             SessionStatus.FAILED,
             error=str(e)
         )
