@@ -270,6 +270,18 @@ async def generate_website_stream(
         
         # Enqueue background job only if should_enqueue_job is True AND not resuming active session
         if should_enqueue_job and not is_resuming:
+            # Clear old Redis stream BEFORE starting new job
+            stream_handler = StreamHandler(redis_client)
+            logger.info(f"🧹 Attempting to clear stream: events:generation_{project_uid}")
+            try:
+                cleared = await stream_handler.clear_stream(f"generation_{project_uid}", stream_prefix="events")
+                if cleared:
+                    logger.info(f"🗑️ Cleared old event stream before new generation: {project_uid}")
+                else:
+                    logger.warning(f"⚠️ No old stream to clear (or clearing failed) for: {project_uid}")
+            except Exception as e:
+                logger.error(f"❌ Exception while clearing stream for {project_uid}: {e}", exc_info=True)
+            
             arq_pool = await get_arq_pool()
             
             logger.info(f"🎬 Starting new generation for project {project_uid}")
@@ -284,13 +296,6 @@ async def generate_website_stream(
                 "dev_mode": project.dev_mode if hasattr(project, 'dev_mode') else False,
                 # Add other necessary fields
             }
-            
-            # Clear old Redis stream if this is an update request (completed session)
-            if existing_session and existing_session.status == SessionStatus.COMPLETED:
-                stream_handler = StreamHandler(redis_client)
-                cleared = await stream_handler.clear_stream(project_uid)
-                if cleared:
-                    logger.info(f"🗑️ Cleared old event stream for update request: {project_uid}")
             
             # Create session FIRST (before job) to avoid race condition
             # Otherwise worker may start and streaming may try to read non-existent session
