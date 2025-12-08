@@ -312,15 +312,17 @@ class StreamHandler:
         stream_key = f"{stream_prefix}:{session_id}"
         
         async def _clear_operation():
+            logger.info(f"🔍 _clear_operation called for stream: {stream_key}")
             redis = self.redis_client.redis
             
             # Check if stream exists first
             try:
+                logger.info(f"🔍 Attempting XINFO STREAM for: {stream_key}")
                 stream_info = await redis.xinfo_stream(stream_key)
                 length = stream_info.get(b'length') or stream_info.get('length', 0)
                 
                 if length == 0:
-                    logger.debug(f"Stream '{stream_key}' is already empty")
+                    logger.info(f"ℹ️ Stream '{stream_key}' is already empty (0 events)")
                     return False
                 
                 # Use XTRIM MAXLEN 0 to clear all events (Upstash/Fly compatible)
@@ -329,8 +331,8 @@ class StreamHandler:
                 return True
                 
             except Exception as e:
-                # Stream doesn't exist - nothing to clear
-                logger.debug(f"Stream '{stream_key}' doesn't exist or error during XTRIM: {e}")
+                # Stream doesn't exist or error occurred
+                logger.warning(f"⚠️ Stream '{stream_key}' doesn't exist or error during XTRIM: {e}")
                 return False
         
         return await self.redis_client.execute_with_retry(_clear_operation)

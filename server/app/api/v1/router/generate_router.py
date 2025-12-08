@@ -273,11 +273,14 @@ async def generate_website_stream(
             # Clear old Redis stream BEFORE starting new job
             stream_handler = StreamHandler(redis_client)
             logger.info(f"🧹 Attempting to clear stream: events:generation_{project_uid}")
-            cleared = await stream_handler.clear_stream(f"generation_{project_uid}", stream_prefix="events")
-            if cleared:
-                logger.info(f"🗑️ Cleared old event stream before new generation: {project_uid}")
-            else:
-                logger.warning(f"⚠️ No old stream to clear (or clearing failed) for: {project_uid}")
+            try:
+                cleared = await stream_handler.clear_stream(f"generation_{project_uid}", stream_prefix="events")
+                if cleared:
+                    logger.info(f"🗑️ Cleared old event stream before new generation: {project_uid}")
+                else:
+                    logger.warning(f"⚠️ No old stream to clear (or clearing failed) for: {project_uid}")
+            except Exception as e:
+                logger.error(f"❌ Exception while clearing stream for {project_uid}: {e}", exc_info=True)
             
             arq_pool = await get_arq_pool()
             
