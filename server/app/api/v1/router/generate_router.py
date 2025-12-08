@@ -30,6 +30,8 @@ from app.models.project import Project
 from app.core.redis_client import get_arq_pool
 from app.services.v1.session_service import SessionService
 from app.schemas.v1.session import SessionCreate, SessionStatus
+from app.core.redis_handlers import StreamHandler
+from app.core.redis_client import redis_client
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/vibe", tags=["Generation"])
@@ -206,8 +208,9 @@ async def generate_website_stream(
                 logger.info(f"📼 Replaying completed session (last_event_id={last_event_id})")
             else:
                 # No last_event_id - it's a NEW update request
+                # Clear old Redis stream so only new events are streamed
                 should_enqueue_job = True
-                logger.info(f"🆕 Completed session found - starting NEW generation (update request)")
+                logger.info(f"🆕 Completed session found - starting NEW generation (update request), will clear old stream")
             
         elif existing_session.status in [SessionStatus.FAILED, SessionStatus.STOPPED]:
             # CHECKPOINT RETRY LOGIC - Check if can resume from checkpoint
@@ -280,6 +283,13 @@ async def generate_website_stream(
                 "name": project.name,
                 # Add other necessary fields
             }
+            
+            # Clear old Redis stream if this is an update request (completed session)
+            if existing_session and existing_session.status == SessionStatus.COMPLETED:
+                stream_handler = StreamHandler(redis_client)
+                cleared = await stream_handler.clear_stream(project_uid)
+                if cleared:
+                    logger.info(f"🗑️ Cleared old event stream for update request: {project_uid}")
             
             # Create session FIRST (before job) to avoid race condition
             # Otherwise worker may start and streaming may try to read non-existent session
