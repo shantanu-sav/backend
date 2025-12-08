@@ -545,9 +545,13 @@ class CodeEditorService:
             
             logger.info(f"✅ Fetched {len(all_repo_files)} files from repository")
             
-            # Step 5: Run AI validation on entire repository
-            validation_prompt = get_code_validation_prompt(all_repo_files)
-            logger.info(f"validation prompt: {validation_prompt[:500]}...")  # Log first 500 chars
+            # Step 5: Run AI validation with changed files highlighted
+            # Pass changed files separately so LLM focuses on them
+            validation_prompt = get_code_validation_prompt(
+                changed_files=files,  # Files user is changing (focus here)
+                repository_files=all_repo_files  # Full repo context
+            )
+            logger.info(f"🤖 Sending validation request with {len(files)} changed files and {len(all_repo_files)} context files")
             
             model_manager = ModelManager()
             try:
