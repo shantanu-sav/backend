@@ -8,7 +8,14 @@ from sqlalchemy.orm import Session
 
 from app.models.database import get_db
 from app.core.security import verify_token
-from app.schemas.v1.code_editor import ProjectFilesResponse, FileItem, FilesUpdateRequest, FilesUpdateResponse
+from app.schemas.v1.code_editor import (
+    ProjectFilesResponse, 
+    FileItem, 
+    FilesUpdateRequest, 
+    FilesUpdateResponse,
+    FileValidationRequest,
+    FileValidationResponse
+)
 from app.services.v1.code_editor_service import CodeEditorService
 from app.services.v1.project_service import ProjectService
 from app.services.v1.user_service import UserService
@@ -210,5 +217,81 @@ async def update_project_files(
         raise
     except Exception as e:
         logger.error(f"Error updating project files: {e}")
+        logger.error(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
+@router.post("/{project_uid}/validate", response_model=FileValidationResponse)
+async def validate_project_files(
+    project_uid: str,
+    validation_request: FileValidationRequest,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Validate code files using AI-assisted validation.
+    
+    Creates a temporary validation branch from development, commits the changes,
+    and uses LLM to analyze the code for:
+    - Syntax errors
+    - Basic linting issues (unused variables, imports, etc.)
+    - Simple dependency checks
+    - Logic issues and anti-patterns
+    
+    Returns structured validation results with:
+    - File path
+    - Line number
+    - Issue message
+    - Suggested fix
+    - Severity (error/warning)
+    
+    The validation branch is automatically cleaned up after validation.
+    
+    Args:
+        project_uid: Unique identifier of the project
+        validation_request: Request body with files to validate
+    
+    Returns:
+        FileValidationResponse: Validation results with issues found
+    """
+    try:
+        # Get user from JWT token
+        user_service = UserService(db)
+        user = user_service.get_user_from_user_info(user_info)
+        
+        # Verify user has access to project
+        project_service = ProjectService(db)
+        project = project_service.get_project_by_uid(project_uid, user.id)
+        
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # Validate files
+        if not validation_request.files or len(validation_request.files) == 0:
+            raise HTTPException(status_code=400, detail="No files provided for validation")
+        
+        # Convert Pydantic models to dicts
+        files_data = [{"name": f.name, "value": f.value} for f in validation_request.files]
+        
+        # Run validation
+        code_editor_service = CodeEditorService()
+        result = code_editor_service.validate_files(
+            project_uid=project_uid,
+            files=files_data
+        )
+        
+        # Check for errors
+        if not result.get("success", False):
+            raise HTTPException(
+                status_code=400,
+                detail=result.get("message", "Validation failed")
+            )
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error validating project files: {e}")
         logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")

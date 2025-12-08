@@ -102,3 +102,48 @@ class FilesUpdateResponse(BaseModel):
     results: List[FileUpdateResult] = Field(..., description="Detailed results per file")
     commitSha: Optional[str] = Field(None, description="Git commit SHA if successful")
     message: str = Field(..., description="Summary message")
+
+
+class ValidationIssue(BaseModel):
+    """Schema for individual validation issue"""
+    filePath: str = Field(..., description="File path where issue was found")
+    line: int = Field(..., description="Line number of the issue")
+    message: str = Field(..., description="Short AI-generated message explaining the issue")
+    suggestedFix: Optional[str] = Field(None, description="Suggested code fix snippet")
+    severity: str = Field(..., description="Issue severity: 'error' or 'warning'")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "filePath": "src/App.tsx",
+                "line": 15,
+                "message": "Unused variable 'count' - consider removing it",
+                "suggestedFix": "Remove the unused variable or use it in your component",
+                "severity": "warning"
+            }
+        }
+
+
+class FileValidationRequest(BaseModel):
+    """Schema for file validation request"""
+    files: List[FileUpdate] = Field(..., min_items=1, description="List of files to validate")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "files": [
+                    {"name": "src/App.tsx", "value": "import React from 'react';\n\nfunction App() {...}"}
+                ]
+            }
+        }
+
+
+class FileValidationResponse(BaseModel):
+    """Schema for file validation response"""
+    success: bool = Field(..., description="Whether validation completed successfully")
+    issues: List[ValidationIssue] = Field(default_factory=list, description="List of validation issues found")
+    totalIssues: int = Field(..., description="Total number of issues found")
+    errors: int = Field(..., description="Number of error-level issues")
+    warnings: int = Field(..., description="Number of warning-level issues")
+    validationBranch: Optional[str] = Field(None, description="Temporary branch name used for validation")
+    message: str = Field(..., description="Summary message")
