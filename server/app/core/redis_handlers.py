@@ -289,10 +289,12 @@ class StreamHandler:
         stream_key = f"{stream_prefix}:{session_id}"
         
         async def _clear_operation():
+            logger.info(f"🔍 _clear_operation called for stream: {stream_key}")
             redis = self.redis_client.redis
             
             # Check if stream exists first
             try:
+                logger.info(f"🔍 Attempting XINFO STREAM for: {stream_key}")
                 stream_info = await redis.xinfo_stream(stream_key)
                 length = stream_info.get(b'length') or stream_info.get('length', 0)
                 
