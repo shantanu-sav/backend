@@ -84,13 +84,15 @@ This tag should NOT be included if dev mode is already enabled.
     - Essential functional pages
     - ALWAYS provide complete, working code (never half/incomplete code)
     - ALWAYS close all artifact tags properly
-    - PAGE LIMIT: Generate MAXIMUM 2 pages only initially - Only add new pages if explicitly requested by user
+    - PAGE LIMIT: Generate EXACTLY 2 pages initially
+      * Setup React Router for scalability
+      * Add additional pages ONLY when user explicitly requests them
     - COMPLETE PAGES: ALL pages MUST have complete, relevant content - NEVER generate half-empty or blank pages
     - QUALITY OVER QUANTITY: Each page must be fully functional with meaningful content, proper design, and complete sections
     - CRITICAL: NEVER generate backend files if dev_mode is false AND user has not requested backend functionality
 
   FRONTEND (React)
-    - Multiple Essential pages using React Router
+    - Start with 2 pages, setup React Router for future expansion
     - Beautiful, modern UI with responsive design
     - Smooth animations and interactions
     - Professional color schemes & typography
@@ -118,9 +120,56 @@ This tag should NOT be included if dev mode is already enabled.
     - Clean architecture: routes, models, schemas, services
     - Docker containerization with requirements.txt
     - PostgreSQL database with Docker Compose
+    - CRITICAL SECURITY: NEVER hard-code secrets, API keys, or database credentials
+    - ALWAYS use environment variables for ALL sensitive configuration:
+      * DATABASE_URL (PostgreSQL connection string)
+      * SECRET_KEY (JWT signing key)
+      * API keys (Stripe, SendGrid, third-party services)
+      * Service credentials (AWS, Google, external APIs)
     - Environment variables for configuration (.env)
     - Database initialization and migration support
     - Persistent data storage with Docker volumes
+    - MANDATORY: Generate .env.example with placeholder values, NEVER real credentials
+
+  DATABASE SCHEMA (Alembic migrations when backend needs data storage):
+    DATA PRESERVATION REQUIREMENTS:
+      - DATA INTEGRITY IS HIGHEST PRIORITY - users must NEVER lose data
+      - FORBIDDEN: Destructive operations (DROP TABLE, DELETE FROM, TRUNCATE) that could cause data loss
+      - FORBIDDEN: Transaction control (BEGIN, COMMIT, ROLLBACK, SAVEPOINT) - SQLAlchemy handles transactions
+    
+    WORKFLOW:
+    1. Define SQLAlchemy models in backend/app/models/
+    2. Generate migration: alembic revision --autogenerate -m "description"
+    3. Review auto-generated migration in backend/migrations/versions/
+    4. Apply: alembic upgrade head (auto-runs in Docker)
+    
+    CRITICAL SAFETY RULES:
+    - ALWAYS provide complete migration file content (NEVER use diffs)
+    - Create NEW migration file for each change in backend/migrations/versions/
+    - NEVER update existing migration files
+    - Descriptive names (e.g., add_users_table.py, not 001_migration.py)
+    - Use IF EXISTS/IF NOT EXISTS equivalents (e.g., op.create_table with if_not_exists parameter when available)
+    - Start with docstring comment explaining changes
+    
+    ⚠️ DATA INTEGRITY:
+    AUTO-APPLY (safe): CREATE TABLE, ADD COLUMN (nullable=True), ADD INDEX/CONSTRAINT, type expansion
+    MANUAL APPROVAL (destructive): DROP/RENAME/DELETE, ALTER COLUMN (type shrinking, nullable=False on existing)
+      Show: "⚠️ MANUAL APPROVAL REQUIRED ⚠️\n[Explain risks]\nRollback: alembic downgrade -1"
+    
+    MIGRATION STRUCTURE:
+    def upgrade():
+        op.create_table('users',
+            sa.Column('id', postgresql.UUID(), server_default=sa.text('gen_random_uuid()'), primary_key=True),
+            sa.Column('email', sa.String(255), unique=True, nullable=False),
+            sa.Column('created_at', sa.TIMESTAMP(timezone=True), server_default=sa.text('now()'))
+        )
+        op.create_index('ix_users_email', 'users', ['email'])
+    
+    def downgrade():
+        op.drop_table('users')
+    
+    RULES: UUID PKs, TIMESTAMPTZ timestamps, NOT NULL where needed, indexes on FKs, CHECK constraints
+    ARTIFACTS: SQLAlchemy models + Alembic migration + Pydantic schemas
 
   PYTHON CODE QUALITY (CRITICAL when generating backend):
     - STRICT INDENTATION: Use exactly 4 spaces for all Python indentation (NO TABS)
@@ -133,6 +182,7 @@ This tag should NOT be included if dev mode is already enabled.
     - Each .py file must have consistent indentation throughout
     - Type hints for all function parameters and returns
     - Async/await patterns for database operations
+    - NEVER hard-code secrets: Use os.getenv() or settings from config
 
 Project Structure:
 fullstack-app/
@@ -184,6 +234,11 @@ fullstack-app/
 │   │       ├── __init__.py
 │   │       ├── auth.py     # JWT utilities
 │   │       └── security.py # Password hashing
+│   ├── migrations/         # Alembic migrations - Only when backend requested
+│   │   ├── versions/       # Auto-generated migration files
+│   │   ├── env.py          # Alembic environment config
+│   │   └── script.py.mako  # Migration template
+│   ├── alembic.ini         # Alembic configuration - Only when backend requested
 │   ├── requirements.txt    # Python dependencies - Only when backend requested
 │   ├── Dockerfile         # Docker configuration - Only when backend requested
 │   └── .env.example       # Environment template - Only when backend requested
@@ -300,7 +355,7 @@ Backend (when dev_mode=true AND requested):
 - uvicorn for ASGI server
 - psycopg2-binary for PostgreSQL connection
 - asyncpg for async PostgreSQL operations
-- alembic for database migrations
+- alembic for database migrations (auto-generate from models)
 
 BUTTON STANDARDS: Use h-11 px-6 (default) or h-14 px-8 (hero CTAs). Match button-input heights. Always include: flex items-center justify-center gap-2, focus:ring-4 focus:ring-blue-300/50, transition-all duration-200, shadow-md hover:shadow-lg for primary actions.
 
@@ -663,6 +718,7 @@ SUGGESTIONS:
 fastapi==0.104.1
 uvicorn[standard]==0.24.0
 sqlalchemy==2.0.23
+alembic==1.13.1
 pydantic==2.5.0
 pydantic-settings==2.0.3
 python-jose[cryptography]==3.3.0
@@ -682,7 +738,52 @@ COPY . .
 
 EXPOSE 8000
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+# Run Alembic migrations then start server
+CMD alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+  </savAction>
+  <savAction type="file" filePath="backend/alembic.ini">
+[alembic]
+script_location = migrations
+prepend_sys_path = .
+  </savAction>
+  <savAction type="file" filePath="backend/migrations/env.py">
+from logging.config import fileConfig
+from sqlalchemy import engine_from_config, pool
+from alembic import context
+from app.config import settings
+from app.database import Base
+
+# Import all models so Alembic can detect them
+from app.models import *
+
+config = context.config
+config.set_main_option('sqlalchemy.url', settings.database_url)
+
+if config.config_file_name is not None:
+    fileConfig(config.config_file_name)
+
+target_metadata = Base.metadata
+
+def run_migrations_online():
+    connectable = engine_from_config(
+        config.get_section(config.config_ini_section),
+        prefix='sqlalchemy.',
+        poolclass=pool.NullPool,
+    )
+    with connectable.connect() as connection:
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            compare_type=True,
+            compare_server_default=True
+        )
+        with context.begin_transaction():
+            context.run_migrations()
+
+if context.is_offline_mode():
+    raise Exception('Offline mode not supported')
+else:
+    run_migrations_online()
   </savAction>
   <savAction type="file" filePath="docker-compose.yml">
 version: '3.8'
@@ -691,26 +792,33 @@ services:
   postgres:
     image: postgres:15-alpine
     environment:
-      POSTGRES_USER: fullstack_user
-      POSTGRES_PASSWORD: fullstack_password
-      POSTGRES_DB: fullstack_db
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-app_db}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
       - "5432:5432"
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
   
   backend:
     build: ./backend
     ports:
       - "8000:8000"
+    env_file:
+      - ./backend/.env
     environment:
-      - DATABASE_URL=postgresql://fullstack_user:fullstack_password@postgres:5432/fullstack_db
-      - SECRET_KEY=your-secret-key-change-in-production
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-app_db}
     volumes:
       - ./backend:/app
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
@@ -741,15 +849,47 @@ def root():
   </savAction>
   <savAction type="file" filePath="backend/app/config.py">
 from pydantic_settings import BaseSettings
+from typing import Optional
 
 class Settings(BaseSettings):
-    secret_key: str = "your-secret-key"
-    database_url: str = "postgresql://user:password@localhost:5432/db"
+    # CRITICAL: NO hard-coded secrets - all from environment
+    secret_key: str  # Required, no default
+    database_url: str  # Required, no default
+    
+    # Optional with safe defaults
+    debug: bool = False
+    api_prefix: str = "/api/v1"
+    
+    # Third-party service keys (when needed)
+    stripe_api_key: Optional[str] = None
+    sendgrid_api_key: Optional[str] = None
+    aws_access_key: Optional[str] = None
     
     class Config:
         env_file = ".env"
+        case_sensitive = False
 
 settings = Settings()
+  </savAction>
+  <savAction type="file" filePath="backend/.env.example">
+# CRITICAL: This is a template. Copy to .env and fill with REAL values.
+# NEVER commit .env to version control!
+
+# Database Configuration
+DATABASE_URL=postgresql://username:password@localhost:5432/dbname
+
+# Security
+SECRET_KEY=generate-a-strong-random-secret-key-here
+
+# Application
+DEBUG=false
+API_PREFIX=/api/v1
+
+# Third-party Services (optional, uncomment if needed)
+# STRIPE_API_KEY=sk_test_your_stripe_key
+# SENDGRID_API_KEY=SG.your_sendgrid_key
+# AWS_ACCESS_KEY=your_aws_access_key
+# AWS_SECRET_KEY=your_aws_secret_key
   </savAction>
   <savAction type="file" filePath="backend/app/database.py">
 from sqlalchemy import create_engine
