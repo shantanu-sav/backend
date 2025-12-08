@@ -762,7 +762,7 @@ class StreamingService:
                             logger.info(f"🔄 Starting Git operations for {project_uid}")
                             try:
                                 base_dir = Path(STATIC_FILES_PATH) / project_uid
-                                deployer._copy_inspector_js(project_path)
+                                copy_template_files(project_path)
                                 
                                 # Git commit with checkpoint retry logic
                                 try:
