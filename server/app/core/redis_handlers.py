@@ -271,32 +271,46 @@ class StreamHandler:
         stream_prefix: str = "events"
     ) -> bool:
         """
-        Delete (clear) a Redis Stream completely.
+        Clear a Redis Stream completely (compatible with Upstash/Fly Redis).
+        Uses XTRIM to remove all events, which works reliably across Redis implementations.
         
         Args:
             session_id: Session/project identifier
             stream_prefix: Stream key prefix (default: "events")
             
         Returns:
-            True if stream was deleted, False if it didn't exist
+            True if stream was cleared/deleted, False if it didn't exist
             
         Example:
-            deleted = await handler.clear_stream("abc123")
-            if deleted:
+            cleared = await handler.clear_stream("abc123")
+            if cleared:
                 print("Stream cleared successfully")
         """
         stream_key = f"{stream_prefix}:{session_id}"
         
-        async def _delete_operation():
+        async def _clear_operation():
             redis = self.redis_client.redis
-            result = await redis.delete(stream_key)
-            if result:
-                logger.info(f"🗑️ Cleared Redis stream '{stream_key}'")
-            else:
-                logger.debug(f"Stream '{stream_key}' doesn't exist, nothing to clear")
-            return bool(result)
+            
+            # Check if stream exists first
+            try:
+                stream_info = await redis.xinfo_stream(stream_key)
+                length = stream_info.get(b'length') or stream_info.get('length', 0)
+                
+                if length == 0:
+                    logger.debug(f"Stream '{stream_key}' is already empty")
+                    return False
+                
+                # Use XTRIM MAXLEN 0 to clear all events (Upstash/Fly compatible)
+                trimmed = await redis.xtrim(stream_key, maxlen=0, approximate=False)
+                logger.info(f"🗑️ Cleared {trimmed} events from Redis stream '{stream_key}'")
+                return True
+                
+            except Exception as e:
+                # Stream doesn't exist - nothing to clear
+                logger.debug(f"Stream '{stream_key}' doesn't exist or error during XTRIM: {e}")
+                return False
         
-        return await self.redis_client.execute_with_retry(_delete_operation)
+        return await self.redis_client.execute_with_retry(_clear_operation)
 
 
 class PubSubHandler:
