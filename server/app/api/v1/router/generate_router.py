@@ -287,9 +287,12 @@ async def generate_website_stream(
             # Clear old Redis stream if this is an update request (completed session)
             if existing_session and existing_session.status == SessionStatus.COMPLETED:
                 stream_handler = StreamHandler(redis_client)
-                cleared = await stream_handler.clear_stream(project_uid)
+                # Use correct stream prefix: generation_{project_uid}
+                cleared = await stream_handler.clear_stream(f"generation_{project_uid}", stream_prefix="events")
                 if cleared:
                     logger.info(f"🗑️ Cleared old event stream for update request: {project_uid}")
+                else:
+                    logger.debug(f"No old stream to clear for: {project_uid}")
             
             # Create session FIRST (before job) to avoid race condition
             # Otherwise worker may start and streaming may try to read non-existent session
