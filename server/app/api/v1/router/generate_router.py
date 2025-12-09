@@ -196,9 +196,21 @@ async def generate_website_stream(
             
         # PRIORITY 2: Check session status before considering last_event_id
         elif existing_session.status in [SessionStatus.PROCESSING, SessionStatus.QUEUED]:
-            # Session is active - just stream (reconnect scenario)
-            should_enqueue_job = False
-            logger.info(f"♻️ Active session found (status={existing_session.status}), streaming existing")
+            # DUPLICATE REQUEST DETECTION:
+            # If session is active AND no last_event_id provided = duplicate concurrent request
+            # If last_event_id provided = legitimate reconnection attempt
+            if last_event_id:
+                # Reconnecting to existing stream - allow streaming
+                should_enqueue_job = False
+                logger.info(f"♻️ Client reconnecting to active session (status={existing_session.status}, last_event_id={last_event_id})")
+            else:
+                # NEW request while generation already in progress - REJECT
+                logger.warning(f"🚫 Duplicate request detected for {project_uid} (status={existing_session.status})")
+                raise AppException(
+                    409, 
+                    f"Generation already in progress for this project. Please wait for completion or reconnect to existing stream.",
+                    "CONFLICT"
+                )
             
         elif existing_session.status == SessionStatus.COMPLETED:
             # Completed session
