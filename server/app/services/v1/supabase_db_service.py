@@ -392,25 +392,25 @@ class SupabaseDBService:
                 else:
                     print(f"❌ MAIN (PROD) database connectivity test FAILED: {main_test_result['error']}")
             
-            # Test DEV database connectivity
-            if connection_uris.get('dev'):
-                print("Testing DEV database connectivity...")
-                dev_test_result = self.test_database_connection(connection_uris['dev'])
-                connectivity_tests['dev'] = dev_test_result
+            # Test DEVELOPMENT database connectivity
+            if connection_uris.get('development'):
+                print("Testing DEVELOPMENT database connectivity...")
+                dev_test_result = self.test_database_connection(connection_uris['development'])
+                connectivity_tests['development'] = dev_test_result
                 
                 if dev_test_result['success']:
-                    print("✅ DEV database connectivity test PASSED!")
+                    print("✅ DEVELOPMENT database connectivity test PASSED!")
                 else:
-                    print(f"❌ DEV database connectivity test FAILED: {dev_test_result['error']}")
+                    print(f"❌ DEVELOPMENT database connectivity test FAILED: {dev_test_result['error']}")
             
             # Determine overall success based on branch creation and connectivity tests
             all_tests_passed = (
                 connectivity_tests.get('main', {}).get('success', False) and
-                connectivity_tests.get('dev', {}).get('success', False)
+                connectivity_tests.get('development', {}).get('success', False)
             )
             
             if all_tests_passed:
-                logger.info("🎉 Project created successfully with working DEV and PROD databases!")
+                logger.info("🎉 Project created successfully with working DEVELOPMENT and PROD databases!")
             else:
                 logger.warning("⚠️ Project created but some connectivity tests failed. Check the connectivity_tests for details.")
             
