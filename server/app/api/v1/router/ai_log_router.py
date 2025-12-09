@@ -15,9 +15,7 @@ from app.schemas.v1.ai_log_schemas import (
     AIAPILogResponse,
     AIAPILogListResponse,
     AIUsageStatsResponse,
-    ProjectUsageStatsResponse,
-    AIProviderEnum,
-    PromptTypeEnum
+    ProjectUsageStatsResponse
 )
 
 logger = logging.getLogger(__name__)
