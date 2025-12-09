@@ -277,7 +277,9 @@ async def validate_project_files(
         code_editor_service = CodeEditorService()
         result = code_editor_service.validate_files(
             project_uid=project_uid,
-            files=files_data
+            files=files_data,
+            db=db,
+            user_id=user.id
         )
         
         # Check for errors

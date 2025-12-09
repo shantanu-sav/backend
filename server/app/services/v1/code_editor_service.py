@@ -11,6 +11,8 @@ from app.core.constants import FILE_CONTENT_SIZE_LIMIT
 from app.services.v1.github_service import GitHubService
 from app.utils.model_manager import ModelManager
 from app.prompts.v1.code_editor_validation_prompt import get_code_validation_prompt
+from app.services.v1.ai_log_service import log_ai_api_call
+from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
@@ -414,7 +416,9 @@ class CodeEditorService:
     def validate_files(
         self,
         project_uid: str,
-        files: list
+        files: list,
+        db: Session = None,
+        user_id: int = None
     ) -> Dict:
         """
         Validate code files using AI-assisted validation.
@@ -423,6 +427,8 @@ class CodeEditorService:
         Args:
             project_uid: Unique identifier of the project
             files: List of dicts with 'name' and 'value' keys
+            db: Database session for logging (optional)
+            user_id: User ID for logging (optional)
         
         Returns:
             Dict with validation results
@@ -507,20 +513,6 @@ class CodeEditorService:
                     "message": f"Failed to commit files: {commit_result.get('message', 'Unknown error')}"
                 }
             
-            commit_sha = commit_result.get("commitSha")
-            # logger.info(f"✅ Committed files to validation branch: {validation_branch}")
-            # logger.info(f"📝 Commit SHA: {commit_sha}")
-            # logger.info(f"🔗 View branch: https://github.com/{owner}/{repo_name}/tree/{validation_branch}")
-            
-            # Verify branch exists on remote
-            # verify_branch_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/branches/{validation_branch}"
-            # verify_response = requests.get(verify_branch_url, headers=self.github_service.headers, timeout=10)
-            # if verify_response.status_code == 200:
-            #     logger.info(f"✅ Verified: Branch '{validation_branch}' exists on GitHub remote")
-            # else:
-            #     logger.warning(f"⚠️ Could not verify branch on remote: {verify_response.status_code}")
-            #     logger.warning(f"Response: {verify_response.text}")
-            
             # Step 4: Fetch all repository files from validation branch
             logger.info(f"📥 Fetching all repository files from validation branch")
             all_repo_files = self._fetch_all_files_from_branch(
@@ -559,9 +551,22 @@ class CodeEditorService:
                     validation_prompt,
                     model_type="claude"
                 )
-                
-                logger.info(f"✅ Received AI validation response")
-                logger.info(f"AI response: {ai_response}")
+                # Log the validation AI API call
+                if db and user_id:
+                    try:
+                        log_ai_api_call(
+                            db=db,
+                            user_id=user_id,
+                            ai_provider=metadata.get("provider", "openai"),
+                            model=metadata.get("model_name", "gpt-4"),
+                            prompt_type="code_validation",
+                            execution_seconds=metadata.get("execution_time", 0.0),
+                            input_tokens=metadata.get("input_tokens"),
+                            output_tokens=metadata.get("output_tokens"),
+                            project_uid=project_uid
+                        )
+                    except Exception as log_error:
+                        logger.error(f"Failed to log AI API call: {log_error}")
                 
                 # Parse AI response (should be JSON array)
                 issues = self._parse_validation_response(ai_response)
