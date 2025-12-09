@@ -380,9 +380,36 @@ class SupabaseDBService:
             
             dev_branch_info = self.create_branch(project_id, 'development')
             print(f"Dev branch info: {dev_branch_info}")
-            # Get all branches
-            branches = self.get_branches(project_id)
-            print(f"All branches: {branches}")
+            
+            # Wait for branches to be fully deployed
+            logger.info("Waiting for branches to be fully deployed...")
+            max_branch_retries = 20
+            branches_ready = False
+            
+            for i in range(max_branch_retries):
+                branches = self.get_branches(project_id)
+                print(f"All branches (attempt {i+1}/{max_branch_retries}): {branches}")
+                
+                # Check if all branches have status FUNCTIONS_DEPLOYED
+                all_deployed = all(
+                    branch.get('status') == 'FUNCTIONS_DEPLOYED' 
+                    for branch in branches
+                )
+                
+                if all_deployed:
+                    logger.info("✅ All branches are fully deployed!")
+                    branches_ready = True
+                    break
+                else:
+                    # Show status of each branch
+                    for branch in branches:
+                        logger.info(f"   Branch '{branch['name']}' status: {branch.get('status')}")
+                    
+                    logger.info(f"Branches not ready yet, waiting... ({i+1}/{max_branch_retries})")
+                    time.sleep(15)
+            
+            if not branches_ready:
+                logger.warning("⚠️ Branches did not reach FUNCTIONS_DEPLOYED status within the timeout period")
             
             # Get connection URIs
             connection_uris = self.get_connection_uris_for_all_branches(project_id)
