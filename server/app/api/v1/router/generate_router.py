@@ -204,13 +204,16 @@ async def generate_website_stream(
                 should_enqueue_job = False
                 logger.info(f"♻️ Client reconnecting to active session (status={existing_session.status}, last_event_id={last_event_id})")
             else:
-                # NEW request while generation already in progress - REJECT
+                # NEW request while generation already in progress
+                # Delete the existing session to allow new request
                 logger.warning(f"🚫 Duplicate request detected for {project_uid} (status={existing_session.status})")
-                raise AppException(
-                    409, 
-                    f"Generation already in progress for this project. Please wait for completion or reconnect to existing stream.",
-                    "CONFLICT"
-                )
+                logger.info(f"🗑️ Deleting existing session to allow new request")
+                
+                await SessionService.delete_session(project_uid)
+                
+                # Now allow the new request to proceed
+                should_enqueue_job = True
+                logger.info(f"✅ Session cleared, proceeding with new request")
             
         elif existing_session.status == SessionStatus.COMPLETED:
             # Completed session
