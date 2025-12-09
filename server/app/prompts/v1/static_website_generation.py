@@ -944,8 +944,8 @@ RULES:
 """
 
     @staticmethod
-    def get_system_prompt(user_prompt: str, context: str = None, dev_mode: bool = False) -> str:
-        """Combine system prompt with user prompt"""
+    def get_system_prompt(user_prompt: str, context: str = None, dev_mode: bool = False, third_party_services: list = None) -> str:
+        """Combine system prompt with user prompt and third-party service context"""
         
         # Build dev mode status for LLM awareness
         dev_mode_status = f"""
@@ -958,8 +958,90 @@ IMPORTANT: If dev_mode is DISABLED and user requests backend features (database,
 
 """
         
+        # Build third-party integrations context
+        third_party_context = ""
+        if third_party_services and len(third_party_services) > 0:
+            third_party_context = "\n\n🔐 THIRD-PARTY SERVICES DETECTED:\n"
+            third_party_context += "The following external services were detected in the user's request. Generate complete integration code for each:\n\n"
+            
+            for service in third_party_services:
+                third_party_context += f"SERVICE: {service.service_name}\n"
+                if service.npm_package:
+                    third_party_context += f"  NPM Package: {service.npm_package}\n"
+                if service.env_variables:
+                    third_party_context += f"  Environment Variables: {', '.join(service.env_variables)}\n"
+                third_party_context += f"  Credentials: {service.credential_message}\n"
+                if service.setup_code_summary:
+                    third_party_context += f"  Setup: {service.setup_code_summary}\n"
+                third_party_context += "\n"
+            
+            third_party_context += """
+REQUIRED INTEGRATION FILES TO GENERATE:
+
+1. package.json - Add all npm packages for detected services
+2. .env - Create with PLACEHOLDER values for all environment variables
+   Format: VARIABLE_NAME=PLACEHOLDER_REPLACE_WITH_YOUR_KEY
+   Include comments with credential URLs from credential_message
+3. .env.example - Template file with empty values and setup instructions
+4. README.md - Add dedicated "Third-Party Setup" section with:
+   - Links to get credentials (from credential_message)
+   - Step-by-step setup instructions
+   - Environment variable descriptions
+   - Security warnings (never commit .env)
+5. Configuration files - Create config/[service-name].js for each service:
+   - Initialize service client with environment variables
+   - Add validation to check if credentials are configured
+   - Export isConfigured() function
+   - Handle placeholder values gracefully (return null if placeholder detected)
+6. Error handling - All components using third-party services must:
+   - Import isConfigured() from service config
+   - Show friendly warning UI if service not configured
+   - Display setup instructions from README
+   - Never crash with "undefined" errors
+
+CRITICAL RULES:
+- All env variables use PLACEHOLDER_ prefix (e.g., STRIPE_SECRET_KEY=PLACEHOLDER_sk_test_replace_me)
+- Config files validate environment variables before initialization
+- Components gracefully handle missing credentials with helpful UI
+- README includes direct URLs to credential dashboards
+- Never hard-code real API keys (always use process.env or import.meta.env)
+- Use import.meta.env for Vite projects (client-side)
+- Prefix client-side env vars with VITE_ (e.g., VITE_STRIPE_PUBLIC_KEY)
+
+EXAMPLE IMPLEMENTATION:
+
+// client/src/config/stripe.js
+const STRIPE_KEY = import.meta.env.VITE_STRIPE_PUBLIC_KEY;
+
+if (!STRIPE_KEY || STRIPE_KEY.includes('PLACEHOLDER')) {
+  console.warn('⚠️ Stripe not configured. See README.md for setup.');
+}
+
+export const stripe = STRIPE_KEY && !STRIPE_KEY.includes('PLACEHOLDER')
+  ? new Stripe(STRIPE_KEY)
+  : null;
+
+export const isConfigured = () => !!stripe;
+
+// client/src/pages/Checkout.jsx
+import { isConfigured } from '@/config/stripe';
+
+const Checkout = () => {
+  if (!isConfigured()) {
+    return (
+      <div className="p-6 bg-yellow-50 rounded-lg">
+        <h3>⚠️ Payment Not Configured</h3>
+        <p>Add Stripe API keys to .env file. See README.md</p>
+      </div>
+    );
+  }
+  return <StripeCheckoutForm />;
+};
+
+"""
+        
         return f"""{StaticPromptHandler.SAV_SYSTEM_PROMPT}
-{dev_mode_status}
+{dev_mode_status} third_party_context - {third_party_context}
 CRITICAL EXECUTION RULES:
 1. EXECUTE ONLY what User Request asks for.
 2. CONTEXT REFERENCE ONLY: Do not auto-implement features from context

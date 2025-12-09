@@ -37,6 +37,8 @@ from .git_service import git_service
 from app.services.v1.project_service import ProjectService
 from .streaming_operations import streaming_operations
 from app.utils.retry_helper import execute_checkpoint_with_retry
+from .third_party_detection_service import third_party_detection_service
+from app.schemas.v1.third_party import ThirdPartyDetectionResult
 
 #import models
 from app.models.project import Project
@@ -508,6 +510,57 @@ class StreamingService:
                     dev_mode_enabled = project.dev_mode
                     logger.info(f"🔧 Dev mode status for project {project_uid}: {dev_mode_enabled}")
                 
+                # Third-party integration detection (only when dev_mode enabled)
+                detected_services = None
+                if dev_mode_enabled and not ischat:
+                    try:
+                        logger.info(f"🔍 Running third-party detection for project {project_uid}")
+                        # Run detection in thread pool to avoid blocking
+                        detection_result: ThirdPartyDetectionResult = await asyncio.to_thread(
+                            third_party_detection_service.detect_integrations,
+                            user_prompt=prompt,
+                            preferred_model=(model or "openai").lower()
+                        )
+                        
+                        if detection_result.total_services > 0:
+                            detected_services = detection_result.services
+                            logger.info(
+                                f"✅ Detected {detection_result.total_services} third-party services: "
+                                f"{', '.join([s.service_name for s in detected_services])}"
+                            )
+                            
+                            # Emit SSE event with detected services (non-blocking)
+                            third_party_event = {
+                                "event": "third_party_detected",
+                                "data": {
+                                    "services": [{
+                                        "service_name": s.service_name,
+                                        "npm_package": s.npm_package,
+                                        "env_variables": s.env_variables,
+                                        "credential_message": s.credential_message,
+                                        "setup_code_summary": s.setup_code_summary
+                                    } for s in detected_services],
+                                    "total_services": detection_result.total_services,
+                                    "total_env_vars": detection_result.total_env_vars,
+                                    "project_uid": project_uid
+                                }
+                            }
+                            yield f"event: third_party_detected\n"
+                            yield f"data: {json.dumps(third_party_event['data'])}\n\n"
+                            logger.info(f"📡 Emitted third_party_detected event for project {project_uid}")
+                        else:
+                            logger.info(f"ℹ️ No third-party services detected for project {project_uid}")
+                    
+                    except Exception as e:
+                        logger.error(f"❌ Third-party detection failed: {e}", exc_info=True)
+                        # Continue generation even if detection fails (fail gracefully)
+                        detected_services = None
+                else:
+                    if not dev_mode_enabled:
+                        logger.info(f"⏭️ Skipping third-party detection (dev_mode disabled) for project {project_uid}")
+                    else:
+                        logger.info(f"⏭️ Skipping third-party detection (chat mode) for project {project_uid}")
+                
                 # Use implementation prompt with context from previous conversations, existing files, AND uploaded files
                 combined_context = context
                 if existing_files_context:
@@ -544,8 +597,13 @@ class StreamingService:
                         else:
                             combined_context = error_section
                 
-                full_prompt = StaticPromptHandler.get_system_prompt(prompt, context=combined_context, dev_mode=dev_mode_enabled)
-                logger.info(f"🚀 Using implementation mode for project {project_uid} with context, existing files, uploaded files, and dev_mode={dev_mode_enabled}")
+                full_prompt = StaticPromptHandler.get_system_prompt(
+                    prompt, 
+                    context=combined_context, 
+                    dev_mode=dev_mode_enabled,
+                    third_party_services=detected_services
+                )
+                logger.info(f"🚀 Using implementation mode for project {project_uid} with context, existing files, uploaded files, dev_mode={dev_mode_enabled}, and {len(detected_services) if detected_services else 0} third-party services")
             
             logger.info(f"🚀 Starting generation for project {project_uid} | Chat: {ischat}")
             
