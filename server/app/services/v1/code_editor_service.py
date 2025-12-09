@@ -13,6 +13,7 @@ from app.utils.model_manager import ModelManager
 from app.prompts.v1.code_editor_validation_prompt import get_code_validation_prompt
 from app.services.v1.ai_log_service import log_ai_api_call
 from sqlalchemy.orm import Session
+import time
 
 logger = logging.getLogger(__name__)
 
@@ -435,191 +436,10 @@ class CodeEditorService:
         """
         validation_branch = None
         
-        try:
-            repo_name = self.github_service._get_repo_name(project_uid)
-            owner = self.github_service._get_repo_owner()
-            base_branch = "development"
-            
-            # Generate unique validation branch name
-            import time
-            timestamp = int(time.time())
-            validation_branch = f"validation-{timestamp}"
-            
-            logger.info(f"🔍 Starting validation for {len(files)} files in {owner}/{repo_name}")
-            
-            # Step 1: Get development branch reference
-            ref_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/ref/heads/{base_branch}"
-            ref_response = requests.get(ref_url, headers=self.github_service.headers, timeout=10)
-            
-            if ref_response.status_code != 200:
-                return {
-                    "success": False,
-                    "issues": [],
-                    "totalIssues": 0,
-                    "errors": 0,
-                    "warnings": 0,
-                    "validationBranch": None,
-                    "message": f"Base branch '{base_branch}' not found"
-                }
-            
-            base_commit_sha = ref_response.json()["object"]["sha"]
-            
-            # Step 2: Create validation branch from development
-            create_ref_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/refs"
-            create_ref_data = {
-                "ref": f"refs/heads/{validation_branch}",
-                "sha": base_commit_sha
-            }
-            create_ref_response = requests.post(
-                create_ref_url,
-                headers=self.github_service.headers,
-                json=create_ref_data,
-                timeout=10
-            )
-            
-            if create_ref_response.status_code != 201:
-                logger.error(f"Failed to create validation branch: {create_ref_response.text}")
-                return {
-                    "success": False,
-                    "issues": [],
-                    "totalIssues": 0,
-                    "errors": 0,
-                    "warnings": 0,
-                    "validationBranch": None,
-                    "message": "Failed to create validation branch"
-                }
-            
-            logger.info(f"✅ Created validation branch: {validation_branch}")
-            
-            # Step 3: Commit files to validation branch
-            commit_result = self._commit_to_branch(
-                owner=owner,
-                repo_name=repo_name,
-                branch=validation_branch,
-                files=files,
-                commit_message=f"Validation commit - {timestamp}"
-            )
-            
-            if not commit_result["success"]:
-                # Clean up branch
+        def _error_response(message: str, cleanup: bool = False) -> Dict:
+            """Helper to generate error response and cleanup if needed"""
+            if cleanup and validation_branch:
                 self._delete_branch(owner, repo_name, validation_branch)
-                return {
-                    "success": False,
-                    "issues": [],
-                    "totalIssues": 0,
-                    "errors": 0,
-                    "warnings": 0,
-                    "validationBranch": None,
-                    "message": f"Failed to commit files: {commit_result.get('message', 'Unknown error')}"
-                }
-            
-            # Step 4: Fetch all repository files from validation branch
-            logger.info(f"📥 Fetching all repository files from validation branch")
-            all_repo_files = self._fetch_all_files_from_branch(
-                owner=owner,
-                repo_name=repo_name,
-                branch=validation_branch
-            )
-            
-            if not all_repo_files:
-                # Clean up branch
-                self._delete_branch(owner, repo_name, validation_branch)
-                return {
-                    "success": False,
-                    "issues": [],
-                    "totalIssues": 0,
-                    "errors": 0,
-                    "warnings": 0,
-                    "validationBranch": None,
-                    "message": "Failed to fetch repository files"
-                }
-                
-            
-            logger.info(f"✅ Fetched {len(all_repo_files)} files from repository")
-            
-            # Step 5: Run AI validation with changed files highlighted
-            # Pass changed files separately so LLM focuses on them
-            validation_prompt = get_code_validation_prompt(
-                changed_files=files,  # Files user is changing (focus here)
-                repository_files=all_repo_files  # Full repo context
-            )
-            logger.info(f"🤖 Sending validation request with {len(files)} changed files and {len(all_repo_files)} context files")
-            
-            model_manager = ModelManager()
-            try:
-                ai_response, metadata = model_manager.query_model_question(
-                    validation_prompt,
-                    model_type="claude"
-                )
-                # Log the validation AI API call
-                if db and user_id:
-                    try:
-                        log_ai_api_call(
-                            db=db,
-                            user_id=user_id,
-                            ai_provider=metadata.get("provider", "openai"),
-                            model=metadata.get("model_name", "gpt-4"),
-                            prompt_type="code_validation",
-                            execution_seconds=metadata.get("execution_time", 0.0),
-                            input_tokens=metadata.get("input_tokens"),
-                            output_tokens=metadata.get("output_tokens"),
-                            project_uid=project_uid
-                        )
-                    except Exception as log_error:
-                        logger.error(f"Failed to log AI API call: {log_error}")
-                
-                # Parse AI response (should be JSON array)
-                issues = self._parse_validation_response(ai_response)
-                
-                # Count errors and warnings
-                errors = sum(1 for issue in issues if issue.get("severity") == "error")
-                warnings = sum(1 for issue in issues if issue.get("severity") == "warning")
-                
-                logger.info(f"📊 Validation complete: {len(issues)} issues ({errors} errors, {warnings} warnings)")
-                
-                # Step 6: Clean up validation branch only if no issues found
-                if len(issues) == 0:
-                    self._delete_branch(owner, repo_name, validation_branch)
-                    logger.info(f"🗑️ No issues found - cleaned up validation branch: {validation_branch}")
-                    validation_branch = None  # Set to None since branch is deleted
-                else:
-                    logger.info(f"⚠️ Issues found - keeping validation branch for review: {validation_branch}")
-                
-                return {
-                    "success": True,
-                    "issues": issues,
-                    "totalIssues": len(issues),
-                    "errors": errors,
-                    "warnings": warnings,
-                    "validationBranch": validation_branch,
-                    "message": f"Validation complete: {len(issues)} issue(s) found" if issues else "No issues found"
-                }
-                
-            except Exception as ai_error:
-                logger.error(f"AI validation error: {ai_error}")
-                # Clean up branch
-                self._delete_branch(owner, repo_name, validation_branch)
-                return {
-                    "success": False,
-                    "issues": [],
-                    "totalIssues": 0,
-                    "errors": 0,
-                    "warnings": 0,
-                    "validationBranch": None,
-                    "message": f"AI validation failed: {str(ai_error)}"
-                }
-        
-        except Exception as e:
-            logger.error(f"Validation error: {e}")
-            # Clean up branch if it was created
-            if validation_branch:
-                try:
-                    repo_name = self.github_service._get_repo_name(project_uid)
-                    owner = self.github_service._get_repo_owner()
-                    self._delete_branch(owner, repo_name, validation_branch)
-                except Exception as cleanup_error:
-                    logger.error(f"Failed to cleanup validation branch: {cleanup_error}")
-            
             return {
                 "success": False,
                 "issues": [],
@@ -627,8 +447,102 @@ class CodeEditorService:
                 "errors": 0,
                 "warnings": 0,
                 "validationBranch": None,
-                "message": str(e)
+                "message": message
             }
+        
+        try:
+            repo_name = self.github_service._get_repo_name(project_uid)
+            owner = self.github_service._get_repo_owner()
+            timestamp = int(time.time())
+            validation_branch = f"validation-{timestamp}"
+            
+            logger.info(f"🔍 Starting validation for {len(files)} files in {owner}/{repo_name}")
+            
+            # Step 1: Get base branch SHA
+            base_branch = "development"
+            ref_response = requests.get(
+                f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/ref/heads/{base_branch}",
+                headers=self.github_service.headers,
+                timeout=10
+            )
+            if ref_response.status_code != 200:
+                return _error_response(f"Base branch '{base_branch}' not found")
+            
+            # Step 2: Create validation branch
+            create_ref_response = requests.post(
+                f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/refs",
+                headers=self.github_service.headers,
+                json={"ref": f"refs/heads/{validation_branch}", "sha": ref_response.json()["object"]["sha"]},
+                timeout=10
+            )
+            if create_ref_response.status_code != 201:
+                logger.error(f"Failed to create validation branch: {create_ref_response.text}")
+                return _error_response("Failed to create validation branch")
+            
+            logger.info(f"✅ Created validation branch: {validation_branch}")
+            
+            # Step 3: Commit files to validation branch
+            commit_result = self._commit_to_branch(owner, repo_name, validation_branch, files, f"Validation commit - {timestamp}")
+            if not commit_result["success"]:
+                return _error_response(f"Failed to commit files: {commit_result.get('message', 'Unknown error')}", cleanup=True)
+            
+            # Step 4: Fetch all repository files
+            logger.info(f"📥 Fetching all repository files from validation branch")
+            all_repo_files = self._fetch_all_files_from_branch(owner, repo_name, validation_branch)
+            if not all_repo_files:
+                return _error_response("Failed to fetch repository files", cleanup=True)
+            
+            logger.info(f"✅ Fetched {len(all_repo_files)} files from repository")
+            
+            # Step 5: Run AI validation
+            validation_prompt = get_code_validation_prompt(changed_files=files, repository_files=all_repo_files)
+            logger.info(f"🤖 Sending validation request with {len(files)} changed files and {len(all_repo_files)} context files")
+            
+            ai_response, metadata = ModelManager().query_model_question(validation_prompt, model_type="claude")
+            
+            # Log AI API call
+            if db and user_id:
+                try:
+                    log_ai_api_call(
+                        db=db, user_id=user_id, project_uid=project_uid,
+                        ai_provider=metadata.get("provider", "openai"),
+                        model=metadata.get("model_name", "gpt-4"),
+                        prompt_type="code_validation",
+                        execution_seconds=metadata.get("execution_time", 0.0),
+                        input_tokens=metadata.get("input_tokens"),
+                        output_tokens=metadata.get("output_tokens")
+                    )
+                except Exception as log_error:
+                    logger.error(f"Failed to log AI API call: {log_error}")
+            
+            # Parse and count issues
+            issues = self._parse_validation_response(ai_response)
+            errors = sum(1 for issue in issues if issue.get("severity") == "error")
+            warnings = sum(1 for issue in issues if issue.get("severity") == "warning")
+            
+            logger.info(f"📊 Validation complete: {len(issues)} issues ({errors} errors, {warnings} warnings)")
+            
+            # Step 6: Cleanup branch if no issues
+            if len(issues) == 0:
+                self._delete_branch(owner, repo_name, validation_branch)
+                logger.info(f"🗑️ No issues found - cleaned up validation branch: {validation_branch}")
+                validation_branch = None
+            else:
+                logger.info(f"⚠️ Issues found - keeping validation branch for review: {validation_branch}")
+            
+            return {
+                "success": True,
+                "issues": issues,
+                "totalIssues": len(issues),
+                "errors": errors,
+                "warnings": warnings,
+                "validationBranch": validation_branch,
+                "message": f"Validation complete: {len(issues)} issue(s) found" if issues else "No issues found"
+            }
+                
+        except Exception as e:
+            logger.error(f"Validation error: {e}")
+            return _error_response(str(e), cleanup=True)
     
     def _commit_to_branch(self, owner: str, repo_name: str, branch: str, files: list, commit_message: str) -> Dict:
         """Helper method to commit files to a specific branch"""
