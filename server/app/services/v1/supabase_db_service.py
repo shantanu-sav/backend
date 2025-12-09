@@ -228,10 +228,12 @@ class SupabaseDBService:
                 'name': branch.get('name') or branch.get('branch_name'),
                 'created_at': branch.get('created_at'),
                 'status': branch.get('status'),
-                'is_default': branch.get('is_default', False)
+                'is_default': branch.get('is_default', False),
+                'project_ref': branch.get('project_ref'),  # Include project_ref for connection URI
+                'parent_project_ref': branch.get('parent_project_ref')  # Include parent ref for reference
             }
             branch_list.append(branch_info)
-            logger.debug(f"Branch Name: {branch_info['name']}, Branch ID: {branch_info['id']}")
+            logger.debug(f"Branch Name: {branch_info['name']}, Branch ID: {branch_info['id']}, Project Ref: {branch_info['project_ref']}")
         
         logger.info(f"Found {len(branch_list)} branches for project {project_id}")
         return branch_list
@@ -257,13 +259,14 @@ class SupabaseDBService:
         logger.warning(f"Branch '{branch_name}' not found in project {project_id}")
         return None
     
-    def get_connection_uri(self, project_id: str, branch_name: str = None) -> str:
+    def get_connection_uri(self, project_id: str, branch_name: str = None, branch_data: Dict[str, Any] = None) -> str:
         """
         Get connection URI for a specific project/branch
         
         Args:
             project_id (str): ID of the project
             branch_name (str): Name of the branch (optional, defaults to main project)
+            branch_data (dict): Branch data containing project_ref (optional, used for branches)
             
         Returns:
             Connection URI string
@@ -271,30 +274,37 @@ class SupabaseDBService:
         Raises:
             SupabaseAPIError: If fetching connection URI fails
         """
-        logger.info(f"Fetching connection URI for project {project_id}")
+        logger.info(f"Fetching connection URI for project {project_id}, branch: {branch_name}")
         
         # Get project details which include connection info
         project_data = self.get_project(project_id)
         
         # Supabase provides different connection strings
         # For PostgreSQL direct connection
-        db_host = project_data.get('db_host')
-        db_name = project_data.get('db_name') or 'postgres'
         db_user = project_data.get('db_user') or 'postgres'
+        db_name = project_data.get('db_name') or 'postgres'
         db_port = project_data.get('db_port') or 5432
         
-        if branch_name and branch_name != 'main':
-            # For preview branches, connection might be different
-            # This depends on Supabase's preview branch implementation
-            db_host = f"{branch_name}.{db_host}"
+        # Determine the project reference to use in the host
+        if branch_data and branch_data.get('project_ref'):
+            # Use branch's own project_ref for the connection
+            # Each branch (including main) has its own project_ref
+            project_ref = branch_data['project_ref']
+        else:
+            # Use main project's reference (when no branch data provided)
+            project_ref = project_data.get('ref') or project_data.get('project_ref') or project_id
         
-        if not db_host:
-            raise SupabaseAPIError("Database host not found in project data")
+        if not project_ref:
+            raise SupabaseAPIError("Project reference not found in project or branch data")
+        
+        # Construct the Supabase database host
+        # Format: db.{project_ref}.supabase.co
+        db_host = f"db.{project_ref}.supabase.co"
         
         # Note: Password needs to be stored separately as Supabase doesn't return it
         connection_uri = f"postgresql://{db_user}:[PASSWORD]@{db_host}:{db_port}/{db_name}"
         
-        logger.info(f"Connection URI template retrieved for project {project_id}")
+        logger.info(f"Connection URI template retrieved: {db_user}@{db_host}:{db_port}/{db_name}")
         return connection_uri
     
     def get_connection_uris_for_all_branches(self, project_id: str) -> Dict[str, str]:
@@ -315,7 +325,8 @@ class SupabaseDBService:
                 branch_name = branch['name']
                 uri = self.get_connection_uri(
                     project_id=project_id,
-                    branch_name=branch_name
+                    branch_name=branch_name,
+                    branch_data=branch
                 )
                 connection_uris[branch_name] = uri
             except SupabaseAPIError as e:
@@ -341,9 +352,9 @@ class SupabaseDBService:
         print(f"Project info first: {project_info}")
         project_id = project_info['project_id']
         
-        # Wait for project to be ready
-        logger.info("Waiting for project to be ready...")
-        time.sleep(30)  # Supabase projects take time to provision
+        # # Wait for project to be ready
+        # logger.info("Waiting for project to be ready...")
+        # time.sleep(30)  # Supabase projects take time to provision
         
         # Check project status
         max_retries = 10
@@ -364,6 +375,9 @@ class SupabaseDBService:
         
         # Create dev branch
         try:
+            main_branch_info = self.create_branch(project_id, 'main')
+            print(f"Main branch info: {main_branch_info}")
+            
             dev_branch_info = self.create_branch(project_id, 'development')
             print(f"Dev branch info: {dev_branch_info}")
             # Get all branches
