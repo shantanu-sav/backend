@@ -42,7 +42,7 @@ from app.utils.retry_helper import execute_checkpoint_with_retry
 from app.models.project import Project
 from app.models.files_upload import FileUpload
 from app.models.deployment import Deployment, DeploymentStatus
-from app.schemas.v1.session import CheckpointStatus
+from app.schemas.v1.session import CheckpointStatus, SessionStatus
 # Import database service
 from app.services.v1.project_database_service import project_database_service
 
@@ -694,6 +694,18 @@ class StreamingService:
                         if ischat:
                             # Chat mode - no file generation, just send completion
                             logger.info("✅ Chat consultation complete - no files generated")
+                            
+                            # Mark session as completed since chat mode doesn't involve files/deployment
+                            if project_uid:
+                                try:
+                                    await SessionService.update_status(
+                                        project_uid=project_uid,
+                                        status=SessionStatus.COMPLETED
+                                    )
+                                    logger.info(f"✅ Session {project_uid} marked as COMPLETED (chat mode)")
+                                except Exception as status_err:
+                                    logger.error(f"❌ Failed to update session status: {status_err}")
+                            
                             final_completion_event = {
                                 "event": "completion",
                                 "data": {
@@ -713,6 +725,18 @@ class StreamingService:
                                 logger.info("✅ Generic response complete - no artifacts generated")
                                 # Add generic response to chat_mode_content for chat history
                                 chat_mode_content = ai_response_content.strip()
+                                
+                                # Mark session as completed since no files/deployment needed
+                                if project_uid:
+                                    try:
+                                        await SessionService.update_status(
+                                            project_uid=project_uid,
+                                            status=SessionStatus.COMPLETED
+                                        )
+                                        logger.info(f"✅ Session {project_uid} marked as COMPLETED (generic response)")
+                                    except Exception as status_err:
+                                        logger.error(f"❌ Failed to update session status: {status_err}")
+                                
                                 final_completion_event = {
                                     "event": "generic_completion",
                                     "data": {
