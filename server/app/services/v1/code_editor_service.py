@@ -572,9 +572,13 @@ class CodeEditorService:
                 
                 logger.info(f"📊 Validation complete: {len(issues)} issues ({errors} errors, {warnings} warnings)")
                 
-                # # Step 6: Clean up validation branch
-                # self._delete_branch(owner, repo_name, validation_branch)
-                # logger.info(f"🗑️ Cleaned up validation branch: {validation_branch}")
+                # Step 6: Clean up validation branch only if no issues found
+                if len(issues) == 0:
+                    self._delete_branch(owner, repo_name, validation_branch)
+                    logger.info(f"🗑️ No issues found - cleaned up validation branch: {validation_branch}")
+                    validation_branch = None  # Set to None since branch is deleted
+                else:
+                    logger.info(f"⚠️ Issues found - keeping validation branch for review: {validation_branch}")
                 
                 return {
                     "success": True,
