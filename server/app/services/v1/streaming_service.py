@@ -125,12 +125,11 @@ class StreamingService:
         heartbeat_handler = HeartbeatHandler(interval=SSE_HEARTBEAT_INTERVAL)
         
         try:
-            # Send immediate acknowledgment to client
+            # Send immediate acknowledgment to client (no ID - this is before stream starts)
             ack_event = {
                 "type": "connected",
                 "data": {"message": "Stream connected", "project_uid": project_uid}
             }
-            yield f"id: 0-0\n"
             yield f"event: connected\n"
             yield f"data: {json.dumps(ack_event['data'])}\n\n"
             
@@ -144,7 +143,7 @@ class StreamingService:
                 yield f"data: {json.dumps(error_event)}\n\n"
                 return
             
-            # Send status update (only if session exists)
+            # Send status update (only if session exists) - no ID, this is initial metadata
             if session:
                 status_event = {
                     "type": "status",
@@ -154,7 +153,6 @@ class StreamingService:
                         "progress": session.progress
                     }
                 }
-                yield f"id: status-{int(time.time())}\n"
                 yield f"event: status\n"
                 yield f"data: {json.dumps(status_event['data'])}\n\n"
             
@@ -185,14 +183,17 @@ class StreamingService:
                 
                 if total_events > 0:
                     # Read events from last_event_id (using same method as gencontext)
-                    logger.info(f"🔍 Reading events from '{last_event_id}' ({total_events} total events)...")
+                    logger.info(f"🔍 Reading events AFTER '{last_event_id}' ({total_events} total events in stream)...")
+                    # Redis XREAD returns events in INCREMENTAL ORDER (timestamp-based)
+                    # Event IDs format: {millisecond_timestamp}-{sequence} (e.g., 1733693123456-0)
+                    # Client should track the LAST event_id received to resume from that point
                     events = await stream_handler.read_events(
                         session_id=stream_session_id,
                         last_event_id=last_event_id,
                         count=5000
                     )
                     
-                    logger.info(f"📦 Retrieved {len(events)} events from Redis Stream")
+                    logger.info(f"📦 Retrieved {len(events)} events from Redis Stream (in chronological order)")
                     
                     if events:
                         replay_count = 0
@@ -210,7 +211,9 @@ class StreamingService:
                                     "data": event_data["data"]
                                 }
                                 
-                                # Add to batch
+                                # CRITICAL: Include Redis stream ID for resume capability
+                                # Format: id: {timestamp_ms}-{sequence}
+                                # Client MUST track this to resume: EventSource(url, {lastEventId: "1733693123456-0"})
                                 batch.append(f"id: {event_id}\nevent: {sse_event['event']}\ndata: {json.dumps(sse_event['data'])}\n\n")
                                 replay_count += 1
                                 
@@ -273,12 +276,15 @@ class StreamingService:
                     if message and message["type"] == "message":
                         event_data = json.loads(message["data"])
                         
-                        # Extract event ID from Pub/Sub message
+                        # Extract Redis stream ID from Pub/Sub message (added by worker)
+                        # Redis ensures IDs are ALWAYS in INCREMENTAL ORDER: {timestamp_ms}-{sequence}
+                        # Each new event has timestamp >= previous event's timestamp
                         event_id = event_data.get("id", "0-0")
                         event_type = event_data.get("type", "unknown")
                         event_payload = event_data.get("data", {})
                         
-                        # SSE format with ID
+                        # SSE format with Redis stream ID for resume capability
+                        # Client tracks this ID to resume: ?last_event_id={event_id}
                         yield f"id: {event_id}\n"
                         yield f"event: {event_type}\n"
                         yield f"data: {json.dumps(event_payload)}\n\n"
