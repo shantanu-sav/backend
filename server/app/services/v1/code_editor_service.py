@@ -547,75 +547,48 @@ class CodeEditorService:
     def _commit_to_branch(self, owner: str, repo_name: str, branch: str, files: list, commit_message: str) -> Dict:
         """Helper method to commit files to a specific branch"""
         try:
-            # Get branch reference
-            ref_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/ref/heads/{branch}"
-            ref_response = requests.get(ref_url, headers=self.github_service.headers, timeout=10)
+            base_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}"
+            headers = self.github_service.headers
             
+            # Get current branch SHA and tree SHA
+            ref_response = requests.get(f"{base_url}/git/ref/heads/{branch}", headers=headers, timeout=10)
             if ref_response.status_code != 200:
                 return {"success": False, "message": "Branch not found"}
             
             current_commit_sha = ref_response.json()["object"]["sha"]
-            
-            # Get current commit to get tree SHA
-            commit_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/commits/{current_commit_sha}"
-            commit_response = requests.get(commit_url, headers=self.github_service.headers, timeout=10)
-            
+            commit_response = requests.get(f"{base_url}/git/commits/{current_commit_sha}", headers=headers, timeout=10)
             if commit_response.status_code != 200:
                 return {"success": False, "message": "Failed to get current commit"}
             
             base_tree_sha = commit_response.json()["tree"]["sha"]
             
-            # Create blobs and tree items
-            tree_items = []
-            for file_data in files:
-                blob_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/blobs"
-                blob_data = {"content": file_data["value"], "encoding": "utf-8"}
-                blob_response = requests.post(blob_url, headers=self.github_service.headers, json=blob_data, timeout=10)
-                
-                if blob_response.status_code == 201:
-                    blob_sha = blob_response.json()["sha"]
-                    tree_items.append({
-                        "path": file_data["name"],
-                        "mode": "100644",
-                        "type": "blob",
-                        "sha": blob_sha
-                    })
+            # Create blobs and collect tree items
+            tree_items = [
+                {"path": f["name"], "mode": "100644", "type": "blob", "sha": blob_resp.json()["sha"]}
+                for f in files
+                if (blob_resp := requests.post(f"{base_url}/git/blobs", headers=headers, json={"content": f["value"], "encoding": "utf-8"}, timeout=10)).status_code == 201
+            ]
             
             if not tree_items:
                 return {"success": False, "message": "No files processed"}
             
-            # Create tree
-            tree_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/trees"
-            tree_data = {"base_tree": base_tree_sha, "tree": tree_items}
-            tree_response = requests.post(tree_url, headers=self.github_service.headers, json=tree_data, timeout=10)
-            
-            if tree_response.status_code != 201:
+            # Create tree, commit, and update branch
+            tree_resp = requests.post(f"{base_url}/git/trees", headers=headers, json={"base_tree": base_tree_sha, "tree": tree_items}, timeout=10)
+            if tree_resp.status_code != 201:
                 return {"success": False, "message": "Failed to create tree"}
             
-            new_tree_sha = tree_response.json()["sha"]
-            
-            # Create commit
-            new_commit_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/commits"
-            new_commit_data = {"message": commit_message, "tree": new_tree_sha, "parents": [current_commit_sha]}
-            new_commit_response = requests.post(new_commit_url, headers=self.github_service.headers, json=new_commit_data, timeout=10)
-            
-            if new_commit_response.status_code != 201:
+            commit_resp = requests.post(f"{base_url}/git/commits", headers=headers, json={"message": commit_message, "tree": tree_resp.json()["sha"], "parents": [current_commit_sha]}, timeout=10)
+            if commit_resp.status_code != 201:
                 return {"success": False, "message": "Failed to create commit"}
             
-            new_commit_sha = new_commit_response.json()["sha"]
+            new_commit_sha = commit_resp.json()["sha"]
+            update_resp = requests.patch(f"{base_url}/git/refs/heads/{branch}", headers=headers, json={"sha": new_commit_sha, "force": False}, timeout=10)
             
-            # Update branch reference (this pushes to remote)
-            update_ref_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/refs/heads/{branch}"
-            update_ref_data = {"sha": new_commit_sha, "force": False}
-            update_ref_response = requests.patch(update_ref_url, headers=self.github_service.headers, json=update_ref_data, timeout=10)
-            
-            if update_ref_response.status_code != 200:
-                logger.error(f"Failed to update branch ref: {update_ref_response.status_code}")
-                logger.error(f"Response: {update_ref_response.text}")
+            if update_resp.status_code != 200:
+                logger.error(f"Failed to update branch ref: {update_resp.status_code} - {update_resp.text}")
                 return {"success": False, "message": "Failed to update branch reference"}
             
             logger.info(f"✅ Successfully pushed commit {new_commit_sha[:8]} to branch {branch}")
-            
             return {"success": True, "commitSha": new_commit_sha}
             
         except Exception as e:
@@ -625,9 +598,11 @@ class CodeEditorService:
     def _delete_branch(self, owner: str, repo_name: str, branch: str) -> bool:
         """Helper method to delete a branch"""
         try:
-            delete_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/refs/heads/{branch}"
-            delete_response = requests.delete(delete_url, headers=self.github_service.headers, timeout=10)
-            return delete_response.status_code == 204
+            return requests.delete(
+                f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/refs/heads/{branch}",
+                headers=self.github_service.headers,
+                timeout=10
+            ).status_code == 204
         except Exception as e:
             logger.error(f"Error deleting branch: {e}")
             return False
@@ -638,55 +613,42 @@ class CodeEditorService:
         Returns list of dicts with 'name' and 'value' keys.
         """
         try:
-            all_files = []
-            
             # Get repository tree
-            tree_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/trees/{branch}?recursive=1"
-            tree_response = requests.get(tree_url, headers=self.github_service.headers, timeout=30)
+            tree_response = requests.get(
+                f"{self.github_service.base_url}/repos/{owner}/{repo_name}/git/trees/{branch}?recursive=1",
+                headers=self.github_service.headers,
+                timeout=30
+            )
             
             if tree_response.status_code != 200:
                 logger.error(f"Failed to fetch repository tree: {tree_response.status_code}")
                 return []
             
-            tree_data = tree_response.json()
-            file_items = [item for item in tree_data.get("tree", []) if item["type"] == "blob"]
-            
+            file_items = [item for item in tree_response.json().get("tree", []) if item["type"] == "blob"]
             logger.info(f"Found {len(file_items)} files in repository")
             
-            # Filter out ignored files and large files
+            # Code file extensions
             code_extensions = {'.js', '.jsx', '.ts', '.tsx', '.py', '.java', '.cpp', '.c', '.h', 
                              '.css', '.html', '.json', '.yaml', '.yml', '.xml', '.md', '.sh',
                              '.go', '.rs', '.rb', '.php', '.swift', '.kt', '.sql', '.vue'}
             
+            all_files = []
             for item in file_items:
-                file_path = item["path"]
-                file_size = item.get("size", 0)
+                file_path, file_size = item["path"], item.get("size", 0)
                 
-                # Skip ignored files/directories
-                if self._should_ignore_file(file_path):
+                # Skip if ignored, too large, or wrong extension
+                if (self._should_ignore_file(file_path) or 
+                    file_size > 100 * 1024 or 
+                    Path(file_path).suffix.lower() not in code_extensions):
                     continue
                 
-                # Skip files larger than 100KB
-                if file_size > 100 * 1024:
-                    logger.debug(f"Skipping large file: {file_path} ({file_size} bytes)")
-                    continue
+                # Fetch and add file content
+                if content := self._fetch_file_content(owner, repo_name, file_path, branch):
+                    all_files.append({"name": file_path, "value": content})
                 
-                # Skip non-code files
-                file_ext = Path(file_path).suffix.lower()
-                if file_ext not in code_extensions:
-                    continue
-                
-                # Fetch file content
-                content = self._fetch_file_content(owner, repo_name, file_path, branch)
-                if content:
-                    all_files.append({
-                        "name": file_path,
-                        "value": content
-                    })
-                
-                # Limit to prevent overwhelming the LLM (max 50 files)
+                # Limit to 50 files
                 if len(all_files) >= 50:
-                    logger.warning(f"Reached file limit (50), stopping fetch")
+                    logger.warning("Reached file limit (50), stopping fetch")
                     break
             
             return all_files
@@ -697,116 +659,85 @@ class CodeEditorService:
     
     def _should_ignore_file(self, file_path: str) -> bool:
         """Check if file should be ignored during validation"""
-        # Check against ignored files
-        file_name = Path(file_path).name
-        if file_name in self.github_service.IGNORED_FILES:
+        # Check against service ignored files and directories
+        if (Path(file_path).name in self.github_service.IGNORED_FILES or
+            any(file_path.startswith(prefix) for prefix in self.github_service.IGNORED_DIR_PREFIXES)):
             return True
         
-        # Check against ignored directory prefixes
-        for prefix in self.github_service.IGNORED_DIR_PREFIXES:
-            if file_path.startswith(prefix):
-                return True
-        
-        # Additional validation-specific ignores
+        # Additional validation-specific ignore patterns
         ignore_patterns = [
             'node_modules/', 'dist/', 'build/', '.next/', '__pycache__/',
             'venv/', 'env/', '.venv/', 'coverage/', '.git/',
             'package-lock.json', 'yarn.lock', 'poetry.lock', '.env'
         ]
         
-        for pattern in ignore_patterns:
-            if pattern.endswith('/') and file_path.startswith(pattern):
-                return True
-            elif file_path.endswith(pattern):
-                return True
-        
-        return False
+        return any(
+            file_path.startswith(p) if p.endswith('/') else file_path.endswith(p)
+            for p in ignore_patterns
+        )
     
     def _fetch_file_content(self, owner: str, repo_name: str, file_path: str, branch: str) -> Optional[str]:
         """Helper method to fetch content of a single file"""
         try:
-            content_url = f"{self.github_service.base_url}/repos/{owner}/{repo_name}/contents/{file_path}?ref={branch}"
-            content_response = requests.get(content_url, headers=self.github_service.headers, timeout=10)
+            response = requests.get(
+                f"{self.github_service.base_url}/repos/{owner}/{repo_name}/contents/{file_path}?ref={branch}",
+                headers=self.github_service.headers,
+                timeout=10
+            )
             
-            if content_response.status_code != 200:
-                logger.debug(f"Failed to fetch {file_path}: {content_response.status_code}")
+            if response.status_code != 200:
                 return None
             
-            content_data = content_response.json()
-            
-            # Decode base64 content
+            content_data = response.json()
             if content_data.get("encoding") == "base64":
                 try:
-                    file_content = base64.b64decode(content_data["content"]).decode('utf-8')
-                    return file_content
-                except (UnicodeDecodeError, Exception) as e:
-                    logger.debug(f"Failed to decode {file_path}: {e}")
+                    return base64.b64decode(content_data["content"]).decode('utf-8')
+                except (UnicodeDecodeError, Exception):
                     return None
             
             return None
-            
-        except Exception as e:
-            logger.debug(f"Error fetching {file_path}: {e}")
+        except Exception:
             return None
     
     def _parse_validation_response(self, ai_response: str) -> list:
         """Parse AI validation response into structured issues"""
         try:
-            # Remove markdown code blocks if present
-            ai_response = ai_response.strip()
+            # Remove markdown code blocks
+            response = ai_response.strip()
+            for marker in ["```json", "```"]:
+                if response.startswith(marker):
+                    response = response[len(marker):]
+                    break
+            response = response.rstrip("`").strip()
             
-            # Handle multiple markdown formats
-            if ai_response.startswith("```json"):
-                ai_response = ai_response[7:]  # Remove ```json
-            elif ai_response.startswith("```"):
-                ai_response = ai_response[3:]  # Remove ```
-            
-            if ai_response.endswith("```"):
-                ai_response = ai_response[:-3]  # Remove closing ```
-            
-            ai_response = ai_response.strip()
-            
-            # If response is empty or just whitespace, return empty list
-            if not ai_response:
+            if not response:
                 logger.info("AI returned empty response - no issues found")
                 return []
             
-            # Try to find JSON array in the response
-            # Sometimes AI adds explanatory text before/after the JSON
-            start_idx = ai_response.find('[')
-            end_idx = ai_response.rfind(']')
-            
+            # Extract JSON array from response
+            start_idx, end_idx = response.find('['), response.rfind(']')
             if start_idx != -1 and end_idx != -1:
-                ai_response = ai_response[start_idx:end_idx + 1]
+                response = response[start_idx:end_idx + 1]
             
-            # Parse JSON
-            issues = json.loads(ai_response)
-            
-            # Validate structure
-            if not isinstance(issues, list):
-                logger.warning("AI response is not a list, returning empty issues")
-                return []
-            
-            # If empty array, no issues found
-            if len(issues) == 0:
+            # Parse and validate JSON
+            issues = json.loads(response)
+            if not isinstance(issues, list) or len(issues) == 0:
                 logger.info("AI validation found no issues")
                 return []
             
-            # Ensure all required fields are present
-            validated_issues = []
-            for issue in issues:
-                if all(k in issue for k in ["filePath", "line", "message", "severity"]):
-                    validated_issues.append({
-                        "filePath": issue["filePath"],
-                        "line": issue["line"],
-                        "message": issue["message"],
-                        "suggestedFix": issue.get("suggestedFix"),
-                        "severity": issue["severity"]
-                    })
-                else:
-                    logger.warning(f"Skipping malformed issue: {issue}")
-            
-            return validated_issues
+            # Filter and validate required fields
+            required_fields = ["filePath", "line", "message", "severity"]
+            return [
+                {
+                    "filePath": issue["filePath"],
+                    "line": issue["line"],
+                    "message": issue["message"],
+                    "suggestedFix": issue.get("suggestedFix"),
+                    "severity": issue["severity"]
+                }
+                for issue in issues
+                if all(k in issue for k in required_fields)
+            ]
             
         except json.JSONDecodeError as e:
             logger.error(f"Failed to parse AI response as JSON: {e}")
@@ -814,5 +745,4 @@ class CodeEditorService:
             return []
         except Exception as e:
             logger.error(f"Error parsing validation response: {e}")
-            logger.error(f"AI response (first 500 chars): {ai_response[:500] if ai_response else 'None'}")
             return []
