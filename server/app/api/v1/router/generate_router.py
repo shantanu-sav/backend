@@ -183,8 +183,7 @@ async def generate_website_stream(
         logger.info(f"📥 Stream request: project_uid={project_uid}, last_event_id={last_event_id}")
         
         # Check if session already exists (resume vs new generation)
-        session_id = f"generation_{project_uid}" if project_uid else None
-        existing_session = await SessionService.get_session(session_id) if session_id else None
+        existing_session = await SessionService.get_session(project_uid) if project_uid else None
         
         # Determine if we should start a new job or just stream existing data
         should_enqueue_job = False
@@ -210,7 +209,7 @@ async def generate_website_stream(
                 logger.warning(f"🚫 Duplicate request detected for {project_uid} (status={existing_session.status})")
                 logger.info(f"🗑️ Deleting existing session to allow new request")
                 
-                await SessionService.delete_session(session_id)
+                await SessionService.delete_session(project_uid)
                 # Now allow the new request to proceed
                 should_enqueue_job = True
                 logger.info(f"✅ Session cleared, proceeding with new request")
@@ -238,7 +237,7 @@ async def generate_website_stream(
                 logger.info(f"🔄 Resuming from checkpoint: {resume_from}")
                 
                 # Update session to PROCESSING for resume
-                await SessionService.update_status(session_id, SessionStatus.PROCESSING)
+                await SessionService.update_status(project_uid, SessionStatus.PROCESSING)
             else:
                 # Cannot resume - start fresh
                 should_enqueue_job = True
@@ -318,8 +317,7 @@ async def generate_website_stream(
                 user_id=user_id,
                 workspace_id=workspace_id,
                 prompt=request.prompt.strip(),
-                is_chat=isChat,
-                session_id=session_id  # Use generation_{project_uid} format
+                is_chat=isChat
             )
             await SessionService.create_session(session_create, job_id=None)  # job_id updated after enqueue
             action = "Creating" if not existing_session else "Resetting"
@@ -341,7 +339,7 @@ async def generate_website_stream(
             logger.info(f"✅ Enqueued job {job.job_id} for project {project_uid}")
             
             # Update session with job_id for tracking
-            await SessionService.update_session_job_id(session_id, job.job_id)
+            await SessionService.update_session_job_id(project_uid, job.job_id)
         elif is_resuming:
             # Resuming active generation - preserve existing session
             logger.info(f"♻️ Resuming active generation (status={existing_session.status}, last_event_id={existing_session.last_event_id})")
@@ -482,9 +480,7 @@ async def get_project_status(
                 raise AppException(403, "Unauthorized", "FORBIDDEN")
             
             # Get checkpoints from Redis
-            # Use correct session_id based on job_type
-            checkpoint_session_id = session_id if session_id.startswith('generation_') else f"generation_{project_uid}"
-            checkpoints = await SessionService.get_all_checkpoints(checkpoint_session_id)
+            checkpoints = await SessionService.get_all_checkpoints(project_uid)
             
             # Overlay actual checkpoints onto default structure with all checkpoints
             checkpoints = get_all_checkpoints_with_defaults(checkpoints)
