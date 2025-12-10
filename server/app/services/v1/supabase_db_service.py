@@ -261,7 +261,7 @@ class SupabaseDBService:
     
     def get_connection_uri(self, project_id: str, branch_name: str = None, branch_data: Dict[str, Any] = None) -> str:
         """
-        Get connection URI for a specific project/branch
+        Get connection URI for a specific project/branch using session pooler
         
         Args:
             project_id (str): ID of the project
@@ -269,7 +269,7 @@ class SupabaseDBService:
             branch_data (dict): Branch data containing project_ref (optional, used for branches)
             
         Returns:
-            Connection URI string
+            Connection URI string (session pooler format)
             
         Raises:
             SupabaseAPIError: If fetching connection URI fails
@@ -279,13 +279,11 @@ class SupabaseDBService:
         # Get project details which include connection info
         project_data = self.get_project(project_id)
         
-        # Supabase provides different connection strings
-        # For PostgreSQL direct connection
-        db_user = project_data.get('db_user') or 'postgres'
+        # Database name and port for pooler connection
         db_name = project_data.get('db_name') or 'postgres'
-        db_port = project_data.get('db_port') or 5432
+        db_port = 5432  # Session pooler uses port 5432
         
-        # Determine the project reference to use in the host
+        # Determine the project reference to use
         if branch_data and branch_data.get('project_ref'):
             # Use branch's own project_ref for the connection
             # Each branch (including main) has its own project_ref
@@ -297,14 +295,19 @@ class SupabaseDBService:
         if not project_ref:
             raise SupabaseAPIError("Project reference not found in project or branch data")
         
-        # Construct the Supabase database host
-        # Format: db.{project_ref}.supabase.co
-        db_host = f"db.{project_ref}.supabase.co"
+        # Get the region from project data
+        region = project_data.get('region', 'us-east-1')
+        
+        # Construct the Supabase session pooler connection URI
+        # Format: postgresql://postgres.{project_ref}:[PASSWORD]@aws-{provider}-{region}.pooler.supabase.com:5432/postgres
+        # The username for pooler is: postgres.{project_ref}
+        db_user = f"postgres.{project_ref}"
+        db_host = f"aws-1-{region}.pooler.supabase.com"
         
         # Note: Password needs to be stored separately as Supabase doesn't return it
         connection_uri = f"postgresql://{db_user}:[PASSWORD]@{db_host}:{db_port}/{db_name}"
         
-        logger.info(f"Connection URI template retrieved: {db_user}@{db_host}:{db_port}/{db_name}")
+        logger.info(f"Connection URI (session pooler) template retrieved: {db_user}@{db_host}:{db_port}/{db_name}")
         return connection_uri
     
     def get_connection_uris_for_all_branches(self, project_id: str) -> Dict[str, str]:
