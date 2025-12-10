@@ -27,8 +27,8 @@ class SupabaseConfig:
     def from_settings(cls) -> 'SupabaseConfig':
         """Create configuration from application settings"""
         return cls(
-            api_key=settings.xsupabase_token,
-            org_id=settings.xsupabase_id
+            api_key=settings.supabase_api_key,
+            org_id=settings.supabase_org_id
         )
 
 

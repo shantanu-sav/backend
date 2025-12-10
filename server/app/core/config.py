@@ -145,8 +145,8 @@ class Settings(BaseSettings):
     neon_org_id: str = Field(..., env="NEON_ORG_ID")
 
     # Supabase Database Configuration
-    xsupabase_token: str = Field(..., env="XSUPABASE_TOKEN")
-    xsupabase_id: str = Field(..., env="XSUPABASE_ID")
+    supabase_api_key: str = Field(..., env="SUPABASE_API_KEY")
+    supabase_org_id: str = Field(..., env="SUPABASE_ORG_ID")
 
     # Git/GitHub Configuration
     github_username: str = Field(GITHUB_USERNAME, env="GITHUB_USERNAME")
