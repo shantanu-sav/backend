@@ -12,11 +12,9 @@ from dataclasses import dataclass
 import time
 
 from app.core.config import settings
+from app.core.constants import SUPABASE_BASE_URL
 
 logger = logging.getLogger(__name__)
-
-# Supabase API Base URL constant
-SUPABASE_BASE_URL = "https://api.supabase.com/v1"
 
 
 @dataclass
@@ -188,7 +186,6 @@ class SupabaseDBService:
         
         logger.info(f"Creating preview branch '{branch_name}' for project {project_id}")
         response_data = self._make_request('POST', f'projects/{project_id}/branches', json=payload)
-        print(f" DEV Branch creation response data: {response_data}")
         branch_id = response_data.get('id')
         
         if not branch_id:
@@ -218,7 +215,6 @@ class SupabaseDBService:
         """
         logger.info(f"Fetching branches for project {project_id}")
         response_data = self._make_request('GET', f'projects/{project_id}/branches')
-        print(f" Branches response data: {response_data}")
         branches = response_data if isinstance(response_data, list) else response_data.get('branches', [])
         
         branch_list = []
@@ -274,7 +270,6 @@ class SupabaseDBService:
         """
         logger.info(f"Fetching branch details for: {branch_id_or_ref}")
         response_data = self._make_request('GET', f'branches/{branch_id_or_ref}')
-        print(f" Branch details response data: {response_data}")
         
         logger.info(f"Branch details retrieved for ref: {response_data.get('ref')}")
         return response_data
@@ -381,7 +376,7 @@ class SupabaseDBService:
         
         return connection_uris
     
-    def create_project_with_dev_branch(self, project_name: str, db_password: str, region: str = "us-east-1") -> Dict[str, Any]:
+    def create_project_with_branches(self, project_name: str, db_password: str, region: str = "us-east-1") -> Dict[str, Any]:
         """
         Convenience method to create a project with both main and dev branches and test connectivity
         
@@ -395,12 +390,7 @@ class SupabaseDBService:
         """
         # Create project
         project_info = self.create_project(project_name, db_password, region)
-        print(f"Project info first: {project_info}")
         project_id = project_info['project_id']
-        
-        # # Wait for project to be ready
-        # logger.info("Waiting for project to be ready...")
-        # time.sleep(30)  # Supabase projects take time to provision
         
         # Check project status
         max_retries = 10
@@ -422,10 +412,10 @@ class SupabaseDBService:
         # Create dev branch
         try:
             main_branch_info = self.create_branch(project_id, 'main')
-            print(f"Main branch info: {main_branch_info}")
+            logger.info(f"Main branch info: {main_branch_info}")
             
             dev_branch_info = self.create_branch(project_id, 'development')
-            print(f"Dev branch info: {dev_branch_info}")
+            logger.info(f"Dev branch info: {dev_branch_info}")
             
             # Wait for branches to be fully deployed
             logger.info("Waiting for branches to be fully deployed...")
@@ -434,7 +424,7 @@ class SupabaseDBService:
             
             for i in range(max_branch_retries):
                 branches = self.get_branches(project_id)
-                print(f"All branches (attempt {i+1}/{max_branch_retries}): {branches}")
+                logger.info(f"All branches (attempt {i+1}/{max_branch_retries}): {branches}")
                 
                 # Check if all branches have status FUNCTIONS_DEPLOYED
                 all_deployed = all(
@@ -460,32 +450,32 @@ class SupabaseDBService:
             # Get connection URIs with branch-specific passwords
             logger.info("Fetching connection URIs with branch-specific passwords...")
             connection_uris = self.get_connection_uris_for_all_branches(project_id, main_branch_password=db_password)
-            print(f"Connection URIs: {connection_uris}")
+            logger.info(f"Connection URIs: {connection_uris}")
             
             # Test database connectivity for both branches
             connectivity_tests = {}
             
             # Test MAIN (PROD) database connectivity
             if connection_uris.get('main'):
-                print("Testing MAIN (PROD) database connectivity...")
+                logger.info("Testing MAIN (PROD) database connectivity...")
                 main_test_result = self.test_database_connection(connection_uris['main'])
                 connectivity_tests['main'] = main_test_result
                 
                 if main_test_result['success']:
-                    print("✅ MAIN (PROD) database connectivity test PASSED!")
+                    logger.info("✅ MAIN (PROD) database connectivity test PASSED!")
                 else:
-                    print(f"❌ MAIN (PROD) database connectivity test FAILED: {main_test_result['error']}")
+                    logger.error(f"❌ MAIN (PROD) database connectivity test FAILED: {main_test_result['error']}")
             
             # Test DEVELOPMENT database connectivity
             if connection_uris.get('development'):
-                print("Testing DEVELOPMENT database connectivity...")
+                logger.info("Testing DEVELOPMENT database connectivity...")
                 dev_test_result = self.test_database_connection(connection_uris['development'])
                 connectivity_tests['development'] = dev_test_result
                 
                 if dev_test_result['success']:
-                    print("✅ DEVELOPMENT database connectivity test PASSED!")
+                    logger.info("✅ DEVELOPMENT database connectivity test PASSED!")
                 else:
-                    print(f"❌ DEVELOPMENT database connectivity test FAILED: {dev_test_result['error']}")
+                    logger.error(f"❌ DEVELOPMENT database connectivity test FAILED: {dev_test_result['error']}")
             
             # Determine overall success based on branch creation and connectivity tests
             all_tests_passed = (
@@ -510,30 +500,24 @@ class SupabaseDBService:
         
         except SupabaseAPIError as e:
             logger.error(f"Failed to create dev branch: {e.message}")
-            # Still try to test main branch connectivity if project was created
-            connection_uris = self.get_connection_uris_for_all_branches(project_id)
             
-            # Inject password into URIs
-            for branch_name, uri in connection_uris.items():
-                if uri:
-                    connection_uris[branch_name] = uri.replace('[PASSWORD]', db_password)
-            
-            connectivity_tests = {}
-            
-            if connection_uris.get('main'):
-                logger.info("Testing MAIN (PROD) database connectivity...")
-                main_test_result = self.test_database_connection(connection_uris['main'])
-                connectivity_tests['main'] = main_test_result
+            # Delete the project since branch creation failed
+            try:
+                logger.info(f"Deleting project {project_id} due to branch creation failure...")
+                self.delete_project(project_id)
+                logger.info(f"Project {project_id} deleted successfully")
+            except Exception as delete_error:
+                logger.error(f"Failed to delete project {project_id}: {str(delete_error)}")
             
             return {
                 'project': project_info,
                 'dev_branch': None,
-                'all_branches': self.get_branches(project_id),
-                'connection_uris': connection_uris,
-                'connectivity_tests': connectivity_tests,
+                'all_branches': [],
+                'connection_uris': {},
+                'connectivity_tests': {},
                 'all_tests_passed': False,
                 'success': False,
-                'error': str(e)
+                'error': f"Failed to create database branches. Project has been deleted. Please try again. Error: {str(e)}"
             }
 
     def delete_project(self, project_id: str) -> bool:

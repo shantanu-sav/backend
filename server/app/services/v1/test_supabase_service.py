@@ -224,7 +224,7 @@ def test_create_project_with_dev_branch(project_name: str, db_password: str, reg
         print(f"   Region: {region}")
         print(f"   This will create MAIN (prod) and DEV branches...")
         
-        result = service.create_project_with_dev_branch(project_name, db_password, region)
+        result = service.create_project_with_branches(project_name, db_password, region)
         print(f"Raw API response: {result}")
         
         print("\n" + "=" * 80)
