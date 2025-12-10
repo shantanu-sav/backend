@@ -44,14 +44,11 @@ POST /api/v1/code-editor/{project_uid}/auto-fix
       "severity": "warning"
     }
   ],
-  "files": [
-    {
-      "name": "src/App.tsx",
-      "value": "import React from 'react';\n\nfunction App() {\n  const count = 0;\n  return <div>Hello</div>;\n}"
-    }
-  ]
+  "validationBranch": "validation-1733835600"
 }
 ```
+
+**Note**: The `validationBranch` is returned from the `/validate` endpoint. This branch already contains the user's changes that were validated.
 
 ## Response Format
 
@@ -94,13 +91,13 @@ POST /api/v1/code-editor/{project_uid}/auto-fix
 ## Workflow
 
 ```
-1. Summarize Errors
+1. Fetch Files from Validation Branch
    ↓
 2. Strip Secrets (replace with ENV_* placeholders)
    ↓
 3. Validate Secret Stripping
    ↓
-4. Generate Fix Prompt
+4. Generate Fix Prompt (with validation issues)
    ↓
 5. Call LLM (Claude)
    ↓
@@ -113,7 +110,7 @@ POST /api/v1/code-editor/{project_uid}/auto-fix
 9. Re-validate Fixed Code
    ↓
 10. Success? → Done
-    No? → Retry (up to 3 attempts)
+    No? → Retry with new issues (up to 3 attempts)
 ```
 
 ## Safety Checks
@@ -177,14 +174,23 @@ curl -X POST https://api.example.com/api/v1/code-editor/{project_uid}/validate \
   }'
 ```
 
+**Response includes:**
+```json
+{
+  "success": true,
+  "issues": [...],
+  "validationBranch": "validation-1733835600"
+}
+```
+
 ### Step 2: Auto-Fix Issues
 ```bash
 curl -X POST https://api.example.com/api/v1/code-editor/{project_uid}/auto-fix \
   -H "Authorization: Bearer YOUR_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "validationIssues": [...],
-    "files": [...]
+    "validationIssues": [...issues from step 1...],
+    "validationBranch": "validation-1733835600"
   }'
 ```
 

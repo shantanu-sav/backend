@@ -11,10 +11,10 @@ IMPORTANT RULES:
 4. Do not modify protected files (node_modules, .git, .env, package-lock.json, etc.)
 5. Keep changes minimal and focused on the issue
 
-ERROR SUMMARY:
-{error_summary}
+VALIDATION ISSUES TO FIX:
+{validation_issues}
 
-FILES WITH ISSUES:
+FILES IN REPOSITORY:
 {files_context}
 
 TASK:
@@ -39,20 +39,38 @@ Remember:
 """
 
 
-def get_auto_fix_prompt(error_summary: str, files_with_issues: list) -> str:
+def get_auto_fix_prompt(validation_issues: list, files_from_branch: list) -> str:
     """
     Generate auto-fix prompt for LLM
     
     Args:
-        error_summary: Compact error summary
-        files_with_issues: List of dicts with 'name' and 'value' (stripped content)
+        validation_issues: List of validation issue dicts
+        files_from_branch: List of dicts with 'name' and 'value' (stripped content from validation branch)
         
     Returns:
         Complete prompt string
     """
-    # Build files context
+    # Format validation issues clearly
+    issues_text = []
+    for issue in validation_issues:
+        file_path = issue.get('filePath', 'unknown')
+        line = issue.get('line', 0)
+        message = issue.get('message', '')
+        severity = issue.get('severity', 'warning')
+        suggested_fix = issue.get('suggestedFix', '')
+        
+        severity_emoji = "❌" if severity == 'error' else "⚠️"
+        issue_text = f"{severity_emoji} {file_path}:{line} - {message}"
+        if suggested_fix:
+            issue_text += f"\n   Suggestion: {suggested_fix}"
+        
+        issues_text.append(issue_text)
+    
+    validation_issues_formatted = "\n".join(issues_text)
+    
+    # Build files context with line numbers
     files_context_lines = []
-    for file_data in files_with_issues:
+    for file_data in files_from_branch:
         file_name = file_data.get('name', 'unknown')
         file_content = file_data.get('value', '')
         
@@ -67,7 +85,7 @@ def get_auto_fix_prompt(error_summary: str, files_with_issues: list) -> str:
     
     # Format prompt
     prompt = AUTO_FIX_PROMPT.format(
-        error_summary=error_summary,
+        validation_issues=validation_issues_formatted,
         files_context=files_context
     )
     

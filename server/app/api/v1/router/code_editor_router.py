@@ -311,12 +311,12 @@ async def auto_fix_validation_issues(
     """
     Auto-fix validation issues using AI-assisted fixing.
     
-    Takes validation issues from the validate endpoint and automatically generates
-    fixes using LLM. The pipeline:
+    Takes validation issues and branch name from the validate endpoint and automatically 
+    generates fixes using LLM. The pipeline:
     
-    1. Summarizes validation errors into compact brief
+    1. Fetches all files from the validation branch (already has user's changes)
     2. Strips all secrets and replaces with ENV_* placeholders
-    3. Generates fixes using LLM (no real secrets sent)
+    3. Generates fixes using LLM with validation issues (no real secrets sent)
     4. Normalizes LLM output into unified diff patches
     5. Validates patches for safety (no protected files, no inline secrets)
     6. Applies patches and re-validates
@@ -332,7 +332,7 @@ async def auto_fix_validation_issues(
     
     Args:
         project_uid: Unique identifier of the project
-        auto_fix_request: Request with validation issues and original files
+        auto_fix_request: Request with validation issues and validation branch name
     
     Returns:
         AutoFixResponse: Auto-fix results with all attempts and final status
@@ -353,19 +353,18 @@ async def auto_fix_validation_issues(
         if not auto_fix_request.validationIssues or len(auto_fix_request.validationIssues) == 0:
             raise HTTPException(status_code=400, detail="No validation issues provided")
         
-        if not auto_fix_request.files or len(auto_fix_request.files) == 0:
-            raise HTTPException(status_code=400, detail="No files provided")
+        if not auto_fix_request.validationBranch:
+            raise HTTPException(status_code=400, detail="No validation branch provided")
         
         # Convert Pydantic models to dicts
         validation_issues = [issue.dict() for issue in auto_fix_request.validationIssues]
-        files_data = [{"name": f.name, "value": f.value} for f in auto_fix_request.files]
         
         # Run auto-fix
         code_editor_service = CodeEditorService()
         result = code_editor_service.auto_fix_issues(
             project_uid=project_uid,
             validation_issues=validation_issues,
-            files=files_data,
+            validation_branch=auto_fix_request.validationBranch,
             db=db,
             user_id=user.id
         )

@@ -152,7 +152,7 @@ class FileValidationResponse(BaseModel):
 class AutoFixRequest(BaseModel):
     """Schema for auto-fix request"""
     validationIssues: List[ValidationIssue] = Field(..., min_items=1, description="Validation issues to fix")
-    files: List[FileUpdate] = Field(..., min_items=1, description="Original files that have issues")
+    validationBranch: str = Field(..., description="Branch name from validation response that contains the code with issues")
 
     class Config:
         json_schema_extra = {
@@ -160,9 +160,7 @@ class AutoFixRequest(BaseModel):
                 "validationIssues": [
                     {"filePath": "src/App.tsx", "line": 15, "message": "Unused variable 'count'", "suggestedFix": "Remove unused variable", "severity": "warning"}
                 ],
-                "files": [
-                    {"name": "src/App.tsx", "value": "import React from 'react';..."}
-                ]
+                "validationBranch": "validation-1733835600"
             }
         }
 

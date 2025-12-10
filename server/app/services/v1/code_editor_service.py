@@ -755,7 +755,7 @@ class CodeEditorService:
         self,
         project_uid: str,
         validation_issues: List[Dict],
-        files: List[Dict],
+        validation_branch: str,
         db: Optional[Session] = None,
         user_id: Optional[int] = None,
         max_attempts: int = 3
@@ -766,7 +766,7 @@ class CodeEditorService:
         Args:
             project_uid: Project unique identifier
             validation_issues: List of validation issues from validate_files
-            files: Original files with issues
+            validation_branch: Branch name from validation that contains the code with issues
             db: Database session for AI logging
             user_id: User ID for AI logging
             max_attempts: Maximum number of fix attempts (default: 3)
@@ -774,21 +774,49 @@ class CodeEditorService:
         Returns:
             Dict with success status, attempts, and final result
         """
-        logger.info(f"Starting auto-fix for project {project_uid} with {len(validation_issues)} issues")
+        logger.info(f"Starting auto-fix for project {project_uid} with {len(validation_issues)} issues on branch {validation_branch}")
         
         attempts = []
         secret_stripper = SecretStripper()
         patch_normalizer = PatchNormalizer()
         
-        # Step 1: Summarize errors
-        error_summary = secret_stripper.summarize_errors(validation_issues)
-        logger.info(f"Error summary: {error_summary}")
+        # Get GitHub repo details
+        try:
+            repo_name = self.github_service._get_repo_name(project_uid)
+            owner = self.github_service._get_repo_owner()
+        except Exception as e:
+            logger.error(f"Failed to get GitHub repo details: {e}")
+            return {
+                "success": False,
+                "attempts": [],
+                "finalAttempt": 0,
+                "fixApplied": False,
+                "message": f"Failed to get GitHub repository details: {str(e)}",
+                "secretsStripped": 0
+            }
+        
+        # Step 1: Fetch all files from validation branch
+        logger.info(f"Fetching files from validation branch: {validation_branch}")
+        branch_files = self._fetch_all_files_from_branch(owner, repo_name, validation_branch)
+        
+        if not branch_files:
+            logger.error("Failed to fetch files from validation branch")
+            return {
+                "success": False,
+                "attempts": [],
+                "finalAttempt": 0,
+                "fixApplied": False,
+                "message": "Failed to fetch files from validation branch",
+                "secretsStripped": 0
+            }
+        
+        logger.info(f"Fetched {len(branch_files)} files from validation branch")
         
         # Step 2: Strip secrets from files
         stripped_files = []
         total_secrets_stripped = 0
         
-        for file_data in files:
+        for file_data in branch_files:
             file_name = file_data.get('name', '')
             file_content = file_data.get('value', '')
             
@@ -800,7 +828,7 @@ class CodeEditorService:
                 'value': stripped_content
             })
         
-        logger.info(f"Stripped {total_secrets_stripped} secrets from {len(files)} files")
+        logger.info(f"Stripped {total_secrets_stripped} secrets from {len(branch_files)} files")
         
         # Abort if secret stripping failed
         if total_secrets_stripped > 0:
@@ -819,6 +847,8 @@ class CodeEditorService:
                     }
         
         # Step 3: Run fix attempts loop
+        current_issues = validation_issues
+        
         for attempt_num in range(1, max_attempts + 1):
             logger.info(f"Starting fix attempt {attempt_num}/{max_attempts}")
             
@@ -832,12 +862,12 @@ class CodeEditorService:
             }
             
             try:
-                # Generate fix prompt
-                prompt = get_auto_fix_prompt(error_summary, stripped_files)
+                # Generate fix prompt with current issues
+                prompt = get_auto_fix_prompt(current_issues, stripped_files)
                 
                 # Call LLM
                 start_time = time.time()
-                llm_response = ModelManager.query_model_question(
+                llm_response, metadata = ModelManager().query_model_question(
                     prompt,
                     model_type="claude"
                 )
@@ -850,18 +880,19 @@ class CodeEditorService:
                             db=db,
                             user_id=user_id,
                             project_uid=project_uid,
-                            provider="claude",
-                            model_name="claude-3-sonnet",
+                            ai_provider=metadata.get("provider", "claude"),
+                            model=metadata.get("model_name", "claude-3-sonnet"),
                             prompt_type="code_autofix",
-                            input_tokens=len(prompt.split()),
-                            output_tokens=len(llm_response.split()),
-                            execution_time=execution_time
+                            execution_seconds=metadata.get("execution_time", execution_time),
+                            input_tokens=metadata.get("input_tokens"),
+                            output_tokens=metadata.get("output_tokens")
                         )
                     except Exception as e:
                         logger.warning(f"Failed to log AI API call: {e}")
                 
                 # Normalize LLM response into patches
                 success, patches, error_msg = patch_normalizer.normalize_llm_response(llm_response)
+                print(f"patches after normalization: {patches}")
                 
                 if not success:
                     attempt_result["error"] = f"Failed to parse LLM response: {error_msg}"
@@ -883,11 +914,11 @@ class CodeEditorService:
                 attempt_result["patches"] = patches
                 logger.info(f"Generated {len(patches)} valid patches")
                 
-                # Apply patches to create modified files
+                # Apply patches to original branch files (not stripped versions)
                 modified_files = []
                 patch_apply_success = True
                 
-                for file_data in stripped_files:
+                for file_data in branch_files:
                     file_name = file_data['name']
                     original_content = file_data['value']
                     
@@ -895,7 +926,7 @@ class CodeEditorService:
                     file_patch = next((p for p in patches if p['filePath'] == file_name), None)
                     
                     if file_patch:
-                        # Apply patch
+                        # Apply patch to original file content
                         success, modified_content, error = patch_normalizer.apply_patch_to_content(
                             original_content,
                             file_patch['patch']
@@ -949,15 +980,15 @@ class CodeEditorService:
                         "fixedFiles": modified_files
                     }
                 else:
-                    # Still have issues, continue to next attempt
+                    # Still have issues, update for next attempt
                     remaining_issues = validation_result.get("totalIssues", 0)
                     attempt_result["error"] = f"{remaining_issues} issues remain after fix"
                     logger.info(f"Attempt {attempt_num} reduced issues but {remaining_issues} remain")
                     attempts.append(attempt_result)
                     
-                    # Update error summary for next attempt
+                    # Update current issues for next attempt
                     if attempt_num < max_attempts and validation_result.get("issues"):
-                        error_summary = secret_stripper.summarize_errors(validation_result["issues"])
+                        current_issues = validation_result["issues"]
             
             except Exception as e:
                 attempt_result["error"] = f"Unexpected error: {str(e)}"
