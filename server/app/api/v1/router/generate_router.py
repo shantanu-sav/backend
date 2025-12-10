@@ -451,14 +451,15 @@ async def get_project_status(
         user_id = UserService(db).get_user_from_user_info(user_info).id
         
         # Determine which sessions to check based on job_type
+        # Use project_uid format to match what stream endpoint creates
         session_ids_to_check = []
         if job_type == "context":
-            session_ids_to_check = [f"context_{project_uid}"]
+            session_ids_to_check = [project_uid]
         elif job_type == "generation":
-            session_ids_to_check = [f"generation_{project_uid}"]
+            session_ids_to_check = [project_uid]
         else:
-            # Check both if no job_type specified
-            session_ids_to_check = [f"context_{project_uid}", f"generation_{project_uid}"]
+            # Check project_uid for both job types
+            session_ids_to_check = [project_uid]
         
         # Try Redis first - check all relevant sessions
         session_data = None
