@@ -259,7 +259,27 @@ class SupabaseDBService:
         logger.warning(f"Branch '{branch_name}' not found in project {project_id}")
         return None
     
-    def get_connection_uri(self, project_id: str, branch_name: str = None, branch_data: Dict[str, Any] = None) -> str:
+    def get_branch_details(self, branch_id_or_ref: str) -> Dict[str, Any]:
+        """
+        Get detailed branch information including database credentials
+        
+        Args:
+            branch_id_or_ref (str): Branch ID or reference
+            
+        Returns:
+            Dict containing detailed branch information including db_pass
+            
+        Raises:
+            SupabaseAPIError: If fetching branch details fails
+        """
+        logger.info(f"Fetching branch details for: {branch_id_or_ref}")
+        response_data = self._make_request('GET', f'branches/{branch_id_or_ref}')
+        print(f" Branch details response data: {response_data}")
+        
+        logger.info(f"Branch details retrieved for ref: {response_data.get('ref')}")
+        return response_data
+    
+    def get_connection_uri(self, project_id: str, branch_name: str = None, branch_data: Dict[str, Any] = None, db_password: str = None) -> str:
         """
         Get connection URI for a specific project/branch using session pooler
         
@@ -267,6 +287,7 @@ class SupabaseDBService:
             project_id (str): ID of the project
             branch_name (str): Name of the branch (optional, defaults to main project)
             branch_data (dict): Branch data containing project_ref (optional, used for branches)
+            db_password (str): Database password (optional, will use [PASSWORD] placeholder if not provided)
             
         Returns:
             Connection URI string (session pooler format)
@@ -304,18 +325,20 @@ class SupabaseDBService:
         db_user = f"postgres.{project_ref}"
         db_host = f"aws-1-{region}.pooler.supabase.com"
         
-        # Note: Password needs to be stored separately as Supabase doesn't return it
-        connection_uri = f"postgresql://{db_user}:[PASSWORD]@{db_host}:{db_port}/{db_name}"
+        # Use provided password or placeholder
+        password = db_password if db_password else '[PASSWORD]'
+        connection_uri = f"postgresql://{db_user}:{password}@{db_host}:{db_port}/{db_name}"
         
         logger.info(f"Connection URI (session pooler) template retrieved: {db_user}@{db_host}:{db_port}/{db_name}")
         return connection_uri
     
-    def get_connection_uris_for_all_branches(self, project_id: str) -> Dict[str, str]:
+    def get_connection_uris_for_all_branches(self, project_id: str, main_branch_password: str = None) -> Dict[str, str]:
         """
         Get connection URIs for all branches in a project
         
         Args:
             project_id (str): ID of the project
+            main_branch_password (str): Password for the main branch (uses project creation password)
             
         Returns:
             Dictionary mapping branch names to connection URIs
@@ -326,10 +349,30 @@ class SupabaseDBService:
         for branch in branches:
             try:
                 branch_name = branch['name']
+                branch_ref = branch.get('project_ref')
+                
+                # Determine password based on branch type
+                db_password = None
+                if branch_name == 'main':
+                    # Main branch uses the project creation password
+                    db_password = main_branch_password
+                    if db_password:
+                        logger.info(f"Using project creation password for main branch")
+                else:
+                    # For non-main branches (like development), fetch branch-specific password
+                    if branch_ref:
+                        try:
+                            branch_details = self.get_branch_details(branch_ref)
+                            db_password = branch_details.get('db_pass')
+                            logger.info(f"Retrieved password for branch '{branch_name}'")
+                        except SupabaseAPIError as e:
+                            logger.warning(f"Failed to get password for branch {branch_name}: {e.message}")
+                
                 uri = self.get_connection_uri(
                     project_id=project_id,
                     branch_name=branch_name,
-                    branch_data=branch
+                    branch_data=branch,
+                    db_password=db_password
                 )
                 connection_uris[branch_name] = uri
             except SupabaseAPIError as e:
@@ -414,13 +457,10 @@ class SupabaseDBService:
             if not branches_ready:
                 logger.warning("⚠️ Branches did not reach FUNCTIONS_DEPLOYED status within the timeout period")
             
-            # Get connection URIs
-            connection_uris = self.get_connection_uris_for_all_branches(project_id)
+            # Get connection URIs with branch-specific passwords
+            logger.info("Fetching connection URIs with branch-specific passwords...")
+            connection_uris = self.get_connection_uris_for_all_branches(project_id, main_branch_password=db_password)
             print(f"Connection URIs: {connection_uris}")
-            # Note: We need to inject the actual password into URIs
-            for branch_name, uri in connection_uris.items():
-                if uri:
-                    connection_uris[branch_name] = uri.replace('[PASSWORD]', db_password)
             
             # Test database connectivity for both branches
             connectivity_tests = {}
