@@ -147,3 +147,57 @@ class FileValidationResponse(BaseModel):
     warnings: int = Field(..., description="Number of warning-level issues")
     validationBranch: Optional[str] = Field(None, description="Temporary branch name used for validation")
     message: str = Field(..., description="Summary message")
+
+
+class AutoFixRequest(BaseModel):
+    """Schema for auto-fix request"""
+    validationIssues: List[ValidationIssue] = Field(..., min_items=1, description="Validation issues to fix")
+    files: List[FileUpdate] = Field(..., min_items=1, description="Original files that have issues")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "validationIssues": [
+                    {"filePath": "src/App.tsx", "line": 15, "message": "Unused variable 'count'", "suggestedFix": "Remove unused variable", "severity": "warning"}
+                ],
+                "files": [
+                    {"name": "src/App.tsx", "value": "import React from 'react';..."}
+                ]
+            }
+        }
+
+
+class FilePatch(BaseModel):
+    """Schema for file patch in unified diff format"""
+    filePath: str = Field(..., description="File path")
+    patch: str = Field(..., description="Unified diff patch")
+    hunks: int = Field(..., description="Number of hunks in patch")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "filePath": "src/App.tsx",
+                "patch": "@@ -15,1 +15,1 @@\n-  const count = 0;\n+  // count removed",
+                "hunks": 1
+            }
+        }
+
+
+class AutoFixAttempt(BaseModel):
+    """Schema for single auto-fix attempt"""
+    attemptNumber: int = Field(..., description="Attempt number (1-3)")
+    success: bool = Field(..., description="Whether attempt passed validation")
+    patches: List[FilePatch] = Field(..., description="Normalized patches generated")
+    validationResult: Optional[dict] = Field(None, description="Validation result after applying patch")
+    error: Optional[str] = Field(None, description="Error message if attempt failed")
+    timestamp: str = Field(..., description="ISO timestamp of attempt")
+
+
+class AutoFixResponse(BaseModel):
+    """Schema for auto-fix response"""
+    success: bool = Field(..., description="Whether any attempt succeeded")
+    attempts: List[AutoFixAttempt] = Field(..., description="List of all fix attempts")
+    finalAttempt: int = Field(..., description="Number of attempts made (1-3)")
+    fixApplied: bool = Field(..., description="Whether fix was successfully applied")
+    message: str = Field(..., description="Summary message")
+    secretsStripped: int = Field(default=0, description="Number of secrets stripped from context")

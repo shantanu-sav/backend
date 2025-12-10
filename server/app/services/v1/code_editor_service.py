@@ -5,13 +5,17 @@ import logging
 import base64
 import requests
 import json
-from typing import Dict, Optional
+from typing import Dict, Optional, List
 from pathlib import Path
+from datetime import datetime
 from app.core.constants import FILE_CONTENT_SIZE_LIMIT
 from app.services.v1.github_service import GitHubService
 from app.utils.model_manager import ModelManager
 from app.prompts.v1.code_editor_validation_prompt import get_code_validation_prompt
+from app.prompts.v1.code_editor_autofix_prompt import get_auto_fix_prompt
 from app.services.v1.ai_log_service import log_ai_api_call
+from app.utils.secret_stripper import SecretStripper
+from app.utils.patch_normalizer import PatchNormalizer
 from sqlalchemy.orm import Session
 import time
 
@@ -746,3 +750,228 @@ class CodeEditorService:
         except Exception as e:
             logger.error(f"Error parsing validation response: {e}")
             return []
+    
+    def auto_fix_issues(
+        self,
+        project_uid: str,
+        validation_issues: List[Dict],
+        files: List[Dict],
+        db: Optional[Session] = None,
+        user_id: Optional[int] = None,
+        max_attempts: int = 3
+    ) -> Dict:
+        """
+        Auto-fix validation issues with up to 3 attempts
+        
+        Args:
+            project_uid: Project unique identifier
+            validation_issues: List of validation issues from validate_files
+            files: Original files with issues
+            db: Database session for AI logging
+            user_id: User ID for AI logging
+            max_attempts: Maximum number of fix attempts (default: 3)
+            
+        Returns:
+            Dict with success status, attempts, and final result
+        """
+        logger.info(f"Starting auto-fix for project {project_uid} with {len(validation_issues)} issues")
+        
+        attempts = []
+        secret_stripper = SecretStripper()
+        patch_normalizer = PatchNormalizer()
+        
+        # Step 1: Summarize errors
+        error_summary = secret_stripper.summarize_errors(validation_issues)
+        logger.info(f"Error summary: {error_summary}")
+        
+        # Step 2: Strip secrets from files
+        stripped_files = []
+        total_secrets_stripped = 0
+        
+        for file_data in files:
+            file_name = file_data.get('name', '')
+            file_content = file_data.get('value', '')
+            
+            stripped_content, secrets_count = secret_stripper.strip_secrets(file_content)
+            total_secrets_stripped += secrets_count
+            
+            stripped_files.append({
+                'name': file_name,
+                'value': stripped_content
+            })
+        
+        logger.info(f"Stripped {total_secrets_stripped} secrets from {len(files)} files")
+        
+        # Abort if secret stripping failed
+        if total_secrets_stripped > 0:
+            # Validate all secrets were properly replaced
+            for file_data in stripped_files:
+                is_safe, violations = secret_stripper.validate_safe(file_data['value'])
+                if not is_safe:
+                    logger.error(f"Secret stripping validation failed: {violations}")
+                    return {
+                        "success": False,
+                        "attempts": [],
+                        "finalAttempt": 0,
+                        "fixApplied": False,
+                        "message": f"Secret stripping failed: {', '.join(violations)}. Manual intervention required.",
+                        "secretsStripped": total_secrets_stripped
+                    }
+        
+        # Step 3: Run fix attempts loop
+        for attempt_num in range(1, max_attempts + 1):
+            logger.info(f"Starting fix attempt {attempt_num}/{max_attempts}")
+            
+            attempt_result = {
+                "attemptNumber": attempt_num,
+                "success": False,
+                "patches": [],
+                "validationResult": None,
+                "error": None,
+                "timestamp": datetime.utcnow().isoformat()
+            }
+            
+            try:
+                # Generate fix prompt
+                prompt = get_auto_fix_prompt(error_summary, stripped_files)
+                
+                # Call LLM
+                start_time = time.time()
+                llm_response = ModelManager.query_model_question(
+                    prompt,
+                    model_type="claude"
+                )
+                execution_time = time.time() - start_time
+                
+                # Log AI call if db available
+                if db and user_id:
+                    try:
+                        log_ai_api_call(
+                            db=db,
+                            user_id=user_id,
+                            project_uid=project_uid,
+                            provider="claude",
+                            model_name="claude-3-sonnet",
+                            prompt_type="code_autofix",
+                            input_tokens=len(prompt.split()),
+                            output_tokens=len(llm_response.split()),
+                            execution_time=execution_time
+                        )
+                    except Exception as e:
+                        logger.warning(f"Failed to log AI API call: {e}")
+                
+                # Normalize LLM response into patches
+                success, patches, error_msg = patch_normalizer.normalize_llm_response(llm_response)
+                
+                if not success:
+                    attempt_result["error"] = f"Failed to parse LLM response: {error_msg}"
+                    logger.warning(f"Attempt {attempt_num} failed: {error_msg}")
+                    attempts.append(attempt_result)
+                    continue
+                
+                # Validate patch safety
+                is_safe, violations = patch_normalizer.validate_patch_safety(patches)
+                
+                if not is_safe:
+                    attempt_result["error"] = f"Unsafe patches detected: {', '.join(violations)}"
+                    attempt_result["patches"] = patches  # Store for audit
+                    logger.warning(f"Attempt {attempt_num} unsafe: {violations}")
+                    attempts.append(attempt_result)
+                    continue
+                
+                # Store normalized patches
+                attempt_result["patches"] = patches
+                logger.info(f"Generated {len(patches)} valid patches")
+                
+                # Apply patches to create modified files
+                modified_files = []
+                patch_apply_success = True
+                
+                for file_data in stripped_files:
+                    file_name = file_data['name']
+                    original_content = file_data['value']
+                    
+                    # Find patch for this file
+                    file_patch = next((p for p in patches if p['filePath'] == file_name), None)
+                    
+                    if file_patch:
+                        # Apply patch
+                        success, modified_content, error = patch_normalizer.apply_patch_to_content(
+                            original_content,
+                            file_patch['patch']
+                        )
+                        
+                        if not success:
+                            logger.warning(f"Failed to apply patch to {file_name}: {error}")
+                            patch_apply_success = False
+                            break
+                        
+                        modified_files.append({
+                            'name': file_name,
+                            'value': modified_content
+                        })
+                    else:
+                        # No patch for this file, keep original
+                        modified_files.append(file_data)
+                
+                if not patch_apply_success:
+                    attempt_result["error"] = "Failed to apply one or more patches"
+                    attempts.append(attempt_result)
+                    continue
+                
+                # Re-validate fixed files
+                validation_result = self.validate_files(
+                    project_uid=project_uid,
+                    files=modified_files,
+                    db=db,
+                    user_id=user_id
+                )
+                
+                attempt_result["validationResult"] = {
+                    "totalIssues": validation_result.get("totalIssues", 0),
+                    "errors": validation_result.get("errors", 0),
+                    "warnings": validation_result.get("warnings", 0)
+                }
+                
+                # Check if validation passed
+                if validation_result.get("totalIssues", 0) == 0:
+                    attempt_result["success"] = True
+                    attempts.append(attempt_result)
+                    logger.info(f"Attempt {attempt_num} succeeded! All issues resolved.")
+                    
+                    return {
+                        "success": True,
+                        "attempts": attempts,
+                        "finalAttempt": attempt_num,
+                        "fixApplied": True,
+                        "message": f"Auto-fix succeeded on attempt {attempt_num}. All validation issues resolved.",
+                        "secretsStripped": total_secrets_stripped,
+                        "fixedFiles": modified_files
+                    }
+                else:
+                    # Still have issues, continue to next attempt
+                    remaining_issues = validation_result.get("totalIssues", 0)
+                    attempt_result["error"] = f"{remaining_issues} issues remain after fix"
+                    logger.info(f"Attempt {attempt_num} reduced issues but {remaining_issues} remain")
+                    attempts.append(attempt_result)
+                    
+                    # Update error summary for next attempt
+                    if attempt_num < max_attempts and validation_result.get("issues"):
+                        error_summary = secret_stripper.summarize_errors(validation_result["issues"])
+            
+            except Exception as e:
+                attempt_result["error"] = f"Unexpected error: {str(e)}"
+                logger.error(f"Attempt {attempt_num} exception: {e}", exc_info=True)
+                attempts.append(attempt_result)
+                continue
+        
+        # All attempts failed
+        logger.warning(f"All {max_attempts} fix attempts failed")
+        return {
+            "success": False,
+            "attempts": attempts,
+            "finalAttempt": max_attempts,
+            "fixApplied": False,
+            "message": f"Auto-fix failed after {max_attempts} attempts. Manual intervention required.",
+            "secretsStripped": total_secrets_stripped
+        }

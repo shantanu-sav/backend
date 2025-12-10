@@ -14,7 +14,9 @@ from app.schemas.v1.code_editor import (
     FilesUpdateRequest, 
     FilesUpdateResponse,
     FileValidationRequest,
-    FileValidationResponse
+    FileValidationResponse,
+    AutoFixRequest,
+    AutoFixResponse
 )
 from app.services.v1.code_editor_service import CodeEditorService
 from app.services.v1.project_service import ProjectService
@@ -295,5 +297,84 @@ async def validate_project_files(
         raise
     except Exception as e:
         logger.error(f"Error validating project files: {e}")
+        logger.error(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+
+
+@router.post("/{project_uid}/auto-fix", response_model=AutoFixResponse)
+async def auto_fix_validation_issues(
+    project_uid: str,
+    auto_fix_request: AutoFixRequest,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Auto-fix validation issues using AI-assisted fixing.
+    
+    Takes validation issues from the validate endpoint and automatically generates
+    fixes using LLM. The pipeline:
+    
+    1. Summarizes validation errors into compact brief
+    2. Strips all secrets and replaces with ENV_* placeholders
+    3. Generates fixes using LLM (no real secrets sent)
+    4. Normalizes LLM output into unified diff patches
+    5. Validates patches for safety (no protected files, no inline secrets)
+    6. Applies patches and re-validates
+    7. Runs up to 3 attempts until validation passes
+    
+    All attempts, prompts, patches, and validation results are logged for audit.
+    
+    Safety features:
+    - Real secrets never sent to LLM (replaced with placeholders)
+    - Protected files cannot be modified (node_modules, .git, .env, etc.)
+    - Patches validated before application
+    - All activity logged for audit trail
+    
+    Args:
+        project_uid: Unique identifier of the project
+        auto_fix_request: Request with validation issues and original files
+    
+    Returns:
+        AutoFixResponse: Auto-fix results with all attempts and final status
+    """
+    try:
+        # Get user from JWT token
+        user_service = UserService(db)
+        user = user_service.get_user_from_user_info(user_info)
+        
+        # Verify user has access to project
+        project_service = ProjectService(db)
+        project = project_service.get_project_by_uid(project_uid, user.id)
+        
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # Validate input
+        if not auto_fix_request.validationIssues or len(auto_fix_request.validationIssues) == 0:
+            raise HTTPException(status_code=400, detail="No validation issues provided")
+        
+        if not auto_fix_request.files or len(auto_fix_request.files) == 0:
+            raise HTTPException(status_code=400, detail="No files provided")
+        
+        # Convert Pydantic models to dicts
+        validation_issues = [issue.dict() for issue in auto_fix_request.validationIssues]
+        files_data = [{"name": f.name, "value": f.value} for f in auto_fix_request.files]
+        
+        # Run auto-fix
+        code_editor_service = CodeEditorService()
+        result = code_editor_service.auto_fix_issues(
+            project_uid=project_uid,
+            validation_issues=validation_issues,
+            files=files_data,
+            db=db,
+            user_id=user.id
+        )
+        
+        return result
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error auto-fixing validation issues: {e}")
         logger.error(traceback.format_exc())
         raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
