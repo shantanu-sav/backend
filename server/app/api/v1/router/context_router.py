@@ -180,6 +180,10 @@ async def generate_website_context(
                 session_id=session_id  # Use custom session_id for Redis key
             )
             await SessionService.create_session(session_create, job_id=job.job_id)
+            
+            # Immediately set status to PROCESSING to avoid "not_started" race condition
+            await SessionService.update_status(session_id, SessionStatus.PROCESSING)
+            logger.info(f"✅ Session status set to PROCESSING for {session_id}")
         
         # Return streaming response (will replay from last_event_id if provided)
         return StreamingResponse(
