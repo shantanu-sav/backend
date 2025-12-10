@@ -449,10 +449,10 @@ async def get_project_status(
         if job_type == "context":
             session_ids_to_check = [f"context_{project_uid}"]
         elif job_type == "generation":
-            session_ids_to_check = [project_uid]
+            session_ids_to_check = [f"generation_{project_uid}"]
         else:
             # Check both if no job_type specified
-            session_ids_to_check = [f"context_{project_uid}", project_uid]
+            session_ids_to_check = [f"context_{project_uid}", f"generation_{project_uid}"]
         
         # Try Redis first - check all relevant sessions
         session_data = None
