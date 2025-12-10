@@ -196,9 +196,21 @@ async def generate_website_stream(
             
         # PRIORITY 2: Check session status before considering last_event_id
         elif existing_session.status in [SessionStatus.PROCESSING, SessionStatus.QUEUED]:
-            # Session is active - just stream (reconnect scenario)
-            should_enqueue_job = False
-            logger.info(f"♻️ Active session found (status={existing_session.status}), streaming existing")
+            # DUPLICATE REQUEST DETECTION:
+            # If session is active AND no last_event_id provided = duplicate concurrent request
+            # If last_event_id provided = legitimate reconnection attempt
+            if last_event_id:
+                # Reconnecting to existing stream - allow streaming
+                should_enqueue_job = False
+                logger.info(f"♻️ Client reconnecting to active session (status={existing_session.status}, last_event_id={last_event_id})")
+            else:
+                # NEW request while generation already in progress - REJECT
+                logger.warning(f"🚫 Duplicate request detected for {project_uid} (status={existing_session.status})")
+                raise AppException(
+                    409, 
+                    f"Generation already in progress for this project. Please wait for completion or reconnect to existing stream.",
+                    "CONFLICT"
+                )
             
         elif existing_session.status == SessionStatus.COMPLETED:
             # Completed session
@@ -270,6 +282,18 @@ async def generate_website_stream(
         
         # Enqueue background job only if should_enqueue_job is True AND not resuming active session
         if should_enqueue_job and not is_resuming:
+            # Clear old Redis stream BEFORE starting new job
+            stream_handler = StreamHandler(redis_client)
+            logger.info(f"🧹 Attempting to clear stream: events:generation_{project_uid}")
+            try:
+                cleared = await stream_handler.clear_stream(f"generation_{project_uid}", stream_prefix="events")
+                if cleared:
+                    logger.info(f"🗑️ Cleared old event stream before new generation: {project_uid}")
+                else:
+                    logger.warning(f"⚠️ No old stream to clear (or clearing failed) for: {project_uid}")
+            except Exception as e:
+                logger.error(f"❌ Exception while clearing stream for {project_uid}: {e}", exc_info=True)
+            
             arq_pool = await get_arq_pool()
             
             logger.info(f"🎬 Starting new generation for project {project_uid}")
@@ -284,13 +308,6 @@ async def generate_website_stream(
                 "dev_mode": project.dev_mode if hasattr(project, 'dev_mode') else False,
                 # Add other necessary fields
             }
-            
-            # Clear old Redis stream if this is an update request (completed session)
-            if existing_session and existing_session.status == SessionStatus.COMPLETED:
-                stream_handler = StreamHandler(redis_client)
-                cleared = await stream_handler.clear_stream(project_uid)
-                if cleared:
-                    logger.info(f"🗑️ Cleared old event stream for update request: {project_uid}")
             
             # Create session FIRST (before job) to avoid race condition
             # Otherwise worker may start and streaming may try to read non-existent session
