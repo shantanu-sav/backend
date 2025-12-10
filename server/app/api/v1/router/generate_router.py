@@ -443,8 +443,10 @@ async def get_project_status(
     Fast status check with checkpoint tracking.
     Optimized for minimal latency - Redis first, DB fallback only if needed.
     """
-    try:
-        from app.services.v1.session_service import SessionService
+    try:        
+        # Validate project_uid parameter
+        if not project_uid or not project_uid.strip():
+            raise AppException(400, "Invalid project_uid provided", "VALIDATION_ERROR")
         
         # Get user ID - single query
         user_id = UserService(db).get_user_from_user_info(user_info).id
@@ -530,9 +532,9 @@ async def get_project_status(
             }
         
         # Slow path: Check DB for historical data from jobs table (only if no Redis session)
-        from app.models.project import Project
         from app.models.job import Job, JobType
         
+        # Validate project exists and belongs to user
         project = db.query(Project).filter(
             Project.project_uid == project_uid,
             Project.creator_id == user_id
@@ -540,6 +542,10 @@ async def get_project_status(
         
         if not project:
             raise AppException(404, "Project not found", "NOT_FOUND")
+        
+        # Validate project_uid field integrity
+        if not hasattr(project, 'project_uid') or not project.project_uid:
+            raise AppException(400, "Project data incomplete - missing project_uid", "VALIDATION_ERROR")
         
         # Get latest completed jobs from jobs table
         query = db.query(Job).filter(
