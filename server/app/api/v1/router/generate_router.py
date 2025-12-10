@@ -608,6 +608,17 @@ async def get_project_status(
             if job.job_status == "failed":
                 overall_status = "failed"
         
+        # Safe access to job data
+        prompt_value = None
+        error_message = None
+        try:
+            if jobs and jobs[0].input_data and isinstance(jobs[0].input_data, dict):
+                prompt_value = jobs[0].input_data.get("prompt")
+            if jobs and jobs[0].job_status == "failed":
+                error_message = jobs[0].error_message
+        except (KeyError, AttributeError, IndexError) as e:
+            logger.warning(f"⚠️ Error accessing job data: {e}")
+        
         return {
             "project_uid": project_uid,
             "status": overall_status,
@@ -616,8 +627,8 @@ async def get_project_status(
             "current_step": current_step,
             "checkpoints": checkpoints,
             "last_event_id": None,
-            "error": jobs[0].error_message if jobs and jobs[0].job_status == "failed" else None,
-            "prompt": jobs[0].input_data.get("prompt") if jobs and jobs[0].input_data else None
+            "error": error_message,
+            "prompt": prompt_value
         }
     
     except AppException:
