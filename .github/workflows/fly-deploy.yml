@@ -78,8 +78,8 @@ jobs:
           REDIS_URL="${{ secrets.STAGING_REDIS_URL || secrets.REDIS_URL }}" \
           SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
           SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}" \
-          XSUPABASE_API_KEY="${{ secrets.XSUPABASE_API_KEY || secrets.XSUPABASE_API_KEY }}" \
-          XSUPABASE_ORG_ID="${{ secrets.XSUPABASE_ORG_ID || secrets.XSUPABASE_ORG_ID }}"
+          XSUPABASE_TOKEN="${{ secrets.XSUPABASE_TOKEN || secrets.XSUPABASE_TOKEN }}" \
+          XSUPABASE_ID="${{ secrets.XSUPABASE_ID || secrets.XSUPABASE_ID }}"
 
         echo "✅ Staging secrets set!"
         echo "🚀 Deploying to staging..."
@@ -171,8 +171,8 @@ jobs:
               REDIS_URL="${{ secrets.DEV_REDIS_URL || secrets.REDIS_URL }}" \
               SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
               SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}" \
-              XSUPABASE_API_KEY="${{ secrets.XSUPABASE_API_KEY || secrets.XSUPABASE_API_KEY }}" \
-              XSUPABASE_ORG_ID="${{ secrets.XSUPABASE_ORG_ID || secrets.XSUPABASE_ORG_ID }}"
+              XSUPABASE_TOKEN="${{ secrets.XSUPABASE_TOKEN || secrets.XSUPABASE_TOKEN }}" \
+              XSUPABASE_ID="${{ secrets.XSUPABASE_ID || secrets.XSUPABASE_ID }}"
             echo "✅ Develop secrets set!"
           else
             echo "✅ Secrets already configured, skipping setup"
@@ -268,8 +268,8 @@ jobs:
           REDIS_URL="${{ secrets.PROD_REDIS_URL || secrets.REDIS_URL }}" \
           SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
           SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}" \
-          XSUPABASE_API_KEY="${{ secrets.XSUPABASE_API_KEY || secrets.XSUPABASE_API_KEY }}" \
-          XSUPABASE_ORG_ID="${{ secrets.XSUPABASE_ORG_ID || secrets.XSUPABASE_ORG_ID }}"
+          XSUPABASE_TOKEN="${{ secrets.XSUPABASE_TOKEN || secrets.XSUPABASE_TOKEN }}" \
+          XSUPABASE_ID="${{ secrets.XSUPABASE_ID || secrets.XSUPABASE_ID }}"
 
         echo "✅ Production secrets set!"
         echo "🚀 Deploying to production..."

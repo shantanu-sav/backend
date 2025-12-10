@@ -131,8 +131,8 @@ jobs:
       REDIS_URL: ${{ secrets.REDIS_URL }}
       SUPERVISOR_USERNAME: ${{ secrets.SUPERVISOR_USERNAME }}
       SUPERVISOR_PASSWORD: ${{ secrets.SUPERVISOR_PASSWORD }}
-      SUPABASE_API_KEY: ${{ secrets.XSUPABASE_API_KEY }}
-      SUPABASE_ORG_ID: ${{ secrets.XSUPABASE_ORG_ID }}
+      SUPABASE_API_KEY: ${{ secrets.XSUPABASE_TOKEN }}
+      SUPABASE_ORG_ID: ${{ secrets.XSUPABASE_ID }}
     
     steps:
     - name: Checkout code
