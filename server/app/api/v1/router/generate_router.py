@@ -530,32 +530,43 @@ async def get_project_status(
         # Slow path: Check DB for historical data from jobs table (only if no Redis session)
         from app.models.job import Job, JobType
         
-        # Validate project exists and belongs to user
-        project = db.query(Project).filter(
-            Project.project_uid == project_uid,
-            Project.creator_id == user_id
-        ).first()
-        
-        if not project:
-            raise AppException(404, "Project not found", "NOT_FOUND")
+        try:
+            # Validate project exists and belongs to user
+            project = db.query(Project).filter(
+                Project.project_uid == project_uid,
+                Project.creator_id == user_id
+            ).first()
+            
+            if not project:
+                raise AppException(404, "Project not found", "NOT_FOUND")
+        except AppException:
+            raise
+        except Exception as db_error:
+            logger.error(f"❌ Database error querying project: {db_error}", exc_info=True)
+            raise AppException(500, f"Database error: {str(db_error)}", "DATABASE_ERROR")
         
         # Validate project_uid field integrity
         if not hasattr(project, 'project_uid') or not project.project_uid:
             raise AppException(400, "Project data incomplete - missing project_uid", "VALIDATION_ERROR")
         
-        # Get latest completed jobs from jobs table
-        query = db.query(Job).filter(
-            Job.project_id == project.id,
-            Job.job_status.in_(["completed", "failed"])
-        )
-        
-        # Filter by job_type if specified
-        if job_type == "context":
-            query = query.filter(Job.job_type == JobType.CONTEXT)
-        elif job_type == "generation":
-            query = query.filter(Job.job_type == JobType.GENERATION)
-        
-        jobs = query.order_by(Job.completed_at.desc()).all()
+        try:
+            # Get latest completed jobs from jobs table
+            query = db.query(Job).filter(
+                Job.project_id == project.id,
+                Job.job_status.in_(["completed", "failed"])
+            )
+            
+            # Filter by job_type if specified
+            if job_type == "context":
+                query = query.filter(Job.job_type == JobType.CONTEXT)
+            elif job_type == "generation":
+                query = query.filter(Job.job_type == JobType.GENERATION)
+            
+            # Order by completed_at (nulls last) or updated_at as fallback
+            jobs = query.order_by(Job.completed_at.desc().nullslast(), Job.updated_at.desc()).all()
+        except Exception as db_error:
+            logger.error(f"❌ Database error querying jobs: {db_error}", exc_info=True)
+            raise AppException(500, f"Database error querying jobs: {str(db_error)}", "DATABASE_ERROR")
         
         if not jobs:
             # No completed jobs - return "not started"
