@@ -858,6 +858,19 @@ class StreamingService:
                     
                     elif event["type"] == "error":
                         logger.error(f"❌ Generation error: {event}")
+                        
+                        # CRITICAL: Update session status to FAILED to allow retry
+                        if project_uid and not ischat:
+                            try:
+                                await SessionService.update_status(
+                                    project_uid=project_uid,
+                                    status=SessionStatus.FAILED,
+                                    error=f"AI generation error: {event['content']}"
+                                )
+                                logger.info(f"🔴 Session status updated to FAILED for {project_uid} - retry allowed")
+                            except Exception as status_err:
+                                logger.error(f"❌ Failed to update session status to FAILED: {status_err}")
+                        
                         error_event = {
                             "event": "error",
                             "data": {
@@ -891,6 +904,19 @@ class StreamingService:
 
         except Exception as e:
             logger.error(f"💥 Stream generation failed: {e}")
+            
+            # CRITICAL: Update session status to FAILED to allow retry
+            if project_uid and not ischat:
+                try:
+                    await SessionService.update_status(
+                        project_uid=project_uid,
+                        status=SessionStatus.FAILED,
+                        error=f"Generation exception: {str(e)}"
+                    )
+                    logger.info(f"🔴 Session status updated to FAILED for {project_uid} - retry allowed")
+                except Exception as status_err:
+                    logger.error(f"❌ Failed to update session status to FAILED: {status_err}")
+            
             error_event = {
                 "event": "error",
                 "data": {
@@ -1056,6 +1082,18 @@ class StreamingService:
                 else:
                     logger.error(f"❌ Vercel deployment failed for {project_uid}: {vercel_result}")
                     
+                    # CRITICAL: Update session status to FAILED to allow retry
+                    if project_uid:
+                        try:
+                            await SessionService.update_status(
+                                project_uid=project_uid,
+                                status=SessionStatus.FAILED,
+                                error=f"Deployment failed: {vercel_result.get('status', 'UNKNOWN') if vercel_result else 'NO_RESULT'}"
+                            )
+                            logger.info(f"🔴 Session status updated to FAILED for {project_uid} - retry allowed")
+                        except Exception as status_err:
+                            logger.error(f"❌ Failed to update session status to FAILED: {status_err}")
+                    
                     # Use build errors that are already included in vercel_result by wait_for_deployment
                     error_logs = vercel_result.get("build_errors") if vercel_result else None
                     
@@ -1074,6 +1112,18 @@ class StreamingService:
                     yield f"data: {json.dumps(failure_event)}\n\n"
             else:
                 logger.error(f"❌ Deployment failed: No project Path for {project_uid}")
+                
+                # CRITICAL: Update session status to FAILED to allow retry
+                if project_uid:
+                    try:
+                        await SessionService.update_status(
+                            project_uid=project_uid,
+                            status=SessionStatus.FAILED,
+                            error="Deployment failed: No project path available"
+                        )
+                        logger.info(f"🔴 Session status updated to FAILED for {project_uid} - retry allowed")
+                    except Exception as status_err:
+                        logger.error(f"❌ Failed to update session status to FAILED: {status_err}")
                 
                 # Send generic failure event for missing project path
                 failure_event = {
