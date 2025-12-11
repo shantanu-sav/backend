@@ -169,6 +169,32 @@ class SessionService:
         return True
     
     @staticmethod
+    async def get_status(project_uid: str) -> Optional[SessionStatus]:
+        """
+        Get current session status.
+        
+        Args:
+            project_uid: Project UID (session identifier)
+            
+        Returns:
+            SessionStatus if found, None if session doesn't exist
+        """
+        redis = await get_redis()
+        session_key = f"{SessionService.SESSION_PREFIX}:{project_uid}"
+        
+        status_str = await redis.hget(session_key, "status")
+        
+        if not status_str:
+            logger.warning(f"⚠️ Session status not found for: {project_uid}")
+            return None
+        
+        try:
+            return SessionStatus(status_str)
+        except ValueError:
+            logger.error(f"❌ Invalid session status value: {status_str}")
+            return None
+    
+    @staticmethod
     async def update_progress(
         project_uid: str,
         progress: int,
