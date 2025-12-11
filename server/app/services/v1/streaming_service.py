@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import os
 import threading
 from pathlib import Path
 from typing import AsyncGenerator, List
@@ -9,7 +8,8 @@ import time
 import copy
 
 from app.core.constants import GITHUB_REPO_PREFIX
-
+from app.core.redis_client import redis_client
+from app.core.redis_handlers import StreamHandler, HeartbeatHandler
 
 
 from app.utils.model_manager import ModelManager
@@ -28,18 +28,21 @@ from app.prompts.v1.project_summary import get_project_summary_prompt
 from app.models.database import get_db
 
 # import service
+from app.services.v1.session_service import SessionService
 from .memory_service import memory_service
 from .stream_parser_service import StreamingContentParser
 from .memory_service import MemoryPhase
 from .screenshot_service import ScreenshotService
 from .git_service import git_service
 from app.services.v1.project_service import ProjectService
+from .streaming_operations import streaming_operations
+from app.utils.retry_helper import execute_checkpoint_with_retry
 
 #import models
 from app.models.project import Project
 from app.models.files_upload import FileUpload
 from app.models.deployment import Deployment, DeploymentStatus
-
+from app.schemas.v1.session import CheckpointStatus, SessionStatus
 # Import database service
 from app.services.v1.project_database_service import project_database_service
 
@@ -65,27 +68,6 @@ class StreamingService:
     _session_access = {}  # session_key -> last_access_time
     _session_lock = threading.Lock()  # Thread safety for session tracking
     
-    @staticmethod
-    def _should_send_heartbeat(last_heartbeat: float, interval: int = SSE_HEARTBEAT_INTERVAL) -> bool:
-        """Check if it's time to send a heartbeat"""
-        return time.time() - last_heartbeat >= interval
-    
-    @staticmethod
-    async def _send_heartbeat(project_uid: str, status: str = "active") -> tuple[str, float]:
-        """Send a heartbeat event and return the event data and new timestamp"""
-        current_time = time.time()
-        heartbeat_event = {
-            "event": "ping",
-            "data": {
-                "timestamp": int(current_time),
-                "project_uid": project_uid,
-                "status": status
-            }
-        }
-        event_data = f"data: {json.dumps(heartbeat_event)}\n\n"
-        logger.debug(f"💓 Heartbeat sent for {project_uid} ({status})")
-        return event_data, current_time
-    
     # Simple session tracking for cleanup
     @classmethod
     def _track_session(cls, project_uid: str = None):
@@ -110,6 +92,228 @@ class StreamingService:
         
         if old_sessions:
             logger.info(f"🧹 Cleaned up {len(old_sessions)} old session tracking entries")
+    
+    @staticmethod
+    async def stream_from_redis(
+        project_uid: str,
+        user_id: int,
+        last_event_id: str = None
+    ) -> AsyncGenerator[str, None]:
+        """
+        Stream events from Redis Stream + Pub/Sub.
+        
+        Two-phase streaming:
+        - Phase A: Replay missed events from Redis Stream (if last_event_id provided)
+        - Phase B: Subscribe to Pub/Sub for real-time events
+        
+        Args:
+            project_uid: Project UID (used as session identifier)
+            user_id: User ID for ownership verification
+            last_event_id: Last received event ID for resume (optional)
+        
+        Yields:
+            SSE formatted events: "data: {...}\n\n"
+        """
+        from app.core.redis_client import get_redis
+        from app.services.v1.session_service import SessionService
+        import asyncio
+        
+        # DEBUG: Log exactly what we received
+        logger.info(f"🔍 stream_from_redis called with: project_uid={project_uid}, user_id={user_id}, last_event_id={last_event_id!r} (type: {type(last_event_id).__name__})")
+        
+        redis = await get_redis()
+        heartbeat_handler = HeartbeatHandler(interval=SSE_HEARTBEAT_INTERVAL)
+        
+        try:
+            # Send immediate acknowledgment to client (no ID - this is before stream starts)
+            ack_event = {
+                "type": "connected",
+                "data": {"message": "Stream connected", "project_uid": project_uid}
+            }
+            yield f"event: connected\n"
+            yield f"data: {json.dumps(ack_event['data'])}\n\n"
+            
+            # Verify session ownership
+            session = await SessionService.get_session(project_uid)
+            if not session or session.user_id != user_id:
+                error_event = {
+                    "event": "error",
+                    "data": {"message": "Unauthorized access to session", "error": True}
+                }
+                yield f"data: {json.dumps(error_event)}\n\n"
+                return
+            
+            # Send status update (only if session exists) - no ID, this is initial metadata
+            if session:
+                status_event = {
+                    "type": "status",
+                    "data": {
+                        "status": session.status.value,
+                        "message": f"Generation {session.status.value}",
+                        "progress": session.progress
+                    }
+                }
+                yield f"event: status\n"
+                yield f"data: {json.dumps(status_event['data'])}\n\n"
+            
+            # DEBUG: Check last_event_id truthiness
+            logger.info(f"🔍 Before replay check: last_event_id={last_event_id!r}, bool={bool(last_event_id)}")
+            
+            # Phase A: Replay events from Stream
+            # ONLY replay when resuming (last_event_id is provided)
+            # For NEW generations, skip replay and go straight to live streaming
+            if last_event_id:
+                logger.info(f"📼 Resuming session - replaying ALL events from beginning (client last_event_id: {last_event_id})")
+                
+                # Initialize handlers
+                stream_handler = StreamHandler(redis_client)
+                heartbeat_handler = HeartbeatHandler(interval=SSE_HEARTBEAT_INTERVAL)
+                
+                # Use generation_ prefix for stream key
+                stream_session_id = f"generation_{project_uid}"
+                
+                # Check if stream exists first
+                try:
+                    stream_info = await stream_handler.get_stream_info(stream_session_id)
+                    total_events = stream_info.get('length', 0)
+                    logger.info(f"📊 Redis Stream 'events:generation_{project_uid}' has {total_events} total events")
+                except Exception as e:
+                    logger.warning(f"⚠️ Stream 'events:generation_{project_uid}' doesn't exist yet or error getting info: {e}")
+                    total_events = 0
+                
+                if total_events > 0:
+                    # Read events from last_event_id (using same method as gencontext)
+                    logger.info(f"🔍 Reading events AFTER '{last_event_id}' ({total_events} total events in stream)...")
+                    # Redis XREAD returns events in INCREMENTAL ORDER (timestamp-based)
+                    # Event IDs format: {millisecond_timestamp}-{sequence} (e.g., 1733693123456-0)
+                    # Client should track the LAST event_id received to resume from that point
+                    events = await stream_handler.read_events(
+                        session_id=stream_session_id,
+                        last_event_id=last_event_id,
+                        count=5000
+                    )
+                    
+                    logger.info(f"📦 Retrieved {len(events)} events from Redis Stream (in chronological order)")
+                    
+                    if events:
+                        replay_count = 0
+                        batch = []
+                        batch_size = 10  # Send events in batches of 10 for faster delivery
+                        last_event_type = None  # Track last event type to detect completion
+                        
+                        for event_id, event_data in events:
+                            try:
+                                event_type = event_data["type"]
+                                last_event_type = event_type  # Track the last event
+                                
+                                sse_event = {
+                                    "event": event_type,
+                                    "data": event_data["data"]
+                                }
+                                
+                                # CRITICAL: Include Redis stream ID for resume capability
+                                # Format: id: {timestamp_ms}-{sequence}
+                                # Client MUST track this to resume: EventSource(url, {lastEventId: "1733693123456-0"})
+                                batch.append(f"id: {event_id}\nevent: {sse_event['event']}\ndata: {json.dumps(sse_event['data'])}\n\n")
+                                replay_count += 1
+                                
+                                # Send batch when full
+                                if len(batch) >= batch_size:
+                                    yield "".join(batch)
+                                    batch = []
+                                
+                                # Send heartbeat periodically during replay
+                                if replay_count % 100 == 0 and heartbeat_handler.should_send_heartbeat():
+                                    if batch:  # Flush pending batch first
+                                        yield "".join(batch)
+                                        batch = []
+                                    yield heartbeat_handler.get_heartbeat_sse()
+                            
+                            except Exception as e:
+                                logger.error(f"❌ Error processing event {event_id}: {e}")
+                                continue
+                        
+                        # Flush remaining batch
+                        if batch:
+                            yield "".join(batch)
+                        
+                        logger.info(f"✅ Replayed ALL {replay_count} events for session {project_uid}")
+                        
+                        # Check if last event was terminal - if so, exit without subscribing to Pub/Sub
+                        if last_event_type in ["complete"]:
+                            logger.info(f"🏁 Terminal event '{last_event_type}' found in replay - stream complete, exiting")
+                            return
+                    else:
+                        logger.info(f"ℹ️ No events to replay for session {project_uid}")
+                else:
+                    logger.info(f"ℹ️ Stream is empty, skipping replay")
+            else:
+                logger.info(f"🆕 New generation - skipping replay, will stream live events only")
+            
+            # Phase B: Subscribe to Pub/Sub for real-time events
+            logger.info(f"📡 Subscribing to live events for session {project_uid}")
+            
+            pubsub = redis.pubsub()
+            stream_session_id = f"generation_{project_uid}"
+            await pubsub.subscribe(f"events:{stream_session_id}")
+            
+            try:
+                while True:
+                    # Send heartbeat to keep connection alive during worker processing
+                    if heartbeat_handler.should_send_heartbeat():
+                        yield heartbeat_handler.get_heartbeat_sse()
+                    
+                    # Non-blocking check for messages with short timeout for responsive event delivery
+                    try:
+                        message = await asyncio.wait_for(
+                            pubsub.get_message(ignore_subscribe_messages=True),
+                            timeout=0.5  # Short 500ms timeout for responsive event delivery
+                        )
+                    except asyncio.TimeoutError:
+                        # No message - continue to next iteration for heartbeat check
+                        continue
+                    
+                    if message and message["type"] == "message":
+                        event_data = json.loads(message["data"])
+                        
+                        # Extract Redis stream ID from Pub/Sub message (added by worker)
+                        # Redis ensures IDs are ALWAYS in INCREMENTAL ORDER: {timestamp_ms}-{sequence}
+                        # Each new event has timestamp >= previous event's timestamp
+                        event_id = event_data.get("id", "0-0")
+                        event_type = event_data.get("type", "unknown")
+                        event_payload = event_data.get("data", {})
+                        
+                        # SSE format with Redis stream ID for resume capability
+                        # Client tracks this ID to resume: ?last_event_id={event_id}
+                        yield f"id: {event_id}\n"
+                        yield f"event: {event_type}\n"
+                        yield f"data: {json.dumps(event_payload)}\n\n"
+                        
+                        # Check for terminal events
+                        if event_type in ["complete", "error", "stopped"]:
+                            logger.info(f"🏁 Terminal event received for session {project_uid}: {event_type}")
+                            break
+                    
+                    # Send heartbeat if no message received
+                    if heartbeat_handler.should_send_heartbeat():
+                        yield heartbeat_handler.get_heartbeat_sse()
+            
+            finally:
+                stream_session_id = f"generation_{project_uid}"
+                await pubsub.unsubscribe(f"events:{stream_session_id}")
+                await pubsub.close()
+                logger.info(f"🔌 Unsubscribed from session {project_uid}")
+        
+        except asyncio.TimeoutError:
+            # Timeout waiting for Pub/Sub message - send heartbeat and continue
+            pass
+        except Exception as e:
+            logger.error(f"❌ Error streaming from Redis for session {project_uid}: {e}", exc_info=True)
+            error_event = {
+                "event": "error",
+                "data": {"message": f"Streaming error: {str(e)}", "error": True}
+            }
+            yield f"data: {json.dumps(error_event)}\n\n"
     
     @staticmethod
     async def generate_sse_events(
@@ -339,9 +543,11 @@ class StreamingService:
             
             logger.info(f"🚀 Starting generation for project {project_uid} | Chat: {ischat}")
             
+            # Initialize heartbeat handler
+            heartbeat_handler = HeartbeatHandler(interval=SSE_HEARTBEAT_INTERVAL)
+            
             # Send initial connection heartbeat
-            initial_heartbeat, _ = await StreamingService._send_heartbeat(project_uid, "connected")
-            yield initial_heartbeat
+            yield heartbeat_handler.get_heartbeat_sse()
             
             # Initialize streaming using model manager with automatic fallback
             model_manager = ModelManager()
@@ -380,9 +586,6 @@ class StreamingService:
             project_path = None
             final_result = None  # Initialize to track artifacts
             
-            # Heartbeat tracking for keep-alive
-            last_heartbeat = time.time()
-            
             # Generic streaming loop
             while True:
                 try:
@@ -394,11 +597,8 @@ class StreamingService:
                         ai_response_content += event["content"]
                         
                         # Send heartbeat during active streaming if needed
-                        if StreamingService._should_send_heartbeat(last_heartbeat):
-                            heartbeat_data, last_heartbeat = await StreamingService._send_heartbeat(
-                                project_uid, "streaming"
-                            )
-                            yield heartbeat_data
+                        if heartbeat_handler.should_send_heartbeat():
+                            yield heartbeat_handler.get_heartbeat_sse()
                         
                         # In chat mode, skip artifact parsing since we don't want file generation
                         if ischat:
@@ -440,6 +640,20 @@ class StreamingService:
                         
                         # Save conversation to appropriate phase based on mode
                         logger.info("✅ Generation done - finalizing")
+                        
+                        # Mark ai_generation as COMPLETED immediately when done event is received
+                        if not ischat and project_uid:
+                            logger.info(f"📍 Checkpoint: ai_generation -> COMPLETED (in streaming service)")
+                            try:
+                                await SessionService.update_checkpoint(
+                                    project_uid=project_uid,
+                                    checkpoint_name="ai_generation",
+                                    status=CheckpointStatus.COMPLETED,
+                                    job_type="generation"
+                                )
+                            except Exception as checkpoint_err:
+                                logger.error(f"❌ Failed to update ai_generation checkpoint: {checkpoint_err}")
+                        
                         if project_uid and ai_response_content.strip():
                             try:
                                 if ischat:
@@ -480,6 +694,18 @@ class StreamingService:
                         if ischat:
                             # Chat mode - no file generation, just send completion
                             logger.info("✅ Chat consultation complete - no files generated")
+                            
+                            # Mark session as completed since chat mode doesn't involve files/deployment
+                            if project_uid:
+                                try:
+                                    await SessionService.update_status(
+                                        project_uid=project_uid,
+                                        status=SessionStatus.COMPLETED
+                                    )
+                                    logger.info(f"✅ Session {project_uid} marked as COMPLETED (chat mode)")
+                                except Exception as status_err:
+                                    logger.error(f"❌ Failed to update session status: {status_err}")
+                            
                             final_completion_event = {
                                 "event": "completion",
                                 "data": {
@@ -499,6 +725,18 @@ class StreamingService:
                                 logger.info("✅ Generic response complete - no artifacts generated")
                                 # Add generic response to chat_mode_content for chat history
                                 chat_mode_content = ai_response_content.strip()
+                                
+                                # Mark session as completed since no files/deployment needed
+                                if project_uid:
+                                    try:
+                                        await SessionService.update_status(
+                                            project_uid=project_uid,
+                                            status=SessionStatus.COMPLETED
+                                        )
+                                        logger.info(f"✅ Session {project_uid} marked as COMPLETED (generic response)")
+                                    except Exception as status_err:
+                                        logger.error(f"❌ Failed to update session status: {status_err}")
+                                
                                 final_completion_event = {
                                     "event": "generic_completion",
                                     "data": {
@@ -516,25 +754,114 @@ class StreamingService:
                                 # Artifacts found - save files
                                 logger.info(f"✅ Final result parsed - found {len(final_result['artifact'])} files")
                                 
-                                # Save artifact files to project folder (not streamed)
+                                # Save artifact files to project folder with retry logic
                                 files_saved = 0
                                 if project_uid:
                                     logger.info(f"💾 Saving Artifacts for {project_uid}: {len(final_result['artifact'])} files")
-                                    project_path, saved_files = await StreamingService._save_artifact_files(final_result['artifact'], project_uid)
-                                    logger.info(f"💾 Saved artifacts to {project_path}")
-                                    files_saved = len(final_result['artifact'])
-                                else:   
+                                    
+                                    # Wrap file save with checkpoint retry logic
+                                    try:
+                                        project_path, saved_files = await execute_checkpoint_with_retry(
+                                            checkpoint_name="file_saved",
+                                            project_uid=project_uid,
+                                            job_type="generation",
+                                            operation_func=lambda: streaming_operations.file_save_operation(
+                                                final_result['artifact'], 
+                                                project_uid
+                                            )
+                                        )
+                                        
+                                        logger.info(f"💾 Saved {len(saved_files)} files to {project_path}")
+                                        files_saved = len(final_result['artifact'])
+                                        
+                                    except Exception as save_err:
+                                        logger.error(f"❌ File save failed after retries: {save_err}")
+                                        # Checkpoint status already updated by retry helper
+                                        project_path = None
+                                        saved_files = []
+                                else:
                                     logger.error(f"No project_uid provided for saving artifacts")
                                 
-                                # Send final completion event
-                                final_completion_event = parser.get_completion_event(project_uid, files_saved)
-                                final_completion_event["data"]["ischat"] = False
+                            
+                        # Trigger Git operations BEFORE sending completion event
+                        # If Git/deploy fails, we send error event instead of completion
+                        git_deployment_success = True
+                        git_error_message = None
                         
-                        yield f"data: {json.dumps(final_completion_event)}\n\n"
+                        if not ischat and project_path and project_uid and saved_files:
+                            logger.info(f"🔄 Starting Git operations for {project_uid}")
+                            try:
+                                base_dir = Path(STATIC_FILES_PATH) / project_uid
+                                copy_template_files(project_path)
+                                
+                                # Git commit with checkpoint retry logic
+                                try:
+                                    await execute_checkpoint_with_retry(
+                                        checkpoint_name="git_commit",
+                                        project_uid=project_uid,
+                                        job_type="generation",
+                                        operation_func=lambda: streaming_operations.git_commit_operation(
+                                            project_uid, 
+                                            base_dir, 
+                                            saved_files
+                                        )
+                                    )
+                                    logger.info(f"✅ Git commit completed for {project_uid}")
+                                except Exception as git_err:
+                                    logger.error(f"❌ Git commit failed after retries: {git_err}")
+                                    git_deployment_success = False
+                                    git_error_message = f"Git commit failed: {str(git_err)}"
+                                    raise  # Re-raise to trigger outer exception handler
+                                
+                                # Push code to GitHub
+                                try:
+                                    await streaming_operations.github_push_with_checkpoint(
+                                        project_uid, 
+                                        project_path, 
+                                        saved_files
+                                    )
+                                    logger.info(f"✅ GitHub push completed for {project_uid}")
+                                except Exception as push_err:
+                                    logger.error(f"❌ GitHub push failed: {push_err}")
+                                    git_deployment_success = False
+                                    git_error_message = f"GitHub push failed: {str(push_err)}"
+                                    raise  # Re-raise to trigger outer exception handler
+                                
+                            except Exception as git_err:
+                                logger.error(f"❌ Git/GitHub operations failed for {project_uid}: {git_err}", exc_info=True)
+                                git_deployment_success = False
+                                if not git_error_message:
+                                    git_error_message = f"Git/GitHub operations failed: {str(git_err)}"
+                        
+                        # Send completion or error event based on Git/deploy success
+                        if git_deployment_success:
+                            # Send final completion event
+                            final_completion_event = parser.get_completion_event(project_uid, files_saved)
+                            final_completion_event["data"]["ischat"] = False
+                            yield f"data: {json.dumps(final_completion_event)}\n\n"
+                        else:
+                            # Send error event for Git/deploy failure
+                            error_event = {
+                                "event": "error",
+                                "data": {
+                                    "message_id": getattr(parser, 'message_id', 'unknown'),
+                                    "content": git_error_message or "Git/GitHub deployment failed after retries",
+                                    "is_done": True,
+                                    "error": True,
+                                    "ischat": ischat,
+                                    "project_uid": project_uid
+                                }
+                            }
+                            yield f"data: {json.dumps(error_event)}\n\n"
+                        
                         break
                     
                     elif event["type"] == "error":
                         logger.error(f"❌ Generation error: {event}")
+                        
+                        # Note: Worker's error event handler will update session status to FAILED
+                        # This avoids duplicate status updates and race conditions
+                        
                         error_event = {
                             "event": "error",
                             "data": {
@@ -552,11 +879,8 @@ class StreamingService:
                         
                 except asyncio.TimeoutError as e:
                     # Send heartbeat during idle periods to keep connection alive
-                    if StreamingService._should_send_heartbeat(last_heartbeat):
-                        heartbeat_data, last_heartbeat = await StreamingService._send_heartbeat(
-                            project_uid, "Timeout-processing"
-                        )
-                        yield heartbeat_data
+                    if heartbeat_handler.should_send_heartbeat():
+                        yield heartbeat_handler.get_heartbeat_sse()
                     
                     # Check if generation task is complete
                     if generation_task.done():
@@ -568,20 +892,13 @@ class StreamingService:
             
             await generation_task
             logger.info("✅ Generation task fully awaited")
-            if project_path and project_uid:
-                logger.info(f"🔚 Generation finished with project path updating GIT: {project_path}")
-                # Future-proof: Non-blocking Git integration (background task)
-                logger.info(f"🔄 Starting background Git operations for {project_uid}")
-                base_dir = Path(STATIC_FILES_PATH) / project_uid
-                #todo put the static project files in generated project/website
-                copy_template_files(project_path)
-                
-                await StreamingService._git_integration_async(project_uid, base_dir, saved_files)
-                
-                logger.info(f"🔄 Background Git operations started for {project_uid}")
 
         except Exception as e:
             logger.error(f"💥 Stream generation failed: {e}")
+            
+            # Note: Worker's error event handler will update session status to FAILED
+            # This avoids duplicate status updates and race conditions
+            
             error_event = {
                 "event": "error",
                 "data": {
@@ -621,6 +938,9 @@ class StreamingService:
                         user_id=user_id
                     )
                     
+                    # Initialize database session first
+                    db_session = db if db else next(get_db())
+                    
                     # Generate or update project summary
                     summary_prompt = get_project_summary_prompt(prompt, existing_summary if existing_summary else None)
                     model_manager = ModelManager()
@@ -658,15 +978,12 @@ class StreamingService:
                             logger.info(f"💾 Saved project summary to database for {project_uid}")
                         else:
                             logger.warning(f"⚠️ Project not found for saving summary: {project_uid}")
-                        
-                        if not db:  # Only close if we created it
-                            db_session.close()
                     except Exception as db_error:
                         logger.error(f"❌ Failed to save project summary to database: {db_error}")
-                        if db_session:
+                        try:
                             db_session.rollback()
-                            if not db:  # Only close if we created it
-                                db_session.close()
+                        except:
+                            logger.error("❌ Failed to rollback database session after summary save error")
                     
                 except Exception as summary_error:
                     logger.error(f"❌ Project summary generation failed: {summary_error}")
@@ -705,27 +1022,18 @@ class StreamingService:
                 # Show preview event before deployment starts
                 yield f"data: {json.dumps(parser.get_preview_event(project_uid, files_saved))}\n\n"
 
-                # Save final done event with project path
+                # Deploy to Vercel with checkpoint tracking
                 logger.info(f"Deploying project {project_uid} from {project_path}")
-
-                vercel_result = verceldeployer.deploy(
-                            project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
-                            repo_path=project_path,
-                            target="preview",  # Use the custom or standard target
-                            framework="nextjs",
-                            root_directory="client",
-                            wait_for_completion=True
-                        )
-                # TOD deploy backend when available to FLY
-                    # result = deployer.deploy(
-                    #         project_path=project_path,
-                    #         app_name=project_uid,
-                    #         environment='preview'
-                    #     )
-                    #FLY CONFIG
-                    # if result and result['success']:
-                    #     logger.info(f"✅ Deployment successful for {project_uid}")
-                    #     app_url = copy.deepcopy(result['urls']['app_url'])
+                
+                try:
+                    vercel_result = await streaming_operations.vercel_deployment_operation(
+                        project_uid=project_uid,
+                        project_path=project_path
+                    )
+                    logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
+                except Exception as deploy_err:
+                    logger.error(f"❌ Deployment failed for {project_uid}: {deploy_err}")
+                    vercel_result = None
 
                 logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
                 if vercel_result and vercel_result['status'] == 'READY':
@@ -734,6 +1042,9 @@ class StreamingService:
                     domains = vercel_result.get('domains', [])
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
                     logger.info(f"✅ Preview URL for {project_uid}: {app_url}")
+                    
+                    # Session status is updated to COMPLETED in generation_worker.py when "done" event is received
+                    # Deployment checkpoint is handled in vercel_deployment_operation()
 
                     # Clear LangChain memory after successful deployment
                     try:
@@ -753,6 +1064,9 @@ class StreamingService:
                 else:
                     logger.error(f"❌ Vercel deployment failed for {project_uid}: {vercel_result}")
                     
+                    # Note: Session status will be updated to FAILED by generation_worker.py
+                    # when it receives the deployment_failed event. This avoids race conditions.
+                    
                     # Use build errors that are already included in vercel_result by wait_for_deployment
                     error_logs = vercel_result.get("build_errors") if vercel_result else None
                     
@@ -765,18 +1079,25 @@ class StreamingService:
                     failure_event = {
                         "event": "deployment_failed", 
                         "data": {
-                            "error_logs": error_logs
+                            "error_logs": error_logs,
+                            "is_done": True,  # Signal frontend to clear stream lock
+                            "project_uid": project_uid
                         }
                     }
                     yield f"data: {json.dumps(failure_event)}\n\n"
             else:
                 logger.error(f"❌ Deployment failed: No project Path for {project_uid}")
                 
+                # Note: Session status will be updated to FAILED by generation_worker.py
+                # when it receives the deployment_failed event
+                
                 # Send generic failure event for missing project path
                 failure_event = {
                     "event": "deployment_failed",
                     "data": {
-                        "error_logs": "deployment_failed - no error logs available"
+                        "error_logs": "Deployment failed: No project path available",
+                        "is_done": True,  # Signal frontend to clear stream lock
+                        "project_uid": project_uid
                     }
                 }
                 yield f"data: {json.dumps(failure_event)}\n\n"
@@ -863,132 +1184,6 @@ class StreamingService:
         except Exception as e:
             logger.error(f"❌ Background screenshot process failed for project {project_uid}: {e}")
     
-    @staticmethod
-    async def _save_artifact_files(files: dict, project_uid: str):
-        """Save fullstack application files with proper directory structure"""
-        try:
-            base_dir = Path(STATIC_FILES_PATH) / project_uid
-            base_dir.mkdir(parents=True, exist_ok=True)
-
-            files_dir_public = base_dir / "files" / "public" / "images"
-            files_dir_public.mkdir(parents=True, exist_ok=True)
-
-            files_dir_private = base_dir / "files" / "private" / "images"
-            files_dir_private.mkdir(parents=True, exist_ok=True)
-
-            if base_dir is None or not base_dir.exists():
-                logger.error(f"Invalid base directory for saving files: {base_dir}")
-            
-            saved_files = []
-            
-            logger.info(f"💾 Saving {len(files)} files for project {project_uid}")
-            
-            for relative_path, content in files.items():
-                if not content or not relative_path:
-                    logger.warning(f"Skipping empty file: {relative_path}")
-                    continue
-                    
-                # Create full file path
-                file_path = base_dir / relative_path
-                
-                # Create parent directories
-                file_path.parent.mkdir(parents=True, exist_ok=True)
-                
-                # Write file content
-                file_path.write_text(content, encoding="utf-8")
-                saved_files.append(relative_path)
-                logger.info(f"✅ Saved: {relative_path}")
-            
-            if saved_files:
-                # Create a simple manifest
-                manifest = {
-                    "project_uid": project_uid,
-                    "type": "fullstack",
-                    "files": saved_files,
-                    "structure": {
-                        "client": [f for f in saved_files if f.startswith('client/')],
-                        "server": [f for f in saved_files if f.startswith('server/')],
-                        "root": [f for f in saved_files if '/' not in f]
-                    },
-                    "file_count": len(saved_files)
-                }
-                
-                manifest_path = base_dir / "project.json"
-                manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-                
-                logger.info(f"🎉 Project created: {base_dir}")
-                
-            else:
-                logger.error(f"❌ No files saved for project {project_uid}")
-                logger.warning("No files were saved")
-            
-            if base_dir is None or not base_dir.exists():
-                logger.error(f"Invalid base directory after saving files: {base_dir}")
-            return base_dir , saved_files
-        except Exception as e:
-            logger.error(f"Failed to save files: {e}")
-            raise e
-
-    @staticmethod
-    async def _git_integration_async(project_uid: str, project_path: Path, saved_files: List[str]):
-        """Non-blocking Git integration for project version control"""
-        try:
-            logger.info(f"🚀 Git integration started for project {project_uid}")
-            
-            # Initialize repository if needed
-            init_result = await git_service.init_project_repo_async(project_uid, project_path)
-            
-            if not init_result['success']:
-                logger.warning(f"⚠️ Git init failed for {project_uid}: {init_result.get('error')}")
-                return
-            
-            # Commit changes
-            commit_result = await git_service.commit_and_push_async(
-                project_uid, 
-                saved_files, 
-                f"VibeBuilder auto-save: {len(saved_files)} files updated"
-            )
-            
-            if commit_result['success']:
-                commit_hash = commit_result.get('commit_hash', 'unknown')
-                logger.info(f"✅ Git commit successful for {project_uid}: {commit_hash[:8] if commit_hash else 'no-changes'}")
-                
-                # GitHub integration (non-blocking background)
-                logger.info(f"🌐 Starting GitHub integration for {project_uid}")
-                
-                await StreamingService._github_integration_async(project_uid, project_path, saved_files)
-                
-            else:
-                logger.error(f"❌ Git commit failed for {project_uid}: {commit_result.get('error')}")
-                
-        except Exception as e:
-            logger.error(f"❌ Git integration error for {project_uid}: {e}")
-
-    @staticmethod
-    async def _github_integration_async(project_uid: str, project_path: Path, saved_files: List[str]):
-        """Non-blocking GitHub integration (runs after Git commit)"""
-        try:
-            logger.info(f"🌐 GitHub integration started for project {project_uid}")
-            
-            # Create GitHub repo and push
-            github_result = await git_service.create_github_repo_and_push_async(
-                project_uid, 
-                project_path,
-                f"VibeBuilder project: {project_uid} - {len(saved_files)} files"
-            )
-            
-            if github_result['success']:
-                logger.info(f"✅ GitHub integration successful for {project_uid}: {github_result['repo_url']}")
-                
-                # Trigger database setup after successful GitHub repo creation
-                ##asyncio.create_task(project_database_service.setup_after_github_creation(project_uid))
-            else:
-                logger.warning(f"⚠️ GitHub integration failed for {project_uid}: {github_result.get('error')}")
-                
-        except Exception as e:
-            logger.error(f"❌ GitHub integration error for {project_uid}: {e}")
-
-
     @staticmethod
     async def get_conversation_history(memory_key: str, project_uid: str = None) -> dict:
         """Get conversation history from LangChain memory"""

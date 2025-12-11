@@ -2,6 +2,7 @@ from fastapi import APIRouter
 from app.core.config import settings
 import httpx
 import os
+from app.core.redis_client import RedisClient
 
 router = APIRouter(tags=["Health"])
 
@@ -89,5 +90,26 @@ async def detailed_health_check():
             "status": "error",
             "error": str(e)
         }
+    
+    # Redis health
+    try:
+        redis_client = RedisClient()
+        redis_health = await redis_client.check_health()
+        
+        health_data["checks"]["redis"] = {
+            "status": redis_health.get("status", "unknown"),
+            "circuit_breaker": redis_health.get("circuit_breaker_state", "unknown"),
+            "failure_count": redis_health.get("circuit_breaker_failures", 0)
+        }
+        
+        if redis_health.get("status") != "healthy":
+            health_data["status"] = "degraded"
+            
+    except Exception as e:
+        health_data["checks"]["redis"] = {
+            "status": "error",
+            "error": str(e)
+        }
+        health_data["status"] = "degraded"
     
     return health_data
