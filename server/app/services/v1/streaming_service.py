@@ -858,6 +858,10 @@ class StreamingService:
                     
                     elif event["type"] == "error":
                         logger.error(f"❌ Generation error: {event}")
+                        
+                        # Note: Worker's error event handler will update session status to FAILED
+                        # This avoids duplicate status updates and race conditions
+                        
                         error_event = {
                             "event": "error",
                             "data": {
@@ -891,6 +895,10 @@ class StreamingService:
 
         except Exception as e:
             logger.error(f"💥 Stream generation failed: {e}")
+            
+            # Note: Worker's error event handler will update session status to FAILED
+            # This avoids duplicate status updates and race conditions
+            
             error_event = {
                 "event": "error",
                 "data": {
@@ -1056,6 +1064,9 @@ class StreamingService:
                 else:
                     logger.error(f"❌ Vercel deployment failed for {project_uid}: {vercel_result}")
                     
+                    # Note: Session status will be updated to FAILED by generation_worker.py
+                    # when it receives the deployment_failed event. This avoids race conditions.
+                    
                     # Use build errors that are already included in vercel_result by wait_for_deployment
                     error_logs = vercel_result.get("build_errors") if vercel_result else None
                     
@@ -1068,18 +1079,25 @@ class StreamingService:
                     failure_event = {
                         "event": "deployment_failed", 
                         "data": {
-                            "error_logs": error_logs
+                            "error_logs": error_logs,
+                            "is_done": True,  # Signal frontend to clear stream lock
+                            "project_uid": project_uid
                         }
                     }
                     yield f"data: {json.dumps(failure_event)}\n\n"
             else:
                 logger.error(f"❌ Deployment failed: No project Path for {project_uid}")
                 
+                # Note: Session status will be updated to FAILED by generation_worker.py
+                # when it receives the deployment_failed event
+                
                 # Send generic failure event for missing project path
                 failure_event = {
                     "event": "deployment_failed",
                     "data": {
-                        "error_logs": "deployment_failed - no error logs available"
+                        "error_logs": "Deployment failed: No project path available",
+                        "is_done": True,  # Signal frontend to clear stream lock
+                        "project_uid": project_uid
                     }
                 }
                 yield f"data: {json.dumps(failure_event)}\n\n"
