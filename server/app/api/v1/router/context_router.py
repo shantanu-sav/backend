@@ -155,35 +155,48 @@ async def generate_website_context(
         
         # Create session and enqueue job only if needed
         if should_enqueue_job:
-            # Enqueue background job to context queue
-            arq_pool = await get_arq_pool()
-            job = await arq_pool.enqueue_job(
-                'context_generation_task',
-                project_uid=project_uid,
-                prompt=request.prompt.strip(),
-                user_id=user_id,
-                project_id=project.id,
-                workspace_id=workspace_id,
-                isqa=isqa,
-                questions=questions,
-                _queue_name="arq:context"  # Route to context worker queue
-            )
-            logger.info(f"✅ Enqueued context job {job.job_id} for {project_uid}")
-            
-            # Create session with job_id for tracking
+            # CRITICAL: Create session FIRST with QUEUED status (BEFORE enqueuing job)
+            # This prevents race condition where user refreshes immediately after request
+            # and status API returns "not_started" (because session doesn't exist yet)
+            # which makes UI think no job is running and allows duplicate requests
             session_create = SessionCreate(
                 project_uid=project_uid,  # Store actual project_uid
                 user_id=user_id,
                 workspace_id=workspace_id,
                 prompt=request.prompt.strip() if not isqa else "QA Session",
                 is_chat=False,
-                session_id=session_id  # Use custom session_id for Redis key
+                session_id=session_id,  # Use custom session_id for Redis key
+                current_phase="context_generation",
+                current_step="web_search"
             )
-            await SessionService.create_session(session_create, job_id=job.job_id)
+            await SessionService.create_session(session_create, job_id=None)  # Creates with QUEUED status
             
-            # Immediately set status to PROCESSING to avoid "not_started" race condition
-            await SessionService.update_status(session_id, SessionStatus.PROCESSING)
-            logger.info(f"✅ Session status set to PROCESSING for {session_id}")
+            action = "Creating" if not existing_session else "Resetting"
+            logger.info(f"✅ {action} session for {session_id} with status QUEUED (visible to status API)")
+            
+            # THEN enqueue background job to context queue with error handling
+            try:
+                arq_pool = await get_arq_pool()
+                job = await arq_pool.enqueue_job(
+                    'context_generation_task',
+                    project_uid=project_uid,
+                    prompt=request.prompt.strip(),
+                    user_id=user_id,
+                    project_id=project.id,
+                    workspace_id=workspace_id,
+                    isqa=isqa,
+                    questions=questions,
+                    _queue_name="arq:context"  # Route to context worker queue
+                )
+                logger.info(f"✅ Enqueued context job {job.job_id} for {project_uid}")
+                
+                # Update session with job_id for tracking
+                await SessionService.update_session_job_id(session_id, job.job_id)
+            except Exception as enqueue_error:
+                logger.error(f"❌ Failed to enqueue context job for {project_uid}: {enqueue_error}", exc_info=True)
+                # Set status to FAILED if job enqueuing fails
+                await SessionService.update_status(session_id, SessionStatus.FAILED, error=f"Failed to enqueue job: {str(enqueue_error)}")
+                raise AppException(500, f"Failed to enqueue context generation job: {str(enqueue_error)}", "JOB_ENQUEUE_FAILED")
         
         # Return streaming response (will replay from last_event_id if provided)
         return StreamingResponse(

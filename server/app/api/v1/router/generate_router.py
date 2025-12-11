@@ -197,16 +197,16 @@ async def generate_website_stream(
         # PRIORITY 2: Check session status before considering last_event_id
         elif existing_session.status in [SessionStatus.PROCESSING, SessionStatus.QUEUED]:
             # DUPLICATE REQUEST DETECTION:
-            # If session is active AND no last_event_id provided = duplicate concurrent request
-            # If last_event_id provided = legitimate reconnection attempt
+            # If session is active AND no last_event_id provided = duplicate concurrent request (REJECT)
+            # If last_event_id provided = legitimate reconnection attempt (ALLOW)
             if last_event_id:
                 # Reconnecting to existing stream - allow streaming
                 should_enqueue_job = False
                 logger.info(f"♻️ Client reconnecting to active session (status={existing_session.status}, last_event_id={last_event_id})")
             else:
-                # Now allow the new request to proceed
-                should_enqueue_job = True
-                logger.info(f"✅ Session cleared, proceeding with new request")
+                # Active job already running - reject duplicate request
+                logger.warning(f"🚫 Duplicate request rejected: job already {existing_session.status.value} for {project_uid}")
+                raise AppException(409, f"Generation already {existing_session.status.value}. Please wait for completion or reconnect to existing stream.", "JOB_IN_PROGRESS")
             
         elif existing_session.status == SessionStatus.COMPLETED:
             # Completed session
@@ -304,36 +304,47 @@ async def generate_website_stream(
                 # Add other necessary fields
             }
             
-            # Create session FIRST (before job) to avoid race condition
-            # Otherwise worker may start and streaming may try to read non-existent session
+            # CRITICAL: Create session FIRST with QUEUED status (BEFORE enqueuing job)
+            # This prevents race condition where user refreshes immediately after request
+            # and status API returns "not_started" (because session doesn't exist yet)
+            # which makes UI think no job is running and allows duplicate requests
             session_create = SessionCreate(
                 project_uid=project_uid,
                 user_id=user_id,
                 workspace_id=workspace_id,
                 prompt=request.prompt.strip(),
-                is_chat=isChat
-            )
-            await SessionService.create_session(session_create, job_id=None)  # job_id updated after enqueue
-            action = "Creating" if not existing_session else "Resetting"
-            logger.info(f"✅ {action} session for {project_uid}")
-            
-            job = await arq_pool.enqueue_job(
-                'generate_website_task',
-                project_uid=project_uid,
-                prompt=request.prompt.strip(),
-                user_id=user_id,
-                model=request.model.lower(),
-                project=project_dict,
-                workspace_id=workspace_id,
                 is_chat=isChat,
-                selected_element=request.selected_element,
-                files=files,
-                errors=request.errors
+                current_phase="website_generation",
+                current_step="ai_generation"
             )
-            logger.info(f"✅ Enqueued job {job.job_id} for project {project_uid}")
+            await SessionService.create_session(session_create, job_id=None)  # Creates with QUEUED status
             
-            # Update session with job_id for tracking
-            await SessionService.update_session_job_id(project_uid, job.job_id)
+            action = "Creating" if not existing_session else "Resetting"
+            logger.info(f"✅ {action} session for {project_uid} with status QUEUED (visible to status API)")
+            
+            try:
+                job = await arq_pool.enqueue_job(
+                    'generate_website_task',
+                    project_uid=project_uid,
+                    prompt=request.prompt.strip(),
+                    user_id=user_id,
+                    model=request.model.lower(),
+                    project=project_dict,
+                    workspace_id=workspace_id,
+                    is_chat=isChat,
+                    selected_element=request.selected_element,
+                    files=files,
+                    errors=request.errors
+                )
+                logger.info(f"✅ Enqueued job {job.job_id} for project {project_uid}")
+                
+                # Update session with job_id for tracking
+                await SessionService.update_session_job_id(project_uid, job.job_id)
+            except Exception as enqueue_error:
+                logger.error(f"❌ Failed to enqueue job for {project_uid}: {enqueue_error}", exc_info=True)
+                # Set status to FAILED if job enqueuing fails
+                await SessionService.update_status(project_uid, SessionStatus.FAILED, error=f"Failed to enqueue job: {str(enqueue_error)}")
+                raise AppException(500, f"Failed to enqueue generation job: {str(enqueue_error)}", "JOB_ENQUEUE_FAILED")
         elif is_resuming:
             # Resuming active generation - preserve existing session
             logger.info(f"♻️ Resuming active generation (status={existing_session.status}, last_event_id={existing_session.last_event_id})")
@@ -494,7 +505,7 @@ async def get_project_status(
             current_phase = current_step = None
             last_completed_phase = last_completed_step = None
             
-            for phase, steps_map in [("context_generation", ["web_search", "scraping", "ai_questions"]),
+            for phase, steps_map in [("context_generation", ["web_search", "scraping", "questions"]),
                                       ("website_generation", ["ai_generation", "file_saved", "git_commit", "deployment"])]:
                 phase_data = checkpoints.get(phase, {})
                 for step in steps_map:
@@ -514,6 +525,22 @@ async def get_project_status(
             # If no processing step, use last completed
             if not current_phase:
                 current_phase, current_step = last_completed_phase, last_completed_step
+            
+            # If still no phase (QUEUED/PROCESSING with no checkpoints yet), use session's stored phase
+            if not current_phase and session_data.status in [SessionStatus.QUEUED, SessionStatus.PROCESSING]:
+                # Use explicitly stored phase from session (more reliable than key format inference)
+                if session_data.current_phase:
+                    current_phase = session_data.current_phase
+                    # Set default first step based on phase
+                    if current_phase == "context_generation":
+                        current_step = "web_search"
+                    elif current_phase == "website_generation":
+                        current_step = "ai_generation"
+                else:
+                    # ERROR: current_phase should ALWAYS be set when session is created
+                    # If it's missing, something is broken with session creation
+                    logger.error(f"❌ CRITICAL: Session {session_id} missing current_phase field!")
+                    raise AppException(500, "Session data incomplete - missing phase information", "SESSION_DATA_ERROR")
             
             return {
                 "project_uid": project_uid,
@@ -569,13 +596,52 @@ async def get_project_status(
             raise AppException(500, f"Database error querying jobs: {str(db_error)}", "DATABASE_ERROR")
         
         if not jobs:
-            # No completed jobs - return "not started"
+            # No completed jobs - check deployment status to determine if project is deployed
+            from app.models.deployment import Deployment, DeploymentStatus
+            
+            try:
+                deployment = db.query(Deployment).filter(
+                    Deployment.project_id == project.id,
+                    Deployment.status == DeploymentStatus.DEPLOYED
+                ).first()
+                
+                if deployment:
+                    # Project is deployed - assume all steps completed
+                    logger.info(f"✅ No jobs found but deployment exists for {project_uid} - returning completed status")
+                    return {
+                        "project_uid": project_uid,
+                        "status": "completed",
+                        "progress": 100,
+                        "current_phase": "website_generation",
+                        "current_step": "deployment",
+                        "checkpoints": {
+                            "context_generation": {
+                                "web_search": {"status": "completed"},
+                                "scraping": {"status": "completed"},
+                                "ai_questions": {"status": "completed"}
+                            },
+                            "website_generation": {
+                                "ai_generation": {"status": "completed"},
+                                "file_saved": {"status": "completed"},
+                                "git_commit": {"status": "completed"},
+                                "deployment": {"status": "completed"}
+                            }
+                        },
+                        "last_event_id": None,
+                        "error": None,
+                        "prompt": None
+                    }
+            except Exception as deploy_error:
+                logger.warning(f"⚠️ Error checking deployment: {deploy_error}")
+            
+            # No jobs and no deployment - return "not started" with default phase
+            logger.info(f"📭 No jobs or deployment found for {project_uid} - returning not_started")
             return {
                 "project_uid": project_uid,
                 "status": "not_started",
                 "progress": 0,
-                "current_phase": None,
-                "current_step": None,
+                "current_phase": "context_generation",  # Default starting phase
+                "current_step": "web_search",  # Default starting step
                 "checkpoints": {
                     "context_generation": {} if job_type in [None, "context"] else {},
                     "website_generation": {} if job_type in [None, "generation"] else {}
@@ -615,13 +681,48 @@ async def get_project_status(
             if job.job_status == "failed":
                 overall_status = "failed"
         
+        # CRITICAL: Check deployment status to verify if project is fully deployed
+        # Even if jobs show incomplete checkpoints, deployment indicates completion
+        from app.models.deployment import Deployment, DeploymentStatus
+        
+        try:
+            deployment = db.query(Deployment).filter(
+                Deployment.project_id == project.id,
+                Deployment.status == DeploymentStatus.DEPLOYED
+            ).first()
+            
+            if deployment:
+                # Deployment exists - override with completed status
+                logger.info(f"✅ Deployment found for {project_uid} - marking as completed")
+                overall_status = "completed"
+                current_phase = "website_generation"
+                current_step = "deployment"
+                
+                # Ensure deployment checkpoint is marked as completed
+                if "website_generation" not in checkpoints:
+                    checkpoints["website_generation"] = {}
+                checkpoints["website_generation"]["deployment"] = {
+                    "status": "completed",
+                    "timestamp": deployment.created_at.isoformat() if hasattr(deployment, 'created_at') else None
+                }
+            else:
+                # No deployment → check what job history shows
+                if not current_phase:
+                    # No phase from job history → default to context_generation
+                    logger.info(f"📋 No deployment, no phase from jobs, defaulting to context_generation for {project_uid}")
+                    current_phase = "context_generation"
+                    current_step = "questions"
+        except Exception as deploy_check_error:
+            logger.warning(f"⚠️ Error checking deployment during job history lookup: {deploy_check_error}")
+        
         # Safe access to job data
         prompt_value = None
         error_message = None
         try:
             if jobs and jobs[0].input_data and isinstance(jobs[0].input_data, dict):
                 prompt_value = jobs[0].input_data.get("prompt")
-            if jobs and jobs[0].job_status == "failed":
+            if jobs and jobs[0].job_status == "failed" and overall_status != "completed":
+                # Only use job error if not overridden by deployment
                 error_message = jobs[0].error_message
         except (KeyError, AttributeError, IndexError) as e:
             logger.warning(f"⚠️ Error accessing job data: {e}")
