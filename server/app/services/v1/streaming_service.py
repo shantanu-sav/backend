@@ -44,7 +44,7 @@ from app.schemas.v1.third_party import ThirdPartyDetectionResult
 from app.models.project import Project
 from app.models.files_upload import FileUpload
 from app.models.deployment import Deployment, DeploymentStatus
-from app.schemas.v1.session import CheckpointStatus
+from app.schemas.v1.session import CheckpointStatus, SessionStatus
 # Import database service
 from app.services.v1.project_database_service import project_database_service
 
@@ -758,6 +758,18 @@ class StreamingService:
                         if ischat:
                             # Chat mode - no file generation, just send completion
                             logger.info("✅ Chat consultation complete - no files generated")
+                            
+                            # Mark session as completed since chat mode doesn't involve files/deployment
+                            if project_uid:
+                                try:
+                                    await SessionService.update_status(
+                                        project_uid=project_uid,
+                                        status=SessionStatus.COMPLETED
+                                    )
+                                    logger.info(f"✅ Session {project_uid} marked as COMPLETED (chat mode)")
+                                except Exception as status_err:
+                                    logger.error(f"❌ Failed to update session status: {status_err}")
+                            
                             final_completion_event = {
                                 "event": "completion",
                                 "data": {
@@ -777,6 +789,18 @@ class StreamingService:
                                 logger.info("✅ Generic response complete - no artifacts generated")
                                 # Add generic response to chat_mode_content for chat history
                                 chat_mode_content = ai_response_content.strip()
+                                
+                                # Mark session as completed since no files/deployment needed
+                                if project_uid:
+                                    try:
+                                        await SessionService.update_status(
+                                            project_uid=project_uid,
+                                            status=SessionStatus.COMPLETED
+                                        )
+                                        logger.info(f"✅ Session {project_uid} marked as COMPLETED (generic response)")
+                                    except Exception as status_err:
+                                        logger.error(f"❌ Failed to update session status: {status_err}")
+                                
                                 final_completion_event = {
                                     "event": "generic_completion",
                                     "data": {
@@ -898,6 +922,10 @@ class StreamingService:
                     
                     elif event["type"] == "error":
                         logger.error(f"❌ Generation error: {event}")
+                        
+                        # Note: Worker's error event handler will update session status to FAILED
+                        # This avoids duplicate status updates and race conditions
+                        
                         error_event = {
                             "event": "error",
                             "data": {
@@ -931,6 +959,10 @@ class StreamingService:
 
         except Exception as e:
             logger.error(f"💥 Stream generation failed: {e}")
+            
+            # Note: Worker's error event handler will update session status to FAILED
+            # This avoids duplicate status updates and race conditions
+            
             error_event = {
                 "event": "error",
                 "data": {
@@ -1096,6 +1128,9 @@ class StreamingService:
                 else:
                     logger.error(f"❌ Vercel deployment failed for {project_uid}: {vercel_result}")
                     
+                    # Note: Session status will be updated to FAILED by generation_worker.py
+                    # when it receives the deployment_failed event. This avoids race conditions.
+                    
                     # Use build errors that are already included in vercel_result by wait_for_deployment
                     error_logs = vercel_result.get("build_errors") if vercel_result else None
                     
@@ -1108,18 +1143,25 @@ class StreamingService:
                     failure_event = {
                         "event": "deployment_failed", 
                         "data": {
-                            "error_logs": error_logs
+                            "error_logs": error_logs,
+                            "is_done": True,  # Signal frontend to clear stream lock
+                            "project_uid": project_uid
                         }
                     }
                     yield f"data: {json.dumps(failure_event)}\n\n"
             else:
                 logger.error(f"❌ Deployment failed: No project Path for {project_uid}")
                 
+                # Note: Session status will be updated to FAILED by generation_worker.py
+                # when it receives the deployment_failed event
+                
                 # Send generic failure event for missing project path
                 failure_event = {
                     "event": "deployment_failed",
                     "data": {
-                        "error_logs": "deployment_failed - no error logs available"
+                        "error_logs": "Deployment failed: No project path available",
+                        "is_done": True,  # Signal frontend to clear stream lock
+                        "project_uid": project_uid
                     }
                 }
                 yield f"data: {json.dumps(failure_event)}\n\n"

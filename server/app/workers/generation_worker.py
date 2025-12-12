@@ -127,6 +127,7 @@ async def generate_website_task(
     files_count = 0  # Track number of files saved
     job_id = None  # Track job ID for database
     db_job = None  # Database session for job tracking
+    deployment_failed = False  # Track if deployment failed
     
     # Use prefixed session_id for stream (matches context pattern)
     session_id = f"generation_{project_uid}"
@@ -352,25 +353,60 @@ async def generate_website_task(
                 if event_data["type"] == "done" and project_generated and not is_chat:
                     logger.info(f"🏁 Stream done for {project_uid}")
                     
-                    # Update session status to COMPLETED
+                    # Update session status based on whether deployment failed
                     try:
-                        await SessionService.update_status(project_uid, SessionStatus.COMPLETED)
-                        await SessionService.update_progress(project_uid, 100, 0, "final")
-                        logger.info(f"✅ Session {project_uid} status updated to COMPLETED")
+                        if deployment_failed:
+                            # Deployment failed - set status to FAILED
+                            await SessionService.update_status(
+                                project_uid, 
+                                SessionStatus.FAILED,
+                                error="Deployment failed - see error logs"
+                            )
+                            await SessionService.update_progress(project_uid, 100, 0, "final")
+                            logger.info(f"❌ Session {project_uid} status updated to FAILED (deployment failed)")
+                        else:
+                            # No failures - mark as COMPLETED
+                            await SessionService.update_status(project_uid, SessionStatus.COMPLETED)
+                            await SessionService.update_progress(project_uid, 100, 0, "final")
+                            logger.info(f"✅ Session {project_uid} status updated to COMPLETED")
                     except Exception as status_err:
                         logger.error(f"❌ Failed to update session status: {status_err}")
                     
-                    # Deployment checkpoint is handled in vercel_deployment_operation()
-                    # Complete job checkpoints
+                    # Complete job checkpoints (only mark deployment as complete if it didn't fail)
                     if job_id and db_job:
                         try:
                             JobService.complete_checkpoint(db_job, job_id, "file_saved")
                             JobService.start_checkpoint(db_job, job_id, "git_commit")
                             JobService.complete_checkpoint(db_job, job_id, "git_commit")
                             JobService.start_checkpoint(db_job, job_id, "deployment")
-                            JobService.complete_checkpoint(db_job, job_id, "deployment")
+                            
+                            # Only complete deployment checkpoint if it didn't fail
+                            if not deployment_failed:
+                                JobService.complete_checkpoint(db_job, job_id, "deployment")
+                                logger.info(f"✅ All checkpoints completed for job {job_id}")
+                            else:
+                                logger.info(f"⚠️  Deployment checkpoint not completed (failed) for job {job_id}")
                         except Exception as e:
                             logger.warning(f"⚠️  Failed to update checkpoints: {e}")
+                
+                # Handle deployment_failed event (Vercel/deployment failures)
+                if event_data["type"] == "deployment_failed" and not is_chat:
+                    error_logs = event_data.get("data", {}).get("error_logs", "Unknown deployment error")
+                    logger.error(f"❌ Deployment failed event received for {project_uid}: {error_logs}")
+                    
+                    # Set flag to prevent "done" handler from marking as COMPLETED
+                    deployment_failed = True
+                    
+                    # Mark deployment checkpoint as failed
+                    if job_id and db_job:
+                        try:
+                            JobService.fail_checkpoint(db_job, job_id, "deployment", error_logs)
+                            logger.info(f"❌ Deployment checkpoint marked as failed for job {job_id}")
+                        except Exception as job_err:
+                            logger.warning(f"⚠️  Failed to update deployment checkpoint: {job_err}")
+                    
+                    # Note: Session status will be set to FAILED in "done" handler
+                    # This avoids race condition and ensures single source of truth
                 
                 # Handle error event (Git/deploy failures after retries)
                 if event_data["type"] == "error" and not is_chat:

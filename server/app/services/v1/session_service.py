@@ -63,6 +63,8 @@ class SessionService:
             "progress": "0",
             "token_count": "0",
             "error": "",
+            "current_phase": session_data.current_phase or "",
+            "current_step": session_data.current_step or "",
             "metadata": json.dumps({
                 "prompt": session_data.prompt,  # Store FULL prompt (not truncated)
                 "is_chat": session_data.is_chat
@@ -86,6 +88,8 @@ class SessionService:
             last_event_id="0-0",
             progress=0,
             token_count=0,
+            current_phase=session_data.current_phase,
+            current_step=session_data.current_step,
             metadata={"prompt": session_data.prompt, "is_chat": session_data.is_chat}  # Store FULL prompt
         )
     
@@ -126,6 +130,8 @@ class SessionService:
             progress=int(session_dict.get("progress", 0)),
             token_count=int(session_dict.get("token_count", 0)),
             error=session_dict.get("error") or None,
+            current_phase=session_dict.get("current_phase") or None,
+            current_step=session_dict.get("current_step") or None,
             metadata=metadata
         )
     
@@ -161,6 +167,32 @@ class SessionService:
         
         logger.info(f"📝 Session {project_uid} status updated: {status.value}")
         return True
+    
+    @staticmethod
+    async def get_status(project_uid: str) -> Optional[SessionStatus]:
+        """
+        Get current session status.
+        
+        Args:
+            project_uid: Project UID (session identifier)
+            
+        Returns:
+            SessionStatus if found, None if session doesn't exist
+        """
+        redis = await get_redis()
+        session_key = f"{SessionService.SESSION_PREFIX}:{project_uid}"
+        
+        status_str = await redis.hget(session_key, "status")
+        
+        if not status_str:
+            logger.warning(f"⚠️ Session status not found for: {project_uid}")
+            return None
+        
+        try:
+            return SessionStatus(status_str)
+        except ValueError:
+            logger.error(f"❌ Invalid session status value: {status_str}")
+            return None
     
     @staticmethod
     async def update_progress(
@@ -337,6 +369,11 @@ class SessionService:
         # Save back to Redis
         await redis.hset(session_key, "checkpoints", json.dumps(checkpoints))
         await redis.hset(session_key, "updated_at", str(time.time()))
+        
+        # Update current_phase and current_step in session to track progress
+        # This ensures status API always returns accurate current checkpoint
+        await redis.hset(session_key, "current_phase", section)
+        await redis.hset(session_key, "current_step", checkpoint_name)
         
         logger.info(f"✅ Checkpoint updated: {project_uid} -> {checkpoint_name} = {status.value}")
         return True
