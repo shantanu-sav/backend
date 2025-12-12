@@ -382,20 +382,20 @@ async def context_generation_task(
                     logger.warning(f"⚠️ Failed to update scraping checkpoint: {e}")
             
             elif event_type == "questions_complete":
+                questions = event_data.get("data", {}).get("questions", [])
+                
+                # CRITICAL: Save questions to DB
+                if questions:
+                    await ChatHistoryService.save_questions_to_chat_history(
+                        project_id=project_id,
+                        user_id=user_id,
+                        workspace_id=workspace_id,
+                        questions=questions
+                    )
+                    logger.info(f"✅ Questions saved")
+                
+                # NON-CRITICAL: Update checkpoint (don't fail if this errors)
                 try:
-                    # Extract questions from event data
-                    questions = event_data.get("data", {}).get("questions", [])
-                    
-                    if questions:
-                        # Save questions to chat_history table via service (async-safe)
-                        await ChatHistoryService.save_questions_to_chat_history(
-                            project_id=project_id,
-                            user_id=user_id,
-                            workspace_id=workspace_id,
-                            questions=questions
-                        )
-                    
-                    # Update questions checkpoint
                     await asyncio.wait_for(
                         SessionService.update_checkpoint(
                             project_uid=project_uid,
@@ -406,16 +406,16 @@ async def context_generation_task(
                         ),
                         timeout=REDIS_OPERATION_TIMEOUT
                     )
-                    logger.info(f"✅ Questions saved to chat_history and checkpoint updated")
-                    
-                    # Update job checkpoint
-                    if job_id and db:
-                        try:
-                            JobService.complete_checkpoint(db, job_id, {"event": "questions_complete", "question_count": len(questions) if questions else 0})
-                        except Exception as e:
-                            logger.warning(f"⚠️  Failed to update job checkpoint: {e}")
+                    logger.info(f"✅ Checkpoint updated")
                 except Exception as e:
-                    logger.error(f"❌ Failed to save questions or update checkpoint: {e}", exc_info=True)
+                    logger.warning(f"⚠️ Checkpoint update failed (non-critical): {e}")
+                
+                # Update job checkpoint
+                if job_id and db:
+                    try:
+                        JobService.complete_checkpoint(db, job_id, {"event": "questions_complete", "question_count": len(questions)})
+                    except Exception as e:
+                        logger.warning(f"⚠️ Job checkpoint failed: {e}")
             
             if event_type == "context_complete":
                 # This is the final event - context generation is done!
