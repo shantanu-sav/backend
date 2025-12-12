@@ -619,7 +619,7 @@ class ContextService:
                         
                         yield f"id: {event_id}\nevent: {event_type}\ndata: {json.dumps(event_payload)}\n\n"
                         
-                        if event_type in ["context_complete", "error", "stopped"]:
+                        if event_type in ["context_complete", "error", "stopped", "generic_response"]:
                             break
             finally:
                 await pubsub.unsubscribe(f"events:{session_id}")
