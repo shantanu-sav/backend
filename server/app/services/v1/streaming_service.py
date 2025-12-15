@@ -514,6 +514,7 @@ class StreamingService:
                 detected_services = None
                 if dev_mode_enabled and not ischat:
                     try:
+                        print(f"🔍 [THIRD-PARTY] Running detection for project {project_uid}")
                         logger.info(f"🔍 Running third-party detection for project {project_uid}")
                         # Run detection in thread pool to avoid blocking
                         detection_result: ThirdPartyDetectionResult = await asyncio.to_thread(
@@ -522,11 +523,15 @@ class StreamingService:
                             preferred_model=(model or "openai").lower()
                         )
                         
+                        print(f"🔍 [THIRD-PARTY] Detection result: {detection_result.total_services} services found")
+                        
                         if detection_result.total_services > 0:
                             detected_services = detection_result.services
+                            service_names = ', '.join([s.service_name for s in detected_services])
+                            print(f"✅ [THIRD-PARTY] Detected services: {service_names}")
                             logger.info(
                                 f"✅ Detected {detection_result.total_services} third-party services: "
-                                f"{', '.join([s.service_name for s in detected_services])}"
+                                f"{service_names}"
                             )
                             
                             # Emit SSE event with detected services (non-blocking)
@@ -545,20 +550,29 @@ class StreamingService:
                                     "project_uid": project_uid
                                 }
                             }
-                            yield f"event: third_party_detected\n"
-                            yield f"data: {json.dumps(third_party_event['data'])}\n\n"
+                            print(f"📡 [THIRD-PARTY] Emitting SSE event with {detection_result.total_services} services")
+                            
+                            # Store third-party data in parser for chat history
+                            parser.handle_third_party_event(third_party_event['data']['services'])
+                            
+                            # Yield in the format expected by worker parser: data: {"event": "...", "data": {...}}
+                            yield f"data: {json.dumps({'event': 'third_party_detected', 'data': third_party_event['data']})}\n\n"
                             logger.info(f"📡 Emitted third_party_detected event for project {project_uid}")
                         else:
+                            print(f"ℹ️ [THIRD-PARTY] No services detected for project {project_uid}")
                             logger.info(f"ℹ️ No third-party services detected for project {project_uid}")
                     
                     except Exception as e:
+                        print(f"❌ [THIRD-PARTY] Detection failed: {e}")
                         logger.error(f"❌ Third-party detection failed: {e}", exc_info=True)
                         # Continue generation even if detection fails (fail gracefully)
                         detected_services = None
                 else:
                     if not dev_mode_enabled:
+                        print(f"⏭️ [THIRD-PARTY] Skipping - dev_mode disabled for {project_uid}")
                         logger.info(f"⏭️ Skipping third-party detection (dev_mode disabled) for project {project_uid}")
                     else:
+                        print(f"⏭️ [THIRD-PARTY] Skipping - chat mode for {project_uid}")
                         logger.info(f"⏭️ Skipping third-party detection (chat mode) for project {project_uid}")
                 
                 # Use implementation prompt with context from previous conversations, existing files, AND uploaded files

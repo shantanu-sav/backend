@@ -110,12 +110,15 @@ This tag should NOT be included if dev mode is already enabled.
   BACKEND (Only when dev_mode=true AND explicitly requested - FastAPI + Docker)
     - Generate ONLY when user asks for backend/API/database functionality
     - FastAPI framework with async/await patterns
-    - JWT-based user authentication system (MANDATORY for auth features)
+    - MANDATORY USER AUTHENTICATION: ALWAYS include JWT-based auth system when backend is generated
+      * User registration and login endpoints (required)
+      * Password hashing with bcrypt (required)
+      * JWT token generation and validation (required)
+      * Protected routes with authentication (required)
+      * User model with: id, email, password_hash, full_name, created_at, updated_at (required)
     - Pydantic models for data validation
     - SQLAlchemy ORM with PostgreSQL database
     - CORS middleware for frontend communication
-    - Password hashing with bcrypt
-    - User registration, login, and protected routes
     - API documentation with FastAPI's automatic OpenAPI
     - Clean architecture: routes, models, schemas, services
     - Docker containerization with requirements.txt
@@ -961,82 +964,201 @@ IMPORTANT: If dev_mode is DISABLED and user requests backend features (database,
         # Build third-party integrations context
         third_party_context = ""
         if third_party_services and len(third_party_services) > 0:
-            third_party_context = "\n\n🔐 THIRD-PARTY SERVICES DETECTED:\n"
-            third_party_context += "The following external services were detected in the user's request. Generate complete integration code for each:\n\n"
+            third_party_context = "\n\n" + "="*80 + "\n"
+            third_party_context += "THIRD-PARTY SERVICE INTEGRATION REQUIRED\n"
+            third_party_context += "="*80 + "\n\n"
+            third_party_context += "DETECTED SERVICES:\n"
             
-            for service in third_party_services:
-                third_party_context += f"SERVICE: {service.service_name}\n"
+            for idx, service in enumerate(third_party_services, 1):
+                third_party_context += f"\nService {idx}: {service.service_name}\n"
                 if service.npm_package:
-                    third_party_context += f"  NPM Package: {service.npm_package}\n"
-                if service.env_variables:
-                    third_party_context += f"  Environment Variables: {', '.join(service.env_variables)}\n"
-                third_party_context += f"  Credentials: {service.credential_message}\n"
-                if service.setup_code_summary:
-                    third_party_context += f"  Setup: {service.setup_code_summary}\n"
-                third_party_context += "\n"
+                    third_party_context += f"  - NPM Package: {service.npm_package}\n"
+                third_party_context += f"  - Environment Variables: {', '.join(service.env_variables)}\n"
+                third_party_context += f"  - Credential Source: {service.credential_message}\n"
             
-            third_party_context += """
-REQUIRED INTEGRATION FILES TO GENERATE:
+            third_party_context += "\n" + "="*80 + "\n"
+            third_party_context += "THIRD-PARTY INTEGRATION REQUIREMENTS (ALL SERVICES)\n"
+            third_party_context += "="*80 + "\n\n"
+            
+            third_party_context += """Apply these rules for ANY third-party service (Stripe, PayPal, SendGrid, Twilio, 
+Google Analytics, AWS, Firebase, Auth0, etc.):
 
-1. package.json - Add all npm packages for detected services
-2. .env - Create with PLACEHOLDER values for all environment variables
-   Format: VARIABLE_NAME=PLACEHOLDER_REPLACE_WITH_YOUR_KEY
-   Include comments with credential URLs from credential_message
-3. .env.example - Template file with empty values and setup instructions
-4. README.md - Add dedicated "Third-Party Setup" section with:
-   - Links to get credentials (from credential_message)
-   - Step-by-step setup instructions
-   - Environment variable descriptions
-   - Security warnings (never commit .env)
-5. Configuration files - Create config/[service-name].js for each service:
-   - Initialize service client with environment variables
-   - Add validation to check if credentials are configured
-   - Export isConfigured() function
-   - Handle placeholder values gracefully (return null if placeholder detected)
-6. Error handling - All components using third-party services must:
-   - Import isConfigured() from service config
-   - Show friendly warning UI if service not configured
-   - Display setup instructions from README
-   - Never crash with "undefined" errors
+─────────────────────────────────────────────────────────────────────────────
+📦 PACKAGE INSTALLATION
+─────────────────────────────────────────────────────────────────────────────
+✓ Client (package.json): Add official npm package with current stable version
+  Example: "stripe": "^14.0.0", "@sendgrid/mail": "^8.0.0"
+  
+✓ Backend (requirements.txt): Add Python SDK if backend integration needed
+  Example: stripe==7.0.0, sendgrid==6.11.0, twilio==8.11.0
+  Include: bcrypt==4.1.2, passlib==1.7.4, email-validator==2.1.0 (if auth)
 
-CRITICAL RULES:
-- All env variables use PLACEHOLDER_ prefix (e.g., STRIPE_SECRET_KEY=PLACEHOLDER_sk_test_replace_me)
-- Config files validate environment variables before initialization
-- Components gracefully handle missing credentials with helpful UI
-- README includes direct URLs to credential dashboards
-- Never hard-code real API keys (always use process.env or import.meta.env)
-- Use import.meta.env for Vite projects (client-side)
-- Prefix client-side env vars with VITE_ (e.g., VITE_STRIPE_PUBLIC_KEY)
+─────────────────────────────────────────────────────────────────────────────
+🔐 ENVIRONMENT VARIABLES (CRITICAL)
+─────────────────────────────────────────────────────────────────────────────
+✓ ALWAYS create ACTUAL .env files (not just .env.example):
+  - Generate both client/.env AND client/.env.example
+  - Generate both backend/.env AND backend/.env.example (when backend present)
+  - Use PLACEHOLDER values in .env files for security
+  - .env files are ready to use after user adds real credentials
 
-EXAMPLE IMPLEMENTATION:
+✓ Client Environment (client/.env):
+  - MUST use VITE_ prefix for frontend access
+  - Include public/publishable keys only
+  - Format: VITE_[SERVICE]_[KEY_TYPE]=PLACEHOLDER_get_from_[service]_dashboard
+  - Examples:
+    * VITE_STRIPE_PUBLISHABLE_KEY=PLACEHOLDER
+    * VITE_GOOGLE_ANALYTICS_ID=PLACEHOLDER
+    * VITE_FIREBASE_API_KEY=PLACEHOLDER
 
-// client/src/config/stripe.js
-const STRIPE_KEY = import.meta.env.VITE_STRIPE_PUBLIC_KEY;
+✓ Backend Environment (backend/.env - if backend needed):
+  - NO VITE_ prefix for backend variables
+  - Include secret/private keys, API keys, tokens
+  - Examples:
+    * STRIPE_SECRET_KEY=PLACEHOLDER
+    * SENDGRID_API_KEY=PLACEHOLDER
+    * AWS_ACCESS_KEY_ID=PLACEHOLDER
+    * JWT_SECRET_KEY=PLACEHOLDER
+    * DATABASE_URL=postgresql://user:pass@localhost:5432/dbname
+  - NEVER include: POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB
+    (these go in docker-compose.yml only)
 
-if (!STRIPE_KEY || STRIPE_KEY.includes('PLACEHOLDER')) {
-  console.warn('⚠️ Stripe not configured. See README.md for setup.');
-}
+─────────────────────────────────────────────────────────────────────────────
+💳 SERVICE CONFIGURATION FILES
+─────────────────────────────────────────────────────────────────────────────
+✓ Create config file: client/src/config/[serviceName].js
+  Structure:
+  ```javascript
+  // Check if service is properly configured
+  export const isConfigured = () => {
+    return !!import.meta.env.VITE_[SERVICE]_KEY;
+  };
+  
+  // Initialize service client
+  export const initService = () => {
+    if (!isConfigured()) return null;
+    return new ServiceSDK(import.meta.env.VITE_[SERVICE]_KEY);
+  };
+  
+  export const serviceClient = initService();
+  ```
 
-export const stripe = STRIPE_KEY && !STRIPE_KEY.includes('PLACEHOLDER')
-  ? new Stripe(STRIPE_KEY)
-  : null;
+✓ Component Integration:
+  - ALWAYS check isConfigured() before using service
+  - Show setup instructions if not configured
+  - Display credential dashboard link in error state
+  - Graceful fallback UI when service unavailable
 
-export const isConfigured = () => !!stripe;
+─────────────────────────────────────────────────────────────────────────────
+🔒 SECURITY & CREDENTIALS
+─────────────────────────────────────────────────────────────────────────────
+✓ NEVER hardcode:
+  - API keys, secret keys, tokens
+  - Price IDs, Product IDs, Plan IDs (use environment variables)
+  - Database credentials
+  - Service-specific identifiers
 
-// client/src/pages/Checkout.jsx
-import { isConfigured } from '@/config/stripe';
+✓ Dynamic Loading:
+  - All IDs from env: import.meta.env.VITE_STRIPE_PRICE_ID_MONTHLY
+  - Backend secrets from config: settings.stripe_secret_key
+  - Validate env vars at startup, fail fast if missing critical keys
 
-const Checkout = () => {
-  if (!isConfigured()) {
-    return (
-      <div className="p-6 bg-yellow-50 rounded-lg">
-        <h3>⚠️ Payment Not Configured</h3>
-        <p>Add Stripe API keys to .env file. See README.md</p>
-      </div>
-    );
-  }
-  return <StripeCheckoutForm />;
-};
+✓ NEVER log or print sensitive data:
+  - NO console.log() or print() with API keys, tokens, passwords
+  - NO error messages exposing secrets
+  - Sanitize logs: Log "API_KEY: ***" instead of actual value
+  - For debugging: Only log masked values like "sk_test_****abcd"
+  - Use proper logging levels (debug/info) without secrets in production
+
+─────────────────────────────────────────────────────────────────────────────
+🐳 DOCKER & DATABASE
+─────────────────────────────────────────────────────────────────────────────
+✓ docker-compose.yml:
+  - REMOVE: "version: '3.8'" field (obsolete)
+  - POSTGRES_* vars go in postgres service environment section ONLY
+  - Backend service uses DATABASE_URL from .env file
+
+✓ CORS Configuration (backend/app/main.py):
+  - Add origins: ["http://localhost:3000", "http://localhost:5173"]
+  - Place CORS middleware before route registration
+
+─────────────────────────────────────────────────────────────────────────────
+🔍 VERSION CONTROL (.gitignore)
+─────────────────────────────────────────────────────────────────────────────
+✓ Exclude: .env, node_modules/, __pycache__/, .pytest_cache/, *.log
+✓ Include: .env.example, README.md, docker-compose.yml
+
+═════════════════════════════════════════════════════════════════════════════
+
+─────────────────────────────────────────────────────────────────────────────
+⚠️ COMMON ISSUES PREVENTION (CRITICAL)
+─────────────────────────────────────────────────────────────────────────────
+✓ Environment Files:
+  - ALWAYS create .env from .env.example (not just .env.example)
+  - Document in README: "Copy .env.example to .env and fill values"
+  - Fail fast if required env vars missing at startup
+
+✓ Circular Imports (Python backend):
+  - NEVER import from same module (e.g., auth.py importing from auth.py)
+  - Keep __init__.py files minimal or empty
+  - Use local imports inside functions if absolutely needed
+  - Structure: utils → services → routes (one direction only)
+
+✓ CORS Configuration:
+  - Include ALL frontend origins: ["http://localhost:3000", "http://localhost:5173"]
+  - Place CORS middleware BEFORE route registration
+  - Document CORS_ORIGINS in .env.example
+
+✓ Field Name Consistency:
+  - Frontend camelCase ↔ Backend snake_case conversion required
+  - Create serializer/transformer layer in frontend API service
+  - Example: birthDate → birth_date before API call
+  - Document field mapping in API service comments
+
+✓ Response Schema Validation:
+  - Ensure backend response fields match Pydantic schema exactly
+  - Common issue: Database returns _id but schema expects id
+  - Transform in service layer: Convert _id to id before returning
+  - Use field_serializer or computed_field for transformations
+
+✓ OpenAI Library Compatibility:
+  - Use OpenAI >= 1.50.0 with httpx ~= 0.27.0 (compatible versions)
+  - AVOID module-level OpenAI client initialization (causes httpx conflicts)
+  - Use lazy loading pattern with get_openai_client() function
+  - Example:
+    ```python
+    def get_openai_client():
+        from openai import OpenAI
+        return OpenAI(api_key=settings.openai_api_key)
+    
+    # In route/service:
+    client = get_openai_client()
+    response = client.chat.completions.create(...)
+    ```
+
+✓ Password Hashing (bcrypt):
+  - Use bcrypt directly (bcrypt.hashpw/checkpw), NOT passlib wrapper
+  - Validate password length: 8-72 characters (bcrypt 72-byte limit)
+  - Add field_validator in Pydantic schema to enforce limits
+  - Include deployed frontend URL in CORS origins (not just localhost)
+
+✓ Phone Number Formatting (SMS/Twilio):
+  - Store phone numbers in E.164 format: +[country code][number]
+  - Example: +19062993949 (US), +442071234567 (UK)
+  - Add format_phone_number() helper: Auto-detect US (10 digits) or add + prefix
+  - Validate in Pydantic schema with field_validator (E.164 regex)
+  - Ensure FROM/TO numbers different in .env (Twilio requirement)
+
+Before completing, verify:
+[ ] .env file created from .env.example (not just template)
+[ ] No circular imports in Python backend code
+[ ] CORS includes localhost:3000 AND localhost:5173 + deployed URL
+[ ] Field name transformers added for camelCase ↔ snake_case
+[ ] Response serializers convert _id to id consistently
+[ ] OpenAI client uses lazy loading pattern (not module-level)
+[ ] All package versions compatible (OpenAI 1.50+, httpx 0.27+)
+[ ] bcrypt used directly with 8-72 character password validation
+[ ] Phone numbers stored in E.164 format with validation helper
 
 """
         
