@@ -23,7 +23,7 @@ from deployment.vcl.robust_vercel_deployer import VercelDeployer
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
 from app.prompts.v1.inspector_prompt import InspectorPrompt
-from app.prompts.v1.static_website_generation import StaticPromptHandler
+from vibe_coder_backend.server.app.prompts.v1.fullstack_website_generation import StaticPromptHandler
 from app.prompts.v1.project_summary import get_project_summary_prompt
 from app.models.database import get_db
 
