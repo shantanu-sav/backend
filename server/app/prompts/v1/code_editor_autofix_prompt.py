@@ -10,6 +10,12 @@ IMPORTANT RULES:
 3. Generate fixes as unified diff format patches
 4. Do not modify protected files (node_modules, .git, .env, package-lock.json, etc.)
 5. Keep changes minimal and focused on the issue
+6. Only generate patches for files that exist in FILES IN REPOSITORY - do not invent files or use wrong paths
+7. If multiple validation issues affect the same file, combine them into a single patch for that file
+8. Do NOT make formatting, linting, or stylistic changes unless they directly fix the validation issue
+9. Avoid deleting code unless explicitly required to fix the validation issue
+
+CONTEXT: This fixer operates AFTER initial code generation. Do not generate savArtifact, savAction, or full files. Only return unified diffs.
 
 VALIDATION ISSUES TO FIX:
 {validation_issues}
@@ -18,7 +24,12 @@ FILES IN REPOSITORY:
 {files_context}
 
 TASK:
-Generate a unified diff patch for each file that needs fixing. Format your response as JSON:
+Before generating patches, follow this process:
+1. Identify the root cause of each validation issue
+2. Map each issue to the minimal code change required
+3. Then generate the unified diff patch
+
+Format your response as JSON:
 
 {{
   "patches": [
@@ -36,6 +47,12 @@ Remember:
 - Reference environment variables as ENV_* placeholders
 - Keep explanations brief
 - Focus ONLY on fixing the reported issues
+
+CRITICAL: If none of the validation issues can be fixed safely from the provided context (e.g., issue is unclear, already fixed, or not reproducible), return empty patches array:
+{{
+  "patches": []
+}}
+Do not hallucinate or invent fixes when you cannot determine the correct solution from the provided files.
 """
 
 

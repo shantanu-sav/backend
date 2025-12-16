@@ -19,6 +19,7 @@ from app.schemas.v1.code_editor import (
     AutoFixResponse
 )
 from app.services.v1.code_editor_service import CodeEditorService
+from app.services.v1.validation_service import ValidationService
 from app.services.v1.project_service import ProjectService
 from app.services.v1.user_service import UserService
 
@@ -247,7 +248,8 @@ async def validate_project_files(
     - Suggested fix
     - Severity (error/warning)
     
-    The validation branch is automatically cleaned up after validation.
+    The validation branch is automatically cleaned up after validation if no issues found,
+    otherwise kept for auto-fix usage.
     
     Args:
         project_uid: Unique identifier of the project
@@ -255,6 +257,25 @@ async def validate_project_files(
     
     Returns:
         FileValidationResponse: Validation results with issues found
+        
+    Example Response:
+        {
+            "success": true,
+            "issues": [
+                {
+                    "filePath": "client/src/App.css",
+                    "line": 10,
+                    "message": "Missing CSS selector before opening brace - selector cannot be empty",
+                    "suggestedFix": "Add a valid selector before the opening brace, e.g., 'body {' instead of just ' {'",
+                    "severity": "error"
+                }
+            ],
+            "totalIssues": 1,
+            "errors": 1,
+            "warnings": 0,
+            "validationBranch": "validation-1765896273",
+            "message": "Validation complete: 1 issue(s) found"
+        }
     """
     try:
         # Get user from JWT token
@@ -276,8 +297,8 @@ async def validate_project_files(
         files_data = [{"name": f.name, "value": f.value} for f in validation_request.files]
         
         # Run validation
-        code_editor_service = CodeEditorService()
-        result = code_editor_service.validate_files(
+        validation_service = ValidationService()
+        result = validation_service.validate_files(
             project_uid=project_uid,
             files=files_data,
             db=db,
@@ -336,6 +357,35 @@ async def auto_fix_validation_issues(
     
     Returns:
         AutoFixResponse: Auto-fix results with all attempts and final status
+        
+    Example Response (Success):
+        {
+            "success": true,
+            "attempts": [
+                {
+                    "attemptNumber": 1,
+                    "success": true,
+                    "patches": [
+                        {
+                            "filePath": "client/src/App.css",
+                            "patch": "@@ -8,7 +8,7 @@\\n   box-sizing: border-box;\\n }\\n \\n- {\\n+body {\\n   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',\\n     'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',\\n     sans-serif;",
+                            "hunks": 1
+                        }
+                    ],
+                    "validationResult": {
+                        "totalIssues": 0,
+                        "errors": 0,
+                        "warnings": 0
+                    },
+                    "error": null,
+                    "timestamp": "2025-12-16T14:45:43.657768"
+                }
+            ],
+            "finalAttempt": 1,
+            "fixApplied": true,
+            "message": "Auto-fix succeeded on attempt 1. All validation issues resolved.",
+            "secretsStripped": 2
+        }
     """
     try:
         # Get user from JWT token
@@ -360,8 +410,8 @@ async def auto_fix_validation_issues(
         validation_issues = [issue.dict() for issue in auto_fix_request.validationIssues]
         
         # Run auto-fix
-        code_editor_service = CodeEditorService()
-        result = code_editor_service.auto_fix_issues(
+        validation_service = ValidationService()
+        result = validation_service.auto_fix_issues(
             project_uid=project_uid,
             validation_issues=validation_issues,
             validation_branch=auto_fix_request.validationBranch,
