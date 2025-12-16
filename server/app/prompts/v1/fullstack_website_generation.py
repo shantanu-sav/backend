@@ -761,8 +761,11 @@ COPY . .
 
 EXPOSE 8000
 
-# Run Alembic migrations then start server
-CMD alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+# PRODUCTION WARNING: Do NOT run migrations on container startup in production
+# This can cause race conditions if multiple containers start simultaneously
+# Run migrations separately: docker-compose run backend alembic upgrade head
+# For development, migrations run automatically via docker-compose healthcheck
+CMD uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
   </savAction>
   <savAction type="file" filePath="backend/alembic.ini">
 [alembic]
@@ -829,6 +832,20 @@ services:
       timeout: 5s
       retries: 5
   
+  # Run migrations once before starting backend
+  migration:
+    build: ./backend
+    command: alembic upgrade head
+    env_file:
+      - ./backend/.env
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-app_db}
+    volumes:
+      - ./backend:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+  
   backend:
     build: ./backend
     ports:
@@ -842,6 +859,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      migration:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:
