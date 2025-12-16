@@ -72,9 +72,11 @@ class Project(Base):
     # Content
     original_prompt = Column(Text, nullable=True)
     current_content = Column(Text, nullable=True)  # Latest generated content
+    project_summary = Column(Text, nullable=True)  # AI-generated 3-5 line project summary
     
     # Metadata
     tags = Column(JSON, nullable=True)  # List of tags
+    domains = Column(JSON, nullable=True)  # AI-generated domain names list
     project_metadata = Column(JSON, nullable=True)  # Project-specific metadata
     
     # Ownership and workspace
@@ -96,6 +98,12 @@ class Project(Base):
     # Request tracking for quota limits
     requests_count = Column(Integer, default=0, nullable=False)  # Track generation requests
     
+    # Idempotency key for request deduplication (added for stateless operations)
+    idempotency_key = Column(String(255), nullable=True, index=True)
+    
+    # Development mode flag
+    dev_mode = Column(Boolean, default=False, nullable=True)  # Enable backend/database features
+    
     # Relationships
     workspace = relationship("Workspace", back_populates="projects")
     creator = relationship("User", back_populates="projects")
@@ -104,6 +112,7 @@ class Project(Base):
     files_uploads = relationship("FileUpload", back_populates="project", cascade="all, delete-orphan")
     deployments = relationship("Deployment", foreign_keys="Deployment.project_id", back_populates="project", cascade="all, delete-orphan")
     deployment = relationship("Deployment", foreign_keys=[deployment_id])
+    jobs = relationship("Job", back_populates="project")
 
     def __repr__(self):
         return f"<Project(id={self.id}, project_uid='{self.project_uid}', name='{self.name}', workspace_id={self.workspace_id}, status='{self.status}',thumbnail_base64='{self.thumbnail_base64}')>"

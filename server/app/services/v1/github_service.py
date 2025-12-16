@@ -7,7 +7,7 @@ from typing import Dict, List, Optional, Callable, Any
 from pathlib import Path
 from datetime import datetime
 from app.core.config import settings
-from app.core.constants import GITHUB_API_BASE_URL
+from app.core.constants import GITHUB_API_BASE_URL, FILE_CONTENT_SIZE_LIMIT
 
 from git import Repo, GitCommandError, InvalidGitRepositoryError
 
@@ -17,6 +17,19 @@ class GitHubService:
     """
     GitHub API service for repository management with non-blocking operations
     """
+    
+    # Files to ignore when fetching project files
+    IGNORED_FILES = {
+        'inspector.js',
+        '.gitignore',
+        '.DS_Store',
+    }
+    
+    # Directory prefixes to ignore
+    IGNORED_DIR_PREFIXES = {
+        '.git/',
+        'node_modules/',
+    }
     
     def __init__(self):
         self.base_url = GITHUB_API_BASE_URL
@@ -250,12 +263,22 @@ class GitHubService:
                 origin = repo.create_remote('origin', remote_url)
                 logger.info(f"📝 Added remote origin for {repo_name}")
             
-            # Create and push both main and development branches
+            # Create and push branches
             try:
                 branches_pushed = []
                 current_branch = repo.active_branch.name
                 
-                # Ensure main branch exists
+                # Check if main branch exists on remote (to detect first push)
+                is_first_push = False
+                try:
+                    origin.fetch()
+                    remote_branches = [ref.name for ref in origin.refs]
+                    is_first_push = 'origin/main' not in remote_branches
+                except Exception:
+                    # If fetch fails, assume it's first push
+                    is_first_push = True
+                
+                # Ensure main branch exists locally
                 if 'main' not in [head.name for head in repo.heads]:
                     # Create main branch from current HEAD
                     main_branch = repo.create_head('main')
@@ -267,12 +290,20 @@ class GitHubService:
                     dev_branch = repo.create_head('development')
                     logger.info(f"📝 Created development branch for {repo_name}")
                 
-                # Push main branch
-                origin.push(refspec="main:main")
-                branches_pushed.append('main')
+                # Commit any uncommitted/untracked files before pushing
+                if repo.is_dirty() or repo.untracked_files:
+                    repo.git.add(A=True)  # Add all files
+                    repo.index.commit(f"Auto-commit before GitHub push - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+                    logger.info(f"✅ Committed local changes")
                 
-                # Push development branch
-                origin.push(refspec="development:development")  
+                # Push main branch only on first push
+                if is_first_push:
+                    origin.push(refspec="main:main", force=True)
+                    branches_pushed.append('main')
+                    logger.info(f"📤 Pushed main branch (first push)")
+                
+                # Always push development branch
+                origin.push(refspec="development:development", force=True)
                 branches_pushed.append('development')
                 
                 repo_url = f"https://github.com/{owner}/{repo_name}"
@@ -419,6 +450,260 @@ class GitHubService:
         except Exception as e:
             logger.error(f"❌ Failed to get repository tree for {project_uid}: {e}")
             return {"success": False, "error": str(e)}
+
+    def get_project_files_formatted(
+        self, 
+        project_uid: str, 
+        branch: str = "development",
+        size_limit_bytes: int = FILE_CONTENT_SIZE_LIMIT
+    ) -> Dict:
+        """
+        Get project files from GitHub with complete metadata and robust error handling
+        
+        Args:
+            project_uid: Unique identifier of the project
+            branch: Branch name to fetch from (default: development)
+            size_limit_bytes: Maximum file size to fetch content (default: FILE_CONTENT_SIZE_LIMIT)
+            
+        Returns:
+            Dict with files array, error details, and metadata
+            Format: {
+                "files": [...],
+                "totalFiles": 100,
+                "fetchedFiles": 98,
+                "failedFiles": [{path, error, errorType, retriable}],
+                "allSucceeded": False
+            }
+        """
+        files = []
+        failed_files = []
+        total_files = 0
+        rate_limit_info = None
+        
+        try:
+            if not self.token:
+                return {"success": False, "error": "GitHub token not configured"}
+
+            repo_name = self._get_repo_name(project_uid)
+            owner = self._get_repo_owner()
+            
+            logger.info(f"📥 Fetching repository files from {owner}/{repo_name} branch: {branch}")
+            
+            # Get the tree recursively from the specified branch
+            tree_url = f"{self.base_url}/repos/{owner}/{repo_name}/git/trees/{branch}?recursive=1"
+            tree_response = requests.get(tree_url, headers=self.headers, timeout=10)
+            
+            # Extract rate limit information from headers
+            if 'X-RateLimit-Limit' in tree_response.headers:
+                import time
+                reset_timestamp = int(tree_response.headers.get('X-RateLimit-Reset', 0))
+                remaining = int(tree_response.headers.get('X-RateLimit-Remaining', 0))
+                current_time = int(time.time())
+                reset_in_seconds = max(0, reset_timestamp - current_time)
+                reset_in_minutes = reset_in_seconds // 60
+                
+                rate_limit_info = {
+                    "limit": int(tree_response.headers.get('X-RateLimit-Limit', 0)),
+                    "remaining": remaining,
+                    "reset": reset_timestamp,
+                    "resetIn": f"{reset_in_minutes} minutes" if reset_in_minutes > 0 else "now"
+                }
+            
+            # Handle tree fetch errors
+            if tree_response.status_code == 404:
+                return {
+                    "success": False,
+                    "error": f"Repository or branch '{branch}' not found",
+                    "errorType": "not_found"
+                }
+            elif tree_response.status_code == 403:
+                if rate_limit_info and rate_limit_info["remaining"] == 0:
+                    return {
+                        "success": False,
+                        "error": f"GitHub API rate limit exceeded. Resets in {rate_limit_info['resetIn']}",
+                        "errorType": "rate_limit"
+                    }
+                return {
+                    "success": False,
+                    "error": "Access denied to repository",
+                    "errorType": "permission_denied"
+                }
+            elif tree_response.status_code != 200:
+                error_msg = tree_response.json().get("message", "Unknown error") if tree_response.content else f"HTTP {tree_response.status_code}"
+                return {
+                    "success": False,
+                    "error": f"Failed to fetch tree: {error_msg}",
+                    "errorType": "network_error"
+                }
+            
+            tree_data = tree_response.json()
+            
+            # Count total files (excluding .git/)
+            total_files = sum(1 for item in tree_data.get("tree", []) 
+                            if item["type"] == "blob" and not item["path"].startswith('.git/'))
+            
+            logger.info(f"📊 Found {total_files} files in repository")
+            
+            # Filter for files only (not directories) and fetch their content
+            for item in tree_data.get("tree", []):
+                if item["type"] == "blob":  # Only files, not directories
+                    file_path = item["path"]
+                    file_size = item.get("size", 0)
+                    
+                    # Skip ignored files and directories
+                    file_name = Path(file_path).name
+                    if (any(file_path.startswith(prefix) for prefix in self.IGNORED_DIR_PREFIXES) or 
+                        file_name in self.IGNORED_FILES):
+                        continue
+                    
+                    # Extract file metadata
+                    file_extension = Path(file_path).suffix[1:] if Path(file_path).suffix else "file"
+                    
+                    # Check if file exceeds size limit
+                    if file_size > size_limit_bytes:
+                        files.append({
+                            "name": file_path,
+                            "type": file_extension,
+                            "size": file_size,
+                            "lastModified": None,
+                            "binary": False,
+                            "sizeExceeded": True
+                        })
+                        logger.debug(f"⚠️ Skipping large file: {file_path} ({file_size} bytes)")
+                        continue
+                    
+                    # Get file content with error handling
+                    try:
+                        content_url = f"{self.base_url}/repos/{owner}/{repo_name}/contents/{file_path}?ref={branch}"
+                        content_response = requests.get(content_url, headers=self.headers, timeout=10)
+                        
+                        if content_response.status_code == 200:
+                            content_data = content_response.json()
+                            
+                            # Get last modified date if available
+                            last_modified = None
+                            if "last_modified" in content_data:
+                                last_modified = content_data["last_modified"]
+                            
+                            # Try to decode content
+                            if content_data.get("encoding") == "base64":
+                                try:
+                                    # Decode base64 content
+                                    file_content = base64.b64decode(content_data["content"]).decode('utf-8')
+                                    files.append({
+                                        "name": file_path,
+                                        "type": file_extension,
+                                        "size": file_size,
+                                        "lastModified": last_modified,
+                                        "value": file_content,
+                                        "binary": False,
+                                        "sizeExceeded": False
+                                    })
+                                    logger.debug(f"✅ Fetched file: {file_path}")
+                                except UnicodeDecodeError:
+                                    # Binary file - cannot decode as UTF-8
+                                    files.append({
+                                        "name": file_path,
+                                        "type": file_extension,
+                                        "size": file_size,
+                                        "lastModified": last_modified,
+                                        "binary": True,
+                                        "sizeExceeded": False
+                                    })
+                                    logger.debug(f"📦 Binary file detected: {file_path}")
+                                except Exception as decode_error:
+                                    logger.warning(f"⚠️ Failed to decode file {file_path}: {decode_error}")
+                                    failed_files.append({
+                                        "path": file_path,
+                                        "error": f"Failed to decode file: {str(decode_error)}",
+                                        "errorType": "decode_error",
+                                        "retriable": False,
+                                        "statusCode": None
+                                    })
+                        elif content_response.status_code == 404:
+                            logger.warning(f"⚠️ File not found: {file_path}")
+                            failed_files.append({
+                                "path": file_path,
+                                "error": "File not found",
+                                "errorType": "not_found",
+                                "retriable": False,
+                                "statusCode": 404
+                            })
+                        elif content_response.status_code == 403:
+                            logger.warning(f"⚠️ Access denied to file: {file_path}")
+                            failed_files.append({
+                                "path": file_path,
+                                "error": "Access denied or rate limit exceeded",
+                                "errorType": "rate_limit" if rate_limit_info and rate_limit_info["remaining"] == 0 else "permission_denied",
+                                "retriable": True if rate_limit_info and rate_limit_info["remaining"] == 0 else False,
+                                "statusCode": 403
+                            })
+                        else:
+                            logger.warning(f"⚠️ Failed to fetch {file_path}: HTTP {content_response.status_code}")
+                            failed_files.append({
+                                "path": file_path,
+                                "error": f"HTTP {content_response.status_code}",
+                                "errorType": "network_error",
+                                "retriable": True,
+                                "statusCode": content_response.status_code
+                            })
+                    
+                    except requests.exceptions.Timeout:
+                        logger.warning(f"⏱️ Timeout fetching file: {file_path}")
+                        failed_files.append({
+                            "path": file_path,
+                            "error": "Request timeout",
+                            "errorType": "network_error",
+                            "retriable": True,
+                            "statusCode": None
+                        })
+                    except requests.exceptions.RequestException as req_error:
+                        logger.warning(f"⚠️ Network error fetching {file_path}: {req_error}")
+                        failed_files.append({
+                            "path": file_path,
+                            "error": f"Network error: {str(req_error)}",
+                            "errorType": "network_error",
+                            "retriable": True,
+                            "statusCode": None
+                        })
+                    except Exception as e:
+                        logger.error(f"❌ Unexpected error fetching {file_path}: {e}")
+                        failed_files.append({
+                            "path": file_path,
+                            "error": f"Unexpected error: {str(e)}",
+                            "errorType": "unknown",
+                            "retriable": False,
+                            "statusCode": None
+                        })
+            
+            fetched_count = len(files)
+            failed_count = len(failed_files)
+            partial_success = failed_count > 0
+            
+            logger.info(f"✅ Fetched {fetched_count}/{total_files} files from {owner}/{repo_name}:{branch}")
+            if failed_count > 0:
+                logger.warning(f"⚠️ Failed to fetch {failed_count} files")
+            
+            return {
+                "files": files,
+                "totalFiles": total_files,
+                "fetchedFiles": fetched_count,
+                "failedFiles": failed_files,
+                "allSucceeded": not partial_success
+            }
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to get project files for {project_uid}: {e}")
+            return {
+                "success": False,
+                "error": str(e),
+                "errorType": "unknown",
+                "files": files,
+                "totalFiles": total_files,
+                "fetchedFiles": len(files),
+                "failedFiles": failed_files,
+                "allSucceeded": False
+            }
 
     # Git Branch Management Methods
     async def create_git_backup_branch_async(self, project_uid: str, project_path: Path) -> Optional[str]:
@@ -905,6 +1190,56 @@ class GitHubService:
             logger.error(f"Failed to parse database URI: {e}")
             return {}
     
+    async def publish_to_main_async(
+        self,
+        project_uid: str,
+        source_branch: str = "development",
+        target_branch: str = "main"
+    ) -> Dict:
+        """
+        Publish changes by merging branches via GitHub API (no local Git needed)
+        
+        Resets target branch to match source branch exactly using GitHub API.
+        Auto-creates target branch if it doesn't exist. Typically used for
+        publishing development changes to production (main branch).
+        
+        Args:
+            project_uid: Project unique identifier
+            source_branch: Branch to publish from (default: "development")
+            target_branch: Branch to publish to (default: "main")
+            
+        Returns:
+            Dict with success/error and commit details
+        """
+        try:
+            logger.info(f"🔀 Merging {source_branch} → {target_branch} via GitHub API for {project_uid}")
+            
+            repo_name = self._get_repo_name(project_uid)
+            owner = self._get_repo_owner()
+            
+            # Call GitHub API with retry logic
+            async def api_call():
+                return await asyncio.to_thread(
+                    self._reset_branch_via_github_api,
+                    owner,
+                    repo_name,
+                    source_branch,
+                    target_branch
+                )
+            
+            result = await self._call_github_api_with_retry(api_call, max_retries=3)
+            
+            if result['success']:
+                logger.info(f"✅ Merged {source_branch} → {target_branch} | SHA: {result.get('commit_sha', 'N/A')[:8]}")
+            else:
+                logger.error(f"❌ Merge failed: {result.get('error')}")
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ Merge error for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
+
     async def merge_backup_branch_to_development_async(
         self,
         project_uid: str,
@@ -934,7 +1269,8 @@ class GitHubService:
                     self._reset_branch_via_github_api,
                     owner,
                     repo_name,
-                    backup_branch
+                    backup_branch,  # source_branch
+                    "development"   # target_branch
                 )
             
             result = await self._call_github_api_with_retry(api_call, max_retries=3)
@@ -953,39 +1289,116 @@ class GitHubService:
                 "error": f"Failed to restore: {str(e)}"
             }
 
-    def _reset_branch_via_github_api(self, owner: str, repo_name: str, backup_branch: str) -> Dict:
-        """Reset development branch to backup branch state via GitHub API"""
+    def _create_branch_via_github_api(
+        self,
+        owner: str,
+        repo_name: str,
+        branch_name: str,
+        source_sha: str
+    ) -> Dict:
+        """
+        Create a new branch via GitHub API
+        
+        Args:
+            owner: Repository owner
+            repo_name: Repository name
+            branch_name: Name of the branch to create
+            source_sha: SHA to create the branch from
+            
+        Returns:
+            Dict with success status and branch details
+        """
         try:
-            # Get backup branch reference
-            backup_ref_url = f"{self.base_url}/repos/{owner}/{repo_name}/git/refs/heads/{backup_branch}"
-            backup_response = requests.get(backup_ref_url, headers=self.headers, timeout=10)
+            create_response = requests.post(
+                f"{self.base_url}/repos/{owner}/{repo_name}/git/refs",
+                headers=self.headers,
+                json={"ref": f"refs/heads/{branch_name}", "sha": source_sha},
+                timeout=10
+            )
             
-            if backup_response.status_code != 200:
-                return {"success": False, "error": f"Backup branch {backup_branch} not found"}
-            
-            backup_sha = backup_response.json()["object"]["sha"]
-            
-            # Update development branch reference to point to backup branch SHA
-            dev_ref_url = f"{self.base_url}/repos/{owner}/{repo_name}/git/refs/heads/development"
-            update_data = {
-                "sha": backup_sha,
-                "force": True
-            }
-            
-            dev_response = requests.patch(dev_ref_url, headers=self.headers, json=update_data, timeout=10)
-            
-            if dev_response.status_code == 200:
+            if create_response.status_code == 201:
+                logger.info(f"✅ Created branch '{branch_name}' at SHA {source_sha[:8]}")
                 return {
                     "success": True,
-                    "message": f"Successfully restored development from backup: {backup_branch}",
-                    "backup_branch": backup_branch,
-                    "target_branch": "development",
-                    "commit_sha": backup_sha
+                    "message": f"Created branch '{branch_name}'",
+                    "branch_name": branch_name,
+                    "commit_sha": source_sha,
+                    "branch_created": True
                 }
             else:
-                error_msg = dev_response.json().get("message", "Unknown error")
-                return {"success": False, "error": f"GitHub API error: {error_msg}"}
+                error_msg = create_response.json().get("message", "Failed to create branch")
+                return {"success": False, "error": error_msg}
                 
+        except Exception as e:
+            return {"success": False, "error": f"Branch creation failed: {str(e)}"}
+
+    def _reset_branch_via_github_api(
+        self, 
+        owner: str, 
+        repo_name: str, 
+        source_branch: str,
+        target_branch: str = "development"
+    ) -> Dict:
+        """Reset target branch to source branch SHA via GitHub API"""
+        try:
+            base_url = f"{self.base_url}/repos/{owner}/{repo_name}/git/refs/heads"
+            
+            # Get source branch SHA
+            source_response = requests.get(f"{base_url}/{source_branch}", headers=self.headers, timeout=10)
+            if source_response.status_code != 200:
+                return {"success": False, "error": f"Source branch '{source_branch}' not found"}
+            
+            source_sha = source_response.json()["object"]["sha"]
+            
+            # Check if target branch exists
+            target_response = requests.get(f"{base_url}/{target_branch}", headers=self.headers, timeout=10)
+            
+            # Create target branch if it doesn't exist
+            if target_response.status_code == 404:
+                logger.info(f"Target branch '{target_branch}' not found, creating from '{source_branch}'")
+                create_result = self._create_branch_via_github_api(owner, repo_name, target_branch, source_sha)
+                
+                if create_result["success"]:
+                    return {
+                        "success": True,
+                        "message": f"Created '{target_branch}' from '{source_branch}'",
+                        "source_branch": source_branch,
+                        "target_branch": target_branch,
+                        "commit_sha": source_sha,
+                        "branch_created": True,
+                        "pushed_to_remote": True
+                    }
+                else:
+                    return create_result
+            
+            elif target_response.status_code != 200:
+                return {"success": False, "error": target_response.json().get("message", "Failed to check target branch")}
+            
+            # Force update target branch to source SHA
+            update_response = requests.patch(
+                f"{base_url}/{target_branch}",
+                headers=self.headers,
+                json={"sha": source_sha, "force": True},
+                timeout=10
+            )
+            
+            if update_response.status_code == 200:
+                return {
+                    "success": True,
+                    "message": f"Reset '{target_branch}' to '{source_branch}'",
+                    "source_branch": source_branch,
+                    "target_branch": target_branch,
+                    "commit_sha": source_sha,
+                    "commit_hash": source_sha,
+                    "pushed_to_remote": True
+                }
+            else:
+                return {"success": False, "error": update_response.json().get("message", "GitHub API error")}
+                
+        except requests.exceptions.Timeout:
+            return {"success": False, "error": "GitHub API timeout"}
+        except requests.exceptions.RequestException as e:
+            return {"success": False, "error": f"Network error: {str(e)}"}
         except Exception as e:
             return {"success": False, "error": str(e)}
 

@@ -23,6 +23,9 @@ ALLOWED_FILE_EXTENSIONS = ['.html', '.css', '.js', '.jsx', '.ts', '.tsx', '.json
 MAX_UPLOADED_FILE_SIZE_BYTES = 1024 * 1024  # 1MB limit for uploaded files
 MAX_PROMPT_WORDS = 1000  # Maximum words allowed in prompts/content
 
+# File content size limit for fetching from GitHub
+FILE_CONTENT_SIZE_LIMIT = 1048576  # 1MB limit for file content fetching
+
 # Git/GitHub Configuration Constants
 GITHUB_API_BASE_URL = "https://api.github.com"
 GITHUB_USERNAME = "vibesav"
@@ -36,5 +39,30 @@ GIT_USER_EMAIL = "vibe@sav.com"
 MAX_PROJECTS_PER_USER = 20
 MAX_REQUESTS_PER_PROJECT = 100
 
+# SSE Streaming Constants
+SSE_HEARTBEAT_INTERVAL = 5  # Heartbeat interval (seconds) - optimal for AI streaming reliability
+SSE_BUFFER_ENABLED = True
+USE_REFACTORED_STREAMING = True
+
+# Redis Configuration Constants
+# REDIS_HOST is loaded from config.py settings
+REDIS_PORT = 6379
+REDIS_DB = 0
+REDIS_MAX_CONNECTIONS = 100
+REDIS_DEFAULT_TTL = 3600
+REDIS_CONNECTION_TIMEOUT = 5
+REDIS_RETRY_ATTEMPTS = 3
+REDIS_RETRY_DELAY = 0.1
+REDIS_CLEANUP_INTERVAL = 300
+REDIS_HEALTH_CHECK_INTERVAL = 60
+
 #DEPLOYMENT CONSTANTS
 VERCEL_TEAM_ID="savvibe"
+
+# Deployment type constants
+DEPLOYMENT_TYPE_SAV = "sav"
+DEPLOYMENT_TYPE_EXTERNAL = "external"
+DEPLOYMENT_TYPE_CASE = "case"
+
+# Environment Constants
+PRODUCTION_ENV = "prod"

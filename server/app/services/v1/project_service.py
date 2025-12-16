@@ -11,6 +11,7 @@ from app.models.project import Project, ProjectGeneration, ProjectStatus, Genera
 from app.models.workspace import Workspace
 from app.models.user import User
 from app.models.deployment import Deployment, DeploymentStatus
+from app.models.database import get_db
 from app.services.v1.user_service import UserService
 from app.core.constants import MAX_PROJECTS_PER_USER, MAX_REQUESTS_PER_PROJECT
 from app.schemas.v1.project import (
@@ -22,6 +23,8 @@ from app.schemas.v1.project import (
 )
 from app.utils.model_manager import ModelManager
 from app.prompts.v1.name_generation import get_project_name_generation_prompt
+from app.prompts.v1.ai_domains import get_ai_domains_prompt
+from app.services.v1.ai_log_service import log_ai_api_call
 import logging
 import random
 
@@ -40,15 +43,10 @@ class ProjectService:
         user = UserService(self.db).get_user_from_user_info(user_info=user_info)
         creator_id = user.id
         logging.info(f"creator_id: {creator_id}")
-        
-        # Check project limit per user (20 projects max)
-        user_project_count = self.db.query(Project).filter(
-            and_(
-                Project.creator_id == creator_id,
-                Project.is_deleted == False
-            )
-        ).count()
-        
+            # Check project limit for user
+        projects, user_project_count = self.get_projects(user_info=user_info)
+        logging.info (f"user_project_count {user_project_count}" )
+
         if user_project_count >= MAX_PROJECTS_PER_USER:
             raise HTTPException(
                 status_code=429, 
@@ -66,7 +64,8 @@ class ProjectService:
             raise HTTPException(status_code=403, detail="Access denied to workspace")
         #generate project name by llm
         logging.info(f"Project data before name generation: {project_data}")
-        project_data.name = self._generate_project_name(project_data.prompt)
+        # Store the generation metadata to log after project creation
+        project_data.name, name_generation_metadata = self._generate_project_name_with_metadata(project_data.prompt)
         # Check for duplicate project - same name within the same workspace
         logging.info(f"Checking for existing project with name: {project_data.name} in workspace {project_data.workspace_id}")
         existing_project = self.db.query(Project).filter(
@@ -75,7 +74,6 @@ class ProjectService:
                 Project.workspace_id == project_data.workspace_id
             )
         ).first()
-        print ("existing_project", existing_project )
         
         if existing_project and initialize == False:
             raise HTTPException(
@@ -93,7 +91,7 @@ class ProjectService:
             slug=slug,
             description=project_data.description,
             project_type=project_data.project_type,
-            original_prompt=project_data.original_prompt,
+            original_prompt=project_data.prompt,
             tags=project_data.tags,
             project_metadata=project_data.project_metadata,
             workspace_id=project_data.workspace_id,
@@ -104,6 +102,20 @@ class ProjectService:
         self.db.add(db_project)
         self.db.commit()
         self.db.refresh(db_project)
+        
+        # Log the AI API call with the project_uid now that we have it
+        if name_generation_metadata:
+            log_ai_api_call(
+                db=self.db,
+                user_id=creator_id,
+                ai_provider=name_generation_metadata.get("provider", "openai"),
+                model=name_generation_metadata.get("model_name", "gpt-4.1"),
+                prompt_type="project_name_generation",
+                execution_seconds=name_generation_metadata.get("execution_time", 0.0),
+                input_tokens=name_generation_metadata.get("input_tokens"),
+                output_tokens=name_generation_metadata.get("output_tokens"),
+                project_uid=db_project.project_uid
+            )
         
         return db_project
     
@@ -200,9 +212,6 @@ class ProjectService:
             )
         )
         
-        # Always join with deployments table to include deployment status
-        query = query.join(Deployment, Project.id == Deployment.project_id)
-        
         # Apply filters
         if filters:
             # Search filter
@@ -239,9 +248,6 @@ class ProjectService:
             if filters.tags:
                 for tag in filters.tags:
                     query = query.filter(Project.tags.contains([tag]))
-            
-            # Always filter to show only deployed projects
-            query = query.filter(Deployment.status == DeploymentStatus.DEPLOYED)
         
         # Order by updated_at desc BEFORE pagination
         query = query.order_by(Project.updated_at.desc())
@@ -352,6 +358,40 @@ class ProjectService:
         self.db.refresh(project)
         
         return project
+    
+    def update_dev_mode(self, project_uid: str, dev_mode: bool, user_info: dict) -> Optional[Project]:
+        """Enable or disable dev mode for a project"""
+        
+        try:
+            # Get user ID
+            user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
+        except Exception as e:
+            logging.error(f"Failed to get user info: {e}")
+            raise HTTPException(status_code=401, detail="Authentication required")
+        
+        # Get project by UID and verify user access
+        project = self.get_project_by_uuid_and_user_id(project_uid, user_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # Update dev mode status
+        project.dev_mode = dev_mode
+        
+        try:
+            self.db.commit()
+            self.db.refresh(project)
+            
+            action = "enabled" if dev_mode else "disabled"
+            logging.info(f"Successfully {action} dev_mode for project {project_uid}")
+            return project
+            
+        except Exception as e:
+            self.db.rollback()
+            logging.error(f"Failed to update dev_mode for project {project_uid}: {e}")
+            raise HTTPException(
+                status_code=500, 
+                detail=f"Failed to update dev mode: {str(e)}"
+            )
     
     def unpublish_project(self, project_id: int, user_id: int) -> Optional[Project]:
         """Unpublish a project"""
@@ -502,9 +542,41 @@ class ProjectService:
                 raise HTTPException(status_code=404, detail="Project not found")
             return project.id
 
+    def _generate_project_name_with_metadata(self, prompt: Optional[str]) -> Tuple[str, Optional[dict]]:
+        """
+        Generate a project name using OpenAI based on the project prompt.
+        Returns tuple of (name, metadata) where metadata can be used for logging after project creation.
+        """
+        if not prompt:
+            return "Untitled Project", None
+        
+        # Initialize model manager once for both methods
+        model_manager = ModelManager()
+        
+        try:
+            # Get the prompt from the dedicated prompts module
+            logging.info(f"Generating project name for prompt: {prompt}")
+            name_generation_prompt = get_project_name_generation_prompt(prompt)
+            
+            # Use OpenAI provider specifically for project name generation
+            logging.info(f"Using OpenAI for project name generation {len(name_generation_prompt)} chars")
+            generated_name, name_metadata = model_manager.query_model_question(name_generation_prompt, model_type="openai")
+            
+            # Clean up and validate the response
+            cleaned_name = self._clean_and_validate_project_name(generated_name)
+            return cleaned_name, name_metadata
+            
+        except Exception as e:
+            logging.error(f"Error generating project name with OpenAI: {str(e)}")
+            # Fallback to Claude using the same model manager instance
+            return self._generate_fallback_name_with_metadata(prompt, name_generation_prompt, model_manager)
     
-    def _generate_project_name(self, prompt: Optional[str]) -> str:
-        """Generate a project name using OpenAI based on the project prompt"""
+    def _generate_project_name(self, prompt: Optional[str], user_id: Optional[int] = None, project_uid: Optional[str] = None) -> str:
+        """
+        Generate a project name using OpenAI based on the project prompt.
+        This method logs immediately and is used when project_uid is already available.
+        For initialization flow, use _generate_project_name_with_metadata instead.
+        """
         if not prompt:
             return "Untitled Project"
         
@@ -518,7 +590,21 @@ class ProjectService:
             
             # Use OpenAI provider specifically for project name generation
             logging.info(f"Using OpenAI for project name generation {len(name_generation_prompt)} chars")
-            generated_name = model_manager.query_model_question(name_generation_prompt, model_type="openai")
+            generated_name, name_metadata = model_manager.query_model_question(name_generation_prompt, model_type="openai")
+            
+            # Log the project name generation AI call
+            if user_id:
+                log_ai_api_call(
+                    db=self.db,
+                    user_id=user_id,
+                    ai_provider=name_metadata.get("provider", "openai"),
+                    model=name_metadata.get("model_name", "gpt-4.1"),
+                    prompt_type="project_name_generation",
+                    execution_seconds=name_metadata.get("execution_time", 0.0),
+                    input_tokens=name_metadata.get("input_tokens"),
+                    output_tokens=name_metadata.get("output_tokens"),
+                    project_uid=project_uid
+                )
             
             # Clean up and validate the response
             return self._clean_and_validate_project_name(generated_name)
@@ -526,9 +612,43 @@ class ProjectService:
         except Exception as e:
             logging.error(f"Error generating project name with OpenAI: {str(e)}")
             # Fallback to Claude using the same model manager instance
-            return self._generate_fallback_name(prompt, name_generation_prompt, model_manager)
+            return self._generate_fallback_name(prompt, name_generation_prompt, model_manager, user_id, project_uid)
 
-    def _generate_fallback_name(self, prompt: str, name_generation_prompt: str = None, model_manager: ModelManager = None) -> str:
+    def _generate_fallback_name_with_metadata(self, prompt: str, name_generation_prompt: str = None, model_manager: ModelManager = None) -> Tuple[str, Optional[dict]]:
+        """
+        Generate a fallback project name when AI generation fails - uses Claude model.
+        Returns tuple of (name, metadata) where metadata can be used for logging after project creation.
+        """
+        # Use provided model manager or create new one if called independently
+        if model_manager is None:
+            model_manager = ModelManager()
+        
+        # Generate prompt if not provided (for independent calls)
+        if name_generation_prompt is None:
+            name_generation_prompt = get_project_name_generation_prompt(prompt)
+            
+        try:    
+            # Use Claude provider as fallback
+            generated_name, fallback_metadata = model_manager.query_model_question(name_generation_prompt, model_type="claude")
+            
+            # Clean up and validate the response
+            cleaned_name = self._clean_and_validate_project_name(generated_name)
+            
+            if cleaned_name and cleaned_name != "Generated Project":
+                return cleaned_name, fallback_metadata
+                
+        except Exception as e:
+            logging.error(f"Error generating fallback project name with Claude: {str(e)}")
+        
+        # Final fallback - extract key words from prompt
+        words = re.findall(r'\b[a-zA-Z]{3,}\b', prompt.lower())
+        if words:
+            # Take first 2-3 meaningful words and capitalize
+            key_words = [word.capitalize() for word in words[:3]]
+            return " ".join(key_words) + " Project", None
+        return "New Project", None
+
+    def _generate_fallback_name(self, prompt: str, name_generation_prompt: str = None, model_manager: ModelManager = None, user_id: Optional[int] = None, project_uid: Optional[str] = None) -> str:
         """Generate a fallback project name when AI generation fails - uses Claude model"""
         # Use provided model manager or create new one if called independently
         if model_manager is None:
@@ -540,7 +660,21 @@ class ProjectService:
             
         try:    
             # Use Claude provider as fallback
-            generated_name = model_manager.query_model_question(name_generation_prompt, model_type="claude")
+            generated_name, fallback_metadata = model_manager.query_model_question(name_generation_prompt, model_type="claude")
+            
+            # Log the fallback AI call
+            if user_id:
+                log_ai_api_call(
+                    db=self.db,
+                    user_id=user_id,
+                    ai_provider=fallback_metadata.get("provider", "claude"),
+                    model=fallback_metadata.get("model_name", "claude-sonnet-4"),
+                    prompt_type="project_name_generation",
+                    execution_seconds=fallback_metadata.get("execution_time", 0.0),
+                    input_tokens=fallback_metadata.get("input_tokens"),
+                    output_tokens=fallback_metadata.get("output_tokens"),
+                    project_uid=project_uid
+                )
             
             # Clean up and validate the response
             cleaned_name = self._clean_and_validate_project_name(generated_name)
@@ -557,7 +691,7 @@ class ProjectService:
             # Take first 2-3 meaningful words and capitalize
             key_words = [word.capitalize() for word in words[:3]]
             return " ".join(key_words) + " Project"
-            return "New Project"
+        return "New Project"
     
     def _clean_and_validate_project_name(self, generated_name: str) -> str:
         """Clean up and validate AI-generated project name"""
@@ -627,3 +761,47 @@ class ProjectService:
         
         # Return updated project object (fetch minimal data)
         return self.get_project_by_uuid_and_user_id(project_uid, user_id)
+    
+    def get_project_domains(self, project_uid: str, user_info: dict, additional_context: Optional[str] = None) -> Optional[list]:
+        """Get domains for a project by UID with access control. Generate if not present."""
+        user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
+        project = self.get_project_by_uuid_and_user_id(project_uid, user_id)
+        db_session = None
+        if not project:
+            return None
+        
+        # Use project_summary first, then fallback to original_prompt or project name
+        summary_or_prompt = project.project_summary or project.original_prompt or project.name
+        
+        # Add additional context if provided
+        if additional_context:
+            summary_or_prompt = f"{summary_or_prompt}\n\nAdditional Context: {additional_context}"
+        
+        if not summary_or_prompt:
+            logging.warning(f"No project summary, prompt, or name available to generate domains for project {project_uid}")
+            return []
+        
+        try:
+            model_manager = ModelManager()
+            domain_prompt = get_ai_domains_prompt(summary_or_prompt)
+            ai_domains_raw, domains_metadata = model_manager.query_model_question(
+                prompt=domain_prompt,
+                model_type="openai"
+            )
+            
+            # Parse domains
+            ai_domains = ai_domains_raw.strip().split('\n') if ai_domains_raw else []
+            logging.info(f"Generated {len(ai_domains)} domains for project {project_uid}")
+            
+            # Save domains to project synchronously (reliable and fast)
+            if ai_domains:
+                project.domains = ai_domains
+                db_session = self.db if self.db else next(get_db())
+                db_session.commit()
+                logging.info(f"✅ Saved {len(ai_domains)} domains to project {project_uid}")
+            
+            return ai_domains
+            
+        except Exception as e:
+            logging.error(f"Error generating domains for project {project_uid}: {e}")
+            return []

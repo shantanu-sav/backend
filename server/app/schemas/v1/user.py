@@ -26,7 +26,9 @@ class UserCreate(UserBase):
     parent_role: Optional[str] = None
 
 class InitializeUser(UserCreate):
-    project_prompt: str = Field(..., description="Prompt to initialize project")
+    project_prompt: str = Field(...,  min_length=1, 
+        max_length=8000,  # Max characters allowed
+        description="Prompt to initialize project")
 
 
 class UserUpdate(BaseModel):

@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y \
     chromium-driver \
     git \
     build-essential \
+    supervisor \
     redis-server \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
@@ -48,32 +49,24 @@ COPY scraper/ ./scraper
 COPY server/alembic.ini ./alembic.ini
 COPY server/alembic/ ./alembic
 
+# Copy supervisor configuration
+COPY supervisor/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
+
 # Create necessary directories
 RUN mkdir -p /app/logs /app/crawl_results
 
-# Expose port
-EXPOSE 8000
+# Expose ports
+EXPOSE 8000 9001
 
-# Create startup script
+# Create startup script that runs migrations.
 RUN echo '#!/bin/bash\n\
 set -e\n\
-echo "Starting Redis..."\n\
-redis-server --daemonize yes\n\
-echo "Waiting for Redis to be ready..."\n\
-for i in {1..30}; do\n\
-  if redis-cli ping >/dev/null 2>&1; then\n\
-    echo "✅ Redis is ready"\n\
-    break\n\
-  fi\n\
-  echo "⏳ Waiting for Redis... ($i/30)"\n\
-  sleep 1\n\
-done\n\
-echo "Running migrations..."\n\
+echo "Running database migrations..."\n\
 alembic upgrade head\n\
-echo "Starting application..."\n\
-exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4' > /app/start.sh
+echo "Starting Supervisor..."\n\
+exec /usr/bin/supervisord -c /etc/supervisor/conf.d/supervisord.conf' > /app/start.sh
 
 RUN chmod +x /app/start.sh
 
-# Run the startup script
+# Run startup script
 CMD ["/app/start.sh"]

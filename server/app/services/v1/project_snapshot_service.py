@@ -131,7 +131,7 @@ class ProjectSnapshotService:
             
             # Step 5: Capture context history
             try:
-                context_data = await self._capture_context_history(project_uid)
+                context_data = await self._capture_context_history(project_uid, user_id, workspace_id)
                 snapshot.context = context_data
                 logger.info(f"🧠 Captured context history")
             except Exception as e:
@@ -222,23 +222,14 @@ class ProjectSnapshotService:
                 "error": str(e),
                 "captured_at": datetime.utcnow().isoformat()
             }
-    
-    async def _capture_context_history(self, project_uid: str) -> Dict:
+
+    async def _capture_context_history(self, project_uid: str, user_id: int, workspace_id: int) -> Dict:
         """
         Capture Redis string format - unified format for both Redis and database
         """
         try:
-            # Get Redis memory service instance
-            memory_service = await get_redis_memory_instance()
-            
-            # Capture individual phase strings directly from Redis
-            phases = ["business", "qa", "web", "chat", "files"]
-            redis_phases = {}
-            
-            for phase in phases:
-                phase_content = await memory_service.get_phase_memory(project_uid, phase)
-                if phase_content:  # Only store non-empty phases
-                    redis_phases[phase] = phase_content
+            # Get all phases memory
+            all_phases_context = memory_service.get_all_phases_memory(project_uid, workspace_id=workspace_id, user_id=user_id)
             
             # Get memory stats for metadata
             memory_stats = await memory_service.get_memory_stats()
@@ -264,10 +255,11 @@ class ProjectSnapshotService:
         project_uid: str,
         user_id: int,
         limit: Optional[int] = None,
-        offset: Optional[int] = None
+        offset: Optional[int] = None,
+        trigger: Optional[str] = "user_action"
     ) -> Dict:
         """
-        List all snapshots for a project with optional pagination
+        List all snapshots for a project with optional pagination and trigger filtering
         
         Args:
             project_id: Database ID of the project
@@ -275,6 +267,7 @@ class ProjectSnapshotService:
             user_id: ID of the user requesting the list (for authorization)
             limit: Maximum number of snapshots to return (optional)
             offset: Number of snapshots to skip for pagination (optional)
+            trigger: Filter by trigger type (default: "user_action", None for all)
             
         Returns:
             Dict with snapshots list and metadata
@@ -299,7 +292,19 @@ class ProjectSnapshotService:
                 ProjectSnapshot.project_uid == project_uid,
                 ProjectSnapshot.created_by_id == user_id,
                 ProjectSnapshot.status == SnapshotStatus.COMPLETED
-            ).order_by(ProjectSnapshot.created_at.desc())
+            )
+            
+            # Apply trigger filter if specified
+            if trigger is not None:
+                try:
+                    # Convert string to SnapshotTrigger enum
+                    trigger_enum = SnapshotTrigger(trigger)
+                    query = query.filter(ProjectSnapshot.trigger == trigger_enum)
+                    logger.info(f"📌 Filtering snapshots by trigger: {trigger}")
+                except ValueError:
+                    logger.warning(f"⚠️ Invalid trigger value: {trigger}, ignoring filter")
+            
+            query = query.order_by(ProjectSnapshot.created_at.desc())
             
             # Get total count first (before applying limit/offset)
             total_count = query.count()
@@ -365,7 +370,8 @@ class ProjectSnapshotService:
         self,
         snapshot_uid: str,
         project_uid: str,
-        user_id: int
+        user_id: int,
+        trigger: SnapshotTrigger = SnapshotTrigger.USER_ACTION
     ) -> Dict:
         """
         Delete snapshot with full validation and business logic
@@ -409,13 +415,16 @@ class ProjectSnapshotService:
             result = await self._delete_snapshot_internal(
                 snapshot_uid=snapshot_uid.strip(),
                 project_uid=project_uid.strip(),
-                user_id=user_id
+                user_id=user_id,
+                trigger=trigger
             )
             
-            if not result:
+            # Result will always be a dict now, check for success flag
+            if not result or not result.get("success"):
+                error_msg = result.get("error", f"Snapshot {snapshot_uid} not found in project {project_uid} or access denied") if result else f"Snapshot {snapshot_uid} not found in project {project_uid} or access denied"
                 return {
                     "success": False,
-                    "error": f"Snapshot {snapshot_uid} not found in project {project_uid} or access denied",
+                    "error": error_msg,
                     "error_code": "SNAPSHOT_NOT_FOUND"
                 }
             
@@ -451,7 +460,8 @@ class ProjectSnapshotService:
         self,
         snapshot_uid: str,
         project_uid: str,
-        user_id: int
+        user_id: int,
+        trigger: SnapshotTrigger = SnapshotTrigger.USER_ACTION
     ) -> Optional[Dict]:
         """
         Internal method: Soft delete a snapshot - deletes Git branch but only marks database record as DELETED
@@ -475,17 +485,51 @@ class ProjectSnapshotService:
             
             if not snapshot:
                 logger.error(f"❌ Snapshot {snapshot_uid} not found in project {project_uid}")
-                return None
+                return {
+                    "success": False,
+                    "error": f"Snapshot {snapshot_uid} not found in project {project_uid}",
+                    "snapshot_uid": snapshot_uid,
+                    "git_branch": None,
+                    "git_branch_deleted": False,
+                    "database_record_deleted": False
+                }
             
             # Check if user owns this snapshot (security check)
             if snapshot.created_by_id != user_id:
                 logger.error(f"❌ User {user_id} not authorized to delete snapshot {snapshot_uid}")
-                return None
+                return {
+                    "success": False,
+                    "error": f"User {user_id} not authorized to delete snapshot {snapshot_uid}",
+                    "snapshot_uid": snapshot_uid,
+                    "git_branch": None,
+                    "git_branch_deleted": False,
+                    "database_record_deleted": False
+                }
             
             # Verify project_uid matches (additional security)
             if snapshot.project_uid != project_uid:
                 logger.error(f"❌ Project UID mismatch: expected {project_uid}, found {snapshot.project_uid}")
-                return None
+                return {
+                    "success": False,
+                    "error": f"Project UID mismatch: expected {project_uid}, found {snapshot.project_uid}",
+                    "snapshot_uid": snapshot_uid,
+                    "git_branch": None,
+                    "git_branch_deleted": False,
+                    "database_record_deleted": False
+                }
+            
+            # CRITICAL: Verify trigger type matches snapshot trigger (prevents accidental deletion)
+            if snapshot.trigger != trigger:
+                logger.error(f"❌ Trigger type mismatch: snapshot has trigger '{snapshot.trigger.value}' but deletion requested with trigger '{trigger.value}'")
+                logger.error(f"❌ This safety check prevents accidental deletion of snapshots with different trigger types")
+                return {
+                    "success": False,
+                    "error": f"Trigger type mismatch: snapshot has trigger '{snapshot.trigger.value}' but deletion requested with trigger '{trigger.value}'. This safety check prevents accidental deletion of snapshots with different trigger types.",
+                    "snapshot_uid": snapshot_uid,
+                    "git_branch": snapshot.git_branch,
+                    "git_branch_deleted": False,
+                    "database_record_deleted": False
+                }
             
             git_branch = snapshot.git_branch
             git_branch_deleted = False
@@ -536,7 +580,14 @@ class ProjectSnapshotService:
                 self.db.rollback()
             except:
                 pass
-            return None
+            return {
+                "success": False,
+                "error": f"Failed to delete snapshot: {str(e)}",
+                "snapshot_uid": snapshot_uid,
+                "git_branch": None,
+                "git_branch_deleted": False,
+                "database_record_deleted": False
+            }
 
     async def restore_snapshot(
         self,
@@ -544,7 +595,8 @@ class ProjectSnapshotService:
         project_uid: str,
         workspace_id: int,
         user_id: int,
-        snapshot_uid: str
+        snapshot_uid: str,
+        trigger: SnapshotTrigger = SnapshotTrigger.USER_ACTION
     ) -> dict:
         """
         Restore a snapshot - restore chat history and context from snapshot data
@@ -588,6 +640,15 @@ class ProjectSnapshotService:
                 return {
                     "success": False,
                     "error": f"Snapshot {snapshot_uid} is not restorable"
+                }
+            
+            # CRITICAL: Verify trigger type matches snapshot trigger (prevents accidental restoration)
+            if snapshot.trigger != trigger:
+                logger.error(f"❌ CHECKPOINT 1 FAILED: Trigger type mismatch: snapshot has trigger '{snapshot.trigger.value}' but restoration requested with trigger '{trigger.value}'")
+                logger.error(f"❌ This safety check prevents accidental restoration of snapshots with different trigger types")
+                return {
+                    "success": False,
+                    "error": f"Trigger type mismatch: snapshot has trigger '{snapshot.trigger.value}' but restoration requested with trigger '{trigger.value}'. This safety check prevents accidental restoration of snapshots with different trigger types."
                 }
             
             logger.info(f"✅ CHECKPOINT 1 SUCCESS: Snapshot validation passed - '{snapshot.snapshot_name}'")

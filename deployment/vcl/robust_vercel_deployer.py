@@ -16,6 +16,7 @@ from typing import Dict, Optional, List, Tuple
 from urllib.parse import urlparse
 import requests
 import re
+import traceback
 
 
 # Configure logging
@@ -81,9 +82,10 @@ class VercelDeployer:
             "Content-Type": "application/json"
         }
         self.base_url = "https://api.vercel.com"
+        
         logger.info(f"Initialized VercelDeployer{'with team: ' + team_id if team_id else ''}")
 
-    def _make_request(self, method: str, path: str, data: Optional[Dict] = None, timeout: int = 30) -> Dict:
+    def _make_request(self, method: str, path: str, data: Optional[Dict] = None, params: Optional[Dict] = None, timeout=30) -> Dict:
         """
         Make authenticated API request to Vercel.
         
@@ -102,14 +104,14 @@ class VercelDeployer:
         url = self._build_url(path)
         
         try:
-            logger.debug(f"Making {method} request to {url}")
+            logger.info(f"Making {method} request to {url}")
             response = requests.request(
                 method, url, 
                 headers=self.headers, 
                 json=data, 
+                params=params,
                 timeout=timeout
             )
-            
             if response.status_code in [200, 201, 204]:
                 return response.json() if response.content else {}
                 
@@ -136,6 +138,170 @@ class VercelDeployer:
             separator = "&" if "?" in path else "?"
             url += f"{separator}teamId={self.team_id}"
         return url
+
+    def check_api_health(self, timeout: int = 10) -> Dict[str, any]:
+        """
+        Check Vercel API health and availability.
+        
+        This method verifies:
+        - API is reachable
+        - Authentication is valid
+        - Team access is working (if team_id provided)
+        
+        Args:
+            timeout: Request timeout in seconds (default: 10)
+            
+        Returns:
+            Dictionary with health status:
+            {
+                'healthy': bool,
+                'api_reachable': bool,
+                'auth_valid': bool,
+                'team_accessible': bool,
+                'response_time_ms': float,
+                'error': str (if unhealthy),
+                'detailed_message': str (error details)
+            }
+        """
+        health_status = {
+            'healthy': False,
+            'api_reachable': False,
+            'auth_valid': False,
+            'team_accessible': False,
+            'response_time_ms': 0,
+            'error': None,
+            'detailed_message': None
+        }
+        
+        try:
+            # Check 1: API reachability and authentication
+            start_time = time.time()
+            
+            try:
+                # Use /v2/user endpoint to verify auth (lightweight endpoint)
+                response = requests.get(
+                    f"{self.base_url}/v2/user",
+                    headers=self.headers,
+                    timeout=timeout
+                )
+                
+                response_time = (time.time() - start_time) * 1000
+                health_status['response_time_ms'] = round(response_time, 2)
+                health_status['api_reachable'] = True
+                
+                if response.status_code == 200:
+                    health_status['auth_valid'] = True
+                    user_data = response.json()
+                    logger.info(f"✅ Vercel API healthy - User: {user_data.get('username', 'N/A')}")
+                    
+                    # Check 2: Team accessibility (if team_id provided)
+                    if self.team_id:
+                        try:
+                            team_response = requests.get(
+                                f"{self.base_url}/v2/teams/{self.team_id}",
+                                headers=self.headers,
+                                timeout=timeout
+                            )
+                            if team_response.status_code == 200:
+                                health_status['team_accessible'] = True
+                                team_data = team_response.json()
+                                logger.info(f"✅ Team accessible: {team_data.get('name', 'N/A')}")
+                            else:
+                                health_status['error'] = f"Team not accessible: {team_response.status_code}"
+                                logger.warning(f"⚠️ {health_status['error']}")
+                        except Exception as team_error:
+                            health_status['error'] = f"Team check failed: {team_error}"
+                            logger.warning(f"⚠️ {health_status['error']}")
+                    else:
+                        health_status['team_accessible'] = True  # No team to check
+                    
+                    # Overall health
+                    health_status['healthy'] = (
+                        health_status['api_reachable'] and 
+                        health_status['auth_valid'] and 
+                        health_status['team_accessible']
+                    )
+                    
+                elif response.status_code == 401:
+                    health_status['error'] = "Invalid authentication token"
+                    health_status['detailed_message'] = (
+                        "Authentication failed. Your Vercel API token is invalid or expired.\n"
+                        "Action: Generate a new token at https://vercel.com/account/tokens"
+                    )
+                    logger.error(f"❌ {health_status['error']}")
+                elif response.status_code == 403:
+                    health_status['error'] = "Access forbidden - check token permissions"
+                    health_status['detailed_message'] = (
+                        "Access denied. Your token may lack required permissions.\n"
+                        "Action: Ensure token has deployment and project management scopes"
+                    )
+                    logger.error(f"❌ {health_status['error']}")
+                else:
+                    health_status['error'] = f"API returned status {response.status_code}"
+                    health_status['detailed_message'] = f"Unexpected API response: HTTP {response.status_code}"
+                    logger.warning(f"⚠️ {health_status['error']}")
+                    
+            except requests.exceptions.Timeout:
+                health_status['error'] = f"API timeout after {timeout}s"
+                health_status['detailed_message'] = (
+                    f"API timeout after {timeout}s.\n"
+                    "Possible causes: Network issues, firewall, or Vercel API problems.\n"
+                    "Action: Check your network connection and try again"
+                )
+                logger.error(f"❌ {health_status['error']}")
+                
+            except requests.exceptions.ConnectionError:
+                health_status['error'] = "Cannot connect to Vercel API - network issue"
+                health_status['detailed_message'] = (
+                    "Cannot connect to Vercel API.\n\n"
+                    "Possible causes:\n"
+                    "- Local network connectivity issues\n"
+                    "- Firewall blocking api.vercel.com\n"
+                    "- DNS resolution problems\n"
+                    "- Vercel service outage\n\n"
+                    "Action: Check your internet connection and network settings"
+                )
+                logger.error(f"❌ {health_status['error']}")
+                
+            except Exception as req_error:
+                health_status['error'] = f"Request failed: {req_error}"
+                health_status['detailed_message'] = (
+                    f"Unexpected error during API health check:\n{str(req_error)}\n\n"
+                    "This may indicate a client-side issue or unexpected API behavior."
+                )
+                logger.error(f"❌ {health_status['error']}")
+                
+        except Exception as e:
+            health_status['error'] = f"Health check failed: {e}"
+            health_status['detailed_message'] = f"Critical error: {traceback.format_exc()}"
+            logger.error(f"❌ {health_status['error']}")
+        
+        return health_status
+
+    def is_vercel_available(self, timeout: int = 5) -> bool:
+        """
+        Quick check if Vercel API is available (simplified version).
+        
+        This is a lightweight method that returns a simple boolean.
+        Use this for quick availability checks before operations.
+        
+        Args:
+            timeout: Request timeout in seconds (default: 5)
+            
+        Returns:
+            True if Vercel API is available and healthy, False otherwise
+            
+        Example:
+            if not deployer.is_vercel_available():
+                logger.error("Vercel is down, skipping deployment")
+                return
+        """
+        try:
+            health = self.check_api_health(timeout=timeout)
+            return health['healthy']
+        except Exception as e:
+            logger.warning(f"Vercel availability check failed: {e}")
+            return False
 
     def get_git_info(self, repo_path: str = ".") -> Dict[str, str]:
         """
@@ -205,7 +371,7 @@ class VercelDeployer:
     def create_project_simple(
         self, 
         project_name: str, 
-        framework: str = "nextjs",
+        framework: Optional[str] = None,
         root_directory: Optional[str] = None
     ) -> Dict:
         """
@@ -214,7 +380,7 @@ class VercelDeployer:
         
         Args:
             project_name: Name for the Vercel project
-            framework: Project framework (nextjs, react, etc.)
+            framework: Project framework (nextjs, gatsby, etc.) - None for auto-detect
             root_directory: Root directory for the project
             
         Returns:
@@ -224,9 +390,11 @@ class VercelDeployer:
             VercelAPIError: If project creation fails
         """
         payload = {
-            "name": project_name,
-            "framework": framework
+            "name": project_name
         }
+        
+        if framework:
+            payload["framework"] = framework
         
         if root_directory:
             payload["rootDirectory"] = root_directory
@@ -325,7 +493,7 @@ class VercelDeployer:
         project_name: str, 
         repo_owner: str, 
         repo_name: str,
-        framework: str = "nextjs",
+        framework: Optional[str] = None,
         root_directory: Optional[str] = None,
         allow_production: bool = False
             ) -> Dict:
@@ -335,12 +503,14 @@ class VercelDeployer:
         """
         payload = {
             "name": project_name,
-            "framework": framework,
             "gitRepository": {
                 "type": "github",
                 "repo": f"{repo_owner}/{repo_name}"
             }
         }
+
+        if framework:
+            payload["framework"] = framework
 
         if allow_production:
             payload["gitRepository"]["productionBranch"] = "main"  # or pass as argument
@@ -372,9 +542,10 @@ class VercelDeployer:
             elif e.status_code == 400 and "GitHub integration" in str(e):
                 logger.warning("⚠️ GitHub integration not installed, creating project without repository...")
                 payload_no_repo = {
-                    "name": project_name,
-                    "framework": framework
+                    "name": project_name
                 }
+                if framework:
+                    payload_no_repo["framework"] = framework
                 if root_directory:
                     payload_no_repo["rootDirectory"] = root_directory
                 project = self._make_request("POST", "/v6/projects", payload_no_repo)
@@ -388,7 +559,7 @@ class VercelDeployer:
         project_name: str,
         repo_owner: str,
         repo_name: str,
-        framework: str = "nextjs",
+        framework: Optional[str] = None,
         root_directory: Optional[str] = None,
         production_branch: str = "main"
     ) -> Dict:
@@ -399,7 +570,7 @@ class VercelDeployer:
             project_name: Name of the existing Vercel project
             repo_owner: GitHub repository owner
             repo_name: GitHub repository name
-            framework: Project framework (nextjs, react, etc.)
+            framework: Project framework (nextjs, gatsby, etc.) - None for auto-detect
             root_directory: Root directory for the project
             production_branch: Production branch name
             
@@ -419,13 +590,15 @@ class VercelDeployer:
             
             # Prepare update payload
             payload = {
-                "framework": framework,
                 "gitRepository": {
                     "type": "github",
                     "repo": f"{repo_owner}/{repo_name}",
                     "productionBranch": production_branch
                 }
             }
+            
+            if framework:
+                payload["framework"] = framework
             
             if root_directory:
                 payload["rootDirectory"] = root_directory
@@ -439,35 +612,67 @@ class VercelDeployer:
             logger.error(f"Failed to update project with repository: {e}")
             raise
 
-    def get_project(self, project_name: str) -> Dict:
+    def get_project(self, project_name: str, retry_count: int = 3, retry_delay: float = 1.0) -> Dict:
         """
         Get existing Vercel project by name.
         
+        Uses retry logic to handle cases where newly created projects
+        might not immediately appear in search results.
+        
         Args:
             project_name: Name of the project to retrieve
+            retry_count: Number of retry attempts (default: 3)
+            retry_delay: Delay between retries in seconds (default: 1.0)
             
         Returns:
             Project data
             
         Raises:
-            VercelAPIError: If project not found
+            VercelAPIError: If project not found after all retries
         """
-        try:
-            response = self._make_request("GET", "/v9/projects")
-            for project in response.get("projects", []):
-                if project.get("name") == project_name:
-                    logger.info(f"Found existing project: {project_name}")
-                    return project
-            raise VercelAPIError(f"Project '{project_name}' not found")
-        except Exception as e:
-            raise VercelAPIError(f"Failed to get project: {e}")
+        for attempt in range(retry_count):
+            try:
+                logger.info(f"Retrieving project '{project_name}' (attempt {attempt + 1}/{retry_count})")
+                
+                # Use search parameter to filter projects by name (more efficient than fetching all)
+                params = {"search": project_name}
+                response = self._make_request("GET", f"/v9/projects", params=params, timeout=15)
+                projects = response.get("projects", [])
+                
+                logger.debug(f"Found {len(projects)} project(s) matching '{project_name}'")
+                
+                for project in projects:
+                    if project.get("name") == project_name:
+                        logger.info(f"✅ Found existing project: {project_name}")
+                        return project
+                
+                # Project not found in this attempt
+                if attempt < retry_count - 1:
+                    logger.warning(f"⚠️ Project '{project_name}' not found in attempt {attempt + 1}, retrying in {retry_delay}s...")
+                    time.sleep(retry_delay)
+                    continue
+                else:
+                    # Final attempt failed
+                    logger.error(f"❌ Project '{project_name}' not found after {retry_count} attempts")
+                    raise VercelAPIError(f"Project '{project_name}' not found")
+                    
+            except VercelAPIError:
+                raise  # Re-raise VercelAPIError as-is
+            except Exception as e:
+                logger.error(f"Failed to get project: {e}")
+                logger.error(f"Traceback: {traceback.format_exc()}")
+                if attempt < retry_count - 1:
+                    logger.warning(f"Retrying in {retry_delay}s...")
+                    time.sleep(retry_delay)
+                else:
+                    raise VercelAPIError(f"Failed to get project: {e}")
 
     def deploy_from_repository(
         self,
         project_name: str,
         repo_path: str,
         target: str = "production",
-        framework: str = "nextjs",
+        framework: Optional[str] = None,
         root_directory: Optional[str] = None
     ) -> Dict:
         """
@@ -477,7 +682,7 @@ class VercelDeployer:
             project_name: Name of the Vercel project
             repo_path: Local path to the Git repository
             target: Deployment target (production, staging, or custom environment identifier)
-            framework: Project framework
+            framework: Project framework (None for auto-detect)
             root_directory: Root directory for the project
             
         Returns:
@@ -519,21 +724,34 @@ class VercelDeployer:
         except Exception as e:
             raise VercelAPIError(f"Failed to deploy from repository: {e}")
 
-    def get_project_git_info(self, project_name: str) -> Optional[Dict]:
+    def get_project_git_info(self, project_name: str = None, project: Optional[Dict] = None) -> Optional[Dict]:
         """
         Get Git repository information for a project.
         
         Args:
-            project_name: Name of the Vercel project
+            project_name: Name of the Vercel project (optional if project provided)
+            project: Existing project object (optional, avoids re-fetching)
             
         Returns:
             Git repository information including repoId
         """
         try:
-            project = self.get_project(project_name)
-            project_id = project.get("id")
+            # Use provided project or fetch it
+            if project is None:
+                if not project_name:
+                    raise VercelAPIError("Either project_name or project object must be provided")
+                project = self.get_project(project_name)
             
-            # Get detailed project info to access git repository data
+            project_id = project.get("id")
+            project_name = project.get("name", project_name)
+            
+            # Check if git info is already in the project object
+            git_info = project.get("link")
+            if git_info and git_info.get("repoId"):
+                logger.info(f"Found linked repository from project object: {git_info.get('repo')} (ID: {git_info.get('repoId')})")
+                return git_info
+            
+            # If not in project object, fetch detailed project info
             project_details = self._make_request("GET", f"/v9/projects/{project_id}")
             git_info = project_details.get("link")
             
@@ -548,27 +766,39 @@ class VercelDeployer:
             logger.error(f"Failed to get project Git info: {e}")
             return None
 
-    def validate_deployment_prerequisites(self, project_name: str, branch: Optional[str] = None) -> bool:
+    def validate_deployment_prerequisites(
+        self, 
+        project_name: str = None, 
+        branch: Optional[str] = None,
+        project: Optional[Dict] = None
+    ) -> bool:
         """
         Validate that all prerequisites for deployment are met.
         
         Args:
-            project_name: Name of the Vercel project
+            project_name: Name of the Vercel project (optional if project provided)
             branch: Git branch to deploy (optional)
+            project: Existing project object (optional, avoids re-fetching)
             
         Returns:
             True if deployment can proceed, False otherwise
         """
         try:
-            # Check if project exists
-            project = self.get_project(project_name)
-            if not project:
+            # Use provided project or fetch it
+            if project is None:
+                if not project_name:
+                    logger.error("❌ Either project_name or project object must be provided")
+                    return False
+                project = self.get_project(project_name)
+            
+            if project is None:
                 logger.error("❌ Project not found")
                 return False
             
             # Check if we need Git integration
             if branch:
-                git_info = self.get_project_git_info(project_name)
+                # Get git info from project object directly if available
+                git_info = project.get("link")
                 if not git_info or not git_info.get("repoId"):
                     logger.error("❌ Git deployment requested but no repository linked")
                     logger.info("💡 Prerequisites missing:")
@@ -589,17 +819,19 @@ class VercelDeployer:
 
     def create_deployment(
         self, 
-        project_name: str, 
+        project_name: str = None, 
         branch: Optional[str] = None,
-        target: str = "production"
+        target: str = "production",
+        project: Optional[Dict] = None
     ) -> Dict:
         """
         Create a new deployment for the project.
         
         Args:
-            project_name: Name of the Vercel project
+            project_name: Name of the Vercel project (optional if project provided)
             branch: Git branch to deploy (optional)
             target: Deployment target (production, staging, or custom environment identifier)
+            project: Existing project object (optional, avoids re-fetching)
             
         Returns:
             Deployment data
@@ -608,15 +840,26 @@ class VercelDeployer:
             VercelAPIError: If deployment creation fails
         """
         try:
-            # Get project info
-            project = self.get_project(project_name)
+            # Use provided project or fetch it
+            if project is None:
+                if not project_name:
+                    raise VercelAPIError("Either project_name or project object must be provided")
+                project = self.get_project(project_name)
+            
+            # Get project_name from project if not provided
+            if not project_name:
+                project_name = project.get("name")
+            
             project_id = project.get("id")
             
             if not project_id:
                 raise VercelAPIError("Could not get project ID")
             
-            # Get repository information for the project
-            git_info = self.get_project_git_info(project_name)
+            # Get repository information from the project object directly
+            git_info = project.get("link")
+            if git_info is None:
+                # Fallback to fetching git info if not in project object
+                git_info = self.get_project_git_info(project_name)
             
             # Create deployment payload
             payload = {
@@ -885,13 +1128,13 @@ class VercelDeployer:
             return projects
         except Exception as e:
             raise VercelAPIError(f"Failed to list projects: {e}")
-
+            
     def deploy(
         self,
         project_name: str,
         repo_path: str = ".",
         target: str = "production",
-        framework: str = "nextjs",
+        framework: Optional[str] = None,
         root_directory: Optional[str] = None,
         wait_for_completion: bool = True
     ) -> Dict:
@@ -909,7 +1152,7 @@ class VercelDeployer:
             project_name: Name for the Vercel project
             repo_path: Local path to the Git repository
             target: Deployment target (production, staging, or custom environment identifier like 'vibe-preview')
-            framework: Project framework (nextjs, react, etc.)
+            framework: Project framework (nextjs, gatsby, etc.) - None for auto-detect (recommended for React+Vite)
             root_directory: Root directory for the project (optional)
             wait_for_completion: Whether to wait for deployment to complete
             
@@ -921,6 +1164,44 @@ class VercelDeployer:
             logger.info(f"📁 Repository path: {repo_path}")
             logger.info(f"🎯 Target: {target}")
             
+            # Step 0: Check Vercel API health before starting
+            logger.info("🏥 Step 0: Checking Vercel API health...")
+            health_status = self.check_api_health(timeout=10)
+            
+            if not health_status['healthy']:
+                error_msg = health_status.get('error', 'Unknown health check failure')
+                detailed_msg = health_status.get('detailed_message', '')
+                
+                logger.error(f"❌ Vercel API is unavailable: {error_msg}")
+                logger.error(f"   API Reachable: {health_status['api_reachable']}")
+                logger.error(f"   Auth Valid: {health_status['auth_valid']}")
+                logger.error(f"   Team Accessible: {health_status['team_accessible']}")
+                logger.error(f"   Response Time: {health_status['response_time_ms']}ms")
+                
+                # Log detailed message if available
+                if detailed_msg:
+                    logger.error("\n" + "="*70)
+                    logger.error("📋 DETAILED DIAGNOSTIC INFORMATION:")
+                    logger.error("="*70)
+                    for line in detailed_msg.split('\n'):
+                        logger.error(line)
+                    logger.error("="*70 + "\n")
+                
+                # Check if there's vercel status info
+                vercel_status = health_status.get('vercel_status', {})
+                if vercel_status and not vercel_status.get('operational', True):
+                    # Vercel outage detected
+                    raise VercelAPIError(
+                        f"Vercel API health check failed due to service outage.\n\n{detailed_msg}"
+                    )
+                else:
+                    # Local/auth issue
+                    raise VercelAPIError(
+                        f"Vercel API health check failed: {error_msg}\n\n{detailed_msg}"
+                    )
+            
+            logger.info(f"✅ Vercel API is healthy (response time: {health_status['response_time_ms']}ms)")
+            
             # Step 1: Extract Git information
             logger.info("📋 Step 1: Extracting Git repository information...")
             git_info = self.get_git_info(repo_path)
@@ -930,11 +1211,12 @@ class VercelDeployer:
             # Step 2: Create or get project
             logger.info("📦 Step 2: Creating/retrieving Vercel project...")
             try:
-                project = self.get_project(project_name)
+                # Try to get existing project with full retry logic (handles transient network issues)
+                project = self.get_project(project_name, retry_count=3, retry_delay=1.0)
                 logger.info(f"✅ Using existing project: {project_name}")
                 
                 # Check if repository is properly linked
-                project_git_info = self.get_project_git_info(project_name)
+                project_git_info = self.get_project_git_info(project_name, project=project)
                 if not project_git_info or not project_git_info.get("repoId"):
                     logger.warning("⚠️ Project exists but repository not properly linked")
                     logger.info("🔗 Attempting to link repository to existing project...")
@@ -950,11 +1232,11 @@ class VercelDeployer:
                             production_branch=git_info["branch"]
                         )
                         logger.info("✅ Repository linked to existing project")
+                        project = updated_project  # Use updated project
                     except Exception as link_error:
                         logger.warning(f"Could not link repository to existing project: {link_error}")
                         
             except VercelAPIError:
-                # Project doesn't exist, create it
                 # Project doesn't exist, create it with repository integration
                 logger.info(f"📦 Creating new project with repository integration...")
                 project = self.create_project_with_repository(
@@ -967,33 +1249,33 @@ class VercelDeployer:
                 )
                 logger.info(f"✅ Project created: {project_name} (ID: {project.get('id')})")
                 
+                # Disable preview deployments for the newly created project
+                try:
+                    logger.info(f"🔒 Disabling automatic preview deployments for project {project_name}")
+                    disable_result = self.disable_preview_deployments(project_name, deployment_disable=True)
+                    logger.info(f"Disable Result: {disable_result}")
+                    logger.info(f"✅ Preview deployments disabled successfully for {project_name}")
+                except Exception as e:
+                    logger.warning(f"⚠️ Could not disable preview deployments: {e}")
+                
                 # Note: Vercel may automatically create a production deployment when linking repository
                 if target == "preview":
                     logger.info("💡 Note: Vercel may create automatic production deployment during project setup")
                     logger.info("💡 Your requested preview deployment will be created separately")
-                else:
-                    # For production/staging, use traditional project creation with Git integration
-                    logger.info(f"📦 Creating new project with repository integration...")
-                    project = self.create_project_with_repository(
-                        project_name,
-                        git_info["owner"],
-                        git_info["name"],
-                        framework=framework,
-                        root_directory=root_directory,
-                        # production_branch=git_info["branch"]
-                    )
-                    logger.info(f"✅ Project created: {project_name} (ID: {project.get('id')})")
                 
-                # Check if repository was successfully linked
-                time.sleep(1)  # Wait a moment for project creation to complete
-                project_git_info = self.get_project_git_info(project_name)
+                # Check repository link using the project we just created (no re-fetch)
+                project_git_info = project.get("link")
                 if not project_git_info or not project_git_info.get("repoId"):
                     logger.warning("⚠️ Project created but GitHub repository not linked")
                     logger.info("💡 Manual setup required - please link repository in Vercel dashboard")
             
             # Step 3: Validate deployment prerequisites
             logger.info("🔍 Step 3: Validating deployment prerequisites...")
-            if not self.validate_deployment_prerequisites(project_name, git_info["branch"]):
+            if not self.validate_deployment_prerequisites(
+                project_name=project_name, 
+                branch=git_info["branch"],
+                project=project  # Pass project object to avoid re-fetching
+            ):
                 logger.error("❌ Deployment prerequisites not met")
                 raise VercelAPIError("Deployment prerequisites validation failed")
             
@@ -1023,7 +1305,7 @@ class VercelDeployer:
                 logger.info(f"🎯 Custom environment '{target}' requested...")
                 
                 # Check if custom environment exists
-                environments = self.list_environments(project_name)
+                environments = self.list_environments(project_name, project=project)
                 existing_custom = [env for env in environments.get("customEnvironments", []) if env.get("slug") == target]
                 
                 if not existing_custom:
@@ -1052,11 +1334,12 @@ class VercelDeployer:
                     logger.info(f"✅ Custom environment '{target}' already exists (ID: {deployment_target})")
             
             # Step 5: Create deployment
-            logger.info("�🚀 Step 5: Creating deployment...")
+            logger.info("🚀 Step 5: Creating deployment...")
             deployment = self.create_deployment(
                 project_name,
                 branch=git_info["branch"],
-                target=deployment_target
+                target=deployment_target,
+                project=project  # Pass project object to avoid re-fetching
             )
             
             # Get deployment domains immediately from deployment response
@@ -1071,7 +1354,7 @@ class VercelDeployer:
             
             # Try to get project domains, but don't fail if this doesn't work
             try:
-                project_domains = self.get_project_domains(project_name)
+                project_domains = self.get_project_domains(project_name, project=project)
                 # Filter out domains that are already in the deployment domains list
                 existing_urls = {domain['url'] for domain in domains}
                 for project_domain in project_domains:
@@ -1165,6 +1448,68 @@ class VercelDeployer:
             
         except Exception as e:
             raise VercelAPIError(f"Failed to get deployments: {e}")
+
+    def get_latest_production_deployment(self, project_name: str) -> Dict:
+        """
+        Get the latest production deployment for a project.
+        
+        Args:
+            project_name: Name of the project
+            
+        Returns:
+            Dict containing latest production deployment data with keys:
+            - id: Deployment ID
+            - url: Deployment URL
+            - state: Deployment state (READY, ERROR, BUILDING, etc.)
+            - created: Timestamp when deployment was created
+            - ready: Timestamp when deployment became ready
+            - target: Deployment target (should be 'production')
+            - meta: Metadata including branch, commit SHA, etc.
+        """
+        try:
+            project = self.get_project(project_name)
+            project_id = project.get("id")
+            
+            # Get deployments filtered by production target
+            response = self._make_request(
+                "GET", 
+                f"/v6/deployments?projectId={project_id}&target=production"
+            )
+            deployments = response.get("deployments", [])
+            logger.info(f"production deployment data: {deployments}")
+            
+            if not deployments:
+                logger.warning(f"No production deployments found for project '{project_name}'")
+                return {
+                    "success": False,
+                    "error": "No production deployments found"
+                }
+            
+            latest = deployments[0]
+            
+            result = {
+                "success": True,
+                "id": latest.get("id"),
+                "url": latest.get("url"),
+                "state": latest.get("state"),
+                "readyState": latest.get("readyState"),
+                "created": latest.get("created"),
+                "ready": latest.get("ready"),
+                "target": latest.get("target"),
+                "meta": latest.get("meta", {}),
+                "creator": latest.get("creator", {}),
+                "inspectorUrl": latest.get("inspectorUrl")
+            }
+            
+            logger.info(f"✅ Found latest production deployment for '{project_name}': {result['id']} ({result['state']})")
+            return result
+            
+        except Exception as e:
+            logger.error(f"Failed to get latest production deployment for '{project_name}': {e}")
+            return {
+                "success": False,
+                "error": str(e)
+            }
 
     def create_custom_environment(
         self,
@@ -1261,18 +1606,24 @@ class VercelDeployer:
         except Exception as e:
             raise VercelAPIError(f"Failed to process custom environment: {e}")
 
-    def list_environments(self, project_name: str) -> Dict:
+    def list_environments(self, project_name: str = None, project: Optional[Dict] = None) -> Dict:
         """
         List all environments for a project.
         
         Args:
-            project_name: Name of the Vercel project
+            project_name: Name of the Vercel project (optional if project provided)
+            project: Existing project object (optional, avoids re-fetching)
             
         Returns:
             Dictionary with system and custom environments
         """
         try:
-            project = self.get_project(project_name)
+            # Use provided project or fetch it
+            if not project:
+                if not project_name:
+                    raise VercelAPIError("Either project_name or project object must be provided")
+                project = self.get_project(project_name)
+            
             project_id = project.get("id")
             
             response = self._make_request("GET", f"/v9/projects/{project_id}/environments")
@@ -1282,19 +1633,26 @@ class VercelDeployer:
         except Exception as e:
             raise VercelAPIError(f"Failed to list environments: {e}")
 
-    def get_project_domains(self, project_name: str) -> List[Dict]:
+    def get_project_domains(self, project_name: str = None, project: Optional[Dict] = None) -> List[Dict]:
         """
         Get all domains associated with a project.
         
         Args:
-            project_name: Name of the Vercel project
+            project_name: Name of the Vercel project (optional if project provided)
+            project: Existing project object (optional, avoids re-fetching)
             
         Returns:
             List of domain information
         """
         try:
-            project = self.get_project(project_name)
+            # Use provided project or fetch it
+            if not project:
+                if not project_name:
+                    raise VercelAPIError("Either project_name or project object must be provided")
+                project = self.get_project(project_name)
+            
             project_id = project.get("id")
+            project_name = project.get("name", project_name)
             
             # Get domains for the project
             response = self._make_request("GET", f"/v9/projects/{project_id}/domains")
@@ -1363,6 +1721,212 @@ class VercelDeployer:
             
         except Exception as e:
             raise VercelAPIError(f"Failed to delete custom environment: {e}")
+        
+    def add_branch_tracking(self, project_name: str, branch_name: str) -> Dict:
+        """
+        Add branch tracking to Vercel project.
+        
+        Args:
+            project_name: Name of the Vercel project
+            branch_name: Branch name to track
+            
+        Returns:
+            Branch tracking response data
+            
+        Raises:
+            VercelAPIError: If branch tracking addition fails
+        """
+        try:
+            # Add branch tracking to project
+            payload = {"branch": branch_name}
+            response = self._make_request("PATCH", f"/v9/projects/{project_name}/branch", payload)
+            logger.info(f"reposne for brnahc tracking{response}")
+            logger.info(f"✅ Branch tracking for {branch_name} added successfully to project {project_name}")
+            return response
+            
+        except VercelAPIError as e:
+            logger.error(f"Failed to add branch tracking {branch_name} to project {project_name}: {e}")
+            raise
+        
+    def disable_preview_deployments(self, project_name: str, deployment_disable: bool) -> Dict:
+        """
+        Enable or disable preview deployments for a Vercel project.
+        Args:
+            project_name: Name of the Vercel project.
+            deployment_disable: If True, disables preview deployments; if False, enables them.
+        
+        Returns:
+            Response data from the Vercel API.
+        
+        Raises:
+            VercelAPIError: If updating preview deployments fails.
+        """
+        try:
+            # Update preview deployment setting
+            payload = {"previewDeploymentsDisabled": deployment_disable}
+            response = self._make_request("PATCH", f"/v9/projects/{project_name}", payload)
+            
+            status = "disabled" if deployment_disable else "enabled"
+            logger.info(f"✅ Preview deployments {status} successfully for project {project_name}")
+            return response
+            
+        except VercelAPIError as e:
+            logger.error(f"Failed to update preview deployments for project {project_name}: {e}")
+            raise
+        
+        
+
+    def add_domain_to_project(self, project_name: str, domain_name: str) -> Dict:
+        """
+        Add a domain to Vercel project.
+        
+        Args:
+            project_name: Name of the Vercel project
+            domain_name: Domain name to add
+            
+        Returns:
+            Domain addition response data
+            
+        Raises:
+            VercelAPIError: If domain addition fails
+        """
+        try:
+            # Get project first to get project ID
+            project = self.get_project(project_name)
+            project_id = project.get("id")
+            
+            if not project_id:
+                raise VercelAPIError(f"Could not get project ID for project: {project_name}")
+            
+            logger.info(f"Adding domain {domain_name} to project {project_name} (ID: {project_id})")
+            
+            # Add domain to project
+            payload = {"name": domain_name}
+            response = self._make_request("POST", f"/v10/projects/{project_name}/domains", payload)
+            
+            logger.info(f"✅ Domain {domain_name} added successfully to project {project_name}")
+            return response
+            
+        except VercelAPIError as e:
+            if e.status_code == 409:
+                logger.info(f"ℹ️ Domain {domain_name} already exists in project {project_name}")
+                return {"message": "Domain already exists", "domain": domain_name}
+            else:
+                logger.error(f"Failed to add domain {domain_name} to project {project_name}: {e}")
+                raise
+        except Exception as e:
+            logger.error(f"Unexpected error adding domain {domain_name}: {str(e)}")
+            raise VercelAPIError(f"Failed to add domain: {str(e)}")
+
+    def get_domain_config(self, domain_name: str) -> Dict:
+        """
+        Get DNS configuration for a domain.
+        
+        Args:
+            domain_name: Domain name to get config for
+            
+        Returns:
+            Domain DNS configuration including A record values
+            
+        Raises:
+            VercelAPIError: If getting domain config fails
+        """
+        try:
+            logger.info(f"Getting DNS configuration for domain {domain_name}")
+            
+            response = self._make_request("GET", f"/v7/domains/{domain_name}/config")
+            
+            logger.info(f"✅ DNS configuration retrieved for domain {domain_name}")
+            return response
+            
+        except Exception as e:
+            logger.error(f"Failed to get DNS config for domain {domain_name}: {str(e)}")
+            raise VercelAPIError(f"Failed to get domain config: {str(e)}")
+
+    def create_dns_records(self, domain_name: str, a_values: List[str], domain_service_url: str, api_key: str) -> Dict:
+        """
+        Create DNS A records using the domain microservice API.
+        
+        Args:
+            domain_name: Domain name to create records for
+            a_values: List of IP addresses for A records
+            domain_service_url: Domain microservice URL
+            api_key: API key for authentication
+            
+        Returns:
+            Dictionary with DNS record creation results
+            
+        Raises:
+            VercelAPIError: If DNS record creation fails
+        """
+        try:
+            import requests
+            
+            logger.info(f"Creating DNS A records for domain {domain_name} with IPs: {a_values}")
+            
+            results = []
+            
+            for ip_address in a_values:
+                # Prepare payload for DNS record creation
+                payload = {
+                    "domain_names": [domain_name],
+                    "type": "A",
+                    "data": ip_address,
+                    "proxy": False
+                }
+                
+                headers = {
+                    "api_key": api_key,
+                    "Content-Type": "application/json"
+                }
+                
+                url = f"{domain_service_url}/v1/dns/record/create"
+                
+                logger.info(f"Creating DNS A record: {domain_name} -> {ip_address}")
+                
+                try:
+                    response = requests.post(url, headers=headers, json=payload, timeout=30)
+                    
+                    if response.status_code == 200:
+                        result_data = response.json()
+                        logger.info(f"✅ DNS A record created successfully: {domain_name} -> {ip_address}")
+                        results.append({
+                            "ip_address": ip_address,
+                            "success": True,
+                            "response": result_data
+                        })
+                    else:
+                        logger.error(f"Failed to create DNS record for {ip_address}: {response.status_code}")
+                        results.append({
+                            "ip_address": ip_address,
+                            "success": False,
+                            "error": f"HTTP {response.status_code}: {response.text}"
+                        })
+                        
+                except requests.exceptions.RequestException as req_error:
+                    logger.error(f"Request failed for DNS record {ip_address}: {str(req_error)}")
+                    results.append({
+                        "ip_address": ip_address,
+                        "success": False,
+                        "error": str(req_error)
+                    })
+            
+            # Check if all records were created successfully
+            success_count = sum(1 for result in results if result["success"])
+            total_count = len(results)
+            
+            return {
+                "domain": domain_name,
+                "total_records": total_count,
+                "successful_records": success_count,
+                "failed_records": total_count - success_count,
+                "results": results,
+                "all_successful": success_count == total_count
+            }
+            
+        except Exception as e:
+            logger.error(f"Unexpected error creating DNS records for {domain_name}: {str(e)}")
+            raise VercelAPIError(f"Failed to create DNS records: {str(e)}")
 
 
 def get_repo_path_for_project(project_uid: str = None) -> str:

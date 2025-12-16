@@ -14,12 +14,14 @@ class SectionType(Enum):
     REASONING = "reasoning"
     ARTIFACT = "artifact"
     SUGGESTIONS = "suggestions"
+    DEVMODE = "devmode"
 
 @dataclass
 class ParsedContent:
     thought: str = ""
     reasoning: str = ""
     suggestions: str = ""
+    devmode: str = ""
     artifacts: List[Dict] = field(default_factory=list)
     current_artifact: Optional[Dict] = None
     current_action: Optional[Dict] = None
@@ -36,9 +38,11 @@ class StreamingContentParser:
         self.last_streamed_thought = ""
         self.last_streamed_reasoning = ""
         self.last_streamed_suggestions = ""
+        self.last_streamed_devmode = ""
         self.message_id = f"aimsg_{str(uuid.uuid4()).replace('-', '')[:20]}"
         self.detected_files = set()  # Track already detected files
         self.suggestions_detected = False  # Track if suggestions section started
+        self.devmode_detected = False  # Track if devmode section started
         
         # Chat history tracking - memory only, zero external calls
         self.user_id = user_id
@@ -55,6 +59,7 @@ class StreamingContentParser:
             "thought": "",
             "reasoning": "",
             "suggestions": "",
+            "devmode": "",
             "files": [],
             "timestamp": time.time()
         }
@@ -71,6 +76,8 @@ class StreamingContentParser:
             'action_start': re.compile(r'<savAction\s+type="file"\s+filePath="([^"]+)"[^>]*>', re.IGNORECASE),
             'suggestions_marker': re.compile(r'<savsuggestions>', re.IGNORECASE),
             'suggestions_end': re.compile(r'</savsuggestions>', re.IGNORECASE),
+            'devmode_marker': re.compile(r'<savdevmode>', re.IGNORECASE),
+            'devmode_end': re.compile(r'</savdevmode>', re.IGNORECASE),
         }
     
     def process_token(self, token: str):
@@ -150,6 +157,30 @@ class StreamingContentParser:
                     self.accumulated_chat_data["suggestions"] += new_content
                     self.last_streamed_suggestions = suggestions_content
         
+        # Independent devmode detection (doesn't interfere with artifact flow)
+        if not self.devmode_detected and self.patterns['devmode_marker'].search(self.buffer):
+            self.devmode_detected = True
+        
+        # Stream devmode independently if detected
+        if self.devmode_detected:
+            devmode_content = self._extract_devmode_content()
+            if devmode_content and devmode_content != self.last_streamed_devmode:
+                # Stream only the new content (delta)
+                new_content = devmode_content[len(self.last_streamed_devmode):]
+                if new_content.strip():
+                    events.append({
+                        "event": "devmode",
+                        "data": {
+                            "message_id": self.message_id,
+                            "content": new_content,
+                            "is_done": False,
+                        }
+                    })
+                    
+                    # Zero-latency: just accumulate in memory
+                    self.accumulated_chat_data["devmode"] += new_content
+                    self.last_streamed_devmode = devmode_content
+        
         # Detect artifact silently (no streaming)
         if not self.artifact_detected and self.patterns['artifact_start'].search(self.buffer):
             self.artifact_detected = True
@@ -216,10 +247,34 @@ class StreamingContentParser:
             # Return all content after suggestions start (streaming case)
             return after_start.strip()
     
+    def _extract_devmode_content(self) -> str:
+        """Extract devmode content separately from main section flow (excluding tags)"""
+        start_pattern = self.patterns['devmode_marker']
+        end_pattern = self.patterns['devmode_end']
+        
+        start_match = start_pattern.search(self.buffer)
+        if not start_match:
+            return ""
+        
+        # Get content after the opening tag (excluding the tag itself)
+        after_start = self.buffer[start_match.end():]
+        
+        # Find the closing tag
+        end_match = end_pattern.search(after_start)
+        if end_match:
+            # Return content between tags, excluding both opening and closing tags
+            return after_start[:end_match.start()].strip()
+        else:
+            # Return all content after devmode start (streaming case, excluding opening tag)
+            return after_start.strip()
+    
     def _extract_section_content(self, section_name: str) -> str:
-        """Extract content from XML-style tags (excluding suggestions)"""
+        """Extract content from XML-style tags (excluding suggestions and devmode)"""
         if section_name == "suggestions":
             return self._extract_suggestions_content()
+        
+        if section_name == "devmode":
+            return self._extract_devmode_content()
         
         start_pattern = self.patterns[f'{section_name}_marker']
         end_pattern = self.patterns[f'{section_name}_end']
@@ -285,7 +340,8 @@ class StreamingContentParser:
             "artifact": self.extract_artifact_files() if self.artifact_complete else None,
             "thought": self._extract_section_content("thought"),
             "reasoning": self._extract_section_content("reasoning"),
-            "suggestions": self._extract_section_content("suggestions")
+            "suggestions": self._extract_section_content("suggestions"),
+            "devmode": self._extract_section_content("devmode")
         }
     
     def _clean_code_content(self, content: str) -> str:
@@ -368,7 +424,7 @@ class StreamingContentParser:
                                     "reasoning": self.accumulated_chat_data["reasoning"].strip(),
                                     "suggestions": self.accumulated_chat_data["suggestions"].strip(),
                                     "files": self.accumulated_chat_data["files"],
-                                    "chat": self.chat_mode_content.strip()  # Add chat data for chat mode
+                                    "chat": self.chat_mode_content.strip()
                                 },
                                 "time": current_timestamp
                             }

@@ -17,7 +17,9 @@ from app.schemas.v1.project import (
     ProjectFilter,
     ProjectGenerationCreate,
     ProjectGenerationResponse,
-    ProjectGenerationList
+    ProjectGenerationList,
+    DevModeUpdate,
+    DevModeResponse
 )
 from app.services.v1.project_service import ProjectService
 import logging
@@ -178,6 +180,28 @@ async def delete_project(
     return {"message": "Project deleted successfully"}
 
 
+@router.get("/{project_uid}/domains")
+async def get_project_domains(
+    project_uid: str,
+    additional_context: Optional[str] = None,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Get domains for a project by UID. Optional additional_context parameter to add more context for domain generation."""
+    service = ProjectService(db)
+    domains = service.get_project_domains(project_uid, user_info, additional_context)
+    
+    if domains is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    return {
+        "success": True,
+        "project_uid": project_uid,
+        "domains": domains,
+        "count": len(domains)
+    }
+
+
 @router.post("/{project_identifier}/clone", response_model=ProjectResponse)
 async def clone_project(
     project_identifier: str,
@@ -200,3 +224,27 @@ async def clone_project(
         raise HTTPException(status_code=404, detail="Project not found")
     
     return cloned_project
+
+
+@router.put("/{project_uid}/devmode", response_model=DevModeResponse)
+async def update_dev_mode(
+    project_uid: str,
+    dev_mode_data: DevModeUpdate,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Enable or disable dev mode for a project.
+    
+    Dev mode enables backend features (database, external APIs like Stripe, Google Analytics).
+    When disabled, only frontend-only apps are generated.
+    """
+    service = ProjectService(db)
+    project = service.update_dev_mode(project_uid, dev_mode_data.dev_mode, user_info)
+    
+    return DevModeResponse(
+        project_uid=project.project_uid,
+        dev_mode=project.dev_mode,
+        message=f"Dev mode {'enabled' if project.dev_mode else 'disabled'} successfully",
+        updated_at=project.updated_at
+    )

@@ -17,6 +17,7 @@ from app.schemas.v1.snapshot import (
     RestoreSnapshotRequest,
     RestoreSnapshotResponse
 )
+from app.models.snapshot import SnapshotTrigger
 from app.services.v1.project_snapshot_service import get_snapshot_service
 from app.services.v1.user_service import UserService
 from app.services.v1.project_service import ProjectService
@@ -115,21 +116,24 @@ async def list_project_snapshots(
     project_uid: str,
     limit: Optional[int] = None,
     offset: Optional[int] = None,
+    trigger: Optional[str] = "user_action",
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
     """
-    List all completed snapshots for a project with optional pagination
+    List all completed snapshots for a project with optional pagination and filtering
     
     - **project_uid**: Project unique identifier
     - **limit**: Maximum number of snapshots to return (optional, for pagination)
     - **offset**: Number of snapshots to skip (optional, for pagination)
+    - **trigger**: Filter by trigger type (default: "user_action", options: "user_action", "system_auto", "deployment", or None for all)
     
     Returns a list of completed snapshots created by the authenticated user for the specified project.
     Snapshots are ordered by creation date (newest first).
     
     **Features**:
     - Shows only completed snapshots (filters out creating/failed snapshots)
+    - Filters by trigger type (defaults to user_action only)
     - Shows snapshot metadata (name, status, trigger type)
     - Includes Git branch and commit information
     - Shows chat message counts captured in each snapshot
@@ -183,7 +187,8 @@ async def list_project_snapshots(
             project_uid=project_uid,
             user_id=user_id,
             limit=limit,
-            offset=offset
+            offset=offset,
+            trigger=trigger
         )
         
         if not result["success"]:
@@ -219,6 +224,7 @@ async def list_project_snapshots(
 async def delete_project_snapshot(
     project_uid: str,
     snapshot_uid: str,
+    trigger: SnapshotTrigger = SnapshotTrigger.USER_ACTION,
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
 ):
@@ -227,17 +233,22 @@ async def delete_project_snapshot(
     
     - **project_uid**: Project unique identifier
     - **snapshot_uid**: Unique identifier of the snapshot to delete
+    - **trigger**: Trigger type that must match the snapshot's trigger type (default: USER_ACTION)
     
     This will:
     1. Validate project access and ownership
-    2. Delete the Git backup branch (e.g., dev_backup_2)
-    3. Mark the snapshot record as DELETED (soft delete)
-    4. Set snapshot as non-restorable
+    2. Verify trigger type matches snapshot trigger (safety check)
+    3. Delete the Git backup branch (e.g., dev_backup_2)
+    4. Mark the snapshot record as DELETED (soft delete)
+    5. Set snapshot as non-restorable
     
     **Note**: This is a soft delete - the snapshot record remains in the database 
     but is marked as deleted and becomes non-restorable.
     
-    **Security**: Only the project owner can delete snapshots from their project
+    **Security**: 
+    - Only the project owner can delete snapshots from their project
+    - Trigger type must match the snapshot's original trigger type to prevent accidental deletion
+    - This ensures user-created snapshots can't be deleted by system operations and vice versa
     """
     try:
         logger.info(f"🗑️ Delete snapshot request: {snapshot_uid} from project {project_uid}")
@@ -251,7 +262,8 @@ async def delete_project_snapshot(
         result = await snapshot_service.delete_snapshot(
             snapshot_uid=snapshot_uid,
             project_uid=project_uid,
-            user_id=user_id
+            user_id=user_id,
+            trigger=trigger
         )
         
         # Handle failure
@@ -267,6 +279,7 @@ async def delete_project_snapshot(
             success=result["success"],
             message=result["message"],
             snapshot_uid=snapshot_uid,
+            trigger=trigger,
             git_branch_deleted=result["git_branch_deleted"],
             database_record_deleted=result["database_record_deleted"]
         )
@@ -342,14 +355,15 @@ async def restore_project_snapshot(
                 detail=f"Project {request.project_uid} not found or access denied"
             )
         
-        # Restore snapshot using service
+        # Restore snapshot using service (with trigger validation)
         snapshot_service = get_snapshot_service(db)
         result = await snapshot_service.restore_snapshot(
             project_id=project.id,
             project_uid=request.project_uid,
             workspace_id=project.workspace_id,
             user_id=user_id,
-            snapshot_uid=request.snapshot_uid
+            snapshot_uid=request.snapshot_uid,
+            trigger=request.trigger
         )
         
         if not result or not result["success"]:
@@ -367,6 +381,7 @@ async def restore_project_snapshot(
             project_uid=request.project_uid,
             snapshot_uid=request.snapshot_uid,
             snapshot_name=result.get("snapshot_name"),
+            trigger=request.trigger,
             chat_messages_restored=result.get("chat_messages_restored"),
             context_restored=result.get("context_restored", False),
             git_branch_merged=result.get("git_branch_merged", False),

@@ -142,3 +142,161 @@ class ChatHistoryService:
         except Exception as e:
             logger.error(f"❌ Database error getting chat history: {e}")
             return None
+
+    @staticmethod
+    async def save_questions_to_chat_history(
+        project_id: int,
+        user_id: int,
+        workspace_id: int,
+        questions: list
+    ) -> bool:
+        """
+        Save AI-generated questions to chat_history table.
+        Called from context worker when questions_complete event arrives.
+        
+        Args:
+            project_id: Project ID
+            user_id: User ID
+            workspace_id: Workspace ID
+            questions: List of question strings
+            
+        Returns:
+            True if successful, False otherwise
+        """
+        try:
+            # Run DB operation in thread pool executor (async-safe)
+            await asyncio.get_event_loop().run_in_executor(
+                None,
+                ChatHistoryService._save_questions_sync,
+                project_id,
+                user_id,
+                workspace_id,
+                questions
+            )
+            
+            logger.info(f"💾 Saved {len(questions)} questions to chat_history for project {project_id}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to save questions to chat_history: {e}", exc_info=True)
+            return False
+    
+    @staticmethod
+    def _save_questions_sync(project_id: int, user_id: int, workspace_id: int, questions: list):
+        """Synchronous DB operation to save questions."""
+        import time
+        
+        try:
+            db = next(get_db())
+            
+            # Check if record exists
+            existing_record = db.query(ChatHistory).filter(
+                and_(
+                    ChatHistory.project_id == project_id,
+                    ChatHistory.user_id == user_id
+                )
+            ).first()
+            
+            # Format questions as chat messages
+            # Questions come in format: {"follow_up_questions": [{"id": 1, "topic": "...", "question": "...", "answer_format": "..."}, ...]}
+            # Store questions directly in content (already has follow_up_questions key)
+            chat_message = {
+                "role": "assistant",
+                "content": questions,  # Questions already has the correct structure
+                "phase": "QA",
+                "timestamp": time.time()
+            }
+            
+            if existing_record:
+                # Append questions message to existing chat_history
+                existing_chat = existing_record.chat_history.get("chat_history", [])
+                existing_chat.append(chat_message)
+                existing_record.chat_history = {"chat_history": existing_chat}
+            else:
+                # Create new chat_history record with questions
+                new_chat_history = ChatHistory(
+                    project_id=project_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    chat_history={"chat_history": [chat_message]}
+                )
+                db.add(new_chat_history)
+            
+            db.commit()
+            db.close()
+            
+        except Exception as e:
+            logger.error(f"❌ Sync DB save error for questions: {e}")
+            raise
+    
+    # ============================================================================
+    # CHECKPOINT RESUME HELPERS - Easy data fetching for resumption
+    # ============================================================================
+    
+    @staticmethod
+    async def get_phase_data(project_id: int, phase: str) -> dict:
+        """
+        Get data for a specific phase from chat_history.
+        Used for RESUME operations when continuing from a previous session.
+        
+        Args:
+            project_id: Project ID
+            phase: Phase name (e.g., "QA", "generation")
+            
+        Returns:
+            Phase data dict or None
+            
+        Example:
+            # Get QA phase questions for resume from previous session
+            qa_data = await ChatHistoryService.get_phase_data(123, "QA")
+            # Returns: {"follow_up_questions": [...]}
+        """
+        try:
+            result = await asyncio.get_event_loop().run_in_executor(
+                None,
+                ChatHistoryService._get_phase_data_sync,
+                project_id,
+                phase
+            )
+            
+            if result:
+                logger.info(f"✅ Retrieved {phase} phase data for project {project_id}")
+            else:
+                logger.info(f"ℹ️ No {phase} phase data found for project {project_id}")
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to retrieve {phase} phase data: {e}", exc_info=True)
+            return None
+    
+    @staticmethod
+    def _get_phase_data_sync(project_id: int, phase: str) -> dict:
+        """Synchronous DB operation to retrieve phase data."""
+        try:
+            db = next(get_db())
+            
+            # Get chat history record
+            record = db.query(ChatHistory).filter(
+                ChatHistory.project_id == project_id
+            ).first()
+            
+            db.close()
+            
+            if not record:
+                return None
+            
+            # Find the most recent message for this phase
+            chat_history = record.chat_history.get("chat_history", [])
+            
+            for message in reversed(chat_history):  # Search from most recent
+                if message.get("phase") == phase:
+                    return message.get("content", {})
+            
+            return None
+            
+        except Exception as e:
+            logger.error(f"❌ Sync DB retrieve error for phase {phase}: {e}")
+            raise
+
+
