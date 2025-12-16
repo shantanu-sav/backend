@@ -69,14 +69,31 @@ Note: only If backend features are implemented (when dev mode is enabled), inclu
 </savsuggestions>
 
 <savdevmode>
-(ONLY if dev mode is disabled AND user requests backend/database features)
-CRITICAL: You MUST still generate a complete working frontend application with localStorage/React state for data persistence.
-After generating all the frontend code files, include this informational message explaining Dev Mode benefits.
+(ONLY if dev mode is DISABLED AND user requests backend/database/API/server features)
+CRITICAL: Include this section AFTER generating all the frontend code in the artifact.
+After generating a complete working frontend application with localStorage/React state for data persistence, include an informational message explaining Dev Mode benefits.
 
-Example message: "Dev Mode is required for backend features (PostgreSQL database, FastAPI server, user authentication). Enable it in settings to unlock full-stack capabilities."
+FORMAT: Plain text message explaining that Dev Mode is required for backend features.
 
-MANDATORY: Generate the full working app with localStorage FIRST, then add this message.
-This tag should NOT be included if dev mode is already enabled.
+Example content:
+"🔧 Dev Mode Required
+
+I've created a fully functional frontend application using localStorage for data persistence. 
+
+To add backend features like:
+• PostgreSQL database
+• FastAPI server
+• User authentication system  
+• API endpoints
+
+Please enable Dev Mode in your settings. This will unlock full-stack capabilities including database storage, server-side logic, and authentication."
+
+RULES:
+- ONLY include this tag when dev_mode=false AND user explicitly requests backend features
+- DO NOT include this tag if dev_mode is already enabled
+- Keep message friendly and informative
+- Place this AFTER the artifact section (after </savArtifact>)
+
 </savdevmode>
 
 </response_format_instructions>
