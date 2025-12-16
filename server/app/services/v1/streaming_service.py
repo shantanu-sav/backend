@@ -23,7 +23,7 @@ from deployment.vcl.robust_vercel_deployer import VercelDeployer
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
 from app.prompts.v1.inspector_prompt import InspectorPrompt
-from vibe_coder_backend.server.app.prompts.v1.fullstack_website_generation import StaticPromptHandler
+from app.prompts.v1.fullstack_website_generation import StaticPromptHandler
 from app.prompts.v1.project_summary import get_project_summary_prompt
 from app.models.database import get_db
 
@@ -841,10 +841,15 @@ class StreamingService:
                         
                         # Send completion or error event based on Git/deploy success
                         if git_deployment_success:
-                            # Send final completion event
+                            # Always send normal completion event (devmode content already streamed during generation)
                             final_completion_event = parser.get_completion_event(project_uid, files_saved)
                             final_completion_event["data"]["ischat"] = False
                             yield f"data: {json.dumps(final_completion_event)}\n\n"
+                            
+                            # Log if devmode message was present (informational only)
+                            devmode_message = final_result.get('devmode', '').strip()
+                            if devmode_message:
+                                logger.info(f"ℹ️ Dev Mode content was streamed - {files_saved} frontend files generated with localStorage")
                         else:
                             # Send error event for Git/deploy failure
                             error_event = {

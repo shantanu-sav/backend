@@ -69,9 +69,13 @@ Note: only If backend features are implemented (when dev mode is enabled), inclu
 </savsuggestions>
 
 <savdevmode>
-(ONLY if dev mode is disabled AND user requests backend features)
-Provide a friendly, helpful message explaining that backend features require Dev Mode to be enabled.
-Example: "💡 Hi! I noticed you're looking to add backend features. Your project is currently set to frontend-only mode, which is perfect for static websites. To unlock backend capabilities like databases, API integrations (Stripe, Google Analytics, authentication), or server-side functionality, simply enable Dev Mode in your project settings. This will give you access to full-stack features whenever you need them!"
+(ONLY if dev mode is disabled AND user requests backend/database features)
+CRITICAL: You MUST still generate a complete working frontend application with localStorage/React state for data persistence.
+After generating all the frontend code files, include this informational message explaining Dev Mode benefits.
+
+Example message: "Dev Mode is required for backend features (PostgreSQL database, FastAPI server, user authentication). Enable it in settings to unlock full-stack capabilities."
+
+MANDATORY: Generate the full working app with localStorage FIRST, then add this message.
 This tag should NOT be included if dev mode is already enabled.
 </savdevmode>
 
@@ -96,8 +100,9 @@ This tag should NOT be included if dev mode is already enabled.
     - Beautiful, modern UI with responsive design
     - Smooth animations and interactions
     - Professional color schemes & typography
-    - JWT authentication integration (when backend present)
+    - JWT authentication integration with login/signup pages (MANDATORY when backend present)
     - API service layer for backend communication (when backend present)
+    - Auth context/hooks for managing user sessions (MANDATORY when backend present)
     - HERO SECTION REQUIREMENTS:
       * Create VERY REFRESHING and visually stunning hero sections
       * Use high-quality, vibrant, and engaging hero images that capture attention
