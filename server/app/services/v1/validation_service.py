@@ -139,7 +139,7 @@ class ValidationService:
             logger.info(f"🤖 Sending validation request with {len(files)} changed files and {len(stripped_repo_files)} context files (repo secrets stripped)")
             
             ai_response, metadata = ModelManager().query_model_question(validation_prompt, model_type="claude")
-            
+            logger.info(f"ai_response: {ai_response}")
             # Log AI API call
             if db and user_id:
                 try:
@@ -304,6 +304,7 @@ class ValidationService:
                     prompt,
                     model_type="claude"
                 )
+                logger.info(f"llm response: {llm_response}")
                 execution_time = time.time() - start_time
                 
                 # Log AI call if db available
@@ -370,20 +371,20 @@ class ValidationService:
                             patch_apply_success = False
                             break
                         
+                        # Only include files that were actually patched
                         modified_files.append({
                             'name': file_name,
                             'value': modified_content
                         })
-                    else:
-                        # No patch for this file, keep original
-                        modified_files.append(file_data)
                 
                 if not patch_apply_success:
                     attempt_result["error"] = "Failed to apply one or more patches"
                     attempts.append(attempt_result)
                     continue
                 
-                # Re-validate fixed files
+                logger.info(f"Sending {len(modified_files)} patched files for re-validation (out of {len(patches)} patches)")
+                
+                # Re-validate only the fixed files (not all files)
                 validation_result = self.validate_files(
                     project_uid=project_uid,
                     files=modified_files,
