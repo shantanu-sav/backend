@@ -23,7 +23,7 @@ from deployment.vcl.robust_vercel_deployer import VercelDeployer
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
 from app.prompts.v1.inspector_prompt import InspectorPrompt
-from app.prompts.v1.static_website_generation import StaticPromptHandler
+from app.prompts.v1.fullstack_website_generation import StaticPromptHandler
 from app.prompts.v1.project_summary import get_project_summary_prompt
 from app.models.database import get_db
 
@@ -42,7 +42,7 @@ from app.utils.retry_helper import execute_checkpoint_with_retry
 from app.models.project import Project
 from app.models.files_upload import FileUpload
 from app.models.deployment import Deployment, DeploymentStatus
-from app.schemas.v1.session import CheckpointStatus
+from app.schemas.v1.session import CheckpointStatus, SessionStatus
 # Import database service
 from app.services.v1.project_database_service import project_database_service
 
@@ -125,12 +125,11 @@ class StreamingService:
         heartbeat_handler = HeartbeatHandler(interval=SSE_HEARTBEAT_INTERVAL)
         
         try:
-            # Send immediate acknowledgment to client
+            # Send immediate acknowledgment to client (no ID - this is before stream starts)
             ack_event = {
                 "type": "connected",
                 "data": {"message": "Stream connected", "project_uid": project_uid}
             }
-            yield f"id: 0-0\n"
             yield f"event: connected\n"
             yield f"data: {json.dumps(ack_event['data'])}\n\n"
             
@@ -144,18 +143,18 @@ class StreamingService:
                 yield f"data: {json.dumps(error_event)}\n\n"
                 return
             
-            # Send status update
-            status_event = {
-                "type": "status",
-                "data": {
-                    "status": session.status.value,
-                    "message": f"Generation {session.status.value}",
-                    "progress": session.progress
+            # Send status update (only if session exists) - no ID, this is initial metadata
+            if session:
+                status_event = {
+                    "type": "status",
+                    "data": {
+                        "status": session.status.value,
+                        "message": f"Generation {session.status.value}",
+                        "progress": session.progress
+                    }
                 }
-            }
-            yield f"id: status-{int(time.time())}\n"
-            yield f"event: status\n"
-            yield f"data: {json.dumps(status_event['data'])}\n\n"
+                yield f"event: status\n"
+                yield f"data: {json.dumps(status_event['data'])}\n\n"
             
             # DEBUG: Check last_event_id truthiness
             logger.info(f"🔍 Before replay check: last_event_id={last_event_id!r}, bool={bool(last_event_id)}")
@@ -170,25 +169,31 @@ class StreamingService:
                 stream_handler = StreamHandler(redis_client)
                 heartbeat_handler = HeartbeatHandler(interval=SSE_HEARTBEAT_INTERVAL)
                 
+                # Use generation_ prefix for stream key
+                stream_session_id = f"generation_{project_uid}"
+                
                 # Check if stream exists first
                 try:
-                    stream_info = await stream_handler.get_stream_info(project_uid)
+                    stream_info = await stream_handler.get_stream_info(stream_session_id)
                     total_events = stream_info.get('length', 0)
-                    logger.info(f"📊 Redis Stream 'events:{project_uid}' has {total_events} total events")
+                    logger.info(f"📊 Redis Stream 'events:generation_{project_uid}' has {total_events} total events")
                 except Exception as e:
-                    logger.warning(f"⚠️ Stream 'events:{project_uid}' doesn't exist yet or error getting info: {e}")
+                    logger.warning(f"⚠️ Stream 'events:generation_{project_uid}' doesn't exist yet or error getting info: {e}")
                     total_events = 0
                 
                 if total_events > 0:
-                    # Read events from last_event_id (can be "0-0" for all events or specific ID for resume)
-                    logger.info(f"🔍 Reading events from '{last_event_id}' ({total_events} total events)...")
-                    events = await stream_handler.read_all_events(
-                        project_uid, 
+                    # Read events from last_event_id (using same method as gencontext)
+                    logger.info(f"🔍 Reading events AFTER '{last_event_id}' ({total_events} total events in stream)...")
+                    # Redis XREAD returns events in INCREMENTAL ORDER (timestamp-based)
+                    # Event IDs format: {millisecond_timestamp}-{sequence} (e.g., 1733693123456-0)
+                    # Client should track the LAST event_id received to resume from that point
+                    events = await stream_handler.read_events(
+                        session_id=stream_session_id,
                         last_event_id=last_event_id,
-                        max_count=5000
+                        count=5000
                     )
                     
-                    logger.info(f"📦 Retrieved {len(events)} events from Redis Stream")
+                    logger.info(f"📦 Retrieved {len(events)} events from Redis Stream (in chronological order)")
                     
                     if events:
                         replay_count = 0
@@ -206,7 +211,9 @@ class StreamingService:
                                     "data": event_data["data"]
                                 }
                                 
-                                # Add to batch
+                                # CRITICAL: Include Redis stream ID for resume capability
+                                # Format: id: {timestamp_ms}-{sequence}
+                                # Client MUST track this to resume: EventSource(url, {lastEventId: "1733693123456-0"})
                                 batch.append(f"id: {event_id}\nevent: {sse_event['event']}\ndata: {json.dumps(sse_event['data'])}\n\n")
                                 replay_count += 1
                                 
@@ -247,7 +254,8 @@ class StreamingService:
             logger.info(f"📡 Subscribing to live events for session {project_uid}")
             
             pubsub = redis.pubsub()
-            await pubsub.subscribe(f"events:{project_uid}")
+            stream_session_id = f"generation_{project_uid}"
+            await pubsub.subscribe(f"events:{stream_session_id}")
             
             try:
                 while True:
@@ -268,12 +276,15 @@ class StreamingService:
                     if message and message["type"] == "message":
                         event_data = json.loads(message["data"])
                         
-                        # Extract event ID from Pub/Sub message
+                        # Extract Redis stream ID from Pub/Sub message (added by worker)
+                        # Redis ensures IDs are ALWAYS in INCREMENTAL ORDER: {timestamp_ms}-{sequence}
+                        # Each new event has timestamp >= previous event's timestamp
                         event_id = event_data.get("id", "0-0")
                         event_type = event_data.get("type", "unknown")
                         event_payload = event_data.get("data", {})
                         
-                        # SSE format with ID
+                        # SSE format with Redis stream ID for resume capability
+                        # Client tracks this ID to resume: ?last_event_id={event_id}
                         yield f"id: {event_id}\n"
                         yield f"event: {event_type}\n"
                         yield f"data: {json.dumps(event_payload)}\n\n"
@@ -288,7 +299,8 @@ class StreamingService:
                         yield heartbeat_handler.get_heartbeat_sse()
             
             finally:
-                await pubsub.unsubscribe(f"events:{project_uid}")
+                stream_session_id = f"generation_{project_uid}"
+                await pubsub.unsubscribe(f"events:{stream_session_id}")
                 await pubsub.close()
                 logger.info(f"🔌 Unsubscribed from session {project_uid}")
         
@@ -688,6 +700,18 @@ class StreamingService:
                         if ischat:
                             # Chat mode - no file generation, just send completion
                             logger.info("✅ Chat consultation complete - no files generated")
+                            
+                            # Mark session as completed since chat mode doesn't involve files/deployment
+                            if project_uid:
+                                try:
+                                    await SessionService.update_status(
+                                        project_uid=project_uid,
+                                        status=SessionStatus.COMPLETED
+                                    )
+                                    logger.info(f"✅ Session {project_uid} marked as COMPLETED (chat mode)")
+                                except Exception as status_err:
+                                    logger.error(f"❌ Failed to update session status: {status_err}")
+                            
                             final_completion_event = {
                                 "event": "completion",
                                 "data": {
@@ -707,6 +731,18 @@ class StreamingService:
                                 logger.info("✅ Generic response complete - no artifacts generated")
                                 # Add generic response to chat_mode_content for chat history
                                 chat_mode_content = ai_response_content.strip()
+                                
+                                # Mark session as completed since no files/deployment needed
+                                if project_uid:
+                                    try:
+                                        await SessionService.update_status(
+                                            project_uid=project_uid,
+                                            status=SessionStatus.COMPLETED
+                                        )
+                                        logger.info(f"✅ Session {project_uid} marked as COMPLETED (generic response)")
+                                    except Exception as status_err:
+                                        logger.error(f"❌ Failed to update session status: {status_err}")
+                                
                                 final_completion_event = {
                                     "event": "generic_completion",
                                     "data": {
@@ -762,7 +798,7 @@ class StreamingService:
                             logger.info(f"🔄 Starting Git operations for {project_uid}")
                             try:
                                 base_dir = Path(STATIC_FILES_PATH) / project_uid
-                                deployer._copy_inspector_js(project_path)
+                                copy_template_files(project_path)
                                 
                                 # Git commit with checkpoint retry logic
                                 try:
@@ -805,10 +841,15 @@ class StreamingService:
                         
                         # Send completion or error event based on Git/deploy success
                         if git_deployment_success:
-                            # Send final completion event
+                            # Always send normal completion event (devmode content already streamed during generation)
                             final_completion_event = parser.get_completion_event(project_uid, files_saved)
                             final_completion_event["data"]["ischat"] = False
                             yield f"data: {json.dumps(final_completion_event)}\n\n"
+                            
+                            # Log if devmode message was present (informational only)
+                            devmode_message = final_result.get('devmode', '').strip()
+                            if devmode_message:
+                                logger.info(f"ℹ️ Dev Mode content was streamed - {files_saved} frontend files generated with localStorage")
                         else:
                             # Send error event for Git/deploy failure
                             error_event = {
@@ -828,6 +869,10 @@ class StreamingService:
                     
                     elif event["type"] == "error":
                         logger.error(f"❌ Generation error: {event}")
+                        
+                        # Note: Worker's error event handler will update session status to FAILED
+                        # This avoids duplicate status updates and race conditions
+                        
                         error_event = {
                             "event": "error",
                             "data": {
@@ -861,6 +906,10 @@ class StreamingService:
 
         except Exception as e:
             logger.error(f"💥 Stream generation failed: {e}")
+            
+            # Note: Worker's error event handler will update session status to FAILED
+            # This avoids duplicate status updates and race conditions
+            
             error_event = {
                 "event": "error",
                 "data": {
@@ -1026,6 +1075,9 @@ class StreamingService:
                 else:
                     logger.error(f"❌ Vercel deployment failed for {project_uid}: {vercel_result}")
                     
+                    # Note: Session status will be updated to FAILED by generation_worker.py
+                    # when it receives the deployment_failed event. This avoids race conditions.
+                    
                     # Use build errors that are already included in vercel_result by wait_for_deployment
                     error_logs = vercel_result.get("build_errors") if vercel_result else None
                     
@@ -1038,18 +1090,25 @@ class StreamingService:
                     failure_event = {
                         "event": "deployment_failed", 
                         "data": {
-                            "error_logs": error_logs
+                            "error_logs": error_logs,
+                            "is_done": True,  # Signal frontend to clear stream lock
+                            "project_uid": project_uid
                         }
                     }
                     yield f"data: {json.dumps(failure_event)}\n\n"
             else:
                 logger.error(f"❌ Deployment failed: No project Path for {project_uid}")
                 
+                # Note: Session status will be updated to FAILED by generation_worker.py
+                # when it receives the deployment_failed event
+                
                 # Send generic failure event for missing project path
                 failure_event = {
                     "event": "deployment_failed",
                     "data": {
-                        "error_logs": "deployment_failed - no error logs available"
+                        "error_logs": "Deployment failed: No project path available",
+                        "is_done": True,  # Signal frontend to clear stream lock
+                        "project_uid": project_uid
                     }
                 }
                 yield f"data: {json.dumps(failure_event)}\n\n"

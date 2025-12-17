@@ -33,6 +33,8 @@ class SessionCreate(BaseModel):
     prompt: str
     is_chat: bool = False
     session_id: Optional[str] = None  # Override Redis key (e.g., "context_{project_uid}")
+    current_phase: Optional[str] = None  # Track which phase: "context_generation" or "website_generation"
+    current_step: Optional[str] = None  # Track current step within phase
 
 
 class SessionData(BaseModel):
@@ -49,6 +51,8 @@ class SessionData(BaseModel):
     token_count: int = 0
     error: Optional[str] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    current_phase: Optional[str] = None  # Track which phase: "context_generation" or "website_generation"
+    current_step: Optional[str] = None  # Track current step within phase
     
     @property
     def prompt(self) -> Optional[str]:
