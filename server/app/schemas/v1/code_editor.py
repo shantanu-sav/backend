@@ -102,3 +102,100 @@ class FilesUpdateResponse(BaseModel):
     results: List[FileUpdateResult] = Field(..., description="Detailed results per file")
     commitSha: Optional[str] = Field(None, description="Git commit SHA if successful")
     message: str = Field(..., description="Summary message")
+
+
+class ValidationIssue(BaseModel):
+    """Schema for individual validation issue"""
+    filePath: str = Field(..., description="File path where issue was found")
+    line: int = Field(..., description="Line number of the issue")
+    message: str = Field(..., description="Short AI-generated message explaining the issue")
+    suggestedFix: Optional[str] = Field(None, description="Suggested code fix snippet")
+    severity: str = Field(..., description="Issue severity: 'error' or 'warning'")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "filePath": "src/App.tsx",
+                "line": 15,
+                "message": "Unused variable 'count' - consider removing it",
+                "suggestedFix": "Remove the unused variable or use it in your component",
+                "severity": "warning"
+            }
+        }
+
+
+class FileValidationRequest(BaseModel):
+    """Schema for file validation request"""
+    files: List[FileUpdate] = Field(..., min_items=1, description="List of files to validate")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "files": [
+                    {"name": "src/App.tsx", "value": "import React from 'react';\n\nfunction App() {...}"}
+                ]
+            }
+        }
+
+
+class FileValidationResponse(BaseModel):
+    """Schema for file validation response"""
+    success: bool = Field(..., description="Whether validation completed successfully")
+    issues: List[ValidationIssue] = Field(default_factory=list, description="List of validation issues found")
+    totalIssues: int = Field(..., description="Total number of issues found")
+    errors: int = Field(..., description="Number of error-level issues")
+    warnings: int = Field(..., description="Number of warning-level issues")
+    validationBranch: Optional[str] = Field(None, description="Temporary branch name used for validation")
+    message: str = Field(..., description="Summary message")
+
+
+class AutoFixRequest(BaseModel):
+    """Schema for auto-fix request"""
+    validationIssues: List[ValidationIssue] = Field(..., min_items=1, description="Validation issues to fix")
+    validationBranch: str = Field(..., description="Branch name from validation response that contains the code with issues")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "validationIssues": [
+                    {"filePath": "src/App.tsx", "line": 15, "message": "Unused variable 'count'", "suggestedFix": "Remove unused variable", "severity": "warning"}
+                ],
+                "validationBranch": "validation-1733835600"
+            }
+        }
+
+
+class FilePatch(BaseModel):
+    """Schema for file patch in unified diff format"""
+    filePath: str = Field(..., description="File path")
+    patch: str = Field(..., description="Unified diff patch")
+    hunks: int = Field(..., description="Number of hunks in patch")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "filePath": "src/App.tsx",
+                "patch": "@@ -15,1 +15,1 @@\n-  const count = 0;\n+  // count removed",
+                "hunks": 1
+            }
+        }
+
+
+class AutoFixAttempt(BaseModel):
+    """Schema for single auto-fix attempt"""
+    attemptNumber: int = Field(..., description="Attempt number (1-3)")
+    success: bool = Field(..., description="Whether attempt passed validation")
+    patches: List[FilePatch] = Field(..., description="Normalized patches generated")
+    validationResult: Optional[dict] = Field(None, description="Validation result after applying patch")
+    error: Optional[str] = Field(None, description="Error message if attempt failed")
+    timestamp: str = Field(..., description="ISO timestamp of attempt")
+
+
+class AutoFixResponse(BaseModel):
+    """Schema for auto-fix response"""
+    success: bool = Field(..., description="Whether any attempt succeeded")
+    attempts: List[AutoFixAttempt] = Field(..., description="List of all fix attempts")
+    finalAttempt: int = Field(..., description="Number of attempts made (1-3)")
+    fixApplied: bool = Field(..., description="Whether fix was successfully applied")
+    message: str = Field(..., description="Summary message")
+    secretsStripped: int = Field(default=0, description="Number of secrets stripped from context")
