@@ -36,8 +36,18 @@ import re
 from app.services.v1.context_history_service import context_history_service
 from app.models.database import get_db
 
+# Import caching strategies
+from app.services.v1.caching_strategies import (
+    CachingPattern,
+    CachingStrategy,
+    CacheAsideStrategy,
+    WriteThroughStrategy,
+    WriteBehindStrategy
+)
+
 # Configure logging
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)  # Ensure INFO level logs are output to console
 
 # Redis Configuration Constants (with environment variable support)
 REDIS_HOST = os.getenv('REDIS_HOST', 'localhost')
@@ -75,6 +85,7 @@ class MemoryPhase:
     WEB = "web"
     CHAT = "chat"
     FILES = "files"
+    PROJECT_SUMMARY = "project_summary"
 
 
 @dataclass
@@ -272,6 +283,9 @@ class RedisMemoryService:
         Args:
             config: Redis connection configuration (uses defaults if None)
         """
+        print("🚀🚀🚀 REDIS MEMORY SERVICE: __init__ called!")
+        logger.info("🚀🚀🚀 REDIS MEMORY SERVICE: Initializing RedisMemoryService...")
+        
         self.config = config or RedisConnectionConfig()
         self.connection_manager = RedisConnectionManager(self.config)
         
@@ -288,7 +302,51 @@ class RedisMemoryService:
         self._cleanup_task: Optional[asyncio.Task] = None
         self._health_task: Optional[asyncio.Task] = None
         
+        # Strategy pattern integration
+        self._strategies: Dict[CachingPattern, CachingStrategy] = {}
+        self._default_pattern = CachingPattern.CACHE_ASIDE
+        
+        logger.info("🚀🚀🚀 REDIS MEMORY SERVICE: About to initialize strategies...")
+        self._initialize_strategies()
+        
         logger.info(f"🚀 RedisMemoryService initialized with TTL: {self.ttl}s")
+        print(f"🚀🚀🚀 REDIS MEMORY SERVICE: Initialization complete! Strategies: {list(self._strategies.keys())}")
+    
+    def _initialize_strategies(self) -> None:
+        """Initialize all caching strategies"""
+        try:
+            logger.info("🔵 Starting strategy initialization...")
+            
+            # Cache-Aside: Best for read-heavy, data integrity critical (replace_phase_memory)
+            self._strategies[CachingPattern.CACHE_ASIDE] = CacheAsideStrategy(
+                redis_service=self,
+                ttl=self.ttl
+            )
+            logger.info("✅ CacheAsideStrategy initialized")
+            
+            # Write-Through: Not implemented yet (placeholder)
+            self._strategies[CachingPattern.WRITE_THROUGH] = WriteThroughStrategy(
+                redis_service=self,
+                ttl=self.ttl
+            )
+            logger.info("✅ WriteThroughStrategy initialized (placeholder)")
+            
+            # Write-Behind: Best for write-heavy, sub-10ms latency (add_conversation_turn)
+            self._strategies[CachingPattern.WRITE_BEHIND] = WriteBehindStrategy(
+                redis_service=self,
+                ttl=self.ttl
+            )
+            logger.info("✅ WriteBehindStrategy initialized")
+            
+            logger.info(f"✅ Initialized {len(self._strategies)} caching strategies")
+            logger.info(f"📊 Available strategies: {[p.value for p in self._strategies.keys()]}")
+            
+        except Exception as e:
+            logger.error(f"❌ Strategy initialization failed: {e}")
+            import traceback
+            logger.error(traceback.format_exc())
+            # Fallback to direct operations if strategies fail
+            self._strategies = {}
     
     async def initialize(self) -> bool:
         """
@@ -305,6 +363,12 @@ class RedisMemoryService:
             success = await self.connection_manager.initialize()
             if not success:
                 return False
+            
+            # Start WriteBehindStrategy background worker
+            write_behind = self._strategies.get(CachingPattern.WRITE_BEHIND)
+            if write_behind and hasattr(write_behind, 'start_background_worker'):
+                await write_behind.start_background_worker()
+                logger.info("✅ WriteBehindStrategy background worker started")
             
             # Start background tasks
             await self._start_background_tasks()
@@ -377,13 +441,21 @@ class RedisMemoryService:
     # CORE MEMORY OPERATIONS
     # =====================================
     
-    async def get_phase_memory(self, project_uid: str, phase: str) -> str:
+    async def get_phase_memory(
+        self, 
+        project_uid: str, 
+        phase: str,
+        workspace_id: int = None,
+        user_id: int = None
+    ) -> str:
         """
-        Retrieve phase memory content with O(1) Redis lookup and smart auto-loading.
+        Get phase memory using CACHE_ASIDE strategy for consistent reads.
         
         Args:
             project_uid: Project unique identifier
             phase: Memory phase (business, qa, web, chat, files)
+            workspace_id: Optional workspace ID (for compatibility, not used)
+            user_id: Optional user ID (for compatibility, not used)
             
         Returns:
             str: Phase memory content or empty string if not found
@@ -394,57 +466,167 @@ class RedisMemoryService:
                 logger.warning(f"⚠️ Invalid inputs: project_uid={project_uid}, phase={phase}")
                 return ""
             
-            client = await self.connection_manager.get_client()
-            key = self._get_phase_key(project_uid, phase)
+            # 🔍 STRATEGY PATTERN: Use CACHE_ASIDE for consistent reads with auto-load
+            logger.info(f"🔵 get_phase_memory called for {project_uid}:{phase}")
+            cache_aside = self._strategies.get(CachingPattern.CACHE_ASIDE)
             
-            # Get content from Redis
-            result = await client.get(key)
-            
-            if result:
-                # Extend TTL on access (keep active conversations longer)
-                await client.expire(key, self.ttl)
+            if cache_aside:
+                logger.info(f"🔍 Using CACHE_ASIDE strategy for {project_uid}:{phase}")
+                # Use CACHE_ASIDE strategy for read with auto-load from DB on miss
+                content = await cache_aside.get(project_uid, phase)
                 
-                # Decode and return content
-                content = result.decode('utf-8')
+                if content:
+                    logger.debug(f"🎯 Retrieved {phase} for {project_uid} using CACHE_ASIDE")
                 
-                # Update session activity
-                await self._update_session_activity(project_uid)
-                
-                logger.debug(f"🎯 Redis HIT for {phase} in {project_uid}: {len(content)} chars")
                 return content
             
-            # Redis MISS - Smart auto-loading from database
-            logger.info(f"📭 Redis MISS for {phase} in {project_uid}, auto-loading from database")
+            # 🔙 FALLBACK: Strategy not available - log warning and use direct method
+            logger.warning(f"⚠️ CACHE_ASIDE strategy not available for {project_uid}, using direct Redis")
             
-            # Try to load ALL context data to Redis for future efficiency
-            load_success = await self.load_context_from_database(project_uid)
-            
-            if load_success:
-                # Now try Redis again after loading
-                result = await client.get(key)
-                if result:
-                    content = result.decode('utf-8')
-                    await self._update_session_activity(project_uid)
-                    logger.info(f"✅ Auto-loaded and retrieved {project_uid}:{phase} ({len(content)} chars)")
-                    return content
-            
-            # Fallback to single phase database lookup
-            fallback_content = await self._fallback_get_phase_from_db(project_uid, phase)
-            
-            # Cache the fallback result in Redis if found
-            if fallback_content:
-                await client.set(key, fallback_content.encode('utf-8'), ex=self.ttl)
-                logger.info(f"💾 Cached single phase to Redis for {project_uid}:{phase}")
-                await self._update_session_activity(project_uid)
-            
-            return fallback_content
+            # Call internal direct Redis method
+            return await self._direct_redis_get(project_uid, phase)
             
         except Exception as e:
             logger.error(f"❌ get_phase_memory failed for {project_uid}:{phase}: {e}")
             # Final fallback to database
             return await self._fallback_get_phase_from_db(project_uid, phase)
-            # Fallback to database if Redis fails
-            return await self._fallback_get_phase_from_db(project_uid, phase)
+    
+    # =====================================
+    # STRATEGY PATTERN METHODS
+    # =====================================
+    
+    async def save_context_memory(
+        self,
+        project_uid: str,
+        project_id: int,
+        phase: str,
+        user_message: str,
+        ai_response: str,
+        user_id: int = None,
+        workspace_id: int = None,
+        pattern: Optional[CachingPattern] = None,
+        replace: bool = False
+    ) -> bool:
+        """
+        Save context memory using selected caching strategy.
+        
+        Args:
+            project_uid: Project unique identifier
+            project_id: Project database ID
+            phase: Memory phase
+            user_message: User message to save
+            ai_response: AI response to save
+            user_id: User database ID
+            workspace_id: Workspace database ID
+            pattern: Caching pattern to use (default: CACHE_ASIDE for replace, WRITE_BEHIND for append)
+            replace: If True, replace entire phase; if False, append
+            
+        Returns:
+            bool: True if successful
+        """
+        try:
+            # Auto-select pattern based on operation type
+            if pattern is None:
+                if replace:
+                    # CACHE_ASIDE: Best for data integrity (replace operations)
+                    pattern = CachingPattern.CACHE_ASIDE
+                else:
+                    # WRITE_BEHIND: Best for performance (append operations)
+                    pattern = CachingPattern.WRITE_BEHIND
+            
+            # Get strategy
+            strategy = self._strategies.get(pattern)
+            
+            if not strategy:
+                logger.warning(f"⚠️ Strategy {pattern} not available, using direct operations")
+                # Fallback to direct Redis operations
+                if replace:
+                    return await self.replace_phase_memory(
+                        project_id=project_id,
+                        project_uid=project_uid,
+                        phase=phase,
+                        user_message=user_message,
+                        ai_response=ai_response,
+                        user_id=user_id,
+                        workspace_id=workspace_id
+                    )
+                else:
+                    return await self.add_conversation_turn(
+                        user_message=user_message,
+                        ai_response=ai_response,
+                        project_uid=project_uid,
+                        project_id=project_id,
+                        phase=phase,
+                        user_id=user_id,
+                        workspace_id=workspace_id
+                    )
+            
+            # Use strategy to save
+            success = await strategy.save(
+                project_uid=project_uid,
+                project_id=project_id,
+                phase=phase,
+                user_message=user_message,
+                ai_response=ai_response,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                replace=replace
+            )
+            
+            if success:
+                logger.info(f"✅ Saved {phase} using {pattern.value} strategy")
+            
+            return success
+            
+        except Exception as e:
+            logger.error(f"❌ save_context_memory failed: {e}")
+            return False
+    
+    async def get_context_memory(
+        self,
+        project_uid: str,
+        phase: str,
+        pattern: Optional[CachingPattern] = None,
+        workspace_id: int = None,
+        user_id: int = None
+    ) -> str:
+        """
+        Get context memory using selected caching strategy.
+        
+        Args:
+            project_uid: Project unique identifier
+            phase: Memory phase
+            pattern: Caching pattern to use (default: CACHE_ASIDE)
+            workspace_id: Optional workspace ID (for compatibility)
+            user_id: Optional user ID (for compatibility)
+            
+        Returns:
+            str: Context memory content
+        """
+        try:
+            # Default to CACHE_ASIDE for reads
+            if pattern is None:
+                pattern = CachingPattern.CACHE_ASIDE
+            
+            strategy = self._strategies.get(pattern)
+            
+            if not strategy:
+                logger.warning(f"⚠️ Strategy {pattern} not available, using direct operations")
+                return await self.get_phase_memory(project_uid, phase, workspace_id, user_id)
+            
+            # Use strategy to retrieve
+            content = await strategy.get(project_uid, phase)
+            
+            return content
+            
+        except Exception as e:
+            logger.error(f"❌ get_context_memory failed: {e}")
+            # Fallback to direct Redis operations
+            return await self.get_phase_memory(project_uid, phase, workspace_id, user_id)
+    
+    # =====================================
+    # DIRECT REDIS OPERATIONS (Legacy + Fallback)
+    # =====================================
     
     async def add_conversation_turn(
         self, 
@@ -457,7 +639,7 @@ class RedisMemoryService:
         workspace_id: int = None
     ) -> bool:
         """
-        Add conversation turn to Redis with background database persistence.
+        Add conversation turn using WRITE_BEHIND strategy for sub-10ms latency.
         
         Args:
             user_message: User's message
@@ -472,6 +654,9 @@ class RedisMemoryService:
             bool: True if operation successful
         """
         try:
+            print(f"🚀🚀🚀 REDIS add_conversation_turn CALLED: {project_uid}:{phase}")
+            logger.info(f"🚀🚀🚀 REDIS add_conversation_turn CALLED: {project_uid}:{phase}")
+            
             # Validate required inputs more gracefully
             if not project_uid:
                 raise ValueError("Project UID is required")
@@ -485,49 +670,36 @@ class RedisMemoryService:
                 logger.debug(f"Skipping add_conversation_turn - both messages are empty for {project_uid}")
                 return True
             
-            client = await self.connection_manager.get_client()
+            # 🚀 STRATEGY PATTERN: Use WRITE_BEHIND for high-performance append operations
+            logger.info(f"🔵 add_conversation_turn called for {project_uid}:{phase}")
+            write_behind = self._strategies.get(CachingPattern.WRITE_BEHIND)
             
-            # Format content exactly like existing system
-            content = f"\nUser: {user_message}\nAssistant: {ai_response}"
-            
-            success = False
-            
-            if phase:
-                # Store in phase-specific key
-                key = self._get_phase_key(project_uid, phase)
-                
-                # Check size limit before appending
-                current_size = await client.strlen(key)
-                if current_size + len(content) > self.max_phase_size:
-                    # Trim content to keep within limits
-                    await self._trim_phase_content(key, target_size=self.max_phase_size // 2)
-                
-                # Atomic Redis operation using pipeline
-                pipe = client.pipeline()
-                pipe.append(key, content.encode('utf-8'))
-                pipe.expire(key, self.ttl)
-                results = await pipe.execute()
-                
-                success = all(results)
+            if write_behind and phase:
+                logger.info(f"🚀 Using WRITE_BEHIND strategy for {project_uid}:{phase}")
+                # Use WRITE_BEHIND strategy for sub-10ms latency
+                success = await write_behind.save(
+                    project_uid=project_uid,
+                    project_id=project_id,
+                    phase=phase,
+                    user_message=user_message,
+                    ai_response=ai_response,
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                    replace=False  # Append mode
+                )
                 
                 if success:
-                    # Update session activity
-                    await self._update_session_activity(project_uid)
-                    logger.info(f"💾 Redis stored {phase} phase for {project_uid}")
-                    
-            else:
-                # Legacy support - store without phase
-                logger.warning(f"⚠️ Legacy add_conversation_turn without phase for {project_uid}")
-                success = True  # Allow legacy usage
+                    logger.info(f"💾 Redis stored {phase} phase for {project_uid} using WRITE_BEHIND")
+                
+                return success
             
-            # Background database persistence (non-blocking)
-            if success and phase and project_uid:
-                asyncio.create_task(self._persist_to_database_background(
-                    project_uid, project_id, user_id, workspace_id,
-                    phase, user_message, ai_response
-                ))
+            # 🔙 FALLBACK: Strategy not available - log warning and use direct method
+            logger.warning(f"⚠️ WRITE_BEHIND strategy not available for {project_uid}, using direct Redis")
             
-            return success
+            # Call internal direct Redis method
+            return await self._direct_redis_append(project_uid, project_id, phase, 
+                                                   user_message, ai_response, 
+                                                   user_id, workspace_id)
             
         except Exception as e:
             logger.error(f"❌ add_conversation_turn failed: {e}")
@@ -548,7 +720,7 @@ class RedisMemoryService:
         workspace_id: int = None
     ) -> bool:
         """
-        Replace phase memory content entirely (atomic operation).
+        Replace phase memory using CACHE_ASIDE strategy for data integrity.
         
         Args:
             project_id: Project database ID
@@ -569,33 +741,37 @@ class RedisMemoryService:
             # Handle None values gracefully
             user_message = user_message or ""
             ai_response = ai_response or ""
-                
-            client = await self.connection_manager.get_client()
-            key = self._get_phase_key(project_uid, phase)
             
-            # Format new content (allow empty content for clearing)
-            new_content = f"User: {user_message}\nAssistant: {ai_response}"
+            # 🔒 STRATEGY PATTERN: Use CACHE_ASIDE for data integrity on replace operations
+            logger.info(f"🔵 replace_phase_memory called for {project_uid}:{phase}")
+            cache_aside = self._strategies.get(CachingPattern.CACHE_ASIDE)
             
-            # Atomic replace operation using pipeline
-            pipe = client.pipeline()
-            pipe.set(key, new_content.encode('utf-8'), ex=self.ttl)
-            results = await pipe.execute()
+            if cache_aside:
+                logger.info(f"🔒 Using CACHE_ASIDE strategy for {project_uid}:{phase}")
+                # Use CACHE_ASIDE strategy for guaranteed consistency
+                success = await cache_aside.save(
+                    project_uid=project_uid,
+                    project_id=project_id,
+                    phase=phase,
+                    user_message=user_message,
+                    ai_response=ai_response,
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                    replace=True  # Replace mode
+                )
+                
+                if success:
+                    logger.info(f"🔄 Replaced {phase} phase for {project_uid} using CACHE_ASIDE")
+                
+                return success
             
-            success = all(results)
+            # 🔙 FALLBACK: Strategy not available - log warning and use direct method
+            logger.warning(f"⚠️ CACHE_ASIDE strategy not available for {project_uid}, using direct Redis")
             
-            if success:
-                # Update session activity
-                await self._update_session_activity(project_uid)
-                
-                # Background database persistence
-                asyncio.create_task(self._persist_to_database_background(
-                    project_uid, project_id, user_id, workspace_id,
-                    phase, user_message, ai_response, replace=True
-                ))
-                
-                logger.info(f"🔄 Replaced {phase} phase for {project_uid}")
-                
-            return success
+            # Call internal direct Redis method
+            return await self._direct_redis_replace(project_uid, project_id, phase,
+                                                    user_message, ai_response,
+                                                    user_id, workspace_id)
             
         except Exception as e:
             logger.error(f"❌ replace_phase_memory failed: {e}")
@@ -603,7 +779,7 @@ class RedisMemoryService:
     
     async def get_all_phases_memory(self, project_uid: str) -> str:
         """
-        Get all phase contexts in a single batch operation with smart auto-loading.
+        Get all phase contexts using CACHE_ASIDE strategy for consistent batch reads.
         
         Args:
             project_uid: Project unique identifier
@@ -614,7 +790,27 @@ class RedisMemoryService:
         try:
             if not project_uid:
                 return ""
+            
+            # 📚 STRATEGY PATTERN: Use CACHE_ASIDE for consistent batch reads
+            cache_aside = self._strategies.get(CachingPattern.CACHE_ASIDE)
+            
+            if cache_aside:
+                # Get all phases using strategy pattern
+                phases = [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB, 
+                         MemoryPhase.CHAT, MemoryPhase.FILES]
                 
+                contexts = []
+                for phase in phases:
+                    content = await cache_aside.get(project_uid, phase)
+                    if content and content.strip():
+                        contexts.append(f"[{phase.upper()} CONTEXT]\n{content}")
+                
+                combined = "\n\n".join(contexts) if contexts else ""
+                if combined:
+                    logger.info(f"📚 Retrieved {len(contexts)} phases for {project_uid} using CACHE_ASIDE")
+                return combined
+            
+            # 🔙 FALLBACK: Direct Redis batch operations if strategy not available
             client = await self.connection_manager.get_client()
             
             # All phase types in priority order
@@ -679,6 +875,31 @@ class RedisMemoryService:
             # Fallback to individual phase retrieval
             return await self._fallback_get_all_phases(project_uid)
     
+    async def get_all_phases_memory_new(
+        self, 
+        project_uid: str, 
+        workspace_id: int = None, 
+        user_id: int = None
+    ) -> str:
+        """
+        Get all phase contexts with workspace_id and user_id support.
+        
+        This is a wrapper around get_all_phases_memory() that accepts additional
+        parameters for compatibility with streaming service calls.
+        
+        Args:
+            project_uid: Project unique identifier
+            workspace_id: Workspace database ID (optional, for future use)
+            user_id: User database ID (optional, for future use)
+            
+        Returns:
+            str: Combined context from all phases (BUSINESS, QA, WEB, CHAT, FILES)
+        """
+        # Currently workspace_id and user_id are accepted for compatibility
+        # but not used in the actual retrieval logic since phases are stored
+        # by project_uid. In the future, these could be used for access control.
+        return await self.get_all_phases_memory(project_uid)
+    
     async def clear_conversation(self, project_uid: str = None) -> bool:
         """
         Clear all conversation data for a project.
@@ -720,10 +941,15 @@ class RedisMemoryService:
     
     # =====================================
     # UTILITY & MAINTENANCE OPERATIONS
+    # Note: These methods use direct Redis operations for infrastructure management
+    # Strategy pattern is not needed for cache maintenance operations
     # =====================================
     
     async def _trim_phase_content(self, key: str, target_size: int) -> None:
-        """Trim phase content to target size (keep most recent content)"""
+        """
+        Trim phase content to target size (keep most recent content).
+        Uses direct Redis operations for cache maintenance.
+        """
         try:
             client = await self.connection_manager.get_client()
             current_content = await client.get(key)
@@ -808,6 +1034,142 @@ class RedisMemoryService:
             }
     
     # =====================================
+    # INTERNAL DIRECT REDIS METHODS (Fallback)
+    # These are only used when strategy pattern is not available
+    # =====================================
+    
+    async def _direct_redis_append(
+        self,
+        project_uid: str,
+        project_id: int,
+        phase: str,
+        user_message: str,
+        ai_response: str,
+        user_id: int = None,
+        workspace_id: int = None
+    ) -> bool:
+        """Direct Redis append operation (fallback when strategy not available)"""
+        try:
+            client = await self.connection_manager.get_client()
+            content = f"\\nUser: {user_message}\\nAssistant: {ai_response}"
+            
+            if phase:
+                key = self._get_phase_key(project_uid, phase)
+                
+                # Check size limit before appending
+                current_size = await client.strlen(key)
+                if current_size + len(content) > self.max_phase_size:
+                    await self._trim_phase_content(key, target_size=self.max_phase_size // 2)
+                
+                # Atomic Redis operation using pipeline
+                pipe = client.pipeline()
+                pipe.append(key, content.encode('utf-8'))
+                pipe.expire(key, self.ttl)
+                results = await pipe.execute()
+                
+                success = all(results)
+                
+                if success:
+                    await self._update_session_activity(project_uid)
+                    logger.info(f"💾 Direct Redis append for {phase}:{project_uid}")
+                    
+                    # Background database persistence
+                    asyncio.create_task(self._persist_to_database_background(
+                        project_uid, project_id, user_id, workspace_id,
+                        phase, user_message, ai_response
+                    ))
+                
+                return success
+            else:
+                logger.warning(f"⚠️ Legacy append without phase for {project_uid}")
+                return True
+                
+        except Exception as e:
+            logger.error(f"❌ Direct Redis append failed: {e}")
+            return False
+    
+    async def _direct_redis_replace(
+        self,
+        project_uid: str,
+        project_id: int,
+        phase: str,
+        user_message: str,
+        ai_response: str,
+        user_id: int = None,
+        workspace_id: int = None
+    ) -> bool:
+        """Direct Redis replace operation (fallback when strategy not available)"""
+        try:
+            client = await self.connection_manager.get_client()
+            key = self._get_phase_key(project_uid, phase)
+            
+            # Format new content
+            new_content = f"User: {user_message}\\nAssistant: {ai_response}"
+            
+            # Atomic replace operation
+            pipe = client.pipeline()
+            pipe.set(key, new_content.encode('utf-8'), ex=self.ttl)
+            results = await pipe.execute()
+            
+            success = all(results)
+            
+            if success:
+                await self._update_session_activity(project_uid)
+                logger.info(f"🔄 Direct Redis replace for {phase}:{project_uid}")
+                
+                # Background database persistence
+                asyncio.create_task(self._persist_to_database_background(
+                    project_uid, project_id, user_id, workspace_id,
+                    phase, user_message, ai_response, replace=True
+                ))
+            
+            return success
+            
+        except Exception as e:
+            logger.error(f"❌ Direct Redis replace failed: {e}")
+            return False
+    
+    async def _direct_redis_get(self, project_uid: str, phase: str) -> str:
+        """Direct Redis get operation (fallback when strategy not available)"""
+        try:
+            client = await self.connection_manager.get_client()
+            key = self._get_phase_key(project_uid, phase)
+            
+            # Try Redis first
+            result = await client.get(key)
+            
+            if result:
+                await client.expire(key, self.ttl)
+                content = result.decode('utf-8')
+                await self._update_session_activity(project_uid)
+                logger.debug(f"🎯 Direct Redis get for {phase}:{project_uid}")
+                return content
+            
+            # Redis MISS - try auto-load from DB
+            logger.info(f"📭 Direct Redis miss for {phase}:{project_uid}, loading from DB")
+            load_success = await self.load_context_from_database(project_uid)
+            
+            if load_success:
+                result = await client.get(key)
+                if result:
+                    content = result.decode('utf-8')
+                    await self._update_session_activity(project_uid)
+                    return content
+            
+            # Final fallback to DB
+            fallback_content = await self._fallback_get_phase_from_db(project_uid, phase)
+            
+            if fallback_content:
+                await client.set(key, fallback_content.encode('utf-8'), ex=self.ttl)
+                await self._update_session_activity(project_uid)
+            
+            return fallback_content
+            
+        except Exception as e:
+            logger.error(f"❌ Direct Redis get failed: {e}")
+            return await self._fallback_get_phase_from_db(project_uid, phase)
+    
+    # =====================================
     # BACKGROUND TASKS
     # =====================================
     
@@ -858,8 +1220,8 @@ class RedisMemoryService:
     
     async def load_context_from_database(self, project_uid: str) -> bool:
         """
-        Load complete context history from database to Redis - low latency, reliable restore.
-        Similar to memory_service.load_context_json_to_memory but optimized for Redis.
+        Load complete context history from database to Redis using CACHE_ASIDE strategy.
+        Ensures consistent cache population with proper strategy pattern usage.
         
         Args:
             project_uid: Project unique identifier
@@ -880,13 +1242,11 @@ class RedisMemoryService:
                 logger.info(f"📭 No context data found in database for {project_uid}")
                 return False
             
-            client = await self.connection_manager.get_client()
-            
-            # Use pipeline for atomic batch operations
-            pipe = client.pipeline()
+            # 💾 STRATEGY PATTERN: Use CACHE_ASIDE for reliable cache population
+            cache_aside = self._strategies.get(CachingPattern.CACHE_ASIDE)
             phases_loaded = 0
             
-            # Process each phase and add to Redis pipeline
+            # Process each phase and load using strategy
             for phase, phase_data in context_data.items():
                 if not isinstance(phase_data, dict) or 'messages' not in phase_data:
                     continue
@@ -909,9 +1269,18 @@ class RedisMemoryService:
                 
                 if content_lines:
                     phase_content = "\n".join(content_lines)
-                    key = self._get_phase_key(project_uid, phase)
                     
-                    # Add to pipeline with TTL
+                    # Use strategy pattern for consistent cache writes
+                    if cache_aside:
+                        # Direct Redis write (DB already has the data)
+                        client = await self.connection_manager.get_client()
+                        key = self._get_phase_key(project_uid, phase)
+                        await client.set(key, phase_content.encode('utf-8'), ex=self.ttl)
+                        phases_loaded += 1
+                    else:
+                        # 🔙 FALLBACK: Direct Redis write
+                        client = await self.connection_manager.get_client()
+                        key = self._get_phase_key(project_uid, phase)
                     pipe.set(key, phase_content.encode('utf-8'), ex=self.ttl)
                     phases_loaded += 1
                     
@@ -1053,12 +1422,18 @@ class RedisMemoryService:
     # SYNCHRONOUS COMPATIBILITY METHODS
     # =====================================
     
-    def get_phase_memory_sync(self, project_uid: str, phase: str) -> str:
+    def get_phase_memory_sync(
+        self, 
+        project_uid: str, 
+        phase: str,
+        workspace_id: int = None,
+        user_id: int = None
+    ) -> str:
         """Synchronous version of get_phase_memory for compatibility"""
         try:
             import asyncio
             loop = asyncio.get_event_loop()
-            return loop.run_until_complete(self.get_phase_memory(project_uid, phase))
+            return loop.run_until_complete(self.get_phase_memory(project_uid, phase, workspace_id, user_id))
         except Exception as e:
             logger.error(f"Sync get_phase_memory failed: {e}")
             return ""
@@ -1130,6 +1505,12 @@ class RedisMemoryService:
     async def close(self) -> None:
         """Gracefully close the Redis memory service"""
         logger.info("🔄 Shutting down RedisMemoryService...")
+        
+        # Gracefully shutdown WriteBehindStrategy worker
+        write_behind = self._strategies.get(CachingPattern.WRITE_BEHIND)
+        if write_behind and hasattr(write_behind, 'stop_background_worker'):
+            await write_behind.stop_background_worker()
+            logger.info("✅ WriteBehindStrategy background worker stopped")
         
         # Cancel background tasks
         if self._cleanup_task and not self._cleanup_task.done():

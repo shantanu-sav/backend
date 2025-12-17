@@ -17,7 +17,6 @@ RUN apt-get update && apt-get install -y \
     git \
     build-essential \
     supervisor \
-    redis-server \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
 
