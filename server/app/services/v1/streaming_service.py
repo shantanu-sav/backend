@@ -57,6 +57,7 @@ from app.core.constants import (
     STATIC_FILES_PATH, 
     MAX_FILE_SIZE_BYTES, 
     ALLOWED_FILE_EXTENSIONS,
+    EXCLUDED_DIRECTORIES,
     MAX_UPLOADED_FILE_SIZE_BYTES,
     SSE_HEARTBEAT_INTERVAL
 )
@@ -1251,18 +1252,20 @@ class StreamingService:
                 return ""
             
             files_context = "EXISTING PROJECT FILES (for reference and updates):\n\n"
-            files_folder = "files"
-    
+            
             # Get all files recursively
             for file_path in project_path.rglob("*"):
-                if file_path.is_file() and not file_path.name.startswith('.'):
+                if file_path.is_file():
                     relative_path = file_path.relative_to(project_path)
                     
-                    # Skip all files in the 'files' directory completely
-                    if relative_path.parts[0] == files_folder:
+                    # Skip hidden files and files in excluded directories
+                    if file_path.name.startswith('.'):
                         continue
-                        
-                    logger.info(f"Processing file: {relative_path}")
+                    
+                    # Check if file is in any excluded directory
+                    if any(excluded_dir in relative_path.parts for excluded_dir in EXCLUDED_DIRECTORIES):
+                        continue
+                    
                     try:
                         # Read text files only (excluding binaries and large files)
                         if file_path.suffix in ALLOWED_FILE_EXTENSIONS:
@@ -1274,11 +1277,10 @@ class StreamingService:
                             with open(file_path, 'r', encoding='utf-8') as f:
                                 content = f.read()
                             files_context += f"--- {relative_path} ---\n{content}\n\n"
-                        else:
-                            files_context += f"--- {relative_path} ---\n[Binary file]\n\n"
+                        # Skip binary files entirely - don't add them to context
                             
                     except Exception as e:
-                        logger.warning(f"Could not read file {file_path}: {e}")
+                        logger.debug(f"Skipped file {relative_path}: {e}")
             
             logger.info(f"Loaded existing files context for project {project_uid}")
             return files_context
