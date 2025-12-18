@@ -45,30 +45,25 @@ from app.services.v1.caching_strategies import (
     WriteBehindStrategy
 )
 
+# Import centralized constants
+from app.core.constants import (
+    REDIS_DEFAULT_TTL,
+    REDIS_CLEANUP_INTERVAL,
+    REDIS_HEALTH_CHECK_INTERVAL
+)
+
+# Import existing Redis client
+from app.core.redis_client import RedisClient
+
 # Configure logging
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)  # Ensure INFO level logs are output to console
 
-# Redis Configuration Constants (with environment variable support)
-REDIS_HOST = os.getenv('REDIS_HOST', 'localhost')
-REDIS_PORT = int(os.getenv('REDIS_PORT', '6379'))
-REDIS_DB = int(os.getenv('REDIS_DB', '0'))
-REDIS_PASSWORD = os.getenv('REDIS_PASSWORD', '')
-# Construct Redis URL properly
-if REDIS_PASSWORD:
-    REDIS_URL = f"redis://:{REDIS_PASSWORD}@{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
-else:
-    REDIS_URL = f"redis://{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
-REDIS_MAX_CONNECTIONS = int(os.getenv('REDIS_MAX_CONNECTIONS', '100'))
-REDIS_CONNECTION_TIMEOUT = int(os.getenv('REDIS_CONNECTION_TIMEOUT', '5'))
-REDIS_RETRY_ATTEMPTS = int(os.getenv('REDIS_RETRY_ATTEMPTS', '3'))
-REDIS_RETRY_DELAY = float(os.getenv('REDIS_RETRY_DELAY', '0.1'))
-
-# Memory Management Constants (with environment variable support)
-DEFAULT_TTL = int(os.getenv('REDIS_DEFAULT_TTL', '3600'))  # 1 hour in seconds
+# Memory Management Constants
+DEFAULT_TTL = REDIS_DEFAULT_TTL  # From constants.py
 MAX_PHASE_SIZE = 1024 * 1024  # 1MB per phase maximum
-CLEANUP_INTERVAL = int(os.getenv('REDIS_CLEANUP_INTERVAL', '300'))  # 5 minutes
-HEALTH_CHECK_INTERVAL = int(os.getenv('REDIS_HEALTH_CHECK_INTERVAL', '60'))  # 1 minute
+CLEANUP_INTERVAL = REDIS_CLEANUP_INTERVAL  # From constants.py
+HEALTH_CHECK_INTERVAL = REDIS_HEALTH_CHECK_INTERVAL  # From constants.py
 
 # Key Prefixes for Organization
 KEY_PREFIX = "vibe:memory"
@@ -89,19 +84,6 @@ class MemoryPhase:
 
 
 @dataclass
-class RedisConnectionConfig:
-    """Redis connection configuration with production defaults"""
-    url: str = REDIS_URL
-    max_connections: int = REDIS_MAX_CONNECTIONS
-    connection_timeout: int = REDIS_CONNECTION_TIMEOUT
-    retry_attempts: int = REDIS_RETRY_ATTEMPTS
-    retry_delay: float = REDIS_RETRY_DELAY
-    socket_keepalive: bool = True
-    socket_keepalive_options: Dict = field(default_factory=dict)
-    health_check_interval: int = HEALTH_CHECK_INTERVAL
-
-
-@dataclass
 class MemoryStats:
     """Memory service statistics for monitoring"""
     active_sessions: int = 0
@@ -110,156 +92,6 @@ class MemoryStats:
     hit_rate: float = 0.0
     last_cleanup: Optional[str] = None
     uptime_seconds: int = 0
-
-
-class RedisConnectionManager:
-    """
-    Manages Redis connections with automatic reconnection, health checks,
-    and connection pooling for high availability.
-    """
-    
-    def __init__(self, config: RedisConnectionConfig):
-        self.config = config
-        self.connection_pool: Optional[redis.asyncio.ConnectionPool] = None
-        self.redis_client: Optional[redis.asyncio.Redis] = None
-        self._is_connected = False
-        self._connection_lock = asyncio.Lock()
-        self._start_time = time.time()
-        
-    async def initialize(self) -> bool:
-        """
-        Initialize Redis connection with retry logic and health checks.
-        
-        Returns:
-            bool: True if connection successful, False otherwise
-        """
-        async with self._connection_lock:
-            if self._is_connected:
-                return True
-                
-            try:
-                # Create connection pool with production settings
-                self.connection_pool = redis.asyncio.ConnectionPool.from_url(
-                    self.config.url,
-                    max_connections=self.config.max_connections,
-                    retry_on_timeout=True,
-                    socket_keepalive=self.config.socket_keepalive,
-                    socket_keepalive_options=self.config.socket_keepalive_options or {},
-                    socket_connect_timeout=self.config.connection_timeout,
-                    retry_on_error=[redis.asyncio.BusyLoadingError, redis.asyncio.ConnectionError]
-                )
-                
-                # Create Redis client
-                self.redis_client = redis.asyncio.Redis(
-                    connection_pool=self.connection_pool,
-                    decode_responses=False  # We'll handle encoding manually for better control
-                )
-                
-                # Test connection
-                await self._test_connection()
-                self._is_connected = True
-                
-                logger.info(f"✅ Redis connection established: {self.config.url}")
-                logger.info(f"📊 Connection pool: {self.config.max_connections} max connections")
-                
-                return True
-                
-            except Exception as e:
-                logger.error(f"❌ Redis connection failed: {e}")
-                await self._cleanup_connection()
-                return False
-    
-    async def _test_connection(self) -> None:
-        """Test Redis connection with ping and basic operations"""
-        if not self.redis_client:
-            raise ConnectionError("Redis client not initialized")
-            
-        # Test basic connectivity
-        ping_result = await self.redis_client.ping()
-        if not ping_result:
-            raise ConnectionError("Redis ping failed")
-            
-        # Test basic operations
-        test_key = f"{HEALTH_PREFIX}:connection_test"
-        await self.redis_client.set(test_key, "ok", ex=60)
-        result = await self.redis_client.get(test_key)
-        
-        if result != b"ok":
-            raise ConnectionError("Redis basic operations test failed")
-            
-        await self.redis_client.delete(test_key)
-        logger.debug("🔍 Redis connection test passed")
-    
-    async def get_client(self) -> redis.asyncio.Redis:
-        """
-        Get Redis client with automatic reconnection.
-        
-        Returns:
-            redis.asyncio.Redis: Connected Redis client
-            
-        Raises:
-            ConnectionError: If unable to establish connection after retries
-        """
-        if not self._is_connected or not self.redis_client:
-            success = await self.initialize()
-            if not success:
-                raise ConnectionError("Unable to establish Redis connection")
-                
-        return self.redis_client
-    
-    async def health_check(self) -> Dict[str, Union[str, bool, int]]:
-        """
-        Perform comprehensive health check.
-        
-        Returns:
-            Dict: Health status information
-        """
-        try:
-            if not self._is_connected:
-                return {"status": "disconnected", "error": "Not connected to Redis"}
-                
-            client = await self.get_client()
-            
-            # Check latency
-            start_time = time.time()
-            await client.ping()
-            latency_ms = (time.time() - start_time) * 1000
-            
-            # Get Redis info
-            redis_info = await client.info()
-            
-            return {
-                "status": "healthy",
-                "connected": True,
-                "latency_ms": round(latency_ms, 2),
-                "uptime_seconds": int(time.time() - self._start_time),
-                "redis_version": redis_info.get("redis_version", "unknown"),
-                "used_memory_human": redis_info.get("used_memory_human", "unknown"),
-                "connected_clients": redis_info.get("connected_clients", 0)
-            }
-            
-        except Exception as e:
-            logger.error(f"❌ Redis health check failed: {e}")
-            return {"status": "unhealthy", "error": str(e)}
-    
-    async def _cleanup_connection(self) -> None:
-        """Clean up Redis connections"""
-        self._is_connected = False
-        
-        if self.connection_pool:
-            try:
-                await self.connection_pool.disconnect()
-            except Exception as e:
-                logger.warning(f"⚠️ Error closing connection pool: {e}")
-                
-        self.redis_client = None
-        self.connection_pool = None
-    
-    async def close(self) -> None:
-        """Close Redis connections gracefully"""
-        logger.info("🔄 Closing Redis connections...")
-        await self._cleanup_connection()
-        logger.info("✅ Redis connections closed")
 
 
 class RedisMemoryService:
@@ -276,18 +108,15 @@ class RedisMemoryService:
     - Fallback mechanisms for reliability
     """
     
-    def __init__(self, config: Optional[RedisConnectionConfig] = None):
+    def __init__(self):
         """
         Initialize Redis Memory Service.
-        
-        Args:
-            config: Redis connection configuration (uses defaults if None)
+        Uses existing RedisClient from app.core.redis_client
         """
-        print("🚀🚀🚀 REDIS MEMORY SERVICE: __init__ called!")
-        logger.info("🚀🚀🚀 REDIS MEMORY SERVICE: Initializing RedisMemoryService...")
+        logger.info("🚀 REDIS MEMORY SERVICE: Initializing RedisMemoryService...")
         
-        self.config = config or RedisConnectionConfig()
-        self.connection_manager = RedisConnectionManager(self.config)
+        # Use existing Redis client (singleton)
+        self.redis_client = RedisClient()
         
         # Service configuration
         self.ttl = DEFAULT_TTL
@@ -306,11 +135,11 @@ class RedisMemoryService:
         self._strategies: Dict[CachingPattern, CachingStrategy] = {}
         self._default_pattern = CachingPattern.CACHE_ASIDE
         
-        logger.info("🚀🚀🚀 REDIS MEMORY SERVICE: About to initialize strategies...")
+        logger.info("🚀 REDIS MEMORY SERVICE: About to initialize strategies...")
         self._initialize_strategies()
         
         logger.info(f"🚀 RedisMemoryService initialized with TTL: {self.ttl}s")
-        print(f"🚀🚀🚀 REDIS MEMORY SERVICE: Initialization complete! Strategies: {list(self._strategies.keys())}")
+        logger.info(f"🚀 REDIS MEMORY SERVICE: Initialization complete! Strategies: {list(self._strategies.keys())}")
     
     def _initialize_strategies(self) -> None:
         """Initialize all caching strategies"""
@@ -359,10 +188,9 @@ class RedisMemoryService:
             return True
             
         try:
-            # Initialize Redis connection
-            success = await self.connection_manager.initialize()
-            if not success:
-                return False
+            # Initialize existing Redis client
+            await self.redis_client.initialize()
+            logger.info("✅ Redis client initialized")
             
             # Start WriteBehindStrategy background worker
             write_behind = self._strategies.get(CachingPattern.WRITE_BEHIND)
@@ -654,8 +482,7 @@ class RedisMemoryService:
             bool: True if operation successful
         """
         try:
-            print(f"🚀🚀🚀 REDIS add_conversation_turn CALLED: {project_uid}:{phase}")
-            logger.info(f"🚀🚀🚀 REDIS add_conversation_turn CALLED: {project_uid}:{phase}")
+            logger.info(f"🚀 REDIS add_conversation_turn CALLED: {project_uid}:{phase}")
             
             # Validate required inputs more gracefully
             if not project_uid:
@@ -811,7 +638,7 @@ class RedisMemoryService:
                 return combined
             
             # 🔙 FALLBACK: Direct Redis batch operations if strategy not available
-            client = await self.connection_manager.get_client()
+            client = self.redis_client._redis
             
             # All phase types in priority order
             phases = [MemoryPhase.BUSINESS, MemoryPhase.QA, MemoryPhase.WEB, 
@@ -914,7 +741,7 @@ class RedisMemoryService:
             if not project_uid:
                 return False
                 
-            client = await self.connection_manager.get_client()
+            client = self.redis_client._redis
             
             # Get all keys for this project
             pattern = f"{PHASE_PREFIX}:{self._sanitize_project_uid(project_uid)}:*"
@@ -951,7 +778,7 @@ class RedisMemoryService:
         Uses direct Redis operations for cache maintenance.
         """
         try:
-            client = await self.connection_manager.get_client()
+            client = self.redis_client._redis
             current_content = await client.get(key)
             
             if current_content:
@@ -973,7 +800,7 @@ class RedisMemoryService:
     async def _update_session_activity(self, project_uid: str) -> None:
         """Update session activity timestamp"""
         try:
-            client = await self.connection_manager.get_client()
+            client = self.redis_client._redis
             session_key = self._get_session_key(project_uid)
             
             session_data = {
@@ -998,7 +825,7 @@ class RedisMemoryService:
             Dict: Service statistics and health information
         """
         try:
-            client = await self.connection_manager.get_client()
+            client = self.redis_client._redis
             
             # Get Redis memory info
             redis_info = await client.info('memory')
@@ -1022,7 +849,7 @@ class RedisMemoryService:
                 "redis_memory_peak": redis_info.get('used_memory_peak_human', 'unknown'),
                 "ttl_seconds": self.ttl,
                 "max_phase_size_mb": self.max_phase_size // (1024 * 1024),
-                "connection_status": "connected" if self.connection_manager._is_connected else "disconnected"
+                "connection_status": "connected" if self.redis_client._redis else "disconnected"
             }
             
         except Exception as e:
@@ -1100,7 +927,7 @@ class RedisMemoryService:
     ) -> bool:
         """Direct Redis replace operation (fallback when strategy not available)"""
         try:
-            client = await self.connection_manager.get_client()
+            client = self.redis_client._redis
             key = self._get_phase_key(project_uid, phase)
             
             # Format new content
@@ -1132,7 +959,7 @@ class RedisMemoryService:
     async def _direct_redis_get(self, project_uid: str, phase: str) -> str:
         """Direct Redis get operation (fallback when strategy not available)"""
         try:
-            client = await self.connection_manager.get_client()
+            client = self.redis_client._redis
             key = self._get_phase_key(project_uid, phase)
             
             # Try Redis first
@@ -1181,7 +1008,7 @@ class RedisMemoryService:
             try:
                 await asyncio.sleep(CLEANUP_INTERVAL)
                 
-                client = await self.connection_manager.get_client()
+                client = self.redis_client._redis
                 
                 # Count keys for monitoring
                 all_keys = await client.keys(f"{KEY_PREFIX}:*")
@@ -1203,9 +1030,9 @@ class RedisMemoryService:
         
         while True:
             try:
-                await asyncio.sleep(self.config.health_check_interval)
+                await asyncio.sleep(HEALTH_CHECK_INTERVAL)
                 
-                health_status = await self.connection_manager.health_check()
+                health_status = await self.redis_client.check_health()
                 
                 if health_status.get("status") != "healthy":
                     logger.warning(f"⚠️ Health check warning: {health_status}")
@@ -1270,36 +1097,19 @@ class RedisMemoryService:
                 if content_lines:
                     phase_content = "\n".join(content_lines)
                     
-                    # Use strategy pattern for consistent cache writes
-                    if cache_aside:
-                        # Direct Redis write (DB already has the data)
-                        client = await self.connection_manager.get_client()
-                        key = self._get_phase_key(project_uid, phase)
-                        await client.set(key, phase_content.encode('utf-8'), ex=self.ttl)
-                        phases_loaded += 1
-                    else:
-                        # 🔙 FALLBACK: Direct Redis write
-                        client = await self.connection_manager.get_client()
-                        key = self._get_phase_key(project_uid, phase)
-                    pipe.set(key, phase_content.encode('utf-8'), ex=self.ttl)
+                    # Direct Redis write (DB already has the data)
+                    client = self.redis_client._redis
+                    key = self._get_phase_key(project_uid, phase)
+                    await client.set(key, phase_content.encode('utf-8'), ex=self.ttl)
                     phases_loaded += 1
                     
-                    logger.debug(f"📥 Prepared {phase} phase for Redis ({len(content_lines)} lines)")
+                    logger.debug(f"📥 Loaded {phase} phase to Redis ({len(content_lines)} lines)")
             
-            # Execute all operations atomically
+            # Update session activity if phases were loaded
             if phases_loaded > 0:
-                results = await pipe.execute()
-                success = all(results)
-                
-                if success:
-                    # Update session activity
-                    await self._update_session_activity(project_uid)
-                    
-                    logger.info(f"✅ Loaded {phases_loaded} phases from database to Redis for {project_uid}")
-                    return True
-                else:
-                    logger.error(f"❌ Failed to execute Redis pipeline for {project_uid}")
-                    return False
+                await self._update_session_activity(project_uid)
+                logger.info(f"✅ Loaded {phases_loaded} phases from database to Redis for {project_uid}")
+                return True
             else:
                 logger.info(f"📭 No valid phase data found to load for {project_uid}")
                 return False
@@ -1431,7 +1241,6 @@ class RedisMemoryService:
     ) -> str:
         """Synchronous version of get_phase_memory for compatibility"""
         try:
-            import asyncio
             loop = asyncio.get_event_loop()
             return loop.run_until_complete(self.get_phase_memory(project_uid, phase, workspace_id, user_id))
         except Exception as e:
@@ -1441,7 +1250,6 @@ class RedisMemoryService:
     def add_conversation_turn_sync(self, user_message: str, ai_response: str, **kwargs) -> bool:
         """Synchronous version of add_conversation_turn for compatibility"""
         try:
-            import asyncio
             loop = asyncio.get_event_loop()
             return loop.run_until_complete(self.add_conversation_turn(user_message, ai_response, **kwargs))
         except Exception as e:
@@ -1451,7 +1259,6 @@ class RedisMemoryService:
     def replace_phase_memory_sync(self, **kwargs) -> bool:
         """Synchronous version of replace_phase_memory for compatibility"""
         try:
-            import asyncio
             loop = asyncio.get_event_loop()
             return loop.run_until_complete(self.replace_phase_memory(**kwargs))
         except Exception as e:
@@ -1461,7 +1268,6 @@ class RedisMemoryService:
     def get_all_phases_memory_sync(self, project_uid: str) -> str:
         """Synchronous version of get_all_phases_memory for compatibility"""
         try:
-            import asyncio
             loop = asyncio.get_event_loop()
             return loop.run_until_complete(self.get_all_phases_memory(project_uid))
         except Exception as e:
@@ -1471,7 +1277,6 @@ class RedisMemoryService:
     def clear_conversation_sync(self, project_uid: str = None) -> bool:
         """Synchronous version of clear_conversation for compatibility"""
         try:
-            import asyncio
             loop = asyncio.get_event_loop()
             return loop.run_until_complete(self.clear_conversation(project_uid))
         except Exception as e:
@@ -1481,7 +1286,6 @@ class RedisMemoryService:
     def get_memory_stats_sync(self) -> dict:
         """Synchronous version of get_memory_stats for compatibility"""
         try:
-            import asyncio
             loop = asyncio.get_event_loop()
             return loop.run_until_complete(self.get_memory_stats())
         except Exception as e:
@@ -1491,7 +1295,6 @@ class RedisMemoryService:
     def load_context_from_database_sync(self, project_uid: str) -> bool:
         """Synchronous version of load_context_from_database for compatibility"""
         try:
-            import asyncio
             loop = asyncio.get_event_loop()
             return loop.run_until_complete(self.load_context_from_database(project_uid))
         except Exception as e:
@@ -1537,18 +1340,16 @@ class RedisMemoryServiceFactory:
     _initialized = False
     
     @classmethod
-    async def get_instance(cls, config: Optional[RedisConnectionConfig] = None) -> RedisMemoryService:
+    async def get_instance(cls) -> RedisMemoryService:
         """
         Get or create Redis memory service instance (singleton pattern).
+        Uses existing RedisClient from app.core.redis_client
         
-        Args:
-            config: Redis connection configuration
-            
         Returns:
             RedisMemoryService: Initialized service instance
         """
         if cls._instance is None:
-            cls._instance = RedisMemoryService(config)
+            cls._instance = RedisMemoryService()
             
         if not cls._initialized:
             success = await cls._instance.initialize()
@@ -1608,8 +1409,6 @@ async def get_redis_memory_instance():
 # Export main classes and functions
 __all__ = [
     'RedisMemoryService',
-    'RedisConnectionConfig', 
-    'RedisConnectionManager',
     'RedisMemoryServiceFactory',
     'get_redis_memory_service',
     'get_redis_memory_instance',

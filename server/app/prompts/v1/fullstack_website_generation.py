@@ -384,7 +384,7 @@ IMAGE HANDLING:
 - STRICT PLACEMENT RULE: Ensure correct image placement in correct context (hero images for hero section, product images for product cards, etc.)
 - NO DUPLICATES: Use each Cloudinary image only once across the entire website
 - CONTEXT MATCHING: Match image content to section purpose (business-related images for business sections, food images for restaurants, etc.)
-- FALLBACK RULE: Only when Cloudinary images are insufficient, use high-quality Unsplash images that are:
+- FALLBACK RULE: Only when Cloudinary images are insufficient, use high-quality Pexels images that are:
   * Unbroken and working URLs only
   * Highly relevant to business/website purpose
   * Professional and high-resolution

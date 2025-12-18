@@ -420,9 +420,9 @@ class StreamingService:
                 logger.info(f"📄 Loaded {len(file_records)} uploaded files for project {project_uid}")
                 # add files context to memory as FILES phase
                 logger.info(f"prompt from the user: {prompt}   | files_context: {files_context}")
-                logger.info(f"🚀🚀🚀 STREAMING SERVICE: About to call redis add_conversation_turn for {project_uid}:{MemoryPhase.FILES}")
+                logger.info(f"🚀 STREAMING SERVICE: About to call redis add_conversation_turn for {project_uid}:{MemoryPhase.FILES}")
                 memory_service = await get_redis_memory_instance()
-                logger.info(f"🚀🚀🚀 STREAMING SERVICE: Got redis memory instance, calling add_conversation_turn...")
+                logger.info(f"🚀 STREAMING SERVICE: Got redis memory instance, calling add_conversation_turn...")
                 await memory_service.add_conversation_turn(
                                             user_message=prompt,
                                             ai_response=files_context,
@@ -432,7 +432,7 @@ class StreamingService:
                                             workspace_id=workspace_id,
                                             phase=MemoryPhase.FILES
                                         )
-                logger.info(f"🚀🚀🚀 STREAMING SERVICE: add_conversation_turn completed for {project_uid}:{MemoryPhase.FILES}")
+                logger.info(f"🚀 STREAMING SERVICE: add_conversation_turn completed for {project_uid}:{MemoryPhase.FILES}")
                 logger.info(f"💾 Added FILES context for {project_uid} - uploaded files auto-saved")
             else:
                 logger.warning(f"⚠️ No file records found for project {project.id} with file IDs: {files}") 
@@ -664,12 +664,12 @@ class StreamingService:
                         
                         if project_uid and ai_response_content.strip():
                             try:
-                                logger.info(f"🚀🚀🚀 STREAMING SERVICE: About to save conversation to Redis for {project_uid}, ischat={ischat}")
+                                logger.info(f"🚀 STREAMING SERVICE: About to save conversation to Redis for {project_uid}, ischat={ischat}")
                                 if ischat:
                                     # Save chat mode conversation to CHAT phase (accumulate)
-                                    logger.info(f"🚀🚀🚀 STREAMING SERVICE: Getting redis instance for CHAT phase...")
+                                    logger.info(f"🚀 STREAMING SERVICE: Getting redis instance for CHAT phase...")
                                     memory_service = await get_redis_memory_instance()
-                                    logger.info(f"🚀🚀🚀 STREAMING SERVICE: Calling add_conversation_turn for CHAT phase...")
+                                    logger.info(f"🚀 STREAMING SERVICE: Calling add_conversation_turn for CHAT phase...")
                                     await memory_service.add_conversation_turn(
                                         user_message=prompt,
                                         ai_response=ai_response_content,
@@ -682,7 +682,7 @@ class StreamingService:
                                     logger.info(f"💾 Added CHAT conversation for {project_uid} - context history auto-saved")
                                 else:
                                     # Save implementation mode conversation to WEB phase (replace)
-                                    logger.info(f"🚀🚀🚀 STREAMING SERVICE: Calling replace_phase_memory for WEB phase...")
+                                    logger.info(f"🚀 STREAMING SERVICE: Calling replace_phase_memory for WEB phase...")
                                     if selected_element is not None:
                                         prompt = selected_element_prompt
                                     await memory_service.replace_phase_memory(

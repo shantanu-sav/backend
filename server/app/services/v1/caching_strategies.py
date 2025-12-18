@@ -307,7 +307,7 @@ class CacheAsideStrategy(CachingStrategy):
         
         try:
             # Step 1: Try to get from cache
-            client = await self.redis_service.connection_manager.get_client()
+            client = self.redis_service.redis_client._redis
             cached_result = await client.get(key)
             
             if cached_result:
@@ -419,7 +419,7 @@ class CacheAsideStrategy(CachingStrategy):
             # Step 2: Update cache with new value (instead of invalidating)
             # This ensures Redis has the latest data immediately
             try:
-                client = await self.redis_service.connection_manager.get_client()
+                client = self.redis_service.redis_client._redis
                 
                 # Encode value if it's a string
                 cache_value = value.encode('utf-8') if isinstance(value, str) else value
@@ -638,7 +638,7 @@ class WriteBehindStrategy(CachingStrategy):
         
         try:
             # Step 1: Try cache first
-            client = await self.redis_service.connection_manager.get_client()
+            client = self.redis_service.redis_client._redis
             cached_result = await client.get(key)
             
             if cached_result:
@@ -716,7 +716,7 @@ class WriteBehindStrategy(CachingStrategy):
         
         try:
             # Step 1: Write to cache IMMEDIATELY (non-blocking)
-            client = await self.redis_service.connection_manager.get_client()
+            client = self.redis_service.redis_client._redis
             cache_value = value.encode('utf-8') if isinstance(value, str) else value
             await client.set(key, cache_value, ex=self.ttl)
             
