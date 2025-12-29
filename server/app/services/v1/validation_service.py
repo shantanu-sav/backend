@@ -163,12 +163,12 @@ class ValidationService:
             logger.info(f"📊 Validation complete: {len(issues)} issues ({errors} errors, {warnings} warnings)")
             
             # Step 6: Cleanup branch if no issues
-            # if len(issues) == 0:
-            #     self._delete_branch(owner, repo_name, validation_branch)
-            #     logger.info(f"🗑️ No issues found - cleaned up validation branch: {validation_branch}")
-            #     validation_branch = None
-            # else:
-            #     logger.info(f"⚠️ Issues found - keeping validation branch for review: {validation_branch}")
+            if len(issues) == 0:
+                self._delete_branch(owner, repo_name, validation_branch)
+                logger.info(f"🗑️ No issues found - cleaned up validation branch: {validation_branch}")
+                validation_branch = None
+            else:
+                logger.info(f"⚠️ Issues found - keeping validation branch for review: {validation_branch}")
             
             return {
                 "success": True,
