@@ -166,17 +166,17 @@ class AutoFixRequest(BaseModel):
 
 
 class FilePatch(BaseModel):
-    """Schema for file patch in unified diff format"""
+    """Schema for file with complete fixed content"""
     filePath: str = Field(..., description="File path")
-    patch: str = Field(..., description="Unified diff patch")
-    hunks: int = Field(..., description="Number of hunks in patch")
+    content: str = Field(..., description="Complete fixed file content")
+    linesChanged: int = Field(..., description="Number of lines that were modified")
 
     class Config:
         json_schema_extra = {
             "example": {
                 "filePath": "src/App.tsx",
-                "patch": "@@ -15,1 +15,1 @@\n-  const count = 0;\n+  // count removed",
-                "hunks": 1
+                "content": "import React from 'react';\n\nfunction App() {\n  return <div>Hello</div>;\n}",
+                "linesChanged": 1
             }
         }
 
