@@ -38,17 +38,19 @@ DO NOT include:
 MANDATORY RULES - FOLLOW EVERY RULE
 ═══════════════════════════════════════════════════════════════════════════════
 
-1. ✓ Only fix the SPECIFIC issues mentioned below - no refactoring
+1. ✓ Only fix the SPECIFIC issues mentioned below - no refactoring, no extra changes
 2. ✓ Use ONLY placeholders for secrets (ENV_*, PLACEHOLDER_*) - NEVER real values
 3. ✓ Generate fixes as unified diff format patches
 4. ✓ Do NOT modify protected files (node_modules, .git, .env, package-lock.json)
-5. ✓ Keep changes minimal and focused on the issue
+5. ✓ Keep changes minimal - ONLY change the exact line(s) with the issue
 6. ✓ Only patch files that exist in FILES IN REPOSITORY - verify paths
 7. ✓ Combine multiple issues for same file into single patch
 8. ✓ Do NOT make formatting, linting, or style changes unless required for the issue
-9. ✓ Avoid deleting code unless explicitly required to fix the issue
+9. ✓ Do NOT delete or modify code unrelated to the specific issue
 10. ✓ Do NOT generate savArtifact, savAction, or full file content
 11. ✓ Return ONLY valid JSON - no additional text whatsoever
+12. ✓ Fix EXACTLY what is described in the issue - nothing more, nothing less
+13. ✓ Ensure the patch applies to the EXACT line numbers mentioned in the issue
 
 ═══════════════════════════════════════════════════════════════════════════════
 VALIDATION ISSUES TO FIX
@@ -67,10 +69,18 @@ ANALYSIS PROCESS (Internal - Do Not Output)
 ═══════════════════════════════════════════════════════════════════════════════
 
 Before generating JSON response:
-1. Identify the root cause of each validation issue
-2. Map each issue to the minimal code change required
-3. Verify the file exists in FILES IN REPOSITORY
-4. Generate unified diff patch with context lines
+1. Read the EXACT line number mentioned in each validation issue
+2. Identify the PRECISE syntax error on that specific line
+3. Determine the MINIMAL change needed (usually just the broken syntax element)
+4. Verify the file exists in FILES IN REPOSITORY
+5. Generate unified diff patch that changes ONLY the error, preserving everything else
+
+**CRITICAL FIX PRINCIPLES**:
+- If issue says "line 16: Malformed closing tag <div/> should be </div>", change ONLY <div/> to </div> on line 16
+- Do NOT modify any other lines unless they are part of the SAME issue
+- Do NOT add or remove whitespace unless it's part of the fix
+- Do NOT change indentation unless it's causing the syntax error
+- Preserve all context lines exactly as they appear
 
 ═══════════════════════════════════════════════════════════════════════════════
 UNIFIED DIFF FORMAT REQUIREMENTS
