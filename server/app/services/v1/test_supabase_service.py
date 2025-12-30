@@ -209,6 +209,9 @@ def test_create_project_with_dev_branch(project_name: str, db_password: str, reg
         db_password (str): Database password (minimum 6 characters)
         region (str): AWS region (default: us-east-1)
     """
+    import time
+    start_time = time.time()
+    
     try:
         print("=" * 80)
         print("Testing Supabase Service - Create Project with Dev & Prod Branches")
@@ -268,23 +271,55 @@ def test_create_project_with_dev_branch(project_name: str, db_password: str, reg
             if not test_result.get('success'):
                 print(f"      Error: {test_result.get('error')}")
         
+        # Database setup results
+        database_setup_results = result.get('database_setup_results', {})
+        if database_setup_results:
+            print(f"\n🔧 Database Functions Setup:")
+            for branch_name, setup_result in database_setup_results.items():
+                status = "✅ SUCCESS" if setup_result.get('success') else "❌ FAILED"
+                print(f"   {branch_name}: {status}")
+                if setup_result.get('success'):
+                    functions = setup_result.get('functions_created', [])
+                    print(f"      Functions created: {', '.join(functions)}")
+                else:
+                    print(f"      Error: {setup_result.get('error')}")
+        
         # Overall status
         print("\n" + "=" * 80)
         if result.get('all_tests_passed'):
             print("🎉 All tests passed! Project is ready to use!")
+            print("🎉 Database utility functions are now available!")
         else:
             print("⚠️ Some tests failed. Check details above.")
+        
+        # Display execution time
+        end_time = time.time()
+        execution_time = end_time - start_time
+        minutes = int(execution_time // 60)
+        seconds = execution_time % 60
+        
+        print("\n⏱️  Execution Time:")
+        if minutes > 0:
+            print(f"   Total: {minutes} minute(s) {seconds:.2f} seconds")
+        else:
+            print(f"   Total: {seconds:.2f} seconds")
         
         print("=" * 80)
         
         return result
         
     except SupabaseAPIError as e:
+        end_time = time.time()
+        execution_time = end_time - start_time
         print(f"❌ Supabase API Error: {e.message}")
         print(f"   Status Code: {e.status_code}")
         print(f"   Response: {e.response_body}")
+        print(f"   Execution time before error: {execution_time:.2f} seconds")
     except Exception as e:
+        end_time = time.time()
+        execution_time = end_time - start_time
         print(f"❌ Unexpected error: {str(e)}")
+        print(f"   Execution time before error: {execution_time:.2f} seconds")
         import traceback
         print(traceback.format_exc())
 

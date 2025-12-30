@@ -454,6 +454,7 @@ class SupabaseDBService:
             
             # Test database connectivity for both branches
             connectivity_tests = {}
+            database_setup_results = {}
             
             # Test MAIN (PROD) database connectivity
             if connection_uris.get('main'):
@@ -463,6 +464,16 @@ class SupabaseDBService:
                 
                 if main_test_result['success']:
                     logger.info("✅ MAIN (PROD) database connectivity test PASSED!")
+                    
+                    # Setup database functions for main branch
+                    logger.info("Setting up database functions for MAIN (PROD)...")
+                    main_setup_result = self.setup_database_functions(connection_uris['main'])
+                    database_setup_results['main'] = main_setup_result
+                    
+                    if main_setup_result['success']:
+                        logger.info("✅ MAIN (PROD) database functions setup completed!")
+                    else:
+                        logger.error(f"❌ MAIN (PROD) database functions setup FAILED: {main_setup_result['error']}")
                 else:
                     logger.error(f"❌ MAIN (PROD) database connectivity test FAILED: {main_test_result['error']}")
             
@@ -474,19 +485,32 @@ class SupabaseDBService:
                 
                 if dev_test_result['success']:
                     logger.info("✅ DEVELOPMENT database connectivity test PASSED!")
+                    
+                    # Setup database functions for development branch
+                    logger.info("Setting up database functions for DEVELOPMENT...")
+                    dev_setup_result = self.setup_database_functions(connection_uris['development'])
+                    database_setup_results['development'] = dev_setup_result
+                    
+                    if dev_setup_result['success']:
+                        logger.info("✅ DEVELOPMENT database functions setup completed!")
+                    else:
+                        logger.error(f"❌ DEVELOPMENT database functions setup FAILED: {dev_setup_result['error']}")
                 else:
                     logger.error(f"❌ DEVELOPMENT database connectivity test FAILED: {dev_test_result['error']}")
             
-            # Determine overall success based on branch creation and connectivity tests
+            # Determine overall success based on connectivity tests and database setup
             all_tests_passed = (
                 connectivity_tests.get('main', {}).get('success', False) and
-                connectivity_tests.get('development', {}).get('success', False)
+                connectivity_tests.get('development', {}).get('success', False) and
+                database_setup_results.get('main', {}).get('success', False) and
+                database_setup_results.get('development', {}).get('success', False)
             )
             
             if all_tests_passed:
                 logger.info("🎉 Project created successfully with working DEVELOPMENT and PROD databases!")
+                logger.info("🎉 Database utility functions (list_tables, list_columns) have been created!")
             else:
-                logger.warning("⚠️ Project created but some connectivity tests failed. Check the connectivity_tests for details.")
+                logger.warning("⚠️ Project created but some connectivity tests or setup failed. Check the results for details.")
             
             return {
                 'project': project_info,
@@ -494,6 +518,7 @@ class SupabaseDBService:
                 'all_branches': branches,
                 'connection_uris': connection_uris,
                 'connectivity_tests': connectivity_tests,
+                'database_setup_results': database_setup_results,
                 'all_tests_passed': all_tests_passed,
                 'success': True
             }
@@ -599,6 +624,120 @@ class SupabaseDBService:
             logger.error(error_msg)
             results['error'] = error_msg
             results['details']['error_details'] = str(e)
+            
+        finally:
+            # Clean up connections
+            try:
+                if cursor and not cursor.closed:
+                    cursor.close()
+                if conn and not conn.closed:
+                    conn.close()
+                logger.info("Database connection closed")
+            except Exception as e:
+                logger.error(f"Error closing database connection: {e}")
+        
+        return results
+    
+    def setup_database_functions(self, connection_string: str) -> Dict[str, Any]:
+        """
+        Setup database utility functions after successful connection
+        
+        Creates two functions:
+        1. list_tables() - Lists all tables in the public schema
+        2. list_columns(table_name) - Lists columns for a given table
+        
+        Args:
+            connection_string (str): PostgreSQL connection string
+            
+        Returns:
+            Dict containing setup results
+        """
+        try:
+            import psycopg2
+        except ImportError:
+            return {
+                'success': False,
+                'error': 'psycopg2 library not installed. Install with: pip install psycopg2-binary',
+                'functions_created': []
+            }
+        
+        results = {
+            'success': False,
+            'functions_created': [],
+            'error': None
+        }
+        
+        conn = None
+        cursor = None
+        
+        # SQL queries to create utility functions
+        create_list_tables_function = """
+        CREATE OR REPLACE FUNCTION public.list_tables()
+        RETURNS TABLE (table_name text)
+        LANGUAGE sql
+        SECURITY DEFINER
+        AS $$
+          SELECT table_name
+          FROM information_schema.tables
+          WHERE table_schema = 'public'
+            AND table_type = 'BASE TABLE';
+        $$;
+        """
+        
+        create_list_columns_function = """
+        CREATE OR REPLACE FUNCTION public.list_columns(t text)
+        RETURNS TABLE (
+          column_name text,
+          data_type text,
+          is_nullable text
+        )
+        LANGUAGE sql
+        SECURITY DEFINER
+        AS $$
+          SELECT column_name, data_type, is_nullable
+          FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name = t
+          ORDER BY ordinal_position;
+        $$;
+        """
+        
+        try:
+            logger.info("Setting up database utility functions...")
+            conn = psycopg2.connect(connection_string)
+            cursor = conn.cursor()
+            
+            # Create list_tables function
+            logger.info("Creating list_tables() function...")
+            cursor.execute(create_list_tables_function)
+            results['functions_created'].append('list_tables()')
+            logger.info("✓ list_tables() function created successfully")
+            
+            # Create list_columns function
+            logger.info("Creating list_columns(t text) function...")
+            cursor.execute(create_list_columns_function)
+            results['functions_created'].append('list_columns(t text)')
+            logger.info("✓ list_columns(t text) function created successfully")
+            
+            # Commit the changes
+            conn.commit()
+            logger.info("✓ Database functions setup completed successfully")
+            
+            results['success'] = True
+            
+        except psycopg2.Error as e:
+            error_msg = f"PostgreSQL error while setting up functions: {str(e)}"
+            logger.error(error_msg)
+            results['error'] = error_msg
+            
+            # Rollback on error
+            if conn:
+                conn.rollback()
+            
+        except Exception as e:
+            error_msg = f"Unexpected error while setting up functions: {str(e)}"
+            logger.error(error_msg)
+            results['error'] = error_msg
             
         finally:
             # Clean up connections
