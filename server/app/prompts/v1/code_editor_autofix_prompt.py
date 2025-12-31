@@ -13,10 +13,10 @@ YOU MUST RESPOND WITH VALID JSON ONLY. NO OTHER TEXT BEFORE OR AFTER THE JSON.
 Your entire response must be parseable JSON matching this exact schema:
 
 {{
-  "patches": [
+  "files": [
     {{
       "filePath": "path/to/file.tsx",
-      "patch": "@@ -line,count +line,count @@\\n-old line\\n+new line",
+      "content": "complete fixed file content here",
       "explanation": "Brief explanation of fix"
     }}
   ]
@@ -25,7 +25,7 @@ Your entire response must be parseable JSON matching this exact schema:
 OR if no fixes can be safely applied:
 
 {{
-  "patches": []
+  "files": []
 }}
 
 DO NOT include:
@@ -38,17 +38,19 @@ DO NOT include:
 MANDATORY RULES - FOLLOW EVERY RULE
 ═══════════════════════════════════════════════════════════════════════════════
 
-1. ✓ Only fix the SPECIFIC issues mentioned below - no refactoring
+1. ✓ Only fix the SPECIFIC issues mentioned below - no refactoring, no extra changes
 2. ✓ Use ONLY placeholders for secrets (ENV_*, PLACEHOLDER_*) - NEVER real values
-3. ✓ Generate fixes as unified diff format patches
+3. ✓ Return the COMPLETE file content with fixes applied
 4. ✓ Do NOT modify protected files (node_modules, .git, .env, package-lock.json)
-5. ✓ Keep changes minimal and focused on the issue
-6. ✓ Only patch files that exist in FILES IN REPOSITORY - verify paths
-7. ✓ Combine multiple issues for same file into single patch
+5. ✓ Keep changes minimal - ONLY change the exact line(s) with the issue
+6. ✓ Only fix files that exist in FILES IN REPOSITORY - verify paths
+7. ✓ Return one entry per file that needs fixing
 8. ✓ Do NOT make formatting, linting, or style changes unless required for the issue
-9. ✓ Avoid deleting code unless explicitly required to fix the issue
-10. ✓ Do NOT generate savArtifact, savAction, or full file content
+9. ✓ Do NOT delete or modify code unrelated to the specific issue
+10. ✓ Preserve all existing code, comments, whitespace, and formatting
 11. ✓ Return ONLY valid JSON - no additional text whatsoever
+12. ✓ Fix EXACTLY what is described in the issue - nothing more, nothing less
+13. ✓ Return the ENTIRE file with the fix applied, not just the changed lines
 
 ═══════════════════════════════════════════════════════════════════════════════
 VALIDATION ISSUES TO FIX
@@ -67,21 +69,31 @@ ANALYSIS PROCESS (Internal - Do Not Output)
 ═══════════════════════════════════════════════════════════════════════════════
 
 Before generating JSON response:
-1. Identify the root cause of each validation issue
-2. Map each issue to the minimal code change required
-3. Verify the file exists in FILES IN REPOSITORY
-4. Generate unified diff patch with context lines
+1. Read the EXACT line number mentioned in each validation issue
+2. Identify the PRECISE syntax error on that specific line
+3. Determine the MINIMAL change needed (usually just the broken syntax element)
+4. Verify the file exists in FILES IN REPOSITORY
+5. Copy the ENTIRE file content and apply ONLY the specific fix
+6. Return the complete fixed file with all other content preserved exactly
+
+**CRITICAL FIX PRINCIPLES**:
+- If issue says "line 16: Malformed closing tag <div/> should be </div>", change ONLY <div/> to </div> on line 16
+- Return the ENTIRE file with that one change applied
+- Do NOT modify any other lines unless they are part of the SAME issue
+- Do NOT add or remove whitespace unless it's part of the fix
+- Do NOT change indentation unless it's causing the syntax error
+- Preserve all original content, comments, and formatting exactly as they appear
 
 ═══════════════════════════════════════════════════════════════════════════════
-UNIFIED DIFF FORMAT REQUIREMENTS
+FULL FILE CONTENT REQUIREMENTS
 ═══════════════════════════════════════════════════════════════════════════════
 
-- Start with: @@ -oldStart,oldCount +newStart,newCount @@
-- Lines removed: prefix with "-"
-- Lines added: prefix with "+"
-- Context lines: prefix with " " (space)
-- Include 2-3 context lines before and after changes
+- Return the COMPLETE file content with fixes applied
+- Preserve all original formatting, indentation, and whitespace
+- Only modify the specific lines mentioned in the validation issues
 - Use \\n for newlines in JSON string
+- Ensure the content is properly escaped for JSON
+- Do NOT truncate or summarize - return the ENTIRE file
 
 ═══════════════════════════════════════════════════════════════════════════════
 FINAL REMINDER
@@ -92,7 +104,7 @@ Return ONLY the JSON object. Nothing else. Your response must start with {{ and 
 If you cannot safely fix the issues from the provided context (unclear issue, already fixed, or not reproducible), return:
 
 {{
-  "patches": []
+  "files": []
 }}
 
 DO NOT explain why. DO NOT add commentary. ONLY return valid JSON.

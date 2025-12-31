@@ -324,9 +324,9 @@ class ValidationService:
                     except Exception as e:
                         logger.warning(f"Failed to log AI API call: {e}")
                 
-                # Normalize LLM response into patches
-                success, patches, error_msg = patch_normalizer.normalize_llm_response(llm_response)
-                print(f"patches after normalization: {patches}")
+                # Normalize LLM response into file fixes with full content
+                success, fixed_files, error_msg = patch_normalizer.normalize_llm_response(llm_response)
+                print(f"fixed files after normalization: {fixed_files}")
                 
                 if not success:
                     attempt_result["error"] = f"Failed to parse LLM response: {error_msg}"
@@ -334,55 +334,39 @@ class ValidationService:
                     attempts.append(attempt_result)
                     continue
                 
-                # Validate patch safety
-                is_safe, violations = patch_normalizer.validate_patch_safety(patches)
+                # Validate file fix safety
+                is_safe, violations = patch_normalizer.validate_patch_safety(fixed_files)
                 
                 if not is_safe:
-                    attempt_result["error"] = f"Unsafe patches detected: {', '.join(violations)}"
-                    attempt_result["patches"] = patches  # Store for audit
+                    attempt_result["error"] = f"Unsafe fixes detected: {', '.join(violations)}"
+                    attempt_result["patches"] = fixed_files  # Store for audit
                     logger.warning(f"Attempt {attempt_num} unsafe: {violations}")
                     attempts.append(attempt_result)
                     continue
                 
-                # Store normalized patches
-                attempt_result["patches"] = patches
-                logger.info(f"Generated {len(patches)} valid patches")
+                # Store normalized file fixes
+                # Convert to old patch format for API response compatibility
+                patches_for_response = []
+                for file_fix in fixed_files:
+                    patches_for_response.append({
+                        'filePath': file_fix['filePath'],
+                        'content': file_fix['content'],
+                        'linesChanged': file_fix.get('linesChanged', 0)
+                    })
                 
-                # Apply patches to original branch files (not stripped versions)
+                attempt_result["patches"] = patches_for_response
+                logger.info(f"Generated {len(fixed_files)} valid file fixes")
+                
+                # Prepare modified files for validation
+                # Use the full content from LLM directly
                 modified_files = []
-                patch_apply_success = True
+                for file_fix in fixed_files:
+                    modified_files.append({
+                        'name': file_fix['filePath'],
+                        'value': file_fix['content']
+                    })
                 
-                for file_data in branch_files:
-                    file_name = file_data['name']
-                    original_content = file_data['value']
-                    
-                    # Find patch for this file
-                    file_patch = next((p for p in patches if p['filePath'] == file_name), None)
-                    
-                    if file_patch:
-                        # Apply patch to original file content
-                        success, modified_content, error = patch_normalizer.apply_patch_to_content(
-                            original_content,
-                            file_patch['patch']
-                        )
-                        
-                        if not success:
-                            logger.warning(f"Failed to apply patch to {file_name}: {error}")
-                            patch_apply_success = False
-                            break
-                        
-                        # Only include files that were actually patched
-                        modified_files.append({
-                            'name': file_name,
-                            'value': modified_content
-                        })
-                
-                if not patch_apply_success:
-                    attempt_result["error"] = "Failed to apply one or more patches"
-                    attempts.append(attempt_result)
-                    continue
-                
-                logger.info(f"Sending {len(modified_files)} patched files for re-validation (out of {len(patches)} patches)")
+                logger.info(f"Sending {len(modified_files)} fixed files for re-validation")
                 
                 # Re-validate only the fixed files (not all files)
                 validation_result = self.validate_files(
