@@ -1032,8 +1032,13 @@ class StreamingService:
                     )
                     logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
                 except Exception as deploy_err:
-                    logger.error(f"❌ Deployment failed for {project_uid}: {deploy_err}")
-                    vercel_result = None
+                    logger.error(f"❌ Deployment failed for {project_uid}: {deploy_err}", exc_info=True)
+                    # Create error result with exception details instead of None
+                    vercel_result = {
+                        'status': 'ERROR',
+                        'build_errors': str(deploy_err),
+                        'error': True
+                    }
 
                 logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
                 if vercel_result and vercel_result['status'] == 'READY':
