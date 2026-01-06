@@ -678,16 +678,19 @@ RULES:
         else:
             logger.info("⏭️ Backend prompt skipped")
         
-        # Build dev mode status for LLM awareness
-        dev_mode_status = f"""
-CURRENT DEV MODE STATUS: {'ENABLED' if dev_mode else 'DISABLED'}
-BACKEND CONTEXT: {'LOADED - Full-stack capabilities active' if dev_mode else 'NOT LOADED - Frontend-only mode'}
+        # Build dev mode status - concise but strict enforcement
+        if dev_mode:
+            dev_mode_status = """
+DEV MODE: ENABLED - Full-stack capabilities active (FastAPI, PostgreSQL, APIs allowed)
+"""
+        else:
+            dev_mode_status = """
+DEV MODE: DISABLED - Frontend-only mode
 
-IMPORTANT: If dev_mode is DISABLED and user requests backend features (database, API, authentication, Stripe, PayPal, server-side logic, etc.):
-- DO NOT implement backend functionality
-- MUST include <savdevmode> tag with helpful explanation
-- Suggest enabling Dev Mode to unlock backend capabilities
+🚫 FORBIDDEN: backend folders, FastAPI/Express code, database files, API routes, docker-compose.yml
+✅ REQUIRED: React frontend only, localStorage for data, include <savdevmode> tag if backend requested
 
+Example: "calculator with backend" → React + localStorage (NO FastAPI)
 """
         
         # Build third-party integrations context
