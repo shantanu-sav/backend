@@ -159,6 +159,9 @@ class Settings(BaseSettings):
     vercel_token: str = Field(..., env="VERCEL_TOKEN")
     vercel_team_id: str = Field(VERCEL_TEAM_ID, env="VERCEL_TEAM_ID")
 
+    # Fly.io Configuration
+    fly_api_token: Optional[str] = Field(None, env="FLY_API_TOKEN")
+
     # Redis Configuration
     redis_host: str = Field(..., env="REDIS_HOST")
     redis_url: str = Field(..., env="REDIS_URL")
