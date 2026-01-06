@@ -66,3 +66,6 @@ DEPLOYMENT_TYPE_CASE = "case"
 
 # Environment Constants
 PRODUCTION_ENV = "prod"
+
+# Supabase API Configuration
+SUPABASE_BASE_URL = "https://api.supabase.com/v1"
