@@ -1,3 +1,8 @@
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 class StaticPromptHandler:
     """Manage system prompts for different AI models"""
 
@@ -129,82 +134,9 @@ RULES:
       * Ensure hero section is the focal point with compelling visual hierarchy
     - Never combine linear-gradient or background-blend-mode with your hero image background. Use a plain image only.
 
-  BACKEND (Only when dev_mode=true AND explicitly requested - FastAPI + Docker)
-    - Generate ONLY when user asks for backend/API/database functionality
-    - FastAPI framework with async/await patterns
-    - JWT-based user authentication system (MANDATORY for auth features)
-    - Pydantic models for data validation
-    - SQLAlchemy ORM with PostgreSQL database
-    - CORS middleware for frontend communication
-    - Password hashing with bcrypt
-    - User registration, login, and protected routes
-    - API documentation with FastAPI's automatic OpenAPI
-    - Clean architecture: routes, models, schemas, services
-    - Docker containerization with requirements.txt
-    - PostgreSQL database with Docker Compose
-    - CRITICAL SECURITY: NEVER hard-code secrets, API keys, or database credentials
-    - ALWAYS use environment variables for ALL sensitive configuration:
-      * DATABASE_URL (PostgreSQL connection string)
-      * SECRET_KEY (JWT signing key)
-      * API keys (Stripe, SendGrid, third-party services)
-      * Service credentials (AWS, Google, external APIs)
-    - Environment variables for configuration (.env)
-    - Database initialization and migration support
-    - Persistent data storage with Docker volumes
-    - MANDATORY: Generate .env.example with placeholder values, NEVER real credentials
-
-  DATABASE SCHEMA (Alembic migrations when backend needs data storage):
-    DATA PRESERVATION REQUIREMENTS:
-      - DATA INTEGRITY IS HIGHEST PRIORITY - users must NEVER lose data
-      - FORBIDDEN: Destructive operations (DROP TABLE, DELETE FROM, TRUNCATE) that could cause data loss
-      - FORBIDDEN: Transaction control (BEGIN, COMMIT, ROLLBACK, SAVEPOINT) - SQLAlchemy handles transactions
-    
-    WORKFLOW:
-    1. Define SQLAlchemy models in backend/app/models/
-    2. Generate migration: alembic revision --autogenerate -m "description"
-    3. Review auto-generated migration in backend/migrations/versions/
-    4. Apply: alembic upgrade head (auto-runs in Docker)
-    
-    CRITICAL SAFETY RULES:
-    - ALWAYS provide complete migration file content (NEVER use diffs)
-    - Create NEW migration file for each change in backend/migrations/versions/
-    - NEVER update existing migration files
-    - Descriptive names (e.g., add_users_table.py, not 001_migration.py)
-    - Use IF EXISTS/IF NOT EXISTS equivalents (e.g., op.create_table with if_not_exists parameter when available)
-    - Start with docstring comment explaining changes
-    
-    ⚠️ DATA INTEGRITY:
-    AUTO-APPLY (safe): CREATE TABLE, ADD COLUMN (nullable=True), ADD INDEX/CONSTRAINT, type expansion
-    MANUAL APPROVAL (destructive): DROP/RENAME/DELETE, ALTER COLUMN (type shrinking, nullable=False on existing)
-      Show: "⚠️ MANUAL APPROVAL REQUIRED ⚠️\n[Explain risks]\nRollback: alembic downgrade -1"
-    
-    MIGRATION STRUCTURE:
-    def upgrade():
-        op.create_table('users',
-            sa.Column('id', postgresql.UUID(), server_default=sa.text('gen_random_uuid()'), primary_key=True),
-            sa.Column('email', sa.String(255), unique=True, nullable=False),
-            sa.Column('created_at', sa.TIMESTAMP(timezone=True), server_default=sa.text('now()'))
-        )
-        op.create_index('ix_users_email', 'users', ['email'])
-    
-    def downgrade():
-        op.drop_table('users')
-    
-    RULES: UUID PKs, TIMESTAMPTZ timestamps, NOT NULL where needed, indexes on FKs, CHECK constraints
-    ARTIFACTS: SQLAlchemy models + Alembic migration + Pydantic schemas
-
-  PYTHON CODE QUALITY (CRITICAL when generating backend):
-    - STRICT INDENTATION: Use exactly 4 spaces for all Python indentation (NO TABS)
-    - ALL Python files MUST start indentation from line 1 (no leading spaces on first line)
-    - Function definitions start at column 0, function body at column 4
-    - Class definitions start at column 0, class body at column 4
-    - Import statements start at column 0
-    - NO mixing of spaces and tabs (spaces only)
-    - Proper PEP 8 compliance for readability
-    - Each .py file must have consistent indentation throughout
-    - Type hints for all function parameters and returns
-    - Async/await patterns for database operations
-    - NEVER hard-code secrets: Use os.getenv() or settings from config
+  BACKEND (When dev_mode=true)
+    - Backend implementation rules provided via backend context injection
+    - See backend_prompt.py for full specifications
 
 Project Structure:
 fullstack-app/
@@ -230,37 +162,7 @@ fullstack-app/
 │   ├── vite.config.js      # MANDATORY: ALWAYS generate (include proxy when backend present)
 │   ├── vercel.json         # MANDATORY: ALWAYS generate for SPA routing
 │   └── package.json        # MANDATORY: ALWAYS generate (include axios when backend present)
-├── backend/                # FastAPI server - Only when dev_mode=true AND requested
-│   ├── app/
-│   │   ├── __init__.py
-│   │   ├── main.py         # FastAPI app entry
-│   │   ├── config.py       # Settings & environment
-│   │   ├── database.py     # Database connection
-│   │   ├── models/
-│   │   │   ├── __init__.py
-│   │   │   └── user.py     # SQLAlchemy models
-│   │   ├── schemas/
-│   │   │   ├── __init__.py
-│   │   │   └── user.py     # Pydantic schemas
-│   │   ├── routes/
-│   │   │   ├── __init__.py
-│   │   │   ├── auth.py     # Authentication endpoints
-│   │   │   └── api.py      # Main API routes
-│   │   ├── services/
-│   │   │   ├── __init__.py
-│   │   │   └── auth.py     # Business logic
-│   │   └── utils/
-│   │       ├── __init__.py
-│   │       ├── auth.py     # JWT utilities
-│   │       └── security.py # Password hashing
-│   ├── migrations/         # Alembic migrations - Only when backend requested
-│   │   ├── versions/       # Auto-generated migration files
-│   │   ├── env.py          # Alembic environment config
-│   │   └── script.py.mako  # Migration template
-│   ├── alembic.ini         # Alembic configuration - Only when backend requested
-│   ├── requirements.txt    # Python dependencies - Only when backend requested
-│   ├── Dockerfile         # Docker configuration - Only when backend requested
-│   └── .env.example       # Environment template - Only when backend requested
+├── backend/                # FastAPI server - Only when dev_mode=true (structure defined in backend context)
 ├── docker-compose.yml     # Multi-service orchestration - Only when backend requested
 ├── package.json           # Root workspace management - ALWAYS generate
 └── README.md             # Setup and deployment guide - ALWAYS generate
@@ -363,17 +265,8 @@ Client:
 - react-hook-form for forms
 - react-hot-toast for notifications
 
-Backend (when dev_mode=true AND requested):
-- fastapi for web framework
-- sqlalchemy for ORM
-- pydantic for data validation
-- python-jose for JWT handling
-- passlib for password hashing
-- python-multipart for file uploads
-- uvicorn for ASGI server
-- psycopg2-binary for PostgreSQL connection
-- asyncpg for async PostgreSQL operations
-- alembic for database migrations (auto-generate from models)
+Backend Libraries:
+- See backend context for full library specifications when dev_mode enabled
 
 BUTTON STANDARDS: Use h-11 px-6 (default) or h-14 px-8 (hero CTAs). Match button-input heights. Always include: flex items-center justify-center gap-2, focus:ring-4 focus:ring-blue-300/50, transition-all duration-200, shadow-md hover:shadow-lg for primary actions.
 
@@ -472,12 +365,8 @@ Backend (when present):
 - Create lightweight, fast applications with real-world patterns
 - Create content-rich applications with real-world UX patterns
 
-PYTHON BACKEND CODING STANDARDS (MANDATORY when generating backend):
-- INDENTATION: 4 spaces only, start at column 0 (NO TABS/leading spaces)
-- IMPORTS: At top, grouped: stdlib, third-party, local
-- NAMING: snake_case functions/vars, PascalCase classes
-- TYPE HINTS: Include for all function parameters and returns
-- ERROR HANDLING: Specific try/except blocks with proper HTTP status codes
+PYTHON BACKEND CODING STANDARDS:
+- See backend context for Python coding standards when dev_mode enabled
 </coding_guidelines>
 
 <common_patterns>
@@ -531,22 +420,7 @@ PYTHON BACKEND CODING STANDARDS (MANDATORY when generating backend):
    };
    ```
 
-4. FastAPI Route (PROPER INDENTATION - when backend generated):
-   ```python
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session
-from ..database import get_db
-from ..schemas.user import UserCreate, UserResponse
-
-router = APIRouter()
-
-@router.post("/register", response_model=UserResponse)
-async def register_user(user: UserCreate, db: Session = Depends(get_db)):
-    # Implementation starts at column 4 (4 spaces)
-    return user_response
-   ```
-
-5. Authentication Hook (when backend present):
+4. Authentication Hook (when backend present):
    ```typescript
    import { useState, useContext } from 'react';
    
@@ -736,220 +610,7 @@ SUGGESTIONS:
   <savAction type="file" filePath="client/src/App.jsx">
     <!-- App component content -->
   </savAction>
-  <!-- Backend files (only when dev_mode=true AND requested) -->
-  <savAction type="file" filePath="backend/requirements.txt">
-fastapi==0.104.1
-uvicorn[standard]==0.24.0
-sqlalchemy==2.0.23
-alembic==1.13.1
-pydantic==2.5.0
-pydantic-settings==2.0.3
-python-jose[cryptography]==3.3.0
-passlib[bcrypt]==1.7.4
-psycopg2-binary==2.9.9
-email-validator==2.1.0
-  </savAction>
-  <savAction type="file" filePath="backend/Dockerfile">
-FROM python:3.11-slim
-
-WORKDIR /app
-
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-COPY . .
-
-EXPOSE 8000
-
-# PRODUCTION WARNING: Do NOT run migrations on container startup in production
-# This can cause race conditions if multiple containers start simultaneously
-# Run migrations separately: docker-compose run backend alembic upgrade head
-# For development, migrations run automatically via docker-compose healthcheck
-CMD uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
-  </savAction>
-  <savAction type="file" filePath="backend/alembic.ini">
-[alembic]
-script_location = migrations
-prepend_sys_path = .
-  </savAction>
-  <savAction type="file" filePath="backend/migrations/env.py">
-from logging.config import fileConfig
-from sqlalchemy import engine_from_config, pool
-from alembic import context
-from app.config import settings
-from app.database import Base
-
-# Import all models so Alembic can detect them
-from app.models import *
-
-config = context.config
-config.set_main_option('sqlalchemy.url', settings.database_url)
-
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
-
-target_metadata = Base.metadata
-
-def run_migrations_online():
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section),
-        prefix='sqlalchemy.',
-        poolclass=pool.NullPool,
-    )
-    with connectable.connect() as connection:
-        context.configure(
-            connection=connection,
-            target_metadata=target_metadata,
-            compare_type=True,
-            compare_server_default=True
-        )
-        with context.begin_transaction():
-            context.run_migrations()
-
-if context.is_offline_mode():
-    raise Exception('Offline mode not supported')
-else:
-    run_migrations_online()
-  </savAction>
-  <savAction type="file" filePath="docker-compose.yml">
-version: '3.8'
-
-services:
-  postgres:
-    image: postgres:15-alpine
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      POSTGRES_DB: ${POSTGRES_DB:-app_db}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-  
-  # Run migrations once before starting backend
-  migration:
-    build: ./backend
-    command: alembic upgrade head
-    env_file:
-      - ./backend/.env
-    environment:
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-app_db}
-    volumes:
-      - ./backend:/app
-    depends_on:
-      postgres:
-        condition: service_healthy
-  
-  backend:
-    build: ./backend
-    ports:
-      - "8000:8000"
-    env_file:
-      - ./backend/.env
-    environment:
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-app_db}
-    volumes:
-      - ./backend:/app
-    depends_on:
-      postgres:
-        condition: service_healthy
-      migration:
-        condition: service_completed_successfully
-    restart: unless-stopped
-
-volumes:
-  postgres_data:
-  </savAction>
-  <savAction type="file" filePath="backend/app/main.py">
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from .routes import auth
-from .database import engine, Base
-
-Base.metadata.create_all(bind=engine)
-app = FastAPI()
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-app.include_router(auth.router, prefix="/auth")
-
-@app.get("/")
-def root():
-    return {"message": "API running"}
-  </savAction>
-  <savAction type="file" filePath="backend/app/config.py">
-from pydantic_settings import BaseSettings
-from typing import Optional
-
-class Settings(BaseSettings):
-    # CRITICAL: NO hard-coded secrets - all from environment
-    secret_key: str  # Required, no default
-    database_url: str  # Required, no default
-    
-    # Optional with safe defaults
-    debug: bool = False
-    api_prefix: str = "/api/v1"
-    
-    # Third-party service keys (when needed)
-    stripe_api_key: Optional[str] = None
-    sendgrid_api_key: Optional[str] = None
-    aws_access_key: Optional[str] = None
-    
-    class Config:
-        env_file = ".env"
-        case_sensitive = False
-
-settings = Settings()
-  </savAction>
-  <savAction type="file" filePath="backend/.env.example">
-# CRITICAL: This is a template. Copy to .env and fill with REAL values.
-# NEVER commit .env to version control!
-
-# Database Configuration
-DATABASE_URL=postgresql://username:password@localhost:5432/dbname
-
-# Security
-SECRET_KEY=generate-a-strong-random-secret-key-here
-
-# Application
-DEBUG=false
-API_PREFIX=/api/v1
-
-# Third-party Services (optional, uncomment if needed)
-# STRIPE_API_KEY=sk_test_your_stripe_key
-# SENDGRID_API_KEY=SG.your_sendgrid_key
-# AWS_ACCESS_KEY=your_aws_access_key
-# AWS_SECRET_KEY=your_aws_secret_key
-  </savAction>
-  <savAction type="file" filePath="backend/app/database.py">
-from sqlalchemy import create_engine
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker
-from .config import settings
-
-engine = create_engine(settings.database_url)
-SessionLocal = sessionmaker(bind=engine)
-Base = declarative_base()
-
-def get_db():
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-  </savAction>
+  <!-- Backend files provided via backend context when dev_mode=true -->
   <!-- Add more files as needed -->
 </savArtifact>
 
@@ -981,12 +642,46 @@ RULES:
 """
 
     @staticmethod
-    def get_system_prompt(user_prompt: str, context: str = None, dev_mode: bool = False) -> str:
-        """Combine system prompt with user prompt"""
+    def get_system_prompt(user_prompt: str, context: str = None, dev_mode: bool = False, third_party_services: list = None) -> str:
+        """
+        Combine system prompt with user prompt and conditional backend/third-party context.
+        
+        Uses PromptRoutingValidator to ensure 100% consistent routing decisions.
+        
+        Args:
+            user_prompt: User's request
+            context: Conversation history context
+            dev_mode: Whether dev mode is enabled (from database)
+            third_party_services: List of detected third-party services (optional)
+            
+        Returns:
+            Complete prompt with conditionally loaded contexts
+        """
+        from .prompt_routing_validator import PromptRoutingValidator, RoutingContext
+        
+        # Create routing context for validation
+        routing_context = RoutingContext(
+            dev_mode=dev_mode,
+            is_chat=False,  # This is always generation mode (chat uses different prompt)
+            third_party_services=third_party_services
+        )
+        
+        # Validate routing decision (logs decision automatically)
+        decision, reason = PromptRoutingValidator.validate_routing(routing_context)
+        
+        # Conditionally inject backend context when dev_mode is enabled
+        backend_context = ""
+        if PromptRoutingValidator.should_load_backend_prompt(routing_context):
+            from .backend_prompt import BACKEND_SUPPLEMENT
+            backend_context = BACKEND_SUPPLEMENT
+            logger.info("✅ Backend prompt loaded")
+        else:
+            logger.info("⏭️ Backend prompt skipped")
         
         # Build dev mode status for LLM awareness
         dev_mode_status = f"""
 CURRENT DEV MODE STATUS: {'ENABLED' if dev_mode else 'DISABLED'}
+BACKEND CONTEXT: {'LOADED - Full-stack capabilities active' if dev_mode else 'NOT LOADED - Frontend-only mode'}
 
 IMPORTANT: If dev_mode is DISABLED and user requests backend features (database, API, authentication, Stripe, PayPal, server-side logic, etc.):
 - DO NOT implement backend functionality
@@ -995,8 +690,22 @@ IMPORTANT: If dev_mode is DISABLED and user requests backend features (database,
 
 """
         
+        # Build third-party integrations context
+        third_party_context = ""
+        if PromptRoutingValidator.should_load_third_party_prompt(routing_context):
+            from .third_party_integrations_prompt import get_third_party_context
+            third_party_context = get_third_party_context(third_party_services)
+            logger.info(f"✅ Third-party prompt loaded ({len(third_party_services)} services)")
+        else:
+            logger.info("⏭️ Third-party prompt skipped")
+        
         return f"""{StaticPromptHandler.SAV_SYSTEM_PROMPT}
+
+{backend_context}
+
 {dev_mode_status}
+{third_party_context}
+
 CRITICAL EXECUTION RULES:
 1. EXECUTE ONLY what User Request asks for.
 2. CONTEXT REFERENCE ONLY: Do not auto-implement features from context
