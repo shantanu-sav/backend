@@ -34,3 +34,6 @@ def log_request_info(method: str, path: str, client_ip: str, status_code: int):
     """
     logger = logging.getLogger(__name__)
     logger.info(f"{method} {path} - {client_ip} - {status_code}")
+
+
+

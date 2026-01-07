@@ -1,0 +1,1262 @@
+import asyncio
+import json
+import logging
+import threading
+from pathlib import Path
+from typing import AsyncGenerator, List
+import time
+import copy
+
+from app.core.constants import GITHUB_REPO_PREFIX
+from app.core.redis_client import redis_client
+from app.core.redis_handlers import StreamHandler, HeartbeatHandler
+
+
+from app.utils.model_manager import ModelManager
+from app.utils.file_upload import FileUploadUtils
+from app.services.v1.ai_log_service import log_ai_api_call
+#deployment imports
+from deployment.deploy import ReactNodeDeployer
+from deployment.vcl.robust_vercel_deployer import VercelDeployer
+
+#import prompts
+from app.prompts.v1.discussion_prompt import DiscussionPrompts
+from app.prompts.v1.website_generation import SystemPrompts
+from app.prompts.v1.inspector_prompt import InspectorPrompt
+from app.prompts.v1.static_website_generation import StaticPromptHandler
+from app.prompts.v1.project_summary import get_project_summary_prompt
+from app.models.database import get_db
+
+# import service
+from app.services.v1.session_service import SessionService
+from .memory_service import memory_service
+from .stream_parser_service import StreamingContentParser
+from .memory_service import MemoryPhase
+from .screenshot_service import ScreenshotService
+from .git_service import git_service
+from app.services.v1.project_service import ProjectService
+from .streaming_operations import streaming_operations
+from app.utils.retry_helper import execute_checkpoint_with_retry
+
+#import models
+from app.models.project import Project
+from app.models.files_upload import FileUpload
+from app.models.deployment import Deployment, DeploymentStatus
+from app.schemas.v1.session import CheckpointStatus, SessionStatus
+# Import database service
+from app.services.v1.project_database_service import project_database_service
+
+#
+from deployment.code_utils import copy_template_files
+
+logger = logging.getLogger(__name__)
+
+# Import constants from shared module
+from app.core.constants import (
+    STATIC_FILES_PATH, 
+    MAX_FILE_SIZE_BYTES, 
+    ALLOWED_FILE_EXTENSIONS,
+    MAX_UPLOADED_FILE_SIZE_BYTES,
+    SSE_HEARTBEAT_INTERVAL
+)
+from app.core.config import settings
+
+class StreamingService:
+    """Service for handling streaming generation with LangChain memory"""
+    
+    # Thread-safe session tracking for cleanup
+    _session_access = {}  # session_key -> last_access_time
+    _session_lock = threading.Lock()  # Thread safety for session tracking
+    
+    # Simple session tracking for cleanup
+    @classmethod
+    def _track_session(cls, project_uid: str = None):
+        """Track session access for simple cleanup (thread-safe)"""
+        session_key = f"{project_uid}"
+        with cls._session_lock:
+            cls._session_access[session_key] = time.time()
+    
+    @classmethod
+    def _simple_cleanup(cls):
+        """Simple cleanup of old session tracking (1 hour) - thread-safe"""
+        current_time = time.time()
+        
+        with cls._session_lock:
+            old_sessions = [
+                key for key, last_access in cls._session_access.items()
+                if current_time - last_access > 3600  # 1 hour
+            ]
+            
+            for session_key in old_sessions:
+                cls._session_access.pop(session_key, None)
+        
+        if old_sessions:
+            logger.info(f"🧹 Cleaned up {len(old_sessions)} old session tracking entries")
+    
+    @staticmethod
+    async def stream_from_redis(
+        project_uid: str,
+        user_id: int,
+        last_event_id: str = None
+    ) -> AsyncGenerator[str, None]:
+        """
+        Stream events from Redis Stream + Pub/Sub.
+        
+        Two-phase streaming:
+        - Phase A: Replay missed events from Redis Stream (if last_event_id provided)
+        - Phase B: Subscribe to Pub/Sub for real-time events
+        
+        Args:
+            project_uid: Project UID (used as session identifier)
+            user_id: User ID for ownership verification
+            last_event_id: Last received event ID for resume (optional)
+        
+        Yields:
+            SSE formatted events: "data: {...}\n\n"
+        """
+        from app.core.redis_client import get_redis
+        from app.services.v1.session_service import SessionService
+        import asyncio
+        
+        # DEBUG: Log exactly what we received
+        logger.info(f"🔍 stream_from_redis called with: project_uid={project_uid}, user_id={user_id}, last_event_id={last_event_id!r} (type: {type(last_event_id).__name__})")
+        
+        redis = await get_redis()
+        heartbeat_handler = HeartbeatHandler(interval=SSE_HEARTBEAT_INTERVAL)
+        
+        try:
+            # Send immediate acknowledgment to client (no ID - this is before stream starts)
+            ack_event = {
+                "type": "connected",
+                "data": {"message": "Stream connected", "project_uid": project_uid}
+            }
+            yield f"event: connected\n"
+            yield f"data: {json.dumps(ack_event['data'])}\n\n"
+            
+            # Verify session ownership
+            session = await SessionService.get_session(project_uid)
+            if not session or session.user_id != user_id:
+                error_event = {
+                    "event": "error",
+                    "data": {"message": "Unauthorized access to session", "error": True}
+                }
+                yield f"data: {json.dumps(error_event)}\n\n"
+                return
+            
+            # Send status update (only if session exists) - no ID, this is initial metadata
+            if session:
+                status_event = {
+                    "type": "status",
+                    "data": {
+                        "status": session.status.value,
+                        "message": f"Generation {session.status.value}",
+                        "progress": session.progress
+                    }
+                }
+                yield f"event: status\n"
+                yield f"data: {json.dumps(status_event['data'])}\n\n"
+            
+            # DEBUG: Check last_event_id truthiness
+            logger.info(f"🔍 Before replay check: last_event_id={last_event_id!r}, bool={bool(last_event_id)}")
+            
+            # Phase A: Replay events from Stream
+            # ONLY replay when resuming (last_event_id is provided)
+            # For NEW generations, skip replay and go straight to live streaming
+            if last_event_id:
+                logger.info(f"📼 Resuming session - replaying ALL events from beginning (client last_event_id: {last_event_id})")
+                
+                # Initialize handlers
+                stream_handler = StreamHandler(redis_client)
+                heartbeat_handler = HeartbeatHandler(interval=SSE_HEARTBEAT_INTERVAL)
+                
+                # Use generation_ prefix for stream key
+                stream_session_id = f"generation_{project_uid}"
+                
+                # Check if stream exists first
+                try:
+                    stream_info = await stream_handler.get_stream_info(stream_session_id)
+                    total_events = stream_info.get('length', 0)
+                    logger.info(f"📊 Redis Stream 'events:generation_{project_uid}' has {total_events} total events")
+                except Exception as e:
+                    logger.warning(f"⚠️ Stream 'events:generation_{project_uid}' doesn't exist yet or error getting info: {e}")
+                    total_events = 0
+                
+                if total_events > 0:
+                    # Read events from last_event_id (using same method as gencontext)
+                    logger.info(f"🔍 Reading events AFTER '{last_event_id}' ({total_events} total events in stream)...")
+                    # Redis XREAD returns events in INCREMENTAL ORDER (timestamp-based)
+                    # Event IDs format: {millisecond_timestamp}-{sequence} (e.g., 1733693123456-0)
+                    # Client should track the LAST event_id received to resume from that point
+                    events = await stream_handler.read_events(
+                        session_id=stream_session_id,
+                        last_event_id=last_event_id,
+                        count=5000
+                    )
+                    
+                    logger.info(f"📦 Retrieved {len(events)} events from Redis Stream (in chronological order)")
+                    
+                    if events:
+                        replay_count = 0
+                        batch = []
+                        batch_size = 10  # Send events in batches of 10 for faster delivery
+                        last_event_type = None  # Track last event type to detect completion
+                        
+                        for event_id, event_data in events:
+                            try:
+                                event_type = event_data["type"]
+                                last_event_type = event_type  # Track the last event
+                                
+                                sse_event = {
+                                    "event": event_type,
+                                    "data": event_data["data"]
+                                }
+                                
+                                # CRITICAL: Include Redis stream ID for resume capability
+                                # Format: id: {timestamp_ms}-{sequence}
+                                # Client MUST track this to resume: EventSource(url, {lastEventId: "1733693123456-0"})
+                                batch.append(f"id: {event_id}\nevent: {sse_event['event']}\ndata: {json.dumps(sse_event['data'])}\n\n")
+                                replay_count += 1
+                                
+                                # Send batch when full
+                                if len(batch) >= batch_size:
+                                    yield "".join(batch)
+                                    batch = []
+                                
+                                # Send heartbeat periodically during replay
+                                if replay_count % 100 == 0 and heartbeat_handler.should_send_heartbeat():
+                                    if batch:  # Flush pending batch first
+                                        yield "".join(batch)
+                                        batch = []
+                                    yield heartbeat_handler.get_heartbeat_sse()
+                            
+                            except Exception as e:
+                                logger.error(f"❌ Error processing event {event_id}: {e}")
+                                continue
+                        
+                        # Flush remaining batch
+                        if batch:
+                            yield "".join(batch)
+                        
+                        logger.info(f"✅ Replayed ALL {replay_count} events for session {project_uid}")
+                        
+                        # Check if last event was terminal - if so, exit without subscribing to Pub/Sub
+                        if last_event_type in ["complete"]:
+                            logger.info(f"🏁 Terminal event '{last_event_type}' found in replay - stream complete, exiting")
+                            return
+                    else:
+                        logger.info(f"ℹ️ No events to replay for session {project_uid}")
+                else:
+                    logger.info(f"ℹ️ Stream is empty, skipping replay")
+            else:
+                logger.info(f"🆕 New generation - skipping replay, will stream live events only")
+            
+            # Phase B: Subscribe to Pub/Sub for real-time events
+            logger.info(f"📡 Subscribing to live events for session {project_uid}")
+            
+            pubsub = redis.pubsub()
+            stream_session_id = f"generation_{project_uid}"
+            await pubsub.subscribe(f"events:{stream_session_id}")
+            
+            try:
+                while True:
+                    # Send heartbeat to keep connection alive during worker processing
+                    if heartbeat_handler.should_send_heartbeat():
+                        yield heartbeat_handler.get_heartbeat_sse()
+                    
+                    # Non-blocking check for messages with short timeout for responsive event delivery
+                    try:
+                        message = await asyncio.wait_for(
+                            pubsub.get_message(ignore_subscribe_messages=True),
+                            timeout=0.5  # Short 500ms timeout for responsive event delivery
+                        )
+                    except asyncio.TimeoutError:
+                        # No message - continue to next iteration for heartbeat check
+                        continue
+                    
+                    if message and message["type"] == "message":
+                        event_data = json.loads(message["data"])
+                        
+                        # Extract Redis stream ID from Pub/Sub message (added by worker)
+                        # Redis ensures IDs are ALWAYS in INCREMENTAL ORDER: {timestamp_ms}-{sequence}
+                        # Each new event has timestamp >= previous event's timestamp
+                        event_id = event_data.get("id", "0-0")
+                        event_type = event_data.get("type", "unknown")
+                        event_payload = event_data.get("data", {})
+                        
+                        # SSE format with Redis stream ID for resume capability
+                        # Client tracks this ID to resume: ?last_event_id={event_id}
+                        yield f"id: {event_id}\n"
+                        yield f"event: {event_type}\n"
+                        yield f"data: {json.dumps(event_payload)}\n\n"
+                        
+                        # Check for terminal events
+                        if event_type in ["complete", "error", "stopped"]:
+                            logger.info(f"🏁 Terminal event received for session {project_uid}: {event_type}")
+                            break
+                    
+                    # Send heartbeat if no message received
+                    if heartbeat_handler.should_send_heartbeat():
+                        yield heartbeat_handler.get_heartbeat_sse()
+            
+            finally:
+                stream_session_id = f"generation_{project_uid}"
+                await pubsub.unsubscribe(f"events:{stream_session_id}")
+                await pubsub.close()
+                logger.info(f"🔌 Unsubscribed from session {project_uid}")
+        
+        except asyncio.TimeoutError:
+            # Timeout waiting for Pub/Sub message - send heartbeat and continue
+            pass
+        except Exception as e:
+            logger.error(f"❌ Error streaming from Redis for session {project_uid}: {e}", exc_info=True)
+            error_event = {
+                "event": "error",
+                "data": {"message": f"Streaming error: {str(e)}", "error": True}
+            }
+            yield f"data: {json.dumps(error_event)}\n\n"
+    
+    @staticmethod
+    async def generate_sse_events(
+        prompt: str, 
+        user_id: int, 
+        model: str = "claude", 
+        project_uid: str = None,
+        project: Project = None,
+        ischat: bool = False,
+        selected_element: dict = None,
+        workspace_id: int = None,
+        db = None,
+        files = None,
+        errors = None  # dict: {"message": str, "retry_count": int}
+    ) -> AsyncGenerator[str, None]:
+        """Generic streaming with LangChain memory integration and file context"""
+                
+        # Track session and do simple cleanup
+        if project_uid:
+            StreamingService._track_session(project_uid)
+            StreamingService._simple_cleanup()
+        
+        queue = asyncio.Queue()
+        parser = StreamingContentParser(workspace_id=workspace_id, user_id=user_id, project_uid=project_uid, project=project, db=db)
+        ai_response_content = ""  # Track full AI response for memory storage
+        chat_mode_content = ""  # Track chat mode content for JSON
+        screenshot_service = ScreenshotService()  # Initialize screenshot service
+        files_context = ""  # Load files context
+        is_generation_error = False  # Track if generation completed successfully
+        
+        # Track AI call metadata for logging
+        streaming_start_time = time.time()
+        input_token_count = 0
+        output_token_count = 0
+        
+        logger.info(f"Stream: User ID {user_id} | Model: {model} | Project: {project_uid} | Chat: {ischat} | len(files): {len(files)}")
+
+        # Load or create context memory - properly initialize with memory key
+        if project_uid:
+            memory_key = memory_service._sanitize_memory_key(project_uid)
+            langchain_memory = memory_service._get_or_create_langchain_memory(memory_key, workspace_id=workspace_id, user_id=user_id)
+            logger.info(f"✅ Memory initialized for project {project_uid} with {len(langchain_memory.chat_memory.messages)} existing messages")
+        else:
+            logger.warning("⚠️ No project_uid provided for memory initialization")
+
+        if len(files) > 0:
+            project_service = ProjectService(db)
+            project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
+
+            # Get file records using project_id and file_ids
+            file_records = FileUpload.get_files_by_project_and_file_ids(db, project.id, files)
+            logger.info(f"Loading {len(file_records)} uploaded files for project {project_uid}")
+
+            # Validation: Check file content sizes (1MB max per file)
+            for file_record in file_records:
+                is_valid, error_message = FileUploadUtils.validate_file_size(file_record, MAX_UPLOADED_FILE_SIZE_BYTES)
+                
+                if not is_valid:
+                    error_event = {
+                        "event": "error",
+                        "data": {
+                            "message_id": "file_validation_error",
+                            "content": error_message,
+                            "is_done": True,
+                            "error": True,
+                            "ischat": ischat,
+                            "project_uid": project_uid
+                        }
+                    }
+                    yield f"data: {json.dumps(error_event)}\n\n"
+                    return
+                    
+            logger.info(f"File size validation passed for {len(file_records)} files")
+
+            if file_records:
+                files_context = "UPLOADED FILES CONTEXT:\n\n"
+                for file_record in file_records:
+                    # Determine file location and usage based on permission and file type
+                    if file_record.permission:
+                        # Check if it's an image (Cloudinary) or PDF/text (local client/public)
+                        if file_record.url and file_record.url.startswith("https://res.cloudinary.com"):
+                            # Public images via Cloudinary
+                            logger.debug(f"File {file_record.original_filename} is a Cloudinary image")
+                            location_info = f"PUBLIC IMAGE - Available via Cloudinary\n Cloudinary URL: {file_record.url}\n USAGE: Use this URL for displaying images in the app"
+                        else:
+                            # Public PDFs/text files in client/public folder - accessible via local path
+                            local_path = f"/{file_record.original_filename}"
+                            location_info = f"PUBLIC FILE - Available locally\n Local path: {local_path}\n USAGE: Use this path for downloads, links, or access in the app"
+                            logger.debug(f"File {file_record.original_filename} is a public file in client/public")
+                    else:
+                        # Private file - for context only, not accessible
+                        location_info = f"PRIVATE FILE - For context only (not accessible to users)\n USAGE: Use the content below for understanding/context, but don't create download links or display paths"
+                    
+                    files_context += f"--- FILE: {file_record.original_filename} ---\n"
+                    files_context += f"{location_info}\n"
+                    
+                    # Add file content - especially important for private files (context only)
+                    if file_record.text and file_record.text.strip():
+                        files_context += f"📝 CONTENT:\n{file_record.text}\n\n"
+                    else:
+                        # For private files, always mention content availability
+                        if not file_record.permission:
+                            files_context += f"📝 CONTENT: No text content extracted (image or binary file)\n\n"
+                        else:
+                            files_context += f"📝 CONTENT: No text content available\n\n"
+                
+                logger.info(f"📄 Loaded {len(file_records)} uploaded files for project {project_uid}")
+                # add files context to memory as FILES phase
+                logger.info(f"prompt from the user: {prompt}   | files_context: {files_context}")
+                memory_service.add_conversation_turn(
+                                            user_message=prompt,
+                                            ai_response=files_context,
+                                            project_uid=project_uid,
+                                            project_id=project.id,
+                                            user_id=user_id,
+                                            workspace_id=workspace_id,
+                                            phase=MemoryPhase.FILES
+                                        )
+                logger.info(f"💾 Added FILES context for {project_uid} - uploaded files auto-saved")
+            else:
+                logger.warning(f"⚠️ No file records found for project {project.id} with file IDs: {files}") 
+        # Initialize the deployer with error handling
+        try:
+            deployer = ReactNodeDeployer()
+            verceldeployer = VercelDeployer(token=settings.vercel_token, team_id=settings.vercel_team_id)
+            logger.info("Deployment manager initialized successfully")
+        except Exception as e:
+            logger.error(f"Failed to initialize deployer: {e}")
+            raise e
+            deployer = None
+        
+        try:
+            # Get conversation context using optimized phase-based logic
+            context = ""
+            if project_uid:
+                try:                   
+                    # Fast single check: WEB phase first
+                    web_context = memory_service.get_phase_memory(project_uid, MemoryPhase.WEB, workspace_id=workspace_id, user_id=user_id)
+                    chat_context = memory_service.get_phase_memory(project_uid, MemoryPhase.CHAT, workspace_id=workspace_id, user_id=user_id)
+
+                    if web_context.strip() or chat_context.strip():
+                        # WEB or CHAT exists - combine them (fastest path)
+                        context_parts = []
+                        if web_context.strip():
+                            context_parts.append(f"[WEB CONTEXT]\n{web_context}")
+                        if chat_context.strip():
+                            context_parts.append(f"[CHAT CONTEXT]\n{chat_context}")
+                        
+                        context = "\n\n".join(context_parts)
+                        logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
+                    else:
+                        # Neither WEB nor CHAT exists - get all phases at once
+                        context = memory_service.get_all_phases_memory_new(project_uid,workspace_id=workspace_id, user_id=user_id)
+                        logger.info(f"🔄 Using all phases for {project_uid}")
+
+                except Exception as e:
+                    # Fast fail - no elaborate fallbacks
+                    logger.warning(f"Phase context failed for {project_uid}: {e}")
+                    context = ""
+            else:
+                logger.warning(f"⚠️ No project_uid provided")
+
+            # Manipulate the Prompt by Apply EFFICIENT CATCHING if selected element provided
+            selected_element_prompt = None
+            if selected_element is not None:
+                element_info = InspectorPrompt.get_element_targeting_prompt(selected_element)
+                selected_element_prompt = prompt
+                prompt = f"{prompt}\n{element_info}"
+            # Get existing project files if project exists (for updates)
+            existing_files_context = ""
+            if project_uid and not ischat:
+                existing_files_context = await StreamingService._get_existing_project_files(project_uid)
+                if existing_files_context:
+                    logger.info(f"📂 Retrieved existing project files for {project_uid}")
+                else:
+                    logger.info(f"📂 No existing files found for project {project_uid} (new project)")
+            
+            # Choose prompt based on chat mode with context
+            if ischat:
+                # Use discussion prompt for chat mode - no implementation, just guidance
+                # Include files context in chat mode as well
+                combined_context = context
+                if files_context:
+                    combined_context = f"{context}\n\n{files_context}" if context else files_context
+                
+                full_prompt = DiscussionPrompts.get_discussion_prompt(prompt, context=combined_context)
+                logger.info(f"🗣️ Using discussion mode for session {project_uid} - no file generation")
+            else:
+                # Use implementation prompt with context from previous conversations, existing files, AND uploaded files
+                combined_context = context
+                if existing_files_context:
+                    combined_context = f"{context}\n\n{existing_files_context}" if context else existing_files_context
+                if files_context:
+                    combined_context = f"{combined_context}\n\n{files_context}" if combined_context else files_context
+                
+                # Add user-reported errors to context if provided
+                if errors and isinstance(errors, dict):
+                    error_message = errors.get("message", "").strip()
+                    retry_count = errors.get("retry_count", 0)
+                    
+                    # Validate retry count (max 3 retries)
+                    if retry_count > 3:
+                        logger.warning(f"⚠️ Retry count {retry_count} exceeds maximum of 3 for project {project_uid}")
+                        error_event = {
+                            "event": "max_retries_exceeded",
+                            "data": {
+                                "project_uid": project_uid,
+                                "error": "Maximum retry attempts (3) exceeded",
+                                "retry_count": retry_count,
+                                "is_done": True
+                            }
+                        }
+                        yield f"data: {json.dumps(error_event)}\n\n"
+                        return
+                    
+                    if error_message:
+                        retry_info = f" (Retry {retry_count}/3)" if retry_count > 0 else ""
+                        error_section = f"IMMEDIATE ISSUES TO RESOLVE{retry_info}:\n{error_message}\nAND UPDATE REQUIRED FILES ONLY"
+                        
+                        if combined_context:
+                            combined_context = f"{combined_context}\n\n{error_section}"
+                        else:
+                            combined_context = error_section
+                
+                full_prompt = StaticPromptHandler.get_system_prompt(prompt, context=combined_context)
+                logger.info(f"🚀 Using implementation mode for project {project_uid} with context, existing files, and uploaded files")
+            
+            logger.info(f"🚀 Starting generation for project {project_uid} | Chat: {ischat}")
+            
+            # Initialize heartbeat handler
+            heartbeat_handler = HeartbeatHandler(interval=SSE_HEARTBEAT_INTERVAL)
+            
+            # Send initial connection heartbeat
+            yield heartbeat_handler.get_heartbeat_sse()
+            
+            # Initialize streaming using model manager with automatic fallback
+            model_manager = ModelManager()
+            preferred_model = (model or "openai").lower()
+            logger.info(
+                f"🤖 Preferred streaming model '{preferred_model}' requested for project {project_uid}"
+            )
+            stream_iterator = model_manager.stream_with_fallback(
+                full_prompt,
+                preferred_model=preferred_model,
+                apply_template=False,
+            )
+
+            loop = asyncio.get_running_loop()
+
+            def _run_streaming():
+                try:
+                    for chunk in stream_iterator:
+                        if not chunk:
+                            continue
+                        loop.call_soon_threadsafe(
+                            queue.put_nowait,
+                            {"type": "token", "content": chunk},
+                        )
+                    loop.call_soon_threadsafe(queue.put_nowait, {"type": "done"})
+                except Exception as exc:
+                    loop.call_soon_threadsafe(
+                        queue.put_nowait, {"type": "error", "content": str(exc)}
+                    )
+
+            # Debug logging for development only (sanitized)
+            logger.info(f"📝 Prompt - {full_prompt} chars for project {project_uid}")
+
+            # Start generation in a background thread to avoid blocking the event loop
+            generation_task = asyncio.create_task(asyncio.to_thread(_run_streaming))
+            project_path = None
+            final_result = None  # Initialize to track artifacts
+            
+            # Generic streaming loop
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=1.5)
+                    
+                    if event["type"] == "token":
+                        logger.debug(f"🔹 Token: Event")
+                        # Accumulate AI response content for memory (for both chat and implementation modes)
+                        ai_response_content += event["content"]
+                        
+                        # Send heartbeat during active streaming if needed
+                        if heartbeat_handler.should_send_heartbeat():
+                            yield heartbeat_handler.get_heartbeat_sse()
+                        
+                        # In chat mode, skip artifact parsing since we don't want file generation
+                        if ischat:
+                            # Accumulate chat content for JSON storage
+                            chat_mode_content += event["content"]
+                            # Simple text streaming for chat mode - no artifact processing
+                            yield f"data: {json.dumps({'event': 'text', 'data': {'content': event['content']}})}\n\n"
+                        else:
+                            # Process each token and stream updates for implementation mode
+                            parser_events = parser.process_token(event["content"])
+                            
+                            # Stream all events in SSE format
+                            for parser_event in parser_events:
+                                yield f"data: {json.dumps(parser_event)}\n\n"
+                    
+                    elif event["type"] == "done":
+                        # Calculate streaming execution time
+                        streaming_execution_time = time.time() - streaming_start_time
+                        
+                        # Estimate token counts (rough estimation: ~4 chars per token)
+                        input_token_count = len(full_prompt) // 4
+                        output_token_count = len(ai_response_content) // 4
+                        
+                        # Log the AI streaming call
+                        if db and user_id:
+                            prompt_type = "chat_generation" if ischat else "website_generation"
+                            log_ai_api_call(
+                                db=db,
+                                user_id=user_id,
+                                ai_provider="claude",
+                                model="claude-sonnet-4",
+                                prompt_type=prompt_type,
+                                execution_seconds=streaming_execution_time,
+                                input_tokens=input_token_count,
+                                output_tokens=output_token_count,
+                                project_uid=project_uid
+                            )
+                            logger.info(f"📊 Logged AI streaming call: {input_token_count} input tokens, {output_token_count} output tokens, {streaming_execution_time:.2f}s")
+                        
+                        # Save conversation to appropriate phase based on mode
+                        logger.info("✅ Generation done - finalizing")
+                        
+                        # Mark ai_generation as COMPLETED immediately when done event is received
+                        if not ischat and project_uid:
+                            logger.info(f"📍 Checkpoint: ai_generation -> COMPLETED (in streaming service)")
+                            try:
+                                await SessionService.update_checkpoint(
+                                    project_uid=project_uid,
+                                    checkpoint_name="ai_generation",
+                                    status=CheckpointStatus.COMPLETED,
+                                    job_type="generation"
+                                )
+                            except Exception as checkpoint_err:
+                                logger.error(f"❌ Failed to update ai_generation checkpoint: {checkpoint_err}")
+                        
+                        if project_uid and ai_response_content.strip():
+                            try:
+                                if ischat:
+                                    # Save chat mode conversation to CHAT phase (accumulate)
+                                    memory_service.add_conversation_turn(
+                                        user_message=prompt,
+                                        ai_response=ai_response_content,
+                                        project_uid=project_uid,
+                                        project_id=project.id,
+                                        user_id=user_id,
+                                        workspace_id=workspace_id,
+                                        phase=MemoryPhase.CHAT
+                                    )
+                                    logger.info(f"💾 Added CHAT conversation for {project_uid} - context history auto-saved")
+                                else:
+                                    # Save implementation mode conversation to WEB phase (replace)
+                                    if selected_element is not None:
+                                        prompt = selected_element_prompt
+                                    memory_service.replace_phase_memory(
+                                        project_id=project.id,
+                                        project_uid=project_uid,
+                                        user_id=user_id,
+                                        workspace_id=workspace_id,
+                                        phase=MemoryPhase.WEB,
+                                        user_message=prompt,
+                                        ai_response=ai_response_content
+                                    )
+                                    logger.info(f"💾 Saved/Replaced WEB phase for {project_uid} - context history auto-saved")
+                                
+                                # Update session tracking after successful save
+                                StreamingService._track_session(project_uid)
+                                
+                            except Exception as e:
+                                logger.error(f"Failed to save conversation to phase: {e}")
+                        elif not project_uid:
+                            logger.warning(f"⚠️ No project_uid provided for phase save (chat: {ischat})")
+
+                        if ischat:
+                            # Chat mode - no file generation, just send completion
+                            logger.info("✅ Chat consultation complete - no files generated")
+                            
+                            # Mark session as completed since chat mode doesn't involve files/deployment
+                            if project_uid:
+                                try:
+                                    await SessionService.update_status(
+                                        project_uid=project_uid,
+                                        status=SessionStatus.COMPLETED
+                                    )
+                                    logger.info(f"✅ Session {project_uid} marked as COMPLETED (chat mode)")
+                                except Exception as status_err:
+                                    logger.error(f"❌ Failed to update session status: {status_err}")
+                            
+                            final_completion_event = {
+                                "event": "completion",
+                                "data": {
+                                    "message": "Chat consultation completed",
+                                    "ischat": True,
+                                    "project_uid": project_uid,
+                                    "files_saved": 0
+                                }
+                            }
+                        else:
+                            # Implementation mode - parse final result first
+                            logger.info("✅ Generation complete - parsing final result")
+                            final_result = parser.get_final_result()
+                            
+                            # Check if artifacts were generated (more efficient than string search)
+                            if not final_result.get('artifact'):
+                                logger.info("✅ Generic response complete - no artifacts generated")
+                                # Add generic response to chat_mode_content for chat history
+                                chat_mode_content = ai_response_content.strip()
+                                
+                                # Mark session as completed since no files/deployment needed
+                                if project_uid:
+                                    try:
+                                        await SessionService.update_status(
+                                            project_uid=project_uid,
+                                            status=SessionStatus.COMPLETED
+                                        )
+                                        logger.info(f"✅ Session {project_uid} marked as COMPLETED (generic response)")
+                                    except Exception as status_err:
+                                        logger.error(f"❌ Failed to update session status: {status_err}")
+                                
+                                final_completion_event = {
+                                    "event": "generic_completion",
+                                    "data": {
+                                        "message": "Generic response completed",
+                                        "response": ai_response_content,
+                                        "ischat": False,
+                                        "is_generic": True,
+                                        "project_uid": project_uid,
+                                        "files_saved": 0
+                                    }
+                                }
+                                yield f"data: {json.dumps(final_completion_event)}\n\n"
+                                return  # Exit early for generic responses
+                            else:
+                                # Artifacts found - save files
+                                logger.info(f"✅ Final result parsed - found {len(final_result['artifact'])} files")
+                                
+                                # Save artifact files to project folder with retry logic
+                                files_saved = 0
+                                if project_uid:
+                                    logger.info(f"💾 Saving Artifacts for {project_uid}: {len(final_result['artifact'])} files")
+                                    
+                                    # Wrap file save with checkpoint retry logic
+                                    try:
+                                        project_path, saved_files = await execute_checkpoint_with_retry(
+                                            checkpoint_name="file_saved",
+                                            project_uid=project_uid,
+                                            job_type="generation",
+                                            operation_func=lambda: streaming_operations.file_save_operation(
+                                                final_result['artifact'], 
+                                                project_uid
+                                            )
+                                        )
+                                        
+                                        logger.info(f"💾 Saved {len(saved_files)} files to {project_path}")
+                                        files_saved = len(final_result['artifact'])
+                                        
+                                    except Exception as save_err:
+                                        logger.error(f"❌ File save failed after retries: {save_err}")
+                                        # Checkpoint status already updated by retry helper
+                                        project_path = None
+                                        saved_files = []
+                                else:
+                                    logger.error(f"No project_uid provided for saving artifacts")
+                                
+                            
+                        # Trigger Git operations BEFORE sending completion event
+                        # If Git/deploy fails, we send error event instead of completion
+                        git_deployment_success = True
+                        git_error_message = None
+                        
+                        if not ischat and project_path and project_uid and saved_files:
+                            logger.info(f"🔄 Starting Git operations for {project_uid}")
+                            try:
+                                base_dir = Path(STATIC_FILES_PATH) / project_uid
+                                copy_template_files(project_path)
+                                
+                                # Git commit with checkpoint retry logic
+                                try:
+                                    await execute_checkpoint_with_retry(
+                                        checkpoint_name="git_commit",
+                                        project_uid=project_uid,
+                                        job_type="generation",
+                                        operation_func=lambda: streaming_operations.git_commit_operation(
+                                            project_uid, 
+                                            base_dir, 
+                                            saved_files
+                                        )
+                                    )
+                                    logger.info(f"✅ Git commit completed for {project_uid}")
+                                except Exception as git_err:
+                                    logger.error(f"❌ Git commit failed after retries: {git_err}")
+                                    git_deployment_success = False
+                                    git_error_message = f"Git commit failed: {str(git_err)}"
+                                    raise  # Re-raise to trigger outer exception handler
+                                
+                                # Push code to GitHub
+                                try:
+                                    await streaming_operations.github_push_with_checkpoint(
+                                        project_uid, 
+                                        project_path, 
+                                        saved_files
+                                    )
+                                    logger.info(f"✅ GitHub push completed for {project_uid}")
+                                except Exception as push_err:
+                                    logger.error(f"❌ GitHub push failed: {push_err}")
+                                    git_deployment_success = False
+                                    git_error_message = f"GitHub push failed: {str(push_err)}"
+                                    raise  # Re-raise to trigger outer exception handler
+                                
+                            except Exception as git_err:
+                                logger.error(f"❌ Git/GitHub operations failed for {project_uid}: {git_err}", exc_info=True)
+                                git_deployment_success = False
+                                if not git_error_message:
+                                    git_error_message = f"Git/GitHub operations failed: {str(git_err)}"
+                        
+                        # Send completion or error event based on Git/deploy success
+                        if git_deployment_success:
+                            # Send final completion event
+                            final_completion_event = parser.get_completion_event(project_uid, files_saved)
+                            final_completion_event["data"]["ischat"] = False
+                            yield f"data: {json.dumps(final_completion_event)}\n\n"
+                        else:
+                            # Send error event for Git/deploy failure
+                            error_event = {
+                                "event": "error",
+                                "data": {
+                                    "message_id": getattr(parser, 'message_id', 'unknown'),
+                                    "content": git_error_message or "Git/GitHub deployment failed after retries",
+                                    "is_done": True,
+                                    "error": True,
+                                    "ischat": ischat,
+                                    "project_uid": project_uid
+                                }
+                            }
+                            yield f"data: {json.dumps(error_event)}\n\n"
+                        
+                        break
+                    
+                    elif event["type"] == "error":
+                        logger.error(f"❌ Generation error: {event}")
+                        
+                        # Note: Worker's error event handler will update session status to FAILED
+                        # This avoids duplicate status updates and race conditions
+                        
+                        error_event = {
+                            "event": "error",
+                            "data": {
+                                "message_id": getattr(parser, 'message_id', 'unknown'),
+                                "content": f"Error: {event['content']}",
+                                "is_done": True,
+                                "error": True,
+                                "ischat": ischat,
+                                "project_uid": project_uid
+                            }
+                        }
+                        yield f"data: {json.dumps(error_event)}\n\n"
+                        is_generation_error = True
+                        break
+                        
+                except asyncio.TimeoutError as e:
+                    # Send heartbeat during idle periods to keep connection alive
+                    if heartbeat_handler.should_send_heartbeat():
+                        yield heartbeat_handler.get_heartbeat_sse()
+                    
+                    # Check if generation task is complete
+                    if generation_task.done():
+                        logger.info("✅ Generation task completed BREAKING")
+                        result = generation_task.result()
+                        print("Task finished despite timeout:", result)
+                        break
+                    continue
+            
+            await generation_task
+            logger.info("✅ Generation task fully awaited")
+
+        except Exception as e:
+            logger.error(f"💥 Stream generation failed: {e}")
+            
+            # Note: Worker's error event handler will update session status to FAILED
+            # This avoids duplicate status updates and race conditions
+            
+            error_event = {
+                "event": "error",
+                "data": {
+                    "message_id": getattr(parser, 'message_id', 'unknown'),
+                    "content": f"Generation failed: {str(e)}",
+                    "is_done": True,
+                    "error": True,
+                    "ischat": ischat,
+                    "project_uid": project_uid
+                }
+            }
+            yield f"data: {json.dumps(error_event)}\n\n"
+            is_generation_error = True
+        
+        finally:
+            # Save chat history before cleanup with user prompt
+            parser.user_prompt = prompt  # Pass the user prompt to parser
+            parser.chat_mode_content = chat_mode_content  # Pass chat content (populated in chat mode or for generic responses)
+    
+            parser.finalize_chat_history()
+            
+            logger.info("🔚 Stream generation finished")
+            
+            # Generate/update project summary (non-chat mode only)
+            if not ischat and project_uid and not is_generation_error:
+                try:
+                    logger.info(f"📝 Starting project summary generation for {project_uid}")
+                    
+                    # Get or create database session first
+                    db_session = db if db else next(get_db())
+                    
+                    # Get existing project summary from memory
+                    existing_summary = memory_service.get_phase_memory(
+                        project_uid, 
+                        MemoryPhase.PROJECT_SUMMARY,
+                        workspace_id=workspace_id,
+                        user_id=user_id
+                    )
+                    
+                    # Initialize database session first
+                    db_session = db if db else next(get_db())
+                    
+                    # Generate or update project summary
+                    summary_prompt = get_project_summary_prompt(prompt, existing_summary if existing_summary else None)
+                    model_manager = ModelManager()
+                    project_summary, summary_metadata = model_manager.query_model_question(
+                        prompt=summary_prompt,
+                        model_type="openai"
+                    )
+                    
+                    project_summary = project_summary.strip()
+                    logger.info(f"✅ Generated project summary ({len(project_summary)} chars)")
+                    
+                    # Log the project summary generation AI call
+                    try:
+                        log_ai_api_call(
+                            db=db_session,
+                            user_id=user_id,
+                            ai_provider=summary_metadata.get("provider", "openai"),
+                            model=summary_metadata.get("model_name", "gpt-4.1"),
+                            prompt_type="project_summary_generation",
+                            execution_seconds=summary_metadata.get("execution_time", 0.0),
+                            input_tokens=summary_metadata.get("input_tokens"),
+                            output_tokens=summary_metadata.get("output_tokens"),
+                            project_uid=project_uid
+                        )
+                    except Exception as log_error:
+                        logger.warning(f"⚠️ Failed to log AI call for summary generation: {log_error}")
+                                        
+                    # Save project summary to database
+                    try:
+                        project_service = ProjectService(db_session)
+                        project_obj = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
+                        if project_obj:
+                            project_obj.project_summary = project_summary
+                            db_session.commit()
+                            logger.info(f"💾 Saved project summary to database for {project_uid}")
+                        else:
+                            logger.warning(f"⚠️ Project not found for saving summary: {project_uid}")
+                    except Exception as db_error:
+                        logger.error(f"❌ Failed to save project summary to database: {db_error}")
+                        try:
+                            db_session.rollback()
+                        except:
+                            logger.error("❌ Failed to rollback database session after summary save error")
+                    
+                except Exception as summary_error:
+                    logger.error(f"❌ Project summary generation failed: {summary_error}")
+            
+            # Skip all deployment/preview logic in chat mode or if no artifacts generated
+            if ischat or (final_result and not final_result.get('artifact') and not is_generation_error):
+                try:
+                    logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
+                    # memory_service.clear_conversation(project_uid=project_uid)
+                    logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
+                except Exception as e:
+                    logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
+                # Send final done event for chat mode
+                final_done_event = {
+                    "event": "done",
+                    "data": {
+                        "message": "Chat consultation completed",
+                        "is_done": True,
+                        "ischat": True,
+                        "project_uid": project_uid
+                    }
+                }
+                yield f"data: {json.dumps(final_done_event)}\n\n"
+                return  # Exit early, skip all deployment logic
+            
+            # Only proceed with preview/deployment if we have a valid project path (i.e., files were generated)
+            if project_path:
+                logger.info(f"🚀 Preview process started for project {project_uid} {project_path}")
+            else:
+                logger.info(f"⚠️ No project path available for {project_uid} - skipping preview/deployment (no artifacts generated)")
+
+            result = None  # Initialize result variable
+            app_url = None  # Initialize app_url variable
+
+            if project_path:
+                # Show preview event before deployment starts
+                yield f"data: {json.dumps(parser.get_preview_event(project_uid, files_saved))}\n\n"
+
+                # Deploy to Vercel with checkpoint tracking
+                logger.info(f"Deploying project {project_uid} from {project_path}")
+                
+                try:
+                    vercel_result = await streaming_operations.vercel_deployment_operation(
+                        project_uid=project_uid,
+                        project_path=project_path
+                    )
+                    logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
+                except Exception as deploy_err:
+                    logger.error(f"❌ Deployment failed for {project_uid}: {deploy_err}")
+                    vercel_result = None
+
+                logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
+                if vercel_result and vercel_result['status'] == 'READY':
+                    logger.info(f"✅ Deployment successful for {project_uid}")
+                    app_url = copy.deepcopy(vercel_result['final_url'])
+                    domains = vercel_result.get('domains', [])
+                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
+                    logger.info(f"✅ Preview URL for {project_uid}: {app_url}")
+                    
+                    # Session status is updated to COMPLETED in generation_worker.py when "done" event is received
+                    # Deployment checkpoint is handled in vercel_deployment_operation()
+
+                    # Clear LangChain memory after successful deployment
+                    try:
+                        logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
+                        memory_service.clear_conversation(project_uid=project_uid)
+                        logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
+                    except Exception as e:
+                        logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
+
+                    # Take screenshot silently in background (non-blocking)
+                    try:
+                        # app_url = copy.deepcopy(result['urls']['app_url'])
+                        asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
+                    except Exception as e:
+                        logger.error(f"Failed to start background screenshot task for {project_uid}: {e}")
+
+                else:
+                    logger.error(f"❌ Vercel deployment failed for {project_uid}: {vercel_result}")
+                    
+                    # Note: Session status will be updated to FAILED by generation_worker.py
+                    # when it receives the deployment_failed event. This avoids race conditions.
+                    
+                    # Use build errors that are already included in vercel_result by wait_for_deployment
+                    error_logs = vercel_result.get("build_errors") if vercel_result else None
+                    
+                    # If no build errors in vercel_result, create a basic error message
+                    if not error_logs:
+                        status = vercel_result.get('status', 'UNKNOWN') if vercel_result else 'NO_RESULT'
+                        error_logs = f"Final deployment status: {status}"
+                    
+                    # Send detailed failure event with actual build errors
+                    failure_event = {
+                        "event": "deployment_failed", 
+                        "data": {
+                            "error_logs": error_logs,
+                            "is_done": True,  # Signal frontend to clear stream lock
+                            "project_uid": project_uid
+                        }
+                    }
+                    yield f"data: {json.dumps(failure_event)}\n\n"
+            else:
+                logger.error(f"❌ Deployment failed: No project Path for {project_uid}")
+                
+                # Note: Session status will be updated to FAILED by generation_worker.py
+                # when it receives the deployment_failed event
+                
+                # Send generic failure event for missing project path
+                failure_event = {
+                    "event": "deployment_failed",
+                    "data": {
+                        "error_logs": "Deployment failed: No project path available",
+                        "is_done": True,  # Signal frontend to clear stream lock
+                        "project_uid": project_uid
+                    }
+                }
+                yield f"data: {json.dumps(failure_event)}\n\n"
+
+            # Update the project table with preview URL if deployment successful
+            if project_uid and project_path and app_url:
+                try:
+                    logger.info(f"Updating project {project_uid} with preview URL with {user_id}")
+                    
+                    project_service = ProjectService(db)
+                    project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
+                    if project is None:
+                        raise ValueError(f"Project with UID {project_uid} not found for user {user_id}")
+                    
+                    # Update preview URL and deployment status
+                    deployment = db.query(Deployment).filter(Deployment.project_id == project.id).first()
+                    if vercel_result and vercel_result['status'] == 'READY':
+                        project.preview_url = app_url
+                        if deployment:
+                            deployment.status = DeploymentStatus.DEPLOYED
+                            deployment.deployed_url = app_url
+                        logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
+                    else:
+                        if deployment:
+                            deployment.status = DeploymentStatus.FAILED
+                            
+                    logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
+                    db.commit()
+
+                except Exception as e:
+                    logger.error(f"Failed to update project for preview URL update: {e}")
+                    try:
+                        db.rollback()
+                    except:
+                        pass
+
+                finally:
+                    db.close()
+            else:
+                logger.info(f"Skipping project update - no valid project_path ")
+                error_event = {
+                "event": "error2",
+                "data": {
+                    "message_id": getattr(parser, 'message_id', 'unknown'),
+                    "content": f"Generation failed:",
+                    "is_done": True,
+                    "error": True,
+                    "ischat": ischat,
+                    "project_uid": project_uid
+                            }
+                        }
+                yield f"data: {json.dumps(error_event)}\n\n"
+                                        
+            final_done_event = {
+                "event": "done",
+                "data": {
+                    "message": "Stream completed",
+                    "is_done": True,
+                    "ischat": ischat,
+                    "project_uid": project_uid
+                }
+            }
+            logger.info("🔚 Final done event sent")
+            yield f"data: {json.dumps(final_done_event)}\n\n"
+    
+    @staticmethod
+    async def _take_screenshot_async(screenshot_service: ScreenshotService, app_url: str, project_uid: str = None):
+        """Take screenshot in background without blocking the main flow and save Base64 to database"""
+        try:
+            logger.info(f"📸 Starting background screenshot process for project {project_uid}: {app_url}")
+            
+            # Run screenshot capture and database save using asyncio.to_thread for better async handling
+            screenshot_result = await asyncio.to_thread(
+                screenshot_service.take_website_screenshot_and_save_to_db, 
+                app_url, 
+                project_uid
+            )
+            
+            if screenshot_result.get('success'):
+                logger.info(f"✅ Screenshot process completed for project {project_uid}")
+            else:
+                logger.error(f"❌ Screenshot failed for project {project_uid}: {screenshot_result.get('error', 'Unknown error')}")
+                
+        except Exception as e:
+            logger.error(f"❌ Background screenshot process failed for project {project_uid}: {e}")
+    
+    @staticmethod
+    async def get_conversation_history(memory_key: str, project_uid: str = None) -> dict:
+        """Get conversation history from LangChain memory"""
+        if memory_key:
+            StreamingService._track_session(project_uid)
+        return memory_service.get_conversation_history(memory_key, project_uid)
+    
+    @staticmethod
+    async def clear_session_memory(project_uid: str = None) -> dict:
+        """Clear LangChain conversation memory for a session"""
+        try:
+            memory_service.clear_conversation(project_uid)
+
+            # Remove from session tracking (thread-safe)
+            session_key = f"project_uid"
+            with StreamingService._session_lock:
+                StreamingService._session_access.pop(session_key, None)
+            
+            return {"success": True, "message": "LangChain session memory cleared successfully"}
+        except Exception as e:
+            logger.error(f"Failed to clear LangChain session memory: {e}")
+            return {"error": str(e)}
+    
+    @staticmethod
+    async def get_memory_stats() -> dict:
+        """Get LangChain memory statistics"""
+        basic_stats = memory_service.get_memory_stats()
+        with StreamingService._session_lock:
+            basic_stats["active_session_tracking"] = len(StreamingService._session_access)
+        return basic_stats
+    
+    @staticmethod
+    async def _get_existing_project_files(project_uid: str) -> str:
+        """Get existing project files to provide context for updates"""
+        try:
+            project_path = Path(STATIC_FILES_PATH) / project_uid
+            
+            if not project_path.exists():
+                return ""
+            
+            files_context = "EXISTING PROJECT FILES (for reference and updates):\n\n"
+            files_folder = "files"
+    
+            # Get all files recursively
+            for file_path in project_path.rglob("*"):
+                if file_path.is_file() and not file_path.name.startswith('.'):
+                    relative_path = file_path.relative_to(project_path)
+                    
+                    # Skip all files in the 'files' directory completely
+                    if relative_path.parts[0] == files_folder:
+                        continue
+                        
+                    logger.info(f"Processing file: {relative_path}")
+                    try:
+                        # Read text files only (excluding binaries and large files)
+                        if file_path.suffix in ALLOWED_FILE_EXTENSIONS:
+                            # Skip large files
+                            if file_path.stat().st_size > MAX_FILE_SIZE_BYTES:
+                                files_context += f"--- {relative_path} ---\n[Large file - content skipped]\n\n"
+                                continue
+                                
+                            with open(file_path, 'r', encoding='utf-8') as f:
+                                content = f.read()
+                            files_context += f"--- {relative_path} ---\n{content}\n\n"
+                        else:
+                            files_context += f"--- {relative_path} ---\n[Binary file]\n\n"
+                            
+                    except Exception as e:
+                        logger.warning(f"Could not read file {file_path}: {e}")
+            
+            logger.info(f"Loaded existing files context for project {project_uid}")
+            return files_context
+            
+        except Exception as e:
+            logger.error(f"Error getting existing files for project {project_uid}: {e}")
+            return ""

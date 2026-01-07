@@ -2,7 +2,7 @@ name: Vibe Coder Backend CI/CD
 
 on:
   pull_request:
-    branches: [ "main", "dev" ]  # Run on PRs to main and develop
+    branches: [ "main", "develop" , "staging"]  # Run on PRs to main and develop
 
 env:
   PYTHON_VERSION: "3.12"
@@ -54,6 +54,26 @@ jobs:
     name: FastAPI Application Validation
     needs: [lint-and-type-check]
     
+    env:
+      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+      ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
+      ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      CLOUDINARY_CLOUD_NAME : ${{ secrets.CLOUDINARY_CLOUD_NAME }}  
+      CLOUDINARY_API_KEY : ${{ secrets.CLOUDINARY_API_KEY }}  
+      CLOUDINARY_API_SECRET : ${{ secrets.CLOUDINARY_API_SECRET }}
+      DOMAIN_MICROSERVICE_URL : ${{ secrets.DOMAIN_MICROSERVICE_URL }}  
+      INTERNAL_API_KEY : ${{ secrets.INTERNAL_API_KEY }}
+      NEON_API_KEY : ${{ secrets.NEON_API_KEY }}
+      NEON_ORG_ID : ${{ secrets.NEON_ORG_ID }}
+      REPO_TOKEN : ${{ secrets.REPO_TOKEN }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      REDIS_HOST: ${{ secrets.REDIS_HOST }}
+      REDIS_URL: ${{ secrets.REDIS_URL }}
+      SUPERVISOR_USERNAME: ${{ secrets.SUPERVISOR_USERNAME }}
+      SUPERVISOR_PASSWORD: ${{ secrets.SUPERVISOR_PASSWORD }}
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -75,6 +95,7 @@ jobs:
         python -c "
         import sys
         sys.path.append('.')
+        sys.path.append('..')
         try:
             from app.main import app
             print('FastAPI app imports successfully')
@@ -91,9 +112,25 @@ jobs:
     needs: [lint-and-type-check, app-validation]
     
     env:
-      OPENAI_API_KEY: "test_key"
-      ANTHROPIC_API_KEY: "test_key"
-      SECRET_KEY: "test_secret_key_very_long_string_for_testing_purposes"
+      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+      ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
+      ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      CLOUDINARY_CLOUD_NAME : ${{ secrets.CLOUDINARY_CLOUD_NAME }}  
+      CLOUDINARY_API_KEY : ${{ secrets.CLOUDINARY_API_KEY }}  
+      CLOUDINARY_API_SECRET : ${{ secrets.CLOUDINARY_API_SECRET }}
+      DOMAIN_MICROSERVICE_URL : ${{ secrets.DOMAIN_MICROSERVICE_URL }}  
+      INTERNAL_API_KEY : ${{ secrets.INTERNAL_API_KEY }}
+      NEON_API_KEY : ${{ secrets.NEON_API_KEY }}
+      NEON_ORG_ID : ${{ secrets.NEON_ORG_ID }}
+      REPO_TOKEN : ${{ secrets.REPO_TOKEN }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      REDIS_HOST: ${{ secrets.REDIS_HOST }}
+      REDIS_URL: ${{ secrets.REDIS_URL }}
+      SUPERVISOR_USERNAME: ${{ secrets.SUPERVISOR_USERNAME }}
+      SUPERVISOR_PASSWORD: ${{ secrets.SUPERVISOR_PASSWORD }}
     
     steps:
     - name: Checkout code

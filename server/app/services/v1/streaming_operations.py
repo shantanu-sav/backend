@@ -1,0 +1,585 @@
+"""
+Checkpoint operations for streaming service.
+Separates retryable operations from main streaming logic for better maintainability.
+"""
+
+import logging
+import json
+from pathlib import Path
+from typing import Dict, List, Tuple, Optional, AsyncGenerator
+from datetime import datetime
+
+from app.core.constants import STATIC_FILES_PATH, GITHUB_REPO_PREFIX
+from app.core.config import settings
+from app.services.v1.session_service import SessionService
+from app.schemas.v1.session import CheckpointStatus
+from app.services.v1.git_service import git_service
+from deployment.vcl.robust_vercel_deployer import VercelDeployer
+
+logger = logging.getLogger(__name__)
+
+
+class StreamingOperations:
+    """
+    Checkpoint operations for streaming service with retry support.
+    
+    Each method here can be wrapped with execute_checkpoint_with_retry() for:
+    - Automatic retry on failure
+    - Checkpoint status tracking
+    - Error recovery
+    """
+    
+    @staticmethod
+    async def file_save_operation(files_dict: Dict[str, str], project_uid: str) -> Tuple[Path, List[str]]:
+        """
+        Save generated files to disk with proper directory structure.
+        
+        Args:
+            files_dict: Dictionary of {relative_path: content}
+            project_uid: Project unique identifier
+            
+        Returns:
+            Tuple of (project_path, saved_files_list)
+            
+        Raises:
+            Exception: If file saving fails
+        """
+        try:
+            base_dir = Path(STATIC_FILES_PATH) / project_uid
+            base_dir.mkdir(parents=True, exist_ok=True)
+
+            # Create upload directories for images
+            files_dir_public = base_dir / "files" / "public" / "images"
+            files_dir_public.mkdir(parents=True, exist_ok=True)
+
+            files_dir_private = base_dir / "files" / "private" / "images"
+            files_dir_private.mkdir(parents=True, exist_ok=True)
+
+            if not base_dir.exists():
+                raise ValueError(f"Failed to create base directory: {base_dir}")
+            
+            saved_files = []
+            
+            logger.info(f"💾 Saving {len(files_dict)} files for project {project_uid}")
+            
+            for relative_path, content in files_dict.items():
+                if not content or not relative_path:
+                    logger.warning(f"Skipping empty file: {relative_path}")
+                    continue
+                    
+                # Create full file path
+                file_path = base_dir / relative_path
+                
+                # Create parent directories
+                file_path.parent.mkdir(parents=True, exist_ok=True)
+                
+                # Write file content
+                file_path.write_text(content, encoding="utf-8")
+                saved_files.append(relative_path)
+                logger.debug(f"✅ Saved: {relative_path}")
+            
+            if not saved_files:
+                raise ValueError(f"No files saved for project {project_uid}")
+            
+            # Create manifest file
+            manifest = {
+                "project_uid": project_uid,
+                "type": "fullstack",
+                "files": saved_files,
+                "structure": {
+                    "client": [f for f in saved_files if f.startswith('client/')],
+                    "server": [f for f in saved_files if f.startswith('server/')],
+                    "root": [f for f in saved_files if '/' not in f]
+                },
+                "file_count": len(saved_files),
+                "created_at": datetime.utcnow().isoformat()
+            }
+            
+            manifest_path = base_dir / "project.json"
+            manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            
+            logger.info(f"✅ Saved {len(saved_files)} files to {base_dir}")
+            
+            return base_dir, saved_files
+            
+        except Exception as e:
+            logger.error(f"❌ File save operation failed for {project_uid}: {e}")
+            raise
+
+    @staticmethod
+    async def git_commit_operation(
+        project_uid: str, 
+        project_path: Path, 
+        saved_files: List[str]
+    ) -> Dict:
+        """
+        Initialize Git repository and commit changes.
+        
+        Args:
+            project_uid: Project unique identifier
+            project_path: Path to project directory
+            saved_files: List of saved file paths
+            
+        Returns:
+            Dict with commit result
+            
+        Raises:
+            Exception: If Git operations fail
+        """
+        try:
+            logger.info(f"🔄 Git commit operation started for {project_uid}")
+            
+            # Initialize repository if needed
+            init_result = await git_service.init_project_repo_async(project_uid, project_path)
+            
+            if not init_result['success']:
+                error_msg = f"Git init failed: {init_result.get('error')}"
+                logger.error(f"❌ {error_msg}")
+                raise RuntimeError(error_msg)
+            
+            # Commit changes
+            commit_result = await git_service.commit_and_push_async(
+                project_uid, 
+                saved_files, 
+                f"VibeBuilder auto-save: {len(saved_files)} files updated"
+            )
+            
+            if not commit_result['success']:
+                error_msg = f"Git commit failed: {commit_result.get('error')}"
+                logger.error(f"❌ {error_msg}")
+                raise RuntimeError(error_msg)
+            
+            commit_hash = commit_result.get('commit_hash', 'unknown')
+            logger.info(f"✅ Git commit successful: {commit_hash[:8] if commit_hash else 'no-changes'}")
+            
+            return commit_result
+            
+        except Exception as e:
+            logger.error(f"❌ Git commit operation failed for {project_uid}: {e}")
+            raise
+
+    @staticmethod
+    async def git_commit_with_checkpoint(
+        project_uid: str, 
+        project_path: Path, 
+        saved_files: List[str]
+    ) -> Dict:
+        """
+        Git commit operation with checkpoint tracking.
+        Handles checkpoint status updates automatically.
+        
+        Args:
+            project_uid: Project unique identifier
+            project_path: Path to project directory
+            saved_files: List of saved file paths
+            
+        Returns:
+            Dict with commit result
+        """
+        try:
+            # Publish git_commit PROCESSING checkpoint
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="git_commit",
+                status=CheckpointStatus.PROCESSING,
+                message="Committing code to Git...",
+                job_type="generation"
+            )
+            
+            # Execute Git commit operation
+            commit_result = await StreamingOperations.git_commit_operation(
+                project_uid, 
+                project_path, 
+                saved_files
+            )
+            
+            commit_hash = commit_result.get('commit_hash', 'unknown')
+            
+            # Mark git_commit as COMPLETED
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="git_commit",
+                status=CheckpointStatus.COMPLETED,
+                message=f"Committed: {commit_hash[:8] if commit_hash else 'no-changes'}",
+                job_type="generation"
+            )
+            
+            logger.info(f"✅ Git commit with checkpoint successful for {project_uid}")
+            return commit_result
+            
+        except Exception as e:
+            logger.error(f"❌ Git commit failed for {project_uid}: {e}")
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="git_commit",
+                status=CheckpointStatus.FAILED,
+                message=f"Commit failed: {str(e)}",
+                job_type="generation"
+            )
+            raise
+
+    @staticmethod
+    async def github_deployment_operation(
+        project_uid: str, 
+        project_path: Path, 
+        saved_files: List[str]
+    ) -> Dict:
+        """
+        Create GitHub repository and push code.
+        
+        Args:
+            project_uid: Project unique identifier
+            project_path: Path to project directory
+            saved_files: List of saved file paths
+            
+        Returns:
+            Dict with GitHub deployment result
+            
+        Raises:
+            Exception: If GitHub operations fail
+        """
+        try:
+            logger.info(f"🌐 GitHub deployment operation started for {project_uid}")
+            
+            # Create GitHub repo and push
+            github_result = await git_service.create_github_repo_and_push_async(
+                project_uid, 
+                project_path,
+                f"VibeBuilder project: {project_uid} - {len(saved_files)} files"
+            )
+            
+            if not github_result['success']:
+                error_msg = f"GitHub deployment failed: {github_result.get('error')}"
+                logger.error(f"❌ {error_msg}")
+                raise RuntimeError(error_msg)
+            
+            logger.info(f"✅ GitHub deployment successful: {github_result['repo_url']}")
+            
+            return github_result
+            
+        except Exception as e:
+            logger.error(f"❌ GitHub deployment operation failed for {project_uid}: {e}")
+            raise
+
+    @staticmethod
+    async def github_push_with_checkpoint(
+        project_uid: str, 
+        project_path: Path, 
+        saved_files: List[str]
+    ) -> Dict:
+        """
+        GitHub push operation with checkpoint tracking.
+        Pushes code to GitHub repository (NOT deployment).
+        
+        Args:
+            project_uid: Project unique identifier
+            project_path: Path to project directory
+            saved_files: List of saved file paths
+            
+        Returns:
+            Dict with GitHub push result
+        """
+        try:
+            # Publish git_commit PROCESSING checkpoint
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="git_commit",
+                status=CheckpointStatus.PROCESSING,
+                message="Pushing to GitHub...",
+                job_type="generation"
+            )
+            
+            # Execute GitHub Push operation (Git push only, NOT deployment)
+            github_result = await StreamingOperations.github_deployment_operation(
+                project_uid, 
+                project_path, 
+                saved_files
+            )
+            
+            # Mark git_commit as COMPLETED
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="git_commit",
+                status=CheckpointStatus.COMPLETED,
+                message=f"Successfully Pushed or Committed",
+                job_type="generation"
+            )
+            
+            logger.info(f"✅ GitHub push successful for {project_uid}")
+            return github_result
+            
+        except Exception as e:
+            logger.warning(f"⚠️ GitHub push failed for {project_uid}: {e}")
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="git_commit",
+                status=CheckpointStatus.FAILED,
+                message=f"Push failed: {str(e)}",
+                job_type="generation"
+            )
+            raise
+
+    @staticmethod
+    async def vercel_deployment_operation(
+        project_uid: str, 
+        project_path: Path
+    ) -> Dict:
+        """
+        Deploy to Vercel hosting platform with checkpoint tracking.
+        
+        Args:
+            project_uid: Project unique identifier
+            project_path: Path to project directory
+            
+        Returns:
+            Dict with Vercel deployment result
+            
+        Raises:
+            Exception: If Vercel deployment fails
+        """
+        try:
+            logger.info(f"🚀 Vercel deployment operation started for {project_uid}")
+            
+            # Mark deployment as PROCESSING
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="deployment",
+                status=CheckpointStatus.PROCESSING,
+                message="Deploying to Vercel...",
+                job_type="generation"
+            )
+            
+            # Initialize Vercel deployer
+            vercel_deployer = VercelDeployer(
+                token=settings.vercel_token, 
+                team_id=settings.vercel_team_id
+            )
+            
+            # Deploy to Vercel
+            vercel_result = vercel_deployer.deploy(
+                project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
+                repo_path=project_path,
+                target="preview",
+                framework=None,
+                root_directory="client",
+                wait_for_completion=True
+            )
+            
+            if not vercel_result or vercel_result.get('status') != 'READY':
+                status = vercel_result.get('status', 'UNKNOWN') if vercel_result else 'NO_RESULT'
+                error_logs = vercel_result.get('build_errors') if vercel_result else 'No error logs'
+                error_msg = f"Vercel deployment failed with status: {status}"
+                logger.error(f"❌ {error_msg}\nLogs: {error_logs}")
+                
+                # Mark deployment as FAILED
+                await SessionService.update_checkpoint(
+                    project_uid=project_uid,
+                    checkpoint_name="deployment",
+                    status=CheckpointStatus.FAILED,
+                    message=f"Deployment failed: {status}",
+                    job_type="generation"
+                )
+                raise RuntimeError(error_msg)
+            
+            app_url = vercel_result.get('final_url')
+            logger.info(f"✅ Vercel deployment successful: {app_url}")
+            
+            # Mark deployment as COMPLETED
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="deployment",
+                status=CheckpointStatus.COMPLETED,
+                message=f"Successfully deployed",
+                job_type="generation"
+            )
+            
+            return vercel_result
+            
+        except Exception as e:
+            logger.error(f"❌ Vercel deployment operation failed for {project_uid}: {e}")
+            # Mark deployment as FAILED if not already marked
+            await SessionService.update_checkpoint(
+                project_uid=project_uid,
+                checkpoint_name="deployment",
+                status=CheckpointStatus.FAILED,
+                message=f"Deployment error: {str(e)}",
+                job_type="generation"
+            )
+            raise
+
+    @staticmethod
+    async def recover_generation_state(project_uid: str) -> Optional[Dict]:
+        """
+        Recover generation state from previous run when resuming.
+        
+        Used when resuming from checkpoint failure to reconstruct state:
+        - Load saved files from disk
+        - Read manifest
+        - Reconstruct project context
+        
+        Args:
+            project_uid: Project unique identifier
+            
+        Returns:
+            Dict with recovered state or None if no state found:
+            {
+                "files": {...},  # Dictionary of file paths and contents
+                "project_path": Path,
+                "saved_files": [...],  # List of file paths
+                "file_count": int,
+                "manifest": {...}  # Full manifest data
+            }
+        """
+        try:
+            logger.info(f"🔄 Attempting to recover state for {project_uid}")
+            
+            # Check if project directory exists
+            base_dir = Path(STATIC_FILES_PATH) / project_uid
+            if not base_dir.exists():
+                logger.warning(f"⚠️ No project directory found for {project_uid}")
+                return None
+            
+            # Check manifest file
+            manifest_path = base_dir / "project.json"
+            if not manifest_path.exists():
+                logger.warning(f"⚠️ No manifest found for {project_uid}")
+                return None
+            
+            # Load manifest
+            manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+            
+            # Load saved files
+            files = {}
+            saved_files = manifest.get("files", [])
+            
+            for file_item in saved_files:
+                # Handle both dict format {"path": "...", "type": "..."} and string format
+                if isinstance(file_item, dict):
+                    file_path = file_item.get("path", "")
+                else:
+                    file_path = file_item
+                
+                if not file_path:
+                    continue
+                    
+                full_path = base_dir / file_path
+                if full_path.exists():
+                    try:
+                        files[file_path] = full_path.read_text(encoding="utf-8")
+                    except Exception as e:
+                        logger.warning(f"⚠️ Could not read file {file_path}: {e}")
+                        continue
+                else:
+                    logger.warning(f"⚠️ File not found: {file_path}")
+            
+            recovered_state = {
+                "files": files,
+                "project_path": base_dir,
+                "saved_files": saved_files,
+                "file_count": len(files),
+                "manifest": manifest,
+                "project_uid": project_uid  # Add project_uid for test validation
+            }
+            
+            logger.info(f"✅ Recovered state: {len(files)} files, path: {base_dir}")
+            
+            return recovered_state
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to recover state for {project_uid}: {e}")
+            return None
+
+    @staticmethod
+    async def validate_checkpoint_state(
+        project_uid: str, 
+        checkpoint_name: str
+    ) -> Dict[str, bool]:
+        """
+        Validate that checkpoint has completed successfully and its artifacts exist.
+        
+        Args:
+            project_uid: Project unique identifier
+            checkpoint_name: Name of checkpoint to validate
+            
+        Returns:
+            Dict with validation results:
+            {
+                "valid": bool,
+                "exists": bool,
+                "message": str
+            }
+        """
+        try:
+            base_dir = Path(STATIC_FILES_PATH) / project_uid
+            
+            if checkpoint_name == "file_saved":
+                # Validate files exist on disk
+                manifest_path = base_dir / "project.json"
+                if manifest_path.exists():
+                    manifest = json.loads(manifest_path.read_text())
+                    file_count = manifest.get("file_count", 0)
+                    return {
+                        "valid": file_count > 0,
+                        "exists": True,
+                        "message": f"Found {file_count} saved files"
+                    }
+                else:
+                    return {
+                        "valid": False,
+                        "exists": False,
+                        "message": "No manifest found"
+                    }
+            
+            elif checkpoint_name == "git_commit":
+                # Validate Git repository exists
+                git_dir = base_dir / ".git"
+                if git_dir.exists():
+                    return {
+                        "valid": True,
+                        "exists": True,
+                        "message": "Git repository initialized"
+                    }
+                else:
+                    return {
+                        "valid": False,
+                        "exists": False,
+                        "message": "Git repository not found"
+                    }
+            
+            elif checkpoint_name == "deployment":
+                # Validate GitHub deployment
+                # This would check session checkpoints for deployment status
+                session = await SessionService.get_session(project_uid)
+                if session and session.checkpoints:
+                    deployment_checkpoint = session.checkpoints.get("website_generation", {}).get("deployment", {})
+                    status = deployment_checkpoint.get("status")
+                    return {
+                        "valid": status == CheckpointStatus.COMPLETED.value,
+                        "exists": True,
+                        "message": f"Deployment status: {status}"
+                    }
+                else:
+                    return {
+                        "valid": False,
+                        "exists": False,
+                        "message": "No session found"
+                    }
+            
+            else:
+                return {
+                    "valid": False,
+                    "exists": False,
+                    "message": f"Unknown checkpoint: {checkpoint_name}"
+                }
+                
+        except Exception as e:
+            logger.error(f"❌ Checkpoint validation failed: {e}")
+            return {
+                "valid": False,
+                "exists": False,
+                "message": f"Validation error: {str(e)}"
+            }
+
+
+# Singleton instance for easy import
+streaming_operations = StreamingOperations()

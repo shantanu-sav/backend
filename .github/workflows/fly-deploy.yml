@@ -3,7 +3,7 @@ name: 🚀 Deploy to Fly.io
 on:
   pull_request:
     types: [closed]
-    branches: [ test ]
+    branches: [ main, develop, staging ]
   workflow_dispatch:
     inputs:
       environment:
@@ -14,15 +14,22 @@ on:
         options:
         - production
         - staging
+        - develop
 
 env:
   FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+# Note: FLY_API_TOKEN is stored in both:
+# Tests and Deployments
+# 1. GitHub Secrets (for CI/CD authentication)
+# 2. Fly.io Secrets (for runtime application access)
+# This ensures the token is available in both deployment and runtime contexts
 
 jobs:
   deploy-staging:
     name: 🧪 Deploy to Staging
     runs-on: ubuntu-latest
-    if: github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'dev'
+    if: github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'staging'
     environment: staging
     
     steps:
@@ -34,45 +41,70 @@ jobs:
 
     - name: 🚀 Deploy to Staging
       run: |
-        cd server
         STAGING_APP="vibe-coder-backend-staging"
         
         echo "🔍 Checking if staging app exists..."
         if ! flyctl apps list | grep -q "$STAGING_APP"; then
           echo "📱 Creating staging app: $STAGING_APP"
           flyctl apps create "$STAGING_APP" --org personal
-          
-          echo "🔐 Setting up staging secrets..."
-          flyctl secrets set --app "$STAGING_APP" \
-            SECRET_KEY="${{ secrets.STAGING_SECRET_KEY || secrets.SECRET_KEY }}" \
-            ADMIN_USERNAME="${{ secrets.STAGING_ADMIN_USERNAME || secrets.ADMIN_USERNAME }}" \
-            ADMIN_PASSWORD="${{ secrets.STAGING_ADMIN_PASSWORD || secrets.ADMIN_PASSWORD }}" \
-            OPENAI_API_KEY="${{ secrets.STAGING_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}" \
-            ANTHROPIC_API_KEY="${{ secrets.STAGING_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
-            GOOGLE_API_KEY="${{ secrets.STAGING_GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}"
         else
           echo "✅ Staging app already exists"
         fi
+          
+        echo "🔍 Checking existing secrets..."
+        flyctl secrets list --app "$STAGING_APP" || echo "No secrets found or app doesn't exist yet"
         
+        echo "🔐 Setting up staging secrets... Aka Updating...."
+        flyctl secrets set --app "$STAGING_APP" \
+          SECRET_KEY="${{ secrets.STAGING_SECRET_KEY || secrets.SECRET_KEY }}" \
+          ADMIN_USERNAME="${{ secrets.STAGING_ADMIN_USERNAME || secrets.ADMIN_USERNAME }}" \
+          ADMIN_PASSWORD="${{ secrets.STAGING_ADMIN_PASSWORD || secrets.ADMIN_PASSWORD }}" \
+          OPENAI_API_KEY="${{ secrets.STAGING_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}" \
+          ANTHROPIC_API_KEY="${{ secrets.STAGING_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
+          GOOGLE_API_KEY="${{ secrets.STAGING_GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}" \
+          FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" \
+          DATABASE_URL="${{ secrets.STAGING_DATABASE_URL || secrets.STAGING_DATABASE_URL }}"\
+          HASHICORP_ROLE_ID="${{ secrets.DEV_HASHICORP_ROLE_ID || secrets.DEV_HASHICORP_ROLE_ID }}" \
+          HASHICORP_SECRET_ID="${{ secrets.DEV_HASHICORP_SECRET_ID || secrets.DEV_HASHICORP_SECRET_ID }}" \
+          ENVIRONMENT="DEV"\
+          CLOUDINARY_CLOUD_NAME="${{ secrets.DEV_CLOUDINARY_CLOUD_NAME || secrets.DEV_CLOUDINARY_CLOUD_NAME }}" \
+          CLOUDINARY_API_KEY="${{ secrets.DEV_CLOUDINARY_API_KEY || secrets.DEV_CLOUDINARY_API_KEY }}" \
+          CLOUDINARY_API_SECRET="${{ secrets.DEV_CLOUDINARY_API_SECRET || secrets.DEV_CLOUDINARY_API_SECRET }}" \
+          NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
+          NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"\
+          REPO_TOKEN="${{ secrets.REPO_TOKEN || secrets.REPO_TOKEN }}" \
+          VERCEL_TOKEN="${{ secrets.VERCEL_TOKEN || secrets.VERCEL_TOKEN }}"\
+          REDIS_HOST="${{ secrets.STAGING_REDIS_HOST || secrets.REDIS_HOST }}" \
+          REDIS_URL="${{ secrets.STAGING_REDIS_URL || secrets.REDIS_URL }}" \
+          SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
+          SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}"
+
+        echo "✅ Staging secrets set!"
         echo "🚀 Deploying to staging..."
-        flyctl deploy --app "$STAGING_APP" --remote-only
+        flyctl deploy --app "$STAGING_APP" --config server/fly.staging.toml --remote-only
       env:
         FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
     - name: 🏥 Staging Health Check
       run: |
         echo "⏳ Waiting for deployment to be ready..."
-        sleep 30
         
-        echo "🏥 Running health check..."
-        if curl -f https://vibe-coder-backend-staging.fly.dev/health; then
-          echo "✅ Staging deployment successful!"
-        else
-          echo "❌ Staging health check failed"
+        # Retry health check every 5 seconds for up to 30 seconds
+        for i in {1..6}; do
+          sleep 5
+          echo "🔄 Health check attempt $i/6..."
+          if curl -f https://vibe-coder-backend-staging.fly.dev/health; then
+          echo "✅ Staging deployment ready!"
+          break
+          fi
+          
+          if [ $i -eq 6 ]; then
+          echo "❌ Health check failed after 6 attempts (30 seconds)"
           echo "📋 Checking logs..."
-          flyctl logs --app vibe-coder-backend-staging
+          flyctl logs --app "$STAGING_APP" --no-tail
           exit 1
-        fi
+          fi
+        done
 
     - name: 💬 Staging Deployment Notification
       uses: actions/github-script@v7
@@ -84,7 +116,100 @@ jobs:
           console.log(`📱 App URL: ${stagingUrl}`);
           console.log(`🏥 Health: ${stagingUrl}/health`);
           console.log(`📚 Docs: ${stagingUrl}/docs`);
+  deploy-develop:
+      name: 🧪 Deploy to Develop
+      runs-on: ubuntu-latest
+      if: github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'develop'
+      environment: develop
 
+      steps:
+      - name: 📦 Checkout code
+        uses: actions/checkout@v4
+
+      - name: 🛠️ Set up Fly CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: 🚀 Deploy to Develop
+        run: |
+          DEVELOP_APP="vibe-coder-backend-develop"
+
+          echo "🔍 Checking if develop app exists..."
+          if ! flyctl apps list | grep -q "$DEVELOP_APP"; then
+            echo "📱 Creating develop app: $DEVELOP_APP"
+            flyctl apps create "$DEVELOP_APP" --org personal
+          else
+            echo "✅ Develop app already exists"
+          fi
+            
+          echo "🔍 Checking existing secrets..."
+          SECRET_COUNT=$(flyctl secrets list --app "$DEVELOP_APP" 2>/dev/null | grep -c "SECRET_KEY" || echo "0")
+          
+          if [ "$SECRET_COUNT" -eq "0" ]; then
+            echo "🔐 Setting up Develop secrets for the first time..."
+            flyctl secrets set --app "$DEVELOP_APP" \
+              SECRET_KEY="${{ secrets.SECRET_KEY || secrets.SECRET_KEY }}" \
+              ADMIN_USERNAME="${{ secrets.ADMIN_USERNAME || secrets.ADMIN_USERNAME }}" \
+              ADMIN_PASSWORD="${{ secrets.ADMIN_PASSWORD || secrets.ADMIN_PASSWORD }}" \
+              OPENAI_API_KEY="${{ secrets.OPENAI_API_KEY || secrets.OPENAI_API_KEY }}" \
+              ANTHROPIC_API_KEY="${{ secrets.ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
+              GOOGLE_API_KEY="${{ secrets.GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}" \
+              FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" \
+              DATABASE_URL="${{ secrets.DEV_DATABASE_URL || secrets.DEV_DATABASE_URL }}"\
+              HASHICORP_ROLE_ID="${{ secrets.DEV_HASHICORP_ROLE_ID || secrets.DEV_HASHICORP_ROLE_ID }}" \
+              HASHICORP_SECRET_ID="${{ secrets.DEV_HASHICORP_SECRET_ID || secrets.DEV_HASHICORP_SECRET_ID }}" \
+              ENVIRONMENT="DEV"\
+              CLOUDINARY_CLOUD_NAME="${{ secrets.DEV_CLOUDINARY_CLOUD_NAME || secrets.DEV_CLOUDINARY_CLOUD_NAME }}" \
+              CLOUDINARY_API_KEY="${{ secrets.DEV_CLOUDINARY_API_KEY || secrets.DEV_CLOUDINARY_API_KEY }}" \
+              CLOUDINARY_API_SECRET="${{ secrets.DEV_CLOUDINARY_API_SECRET || secrets.DEV_CLOUDINARY_API_SECRET }}" \
+              NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
+              NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"\
+              REPO_TOKEN="${{ secrets.REPO_TOKEN || secrets.REPO_TOKEN }}" \
+              VERCEL_TOKEN="${{ secrets.VERCEL_TOKEN || secrets.VERCEL_TOKEN }}"\
+              REDIS_HOST="${{ secrets.DEV_REDIS_HOST || secrets.REDIS_HOST }}" \
+              REDIS_URL="${{ secrets.DEV_REDIS_URL || secrets.REDIS_URL }}" \
+              SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
+              SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}"
+            echo "✅ Develop secrets set!"
+          else
+            echo "✅ Secrets already configured, skipping setup"
+          fi
+          
+          echo "🚀 Deploying to Develop..."
+          flyctl deploy --app "$DEVELOP_APP" --config server/fly.develop.toml --remote-only --build-arg NO_CACHE=1
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+      - name: 🏥 Develop Health Check
+        run: |
+          echo "⏳ Waiting for deployment to be ready..."
+          
+          # Retry health check every 5 seconds for up to 30 seconds
+          for i in {1..6}; do
+            sleep 5
+            echo "🔄 Health check attempt $i/6..."
+            if curl -f https://vibe-coder-backend-develop.fly.dev/health; then
+            echo "✅ Develop deployment ready!"
+            break
+            fi
+            
+            if [ $i -eq 6 ]; then
+            echo "❌ Health check failed after 6 attempts (30 seconds)"
+            echo "📋 Checking logs..."
+            flyctl logs --app "$DEVELOP_APP" --no-tail
+            exit 1
+            fi
+          done
+
+      - name: 💬 Develop Deployment Notification
+        uses: actions/github-script@v7
+        if: success()
+        with:
+          script: |
+            const developUrl = 'https://vibe-coder-backend-develop.fly.dev';
+            console.log(`🎉 Develop deployment successful!`);
+            console.log(`📱 App URL: ${developUrl}`);
+            console.log(`🏥 Health: ${developUrl}/health`);
+            console.log(`📚 Docs: ${developUrl}/docs`);
   deploy-production:
     name: 🚀 Deploy to Production
     runs-on: ubuntu-latest
@@ -100,45 +225,79 @@ jobs:
     - name: 🛠️ Set up Fly CLI
       uses: superfly/flyctl-actions/setup-flyctl@master
 
-    - name: 🔍 Verify Production App
+    - name:   Deploy to Production
       run: |
-        if ! flyctl apps list | grep -q "vibe-coder-backend"; then
-          echo "❌ Production app 'vibe-coder-backend' not found!"
-          echo "🔧 Please create the app first:"
-          echo "   flyctl apps create vibe-coder-backend --org personal"
-          exit 1
+        PRODUCTION_APP="vibe-coder-backend-prod"
+        
+        echo "🔍 Checking if production app exists..."
+        if ! flyctl apps list | grep -q "$PRODUCTION_APP"; then
+          echo "📱 Creating production app: $PRODUCTION_APP"
+          flyctl apps create "$PRODUCTION_APP" --org personal
+        else
+          echo "✅ Production app already exists"
         fi
-        echo "✅ Production app verified"
+          
+        echo "🔍 Checking existing secrets..."
+        flyctl secrets list --app "$PRODUCTION_APP" || echo "No secrets found or app doesn't exist yet"
+        
+        echo "🔐 Setting up production secrets... Aka Updating...."
+        flyctl secrets set --app "$PRODUCTION_APP" \
+          SECRET_KEY="${{ secrets.SECRET_KEY || secrets.SECRET_KEY }}" \
+          ADMIN_USERNAME="${{ secrets.ADMIN_USERNAME || secrets.ADMIN_USERNAME }}" \
+          ADMIN_PASSWORD="${{ secrets.ADMIN_PASSWORD || secrets.ADMIN_PASSWORD }}" \
+          OPENAI_API_KEY="${{ secrets.OPENAI_API_KEY || secrets.OPENAI_API_KEY }}" \
+          ANTHROPIC_API_KEY="${{ secrets.ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
+          GOOGLE_API_KEY="${{ secrets.GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}" \
+          FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" \
+          DATABASE_URL="${{ secrets.DATABASE_URL || secrets.DATABASE_URL }}"\
+          HASHICORP_ROLE_ID="${{ secrets.HASHICORP_ROLE_ID || secrets.PROD_HASHICORP_ROLE_ID }}" \
+          HASHICORP_SECRET_ID="${{ secrets.HASHICORP_SECRET_ID || secrets.PROD_HASHICORP_SECRET_ID }}" \
+          ENVIRONMENT="PROD"\
+          CLOUDINARY_CLOUD_NAME="${{ secrets.CLOUDINARY_CLOUD_NAME || secrets.CLOUDINARY_CLOUD_NAME }}" \
+          CLOUDINARY_API_KEY="${{ secrets.CLOUDINARY_API_KEY || secrets.CLOUDINARY_API_KEY }}" \
+          CLOUDINARY_API_SECRET="${{ secrets.CLOUDINARY_API_SECRET || secrets.CLOUDINARY_API_SECRET }}" \
+          NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
+          NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"\
+          REPO_TOKEN="${{ secrets.REPO_TOKEN || secrets.REPO_TOKEN }}" \
+          VERCEL_TOKEN="${{ secrets.VERCEL_TOKEN || secrets.VERCEL_TOKEN }}"\
+          REDIS_HOST="${{ secrets.PROD_REDIS_HOST || secrets.REDIS_HOST }}" \
+          REDIS_URL="${{ secrets.PROD_REDIS_URL || secrets.REDIS_URL }}" \
+          SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
+          SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}"
 
-    - name: 🚀 Deploy to Production
-      run: |
-        cd server
+        echo "✅ Production secrets set!"
         echo "🚀 Deploying to production..."
-        flyctl deploy --app vibe-coder-backend --remote-only
+        flyctl deploy --app "$PRODUCTION_APP" --config server/fly.toml --remote-only --build-arg NO_CACHE=1
       env:
         FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
     - name: 🏥 Production Health Check
       run: |
         echo "⏳ Waiting for deployment to be ready..."
-        sleep 30
         
-        echo "🏥 Running health check..."
-        if curl -f https://vibe-coder-backend.fly.dev/health; then
-          echo "✅ Production deployment successful!"
-        else
-          echo "❌ Production health check failed"
+        # Retry health check every 5 seconds for up to 30 seconds 
+        for i in {1..6}; do
+          sleep 5
+          echo "🔄 Health check attempt $i/6..."
+          if curl -f https://vibe-coder-backend-prod.fly.dev/health; then
+          echo "✅ Production deployment ready!"
+          break
+          fi
+          
+          if [ $i -eq 6 ]; then
+          echo "❌ Health check failed after 6 attempts (30 seconds)"
           echo "📋 Checking logs..."
-          flyctl logs --app vibe-coder-backend
+          flyctl logs --app "vibe-coder-backend-prod" --no-tail
           exit 1
-        fi
+          fi
+        done
 
     - name: 🎉 Production Deployment Success
       uses: actions/github-script@v7
       if: success()
       with:
         script: |
-          const productionUrl = 'https://vibe-coder-backend.fly.dev';
+          const productionUrl = 'https://vibe-coder-backend-prod.fly.dev';
           console.log(`🎉 Production deployment successful!`);
           console.log(`🌐 Live URL: ${productionUrl}`);
           console.log(`🏥 Health: ${productionUrl}/health`);
@@ -157,10 +316,17 @@ jobs:
     - name: 🛠️ Set up Fly CLI
       uses: superfly/flyctl-actions/setup-flyctl@master
 
-    - name: 🚀 Manual Deploy to Staging
+    - name: � Ensure FLY_API_TOKEN in Staging Secrets
+      run: |
+        echo "🔐 Setting FLY_API_TOKEN as Fly secret for runtime access..."
+        flyctl secrets set FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" --app vibe-coder-backend-staging
+      env:
+        FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+    - name: �🚀 Manual Deploy to Staging
       run: |
         cd server
         echo "🎯 Manual deployment to staging..."
-        flyctl deploy --app vibe-coder-backend-staging --remote-only
+        flyctl deploy --app vibe-coder-backend-staging --config fly.staging.toml --remote-only
       env:
         FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

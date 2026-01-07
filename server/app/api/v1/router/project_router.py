@@ -1,0 +1,224 @@
+"""
+Project API routes for CRUD operations
+"""
+import math
+from typing import Optional, Union
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+
+from app.models.database import get_db
+from app.core.security import verify_token
+from app.models.user import User
+from app.schemas.v1.project import (
+    ProjectCreate,
+    ProjectUpdate,
+    ProjectResponse,
+    ProjectList,
+    ProjectFilter,
+    ProjectGenerationCreate,
+    ProjectGenerationResponse,
+    ProjectGenerationList
+)
+from app.services.v1.project_service import ProjectService
+import logging
+import traceback
+router = APIRouter(prefix="/projects", tags=["projects"])
+
+
+
+@router.post("/", response_model=ProjectResponse)
+async def create_project(
+    project_data: ProjectCreate,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+    
+):
+    """Create a new project"""
+    logging.info(f"user_info: {user_info}")
+    service = ProjectService(db)
+    project = service.create_project(project_data, user_info)
+    return project
+
+
+@router.get("/", response_model=ProjectList)
+async def get_projects(
+    workspace_id: Optional[int] = Query(None, description="Filter by workspace ID"),
+    project_type: Optional[str] = Query(None, description="Filter by project type"),
+    status: Optional[str] = Query(None, description="Filter by status"),
+    search: Optional[str] = Query(None, description="Search in name and description"),
+    owner_only: bool = Query(False, description="Show only projects owned by current user"),
+    deployment_status: Optional[str] = Query(None, description="Filter by deployment status (pending, building, deployed, failed, inactive)"),
+    page: int = Query(1, ge=1, description="Page number"),
+    size: int = Query(10, ge=1, le=100, description="Page size"),
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Get projects with filtering and pagination"""
+    
+    # Validate user_info
+    if not user_info:
+        logging.error("Authentication required - no user_info provided for get_projects")
+        raise HTTPException(status_code=404, detail="Project User not found")
+    
+    # Additional validation for user_info structure
+    if not isinstance(user_info, dict) or not user_info.get('sub'):
+        logging.error(f"Authentication required - invalid user_info structure: {user_info}")
+        raise HTTPException(status_code=404, detail="Project User not found")
+    
+    service = ProjectService(db)
+    
+    # Create filter object
+    filters = ProjectFilter(
+        workspace_id=workspace_id,
+        project_type=project_type,
+        status=status,
+        search=search,
+        owner_id=999 if owner_only else None,
+        deployment_status=deployment_status,
+        page=page,
+        size=size
+    )
+    logging.info(f"user_info only: {user_info}, type(user_info): {type(user_info)}")
+    try:
+        projects, total = service.get_projects(user_info=user_info, filters=filters)
+    except Exception as e:
+        logging.error(f"Stacktrace: {traceback.format_exc()}")
+        raise HTTPException(status_code=500, detail="Internal Server Error")
+
+    pages = math.ceil(total / size) if total > 0 else 0
+    
+    return ProjectList(
+        projects=projects,
+        total=total,
+        page=page,
+        size=size,
+        pages=pages
+    )
+
+
+@router.get("/{project_identifier}", response_model=ProjectResponse)
+async def get_project(
+    project_identifier: str,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Get a project by ID or UID"""
+    # Validate user_info
+    if not user_info:
+        logging.error("Authentication required - no user_info provided for get_project")
+        raise HTTPException(status_code=404, detail="Project User not found")
+    
+    # Validate project_identifier
+    if not project_identifier or not project_identifier.strip():
+        logging.error("Empty project_identifier provided")
+        raise HTTPException(status_code=400, detail="Project identifier is required")
+    
+    service = ProjectService(db)
+    project_id = service.resolve_project_id(project_identifier, user_info)
+    project, user_id = service.get_project_user_info(project_id, user_info=user_info)
+
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    return project
+
+
+@router.put("/{project_identifier}", response_model=ProjectResponse)
+async def update_project(
+    project_identifier: str,
+    project_data: ProjectUpdate,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Update a project"""
+    service = ProjectService(db)
+    project_id = service.resolve_project_id(project_identifier, user_info)
+
+    # # Check if user has permission to update
+    # if not service.can_user_update_project(project_id, 999):
+    #     raise HTTPException(status_code=403, detail="Access denied")
+    #TODO Check if project belongs to user
+    project = service.update_project(project_id, project_data, user_info=user_info )
+    
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    return project
+
+
+@router.delete("/{project_identifier}")
+async def delete_project(
+    project_identifier: str,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Delete a project"""
+    # Validate user_info
+    if not user_info:
+        logging.error("Authentication required - no user_info provided for delete_project")
+        raise HTTPException(status_code=404, detail="Project User not found")
+    
+    # Validate project_identifier
+    if not project_identifier or not project_identifier.strip():
+        logging.error("Empty project_identifier provided")
+        raise HTTPException(status_code=400, detail="Project identifier is required")
+    
+    service = ProjectService(db)
+    project_id = service.resolve_project_id(project_identifier, user_info)
+
+    # Check if user has permission to delete
+    # if not service.can_user_delete_project(project_id, user_info):
+    #     raise HTTPException(status_code=403, detail="Access denied")
+
+    success = service.delete_project(project_id, user_info)
+    
+    if not success:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    return {"message": "Project deleted successfully"}
+
+
+@router.get("/{project_uid}/domains")
+async def get_project_domains(
+    project_uid: str,
+    additional_context: Optional[str] = None,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Get domains for a project by UID. Optional additional_context parameter to add more context for domain generation."""
+    service = ProjectService(db)
+    domains = service.get_project_domains(project_uid, user_info, additional_context)
+    
+    if domains is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    return {
+        "success": True,
+        "project_uid": project_uid,
+        "domains": domains,
+        "count": len(domains)
+    }
+
+
+@router.post("/{project_identifier}/clone", response_model=ProjectResponse)
+async def clone_project(
+    project_identifier: str,
+    new_name: str = Query(..., description="Name for the cloned project"),
+    workspace_id: Optional[int] = Query(None, description="Workspace ID for the clone"),
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """Clone a project"""
+    service = ProjectService(db)
+    project_id = service.resolve_project_id(project_identifier, service, user_info)
+    
+    # Check if user has access to the original project
+    if not service.can_user_access_project(project_id, 999):
+        raise HTTPException(status_code=403, detail="Access denied")
+    
+    cloned_project = service.clone_project(project_id, new_name, 999, workspace_id)
+    
+    if not cloned_project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    return cloned_project

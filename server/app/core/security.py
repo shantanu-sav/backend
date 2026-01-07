@@ -1,7 +1,9 @@
+from typing import Optional
 from fastapi import HTTPException, status, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 from .config import settings
 import logging
 
@@ -13,8 +15,10 @@ def verify_credentials(username: str, password: str) -> bool:
     return username == settings.admin_username and password == settings.admin_password
 
 
-def create_access_token(data: dict, expires_delta: timedelta | None = None):
+def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     to_encode = data.copy()
+    #just mimicking the  v2 dictionary which can be received by the
+    #encode functions.
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
     else:
@@ -42,14 +46,15 @@ def verify_token(credentials: HTTPAuthorizationCredentials = Depends(security)):
             settings.secret_key,
             algorithms=[settings.algorithm],
         )
-        username: str = payload.get("sub")
-        if username is None:
+        user_info: str = payload.get("sub")
+
+        if user_info is None:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid authentication credentials",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        return {"username": username}
+        return payload
     except JWTError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
