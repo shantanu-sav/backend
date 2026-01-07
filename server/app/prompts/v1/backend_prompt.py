@@ -13,9 +13,10 @@ BACKEND_SUPPLEMENT = """
 <backend_implementation_rules>
 BACKEND (FastAPI + Docker + PostgreSQL)
   - FastAPI framework with async/await patterns
+  - CRITICAL: Endpoint naming WITHOUT trailing slashes (e.g., /users NOT /users/) to avoid routing errors
   - MANDATORY USER AUTHENTICATION: ALWAYS include JWT-based auth system when backend is generated
     * User registration and login endpoints (required)
-    * Password hashing with bcrypt (required)
+    * Password hashing with Argon2 (required)
     * JWT token generation and validation (required)
     * Protected routes with authentication (required)
     * User model with: id, email, password_hash, full_name, created_at, updated_at (required)
@@ -140,7 +141,7 @@ Backend Libraries (when dev_mode=true AND backend requested):
   - sqlalchemy for ORM
   - pydantic for data validation
   - python-jose for JWT handling
-  - passlib for password hashing
+  - passlib with argon2-cffi for password hashing (Argon2)
   - python-multipart for file uploads
   - uvicorn for ASGI server
   - psycopg2-binary for PostgreSQL connection
@@ -192,7 +193,7 @@ async def register_user(user: UserCreate, db: Session = Depends(get_db)):
    import axios from 'axios';
    
    const api = axios.create({
-     baseURL: 'http://localhost:8000',
+     baseURL: import.meta.env.VITE_API_URL || 'http://localhost:8000',
      headers: { 'Content-Type': 'application/json' }
    });
    
@@ -215,9 +216,10 @@ alembic==1.13.1
 pydantic==2.5.0
 pydantic-settings==2.0.3
 python-jose[cryptography]==3.3.0
-passlib[bcrypt]==1.7.4
+passlib[argon2]==1.7.4
 psycopg2-binary==2.9.9
 email-validator==2.1.0
+argon2-cffi==23.1.0
   </savAction>
 
   <savAction type="file" filePath="backend/Dockerfile">
@@ -339,13 +341,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from .routes import auth
 from .database import engine, Base
+from .config import settings
 
 Base.metadata.create_all(bind=engine)
 app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=[settings.frontend_url],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -366,6 +369,7 @@ class Settings(BaseSettings):
     # CRITICAL: NO hard-coded secrets - all from environment
     secret_key: str  # Required, no default
     database_url: str  # Required, no default
+    frontend_url: str  # Required, no default - CORS configuration
     
     # Optional with safe defaults
     debug: bool = False
@@ -392,6 +396,9 @@ DATABASE_URL=postgresql://username:password@localhost:5432/dbname
 
 # Security
 SECRET_KEY=generate-a-strong-random-secret-key-here
+
+# Frontend Configuration (CORS)
+FRONTEND_URL=http://localhost:3000
 
 # Application
 DEBUG=false
@@ -431,6 +438,8 @@ FRONTEND INTEGRATION (when backend is present):
   - Axios for API calls with proper error handling
   - Include axios in client/package.json dependencies
   - Add proxy configuration in vite.config.js for /api routes
+  - CRITICAL: Use environment variable for API base URL (VITE_API_URL)
+  - Create .env.example in client/ with VITE_API_URL=http://localhost:8000
 </backend_frontend_integration>
 
 ═════════════════════════════════════════════════════════════════════════════
