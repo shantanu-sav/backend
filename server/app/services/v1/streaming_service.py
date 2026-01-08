@@ -41,6 +41,8 @@ from app.utils.retry_helper import execute_checkpoint_with_retry
 from .third_party_detection_service import third_party_detection_service
 from app.schemas.v1.third_party import ThirdPartyDetectionResult
 from .generic_message_detector import generic_message_detector
+from .supabase_db_service import SupabaseDBService
+from .supabase_project_pool_service import SupabaseProjectPoolService
 
 #import models
 from app.models.project import Project
@@ -1167,6 +1169,101 @@ class StreamingService:
                     domains = vercel_result.get('domains', [])
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
                     logger.info(f"✅ Preview URL for {project_uid}: {app_url}")
+                    
+                    # 🆕 ALLOCATE SUPABASE PROJECT FROM POOL (after successful backend deployment)
+                    # Refresh project from database to ensure we have latest dev_mode value
+                    if not project and project_uid and db:
+                        try:
+                            project = db.query(Project).filter(Project.project_uid == project_uid).first()
+                            logger.info(f"🔄 Refreshed project from database for {project_uid}")
+                        except Exception as refresh_err:
+                            logger.warning(f"⚠️ Could not refresh project from database: {refresh_err}")
+                    
+                    # Debug: Check project and dev_mode status
+                    logger.info(f"🔍 Checking Supabase allocation eligibility for {project_uid}")
+                    logger.info(f"   project exists: {project is not None}")
+                    if project:
+                        logger.info(f"   project.dev_mode: {getattr(project, 'dev_mode', 'ATTRIBUTE_NOT_FOUND')}")
+                        logger.info(f"   project.id: {project.id if hasattr(project, 'id') else 'NO_ID'}")
+                    
+                    # Only allocate if dev_mode is enabled (backend generation)
+                    if project and hasattr(project, 'dev_mode') and project.dev_mode:
+                        try:
+                            logger.info(f"🗄️ Allocating Supabase project for backend project {project_uid}...")
+                            
+                            # Initialize Supabase pool service
+                            supabase_service = SupabaseDBService()
+                            pool_service = SupabaseProjectPoolService(supabase_service)
+                            
+                            # Check if project already has a Supabase project allocated
+                            existing_allocation = pool_service.get_project_by_backend_uid(db, project_uid)
+                            
+                            if existing_allocation:
+                                logger.info(f"✅ Supabase project already allocated: {existing_allocation.supabase_project_id}")
+                                logger.info(f"   Project Name: {existing_allocation.supabase_project_name}")
+                                logger.info(f"   Allocated At: {existing_allocation.allocated_at}")
+                            else:
+                                # Allocate a new Supabase project from pool
+                                try:
+                                    allocated_project = pool_service.allocate_project_to_backend(db, project_uid)
+                                    
+                                    logger.info(f"✅ Supabase project allocated successfully")
+                                    logger.info(f"   Supabase Project ID: {allocated_project.supabase_project_id}")
+                                    logger.info(f"   Supabase Project Name: {allocated_project.supabase_project_name}")
+                                    logger.info(f"   Backend Project UID: {project_uid}")
+                                    
+                                    # Update deployment record with database connection strings
+                                    try:
+                                        # Get or create deployment record for this project
+                                        deployment_record = db.query(Deployment).filter(Deployment.project_id == project.id).first()
+                                        
+                                        if deployment_record:
+                                            deployment_record.db_conn_dev_string = allocated_project.connection_config.get('development')
+                                            deployment_record.db_conn_prod_string = allocated_project.connection_config.get('main')
+                                            db.commit()
+                                            logger.info(f"✅ Updated deployment record with database connection strings")
+                                        else:
+                                            logger.warning(f"⚠️ No deployment record found for project {project_uid}")
+                                    except Exception as update_err:
+                                        logger.error(f"❌ Failed to update deployment with connection strings: {update_err}")
+                                        db.rollback()
+                                    
+                                    # Add database connection strings to GitHub repository secrets
+                                    try:
+                                        from app.services.v1.github_service import github_service
+                                        
+                                        logger.info(f"🔐 Adding database connection strings to GitHub repository secrets...")
+                                        
+                                        # Prepare secrets dictionary
+                                        github_secrets = {
+                                            'DATABASE_URL_DEV': allocated_project.connection_config.get('development'),
+                                            'DATABASE_URL_PROD': allocated_project.connection_config.get('main')
+                                        }
+                                        
+                                        # Add secrets to GitHub repository (async)
+                                        secrets_result = await github_service.create_repository_secrets_async(
+                                            project_uid=project_uid,
+                                            secrets=github_secrets
+                                        )
+                                        
+                                        if secrets_result.get('success'):
+                                            logger.info(f"✅ Database connection strings added to GitHub secrets")
+                                            logger.info(f"   Secrets created: DATABASE_URL_DEV, DATABASE_URL_PROD")
+                                        else:
+                                            logger.error(f"❌ Failed to add GitHub secrets: {secrets_result.get('error')}")
+                                    
+                                    except Exception as secrets_err:
+                                        logger.error(f"❌ GitHub secrets creation error: {secrets_err}", exc_info=True)
+                                    
+                                except ValueError as ve:
+                                    # No unallocated projects available
+                                    logger.error(f"❌ Supabase allocation failed - no available projects in pool: {ve}")
+                                    logger.warning(f"⚠️ Admin action required: Create more Supabase projects in the pool")
+                                    
+                        except Exception as allocation_err:
+                            logger.error(f"❌ Supabase allocation error: {allocation_err}", exc_info=True)
+                    else:
+                        logger.info(f"ℹ️ Skipping Supabase allocation - dev_mode not enabled for project {project_uid}")
                     
                     # Session status is updated to COMPLETED in generation_worker.py when "done" event is received
                     # Deployment checkpoint is handled in vercel_deployment_operation()
