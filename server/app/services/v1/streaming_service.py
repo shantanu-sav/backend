@@ -25,6 +25,7 @@ from app.prompts.v1.website_generation import SystemPrompts
 from app.prompts.v1.inspector_prompt import InspectorPrompt
 from app.prompts.v1.fullstack_website_generation import StaticPromptHandler
 from app.prompts.v1.project_summary import get_project_summary_prompt
+from app.prompts.v1.generic_chat_prompt import GenericChatPrompts
 from app.models.database import get_db
 
 # import service
@@ -39,6 +40,7 @@ from .streaming_operations import streaming_operations
 from app.utils.retry_helper import execute_checkpoint_with_retry
 from .third_party_detection_service import third_party_detection_service
 from app.schemas.v1.third_party import ThirdPartyDetectionResult
+from .generic_message_detector import generic_message_detector
 
 #import models
 from app.models.project import Project
@@ -338,6 +340,15 @@ class StreamingService:
         errors = None  # dict: {"message": str, "retry_count": int}
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
+        
+        # Initialize model manager early for generic detection
+        model_manager = ModelManager()
+        
+        # GENERIC MESSAGE DETECTION - Override is_chat if generic message detected
+        is_generic = generic_message_detector.is_generic_message(prompt, model_manager)
+        if is_generic:
+            logger.info(f"🔍 Generic message detected - forcing is_chat=True")
+            ischat = True  # Force chat mode for generic messages
                 
         # Track session and do simple cleanup
         if project_uid:
@@ -501,8 +512,7 @@ class StreamingService:
             
             # Choose prompt based on chat mode with context
             if ischat:
-                # Use discussion prompt for chat mode - no implementation, just guidance
-                # Include files context in chat mode as well
+                # Use discussion prompt for all chat scenarios (generic and technical)
                 combined_context = context
                 if files_context:
                     combined_context = f"{context}\n\n{files_context}" if context else files_context
@@ -661,8 +671,7 @@ class StreamingService:
             # Send initial connection heartbeat
             yield heartbeat_handler.get_heartbeat_sse()
             
-            # Initialize streaming using model manager with automatic fallback
-            model_manager = ModelManager()
+            # Model manager already initialized for generic detection - reuse it
             preferred_model = (model or "openai").lower()
             logger.info(
                 f"🤖 Preferred streaming model '{preferred_model}' requested for project {project_uid}"
