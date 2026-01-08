@@ -348,7 +348,7 @@ app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.frontend_url],
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -369,7 +369,6 @@ class Settings(BaseSettings):
     # CRITICAL: NO hard-coded secrets - all from environment
     secret_key: str  # Required, no default
     database_url: str  # Required, no default
-    frontend_url: str  # Required, no default - CORS configuration
     
     # Optional with safe defaults
     debug: bool = False
@@ -396,9 +395,6 @@ DATABASE_URL=postgresql://username:password@localhost:5432/dbname
 
 # Security
 SECRET_KEY=generate-a-strong-random-secret-key-here
-
-# Frontend Configuration (CORS)
-FRONTEND_URL=http://localhost:3000
 
 # Application
 DEBUG=false
