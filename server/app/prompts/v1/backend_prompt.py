@@ -290,8 +290,6 @@ services:
     command: alembic upgrade head
     env_file:
       - ./backend/.env
-    environment:
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-postgres}
     volumes:
       - ./backend:/app
     depends_on:
@@ -304,8 +302,6 @@ services:
       - "8000:8000"
     env_file:
       - ./backend/.env
-    environment:
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-postgres}
     volumes:
       - ./backend:/app
     depends_on:
