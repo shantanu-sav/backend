@@ -159,6 +159,126 @@ class FlyBackendDeployer:
             logger.error("❌ flyctl is not installed or not in PATH")
             return False
 
+    def read_env_example(self, backend_path: str) -> Dict[str, str]:
+        """
+        Read and parse .env.example file from backend folder.
+        
+        Args:
+            backend_path: Path to backend directory
+            
+        Returns:
+            Dict of environment variables
+        """
+        env_vars = {}
+        env_example_path = os.path.join(backend_path, '.env.example')
+        
+        if not os.path.exists(env_example_path):
+            logger.warning(f"⚠️ .env.example not found at {env_example_path}")
+            return env_vars
+        
+        try:
+            with open(env_example_path, 'r') as f:
+                for line in f:
+                    line = line.strip()
+                    # Skip empty lines and comments
+                    if not line or line.startswith('#'):
+                        continue
+                    
+                    # Parse KEY=VALUE format
+                    if '=' in line:
+                        key, value = line.split('=', 1)
+                        key = key.strip()
+                        value = value.strip()
+                        
+                        # Remove quotes if present
+                        if value.startswith('"') and value.endswith('"'):
+                            value = value[1:-1]
+                        elif value.startswith("'") and value.endswith("'"):
+                            value = value[1:-1]
+                        
+                        env_vars[key] = value
+            
+            logger.info(f"✅ Read {len(env_vars)} environment variables from .env.example")
+            return env_vars
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to read .env.example: {e}")
+            return env_vars
+
+    def set_fly_secrets(self, app_name: str, env_vars: Dict[str, str]) -> Dict[str, any]:
+        """
+        Set multiple environment variables as Fly secrets.
+        
+        Args:
+            app_name: Fly.io app name
+            env_vars: Dictionary of environment variables to set
+            
+        Returns:
+            Dict with success status
+        """
+        if not env_vars:
+            logger.warning("⚠️ No environment variables to set")
+            return {'success': False, 'message': 'No environment variables provided'}
+        
+        try:
+            logger.info(f"🔐 Setting {len(env_vars)} secrets for {app_name}...")
+            
+            # Build secrets command: flyctl secrets set KEY1=VALUE1 KEY2=VALUE2 ...
+            secrets_args = [f"{key}={value}" for key, value in env_vars.items()]
+            
+            # Split into chunks if too many secrets (avoid command line length limits)
+            chunk_size = 10
+            for i in range(0, len(secrets_args), chunk_size):
+                chunk = secrets_args[i:i + chunk_size]
+                
+                command = ['flyctl', 'secrets', 'set'] + chunk + ['--app', app_name]
+                result = self._run_command(command, timeout=120)
+                
+                if not result['success']:
+                    logger.error(f"❌ Failed to set secrets chunk {i//chunk_size + 1}: {result['stderr']}")
+                    return {'success': False, 'error': result['stderr']}
+                
+                logger.info(f"✅ Set secrets chunk {i//chunk_size + 1}/{(len(secrets_args) + chunk_size - 1)//chunk_size}")
+            
+            logger.info(f"✅ All secrets set successfully for {app_name}")
+            return {'success': True, 'message': f'Set {len(env_vars)} secrets'}
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to set secrets: {e}")
+            return {'success': False, 'error': str(e)}
+
+    def run_alembic_upgrade(self, app_name: str) -> Dict[str, any]:
+        """
+        Run alembic upgrade head command in Fly console.
+        
+        Args:
+            app_name: Fly.io app name
+            
+        Returns:
+            Dict with success status
+        """
+        try:
+            logger.info(f"🔄 Running alembic upgrade head for {app_name}...")
+            
+            # Run alembic upgrade via flyctl ssh console
+            result = self._run_command([
+                'flyctl', 'ssh', 'console',
+                '--app', app_name,
+                '--command', 'alembic upgrade head'
+            ], timeout=300)
+            
+            if result['success']:
+                logger.info(f"✅ Alembic upgrade completed successfully")
+                logger.info(f"Output: {result['stdout']}")
+                return {'success': True, 'output': result['stdout']}
+            else:
+                logger.error(f"❌ Alembic upgrade failed: {result['stderr']}")
+                return {'success': False, 'error': result['stderr']}
+                
+        except Exception as e:
+            logger.error(f"❌ Failed to run alembic upgrade: {e}")
+            return {'success': False, 'error': str(e)}
+
     def clone_repository(
         self, 
         github_url: str, 
@@ -419,6 +539,26 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
                 )
             
             logger.info(f"✅ Deployment successful!")
+            
+            # Post-deployment: Set secrets from .env.example
+            logger.info(f"📋 Reading .env.example for environment variables...")
+            env_vars = self.read_env_example(backend_path)
+            
+            if env_vars:
+                # Filter out DATABASE_URL if already set
+                if database_url and 'DATABASE_URL' in env_vars:
+                    del env_vars['DATABASE_URL']
+                    logger.info(f"ℹ️ Skipping DATABASE_URL (already set)")
+                
+                secrets_result = self.set_fly_secrets(app_name, env_vars)
+                if not secrets_result['success']:
+                    logger.warning(f"⚠️ Failed to set some secrets: {secrets_result.get('error')}")
+            
+            # Post-deployment: Run alembic upgrade
+            logger.info(f"🔄 Running database migrations...")
+            alembic_result = self.run_alembic_upgrade(app_name)
+            if not alembic_result['success']:
+                logger.warning(f"⚠️ Alembic upgrade failed: {alembic_result.get('error')}")
             
             # Get app info
             app_url = f"https://{app_name}.fly.dev"
