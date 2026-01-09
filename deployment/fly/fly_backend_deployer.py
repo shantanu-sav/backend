@@ -72,6 +72,7 @@ class FlyBackendDeployer:
         self.github_token = (
             github_token or
             os.getenv('REPO_TOKEN') or
+            os.getenv('repo_token') or
             os.getenv('GITHUB_TOKEN')
         )
         
@@ -361,7 +362,8 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
         self, 
         app_name: str, 
         backend_path: str,
-        environment: str = "production"
+        environment: str = "production",
+        database_url: Optional[str] = None
     ) -> Dict[str, any]:
         """
         Deploy backend application to Fly.io.
@@ -370,6 +372,7 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
             app_name: Fly.io app name
             backend_path: Path to backend directory
             environment: Environment (development/staging/production)
+            database_url: Database connection URL to set as secret (optional)
             
         Returns:
             Dict with deployment status and info
@@ -385,6 +388,20 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
             app_result = self.create_or_get_app(app_name)
             if not app_result['success']:
                 raise FlyDeployError(f"Failed to create/verify app: {app_result.get('error')}")
+            
+            # Set DATABASE_URL secret BEFORE deployment if provided
+            if database_url:
+                logger.info(f"🔐 Setting DATABASE_URL secret for {app_name}")
+                secret_result = self._run_command([
+                    'flyctl', 'secrets', 'set',
+                    f'DATABASE_URL={database_url}',
+                    '--app', app_name
+                ])
+                
+                if secret_result['success']:
+                    logger.info(f"✅ DATABASE_URL secret set successfully")
+                else:
+                    logger.warning(f"⚠️ Failed to set DATABASE_URL secret: {secret_result['stderr']}")
             
             # Deploy with flyctl
             logger.info(f"📦 Deploying to Fly.io (this may take a few minutes)...")
@@ -430,7 +447,8 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
         app_name: str,
         branch: str = "main",
         backend_folder: str = "backend",
-        environment: str = "production"
+        environment: str = "production",
+        database_url: Optional[str] = None
     ) -> Dict[str, any]:
         """
         Complete workflow: Clone GitHub repo and deploy backend to Fly.io.
@@ -441,6 +459,7 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
             branch: Git branch to deploy
             backend_folder: Folder name containing backend code (default: "backend")
             environment: Environment (development/staging/production)
+            database_url: Database connection URL to set as secret (optional)
             
         Returns:
             Dict with deployment status and info
@@ -470,7 +489,7 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
             logger.info(f"✅ Found backend folder: {backend_path}")
             
             # Deploy to Fly.io
-            deploy_result = self.deploy_to_fly(app_name, backend_path, environment)
+            deploy_result = self.deploy_to_fly(app_name, backend_path, environment, database_url)
             
             return deploy_result
             

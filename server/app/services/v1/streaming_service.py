@@ -18,6 +18,7 @@ from app.services.v1.ai_log_service import log_ai_api_call
 #deployment imports
 from deployment.deploy import ReactNodeDeployer
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
+from deployment.fly.fly_backend_deployer import FlyBackendDeployer
 
 #import prompts
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
@@ -1254,6 +1255,60 @@ class StreamingService:
                                     
                                     except Exception as secrets_err:
                                         logger.error(f"❌ GitHub secrets creation error: {secrets_err}", exc_info=True)
+                                    
+                                    # 🚀 STEP 3: Deploy Backend to Fly.io
+                                    try:
+                                        logger.info(f"🚀 Starting Fly.io backend deployment for project {project_uid}")
+                                        
+                                        # Get GitHub URL from deployment record
+                                        github_repo_url = deployment_record.github_repo_url
+                                        if not github_repo_url:
+                                            logger.error(f"❌ No GitHub repo URL found for deployment {deployment_record.id}")
+                                        else:
+                                            logger.info(f"📦 GitHub repo URL: {github_repo_url}")
+                                            
+                                            # Initialize Fly deployer with GitHub token
+                                            fly_deployer = FlyBackendDeployer(
+                                                fly_api_token=settings.fly_api_token,
+                                                github_token=settings.repo_token
+                                            )
+                                            
+                                            # Generate Fly app name (use project_uid for uniqueness)
+                                            fly_app_name = f"backend-{project_uid}-development"
+                                            logger.info(f"🏷️ Fly app name: {fly_app_name}")
+                                            
+                                            # Use development connection string for development environment
+                                            database_url = allocated_project.connection_config.get('development')
+                                            
+                                            # Deploy backend to Fly.io (handles app creation, secrets, deployment internally)
+                                            logger.info(f"🚀 Deploying backend to Fly.io with database URL...")
+                                            fly_result = fly_deployer.deploy_from_github(
+                                                github_url=github_repo_url,
+                                                app_name=fly_app_name,
+                                                branch="development",
+                                                backend_folder="backend",
+                                                environment="development",
+                                                database_url=database_url
+                                            )
+                                            
+                                            if fly_result.get('success'):
+                                                logger.info(f"✅ Backend deployed successfully to Fly.io")
+                                                logger.info(f"   Fly App URL: {fly_result.get('app_url')}")
+                                                
+                                                # Update deployment record with backend preview URL
+                                                deployment_record.backend_preview_url = fly_result.get('app_url')
+                                                
+                                                # Update project table with backend preview URL
+                                                project.backend_preview_url = fly_result.get('app_url')
+                                                
+                                                db.commit()
+                                                logger.info(f"✅ Updated deployment and project with backend preview URL")
+                                                
+                                            else:
+                                                logger.error(f"❌ Fly.io deployment failed: {fly_result.get('error')}")
+                                                
+                                    except Exception as fly_err:
+                                        logger.error(f"❌ Fly.io deployment error: {fly_err}", exc_info=True)
                                     
                                 except ValueError as ve:
                                     # No unallocated projects available
