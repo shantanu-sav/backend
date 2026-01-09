@@ -1511,6 +1511,69 @@ class VercelDeployer:
                 "error": str(e)
             }
 
+    def upsert_environment_variable(
+        self,
+        project_name: str,
+        key: str,
+        value: str,
+        target: List[str] = None,
+        env_type: str = "encrypted"
+    ) -> Dict:
+        """
+        Create or update an environment variable for a Vercel project.
+        
+        Args:
+            project_name: Name of the Vercel project
+            key: Environment variable key (e.g., 'VITE_API_URL')
+            value: Environment variable value
+            target: List of targets where env var applies (preview, production, development)
+                   Default: ["preview", "production", "development"]
+            env_type: Type of environment variable ("encrypted", "plain", "secret")
+                     Default: "encrypted"
+        
+        Returns:
+            Dictionary with environment variable data
+            
+        Raises:
+            VercelAPIError: If operation fails
+        """
+        try:
+            if target is None:
+                target = ["preview", "production", "development"]
+            
+            # Get project ID first
+            project = self.get_project(project_name)
+            project_id = project.get("id")
+            
+            if not project_id:
+                raise VercelAPIError(f"Could not find project ID for {project_name}")
+            
+            logger.info(f"🔧 Setting environment variable {key} for project {project_name}")
+            logger.info(f"   Targets: {', '.join(target)}")
+            
+            # Prepare payload
+            payload = {
+                "key": key,
+                "value": value,
+                "type": env_type,
+                "target": target
+            }
+            
+            # Use POST to create/update environment variable
+            # Vercel API will update if key exists, create if not
+            response = self._make_request(
+                "POST",
+                f"/v10/projects/{project_id}/env",
+                data=payload
+            )
+            
+            logger.info(f"✅ Environment variable {key} set successfully")
+            return response
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to set environment variable {key}: {e}")
+            raise
+    
     def create_custom_environment(
         self,
         project_name: str,
