@@ -366,7 +366,6 @@ class FlyBackendDeployer:
         # Environment-specific configurations
         config_map = {
             "development": {"memory_mb": 512, "cpus": 1, "min_machines": 0, "max_machines": 1},
-            "staging": {"memory_mb": 512, "cpus": 1, "min_machines": 1, "max_machines": 2},
             "production": {"memory_mb": 1024, "cpus": 2, "min_machines": 2, "max_machines": 10}
         }
         
@@ -381,7 +380,7 @@ primary_region = "iad"
 [http_service]
   internal_port = {port}
   force_https = true
-  auto_stop_machines = {"true" if environment == "development" else "false"}
+  auto_stop_machines = false
   auto_start_machines = true
   min_machines_running = {config['min_machines']}
 

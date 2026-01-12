@@ -1551,6 +1551,34 @@ class VercelDeployer:
             logger.info(f"🔧 Setting environment variable {key} for project {project_name}")
             logger.info(f"   Targets: {', '.join(target)}")
             
+            # First, get existing environment variables to check if key already exists
+            try:
+                existing_vars = self._make_request("GET", f"/v9/projects/{project_id}/env")
+                env_vars_list = existing_vars.get("envs", [])
+                
+                # Check if variable exists for any of the specified targets
+                for env_var in env_vars_list:
+                    if env_var.get("key") == key:
+                        # Check if targets overlap
+                        existing_targets = set(env_var.get("target", []))
+                        requested_targets = set(target)
+                        overlapping_targets = existing_targets.intersection(requested_targets)
+                        
+                        if overlapping_targets:
+                            logger.info(f"ℹ️ Environment variable {key} already exists for targets: {', '.join(overlapping_targets)}")
+                            logger.info(f"✅ Skipping creation - environment variable already set")
+                            return {
+                                "skipped": True,
+                                "key": key,
+                                "existing_targets": list(existing_targets),
+                                "message": f"Environment variable {key} already exists"
+                            }
+                        
+            except Exception as get_error:
+                # If we can't get existing vars, log warning but continue to try creating
+                logger.warning(f"⚠️ Could not check existing variables: {get_error}")
+                logger.info(f"ℹ️ Will attempt to create environment variable anyway")
+            
             # Prepare payload
             payload = {
                 "key": key,
@@ -1559,8 +1587,7 @@ class VercelDeployer:
                 "target": target
             }
             
-            # Use POST to create/update environment variable
-            # Vercel API will update if key exists, create if not
+            # Use POST to create environment variable
             response = self._make_request(
                 "POST",
                 f"/v10/projects/{project_id}/env",
