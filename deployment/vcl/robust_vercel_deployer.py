@@ -1489,7 +1489,7 @@ class VercelDeployer:
             
             result = {
                 "success": True,
-                "id": latest.get("id"),
+                "id": latest.get("uid"),
                 "url": latest.get("url"),
                 "state": latest.get("state"),
                 "readyState": latest.get("readyState"),
@@ -1510,6 +1510,65 @@ class VercelDeployer:
                 "success": False,
                 "error": str(e)
             }
+
+    def redeploy_deployment(
+        self,
+        deployment_id: str,
+        project_name: str,
+        target: str = "production"
+    ) -> Dict:
+        """
+        Trigger a redeployment of an existing deployment.
+        
+        This is useful when you've updated environment variables or settings
+        and need to rebuild the deployment with the new configuration.
+        
+        Args:
+            deployment_id: ID of the deployment to redeploy
+            project_name: Name of the Vercel project
+            target: Deployment target (production, preview, etc.)
+            
+        Returns:
+            Dictionary with redeployment data including:
+            - id: New deployment ID
+            - url: New deployment URL
+            - readyState: Current state of the deployment
+            
+        Raises:
+            VercelAPIError: If redeployment fails
+        """
+        try:
+            logger.info(f"🔄 Triggering redeployment for deployment {deployment_id} on project {project_name}")
+            
+            # Use v13 deployments endpoint with forceNew=1 (matching Vercel's actual API)
+            response = self._make_request(
+                "POST",
+                f"/v13/deployments?forceNew=1",
+                data={
+                    "deploymentId": deployment_id,
+                    "meta": {"action": "redeploy"},
+                    "name": project_name,
+                    "target": target
+                }
+            )
+            
+            new_deployment_id = response.get("id")
+            new_deployment_url = response.get("url")
+            ready_state = response.get("readyState")
+            
+            logger.info(f"✅ Redeployment triggered: {new_deployment_id} - {ready_state}")
+            
+            return {
+                "success": True,
+                "id": new_deployment_id,
+                "url": new_deployment_url,
+                "readyState": ready_state,
+                "original_deployment_id": deployment_id
+            }
+            
+        except Exception as e:
+            logger.error(f"Failed to redeploy deployment {deployment_id}: {e}")
+            raise VercelAPIError(f"Redeployment failed: {e}")
 
     def upsert_environment_variable(
         self,
