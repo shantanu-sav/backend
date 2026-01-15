@@ -23,8 +23,9 @@ from deployment.vcl.robust_vercel_deployer import VercelDeployer
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
 from app.prompts.v1.inspector_prompt import InspectorPrompt
-from app.prompts.v1.static_website_generation import StaticPromptHandler
+from app.prompts.v1.fullstack_website_generation import StaticPromptHandler
 from app.prompts.v1.project_summary import get_project_summary_prompt
+from app.prompts.v1.generic_chat_prompt import GenericChatPrompts
 from app.models.database import get_db
 
 # import service
@@ -37,6 +38,9 @@ from .git_service import git_service
 from app.services.v1.project_service import ProjectService
 from .streaming_operations import streaming_operations
 from app.utils.retry_helper import execute_checkpoint_with_retry
+from .third_party_detection_service import third_party_detection_service
+from app.schemas.v1.third_party import ThirdPartyDetectionResult
+from .generic_message_detector import generic_message_detector
 
 #import models
 from app.models.project import Project
@@ -49,7 +53,13 @@ from app.services.v1.project_database_service import project_database_service
 #
 from deployment.code_utils import copy_template_files
 
+# Initialize logger with proper configuration for trace-level logging
 logger = logging.getLogger(__name__)
+# Ensure logger captures all levels including DEBUG and custom TRACE
+# The actual log level is controlled by root logger configuration in logging_config.py
+# This ensures proper propagation and no level filtering at module level
+logger.setLevel(logging.DEBUG)  # Set to DEBUG to capture all detailed logs
+logger.propagate = True  # Ensure logs propagate to root logger handlers
 
 # Import constants from shared module
 from app.core.constants import (
@@ -230,7 +240,7 @@ class StreamingService:
                                     yield heartbeat_handler.get_heartbeat_sse()
                             
                             except Exception as e:
-                                logger.error(f"❌ Error processing event {event_id}: {e}")
+                                logger.error(f"❌ Error processing event {event_id}: {e}", exc_info=True)
                                 continue
                         
                         # Flush remaining batch
@@ -330,6 +340,15 @@ class StreamingService:
         errors = None  # dict: {"message": str, "retry_count": int}
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
+        
+        # Initialize model manager early for generic detection
+        model_manager = ModelManager()
+        
+        # GENERIC MESSAGE DETECTION - Override is_chat if generic message detected
+        is_generic = generic_message_detector.is_generic_message(prompt, model_manager)
+        if is_generic:
+            logger.info(f"🔍 Generic message detected - forcing is_chat=True")
+            ischat = True  # Force chat mode for generic messages
                 
         # Track session and do simple cleanup
         if project_uid:
@@ -441,7 +460,7 @@ class StreamingService:
             verceldeployer = VercelDeployer(token=settings.vercel_token, team_id=settings.vercel_team_id)
             logger.info("Deployment manager initialized successfully")
         except Exception as e:
-            logger.error(f"Failed to initialize deployer: {e}")
+            logger.error(f"Failed to initialize deployer: {e}", exc_info=True)
             raise e
             deployer = None
         
@@ -493,8 +512,7 @@ class StreamingService:
             
             # Choose prompt based on chat mode with context
             if ischat:
-                # Use discussion prompt for chat mode - no implementation, just guidance
-                # Include files context in chat mode as well
+                # Use discussion prompt for all chat scenarios (generic and technical)
                 combined_context = context
                 if files_context:
                     combined_context = f"{context}\n\n{files_context}" if context else files_context
@@ -502,11 +520,104 @@ class StreamingService:
                 full_prompt = DiscussionPrompts.get_discussion_prompt(prompt, context=combined_context)
                 logger.info(f"🗣️ Using discussion mode for session {project_uid} - no file generation")
             else:
-                # Get dev mode status from project
+                # Get dev mode status from project (database-driven, single source of truth)
                 dev_mode_enabled = None
                 if project and hasattr(project, 'dev_mode'):
                     dev_mode_enabled = project.dev_mode
                     logger.info(f"🔧 Dev mode status for project {project_uid}: {dev_mode_enabled}")
+                
+                # PRE-GENERATION VALIDATION: Validate routing logic before detection/generation
+                from app.prompts.v1.prompt_routing_validator import PromptRoutingValidator
+                
+                is_valid, validation_msg = PromptRoutingValidator.validate_pre_generation(
+                    dev_mode=dev_mode_enabled,
+                    is_chat=ischat,
+                    project_uid=project_uid
+                )
+                
+                if not is_valid:
+                    logger.error(f"❌ Pre-generation validation failed: {validation_msg}")
+                    error_event = {
+                        "event": "error",
+                        "data": {
+                            "message": f"Routing validation error: {validation_msg}",
+                            "error": True
+                        }
+                    }
+                    yield f"data: {json.dumps(error_event)}\n\n"
+                    return
+                
+                # Determine if third-party detection should run (before actual detection)
+                should_detect, detection_reason = PromptRoutingValidator.should_run_third_party_detection(
+                    dev_mode=bool(dev_mode_enabled),
+                    is_chat=ischat
+                )
+                logger.info(detection_reason)
+                
+                # Third-party integration detection (only when validator approves)
+                detected_services = None
+                if should_detect:
+                    try:
+                        print(f"🔍 [THIRD-PARTY] Running detection for project {project_uid}")
+                        logger.info(f"🔍 Running third-party detection for project {project_uid}")
+                        # Run detection in thread pool to avoid blocking
+                        detection_result: ThirdPartyDetectionResult = await asyncio.to_thread(
+                            third_party_detection_service.detect_integrations,
+                            user_prompt=prompt,
+                            preferred_model=(model or "openai").lower()
+                        )
+                        
+                        print(f"🔍 [THIRD-PARTY] Detection result: {detection_result.total_services} services found")
+                        
+                        if detection_result.total_services > 0:
+                            detected_services = detection_result.services
+                            service_names = ', '.join([s.service_name for s in detected_services])
+                            print(f"✅ [THIRD-PARTY] Detected services: {service_names}")
+                            logger.info(
+                                f"✅ Detected {detection_result.total_services} third-party services: "
+                                f"{service_names}"
+                            )
+                            
+                            # Emit SSE event with detected services (non-blocking)
+                            third_party_event = {
+                                "event": "third_party_detected",
+                                "data": {
+                                    "services": [{
+                                        "service_name": s.service_name,
+                                        "npm_package": s.npm_package,
+                                        "env_variables": s.env_variables,
+                                        "credential_message": s.credential_message,
+                                        "setup_code_summary": s.setup_code_summary
+                                    } for s in detected_services],
+                                    "total_services": detection_result.total_services,
+                                    "total_env_vars": detection_result.total_env_vars,
+                                    "project_uid": project_uid
+                                }
+                            }
+                            print(f"📡 [THIRD-PARTY] Emitting SSE event with {detection_result.total_services} services")
+                            
+                            # Store third-party data in parser for chat history
+                            parser.handle_third_party_event(third_party_event['data']['services'])
+                            
+                            # Yield in the format expected by worker parser: data: {"event": "...", "data": {...}}
+                            yield f"data: {json.dumps({'event': 'third_party_detected', 'data': third_party_event['data']})}\n\n"
+                            logger.info(f"📡 Emitted third_party_detected event for project {project_uid}")
+                        else:
+                            print(f"ℹ️ [THIRD-PARTY] No services detected for project {project_uid}")
+                            logger.info(f"ℹ️ No third-party services detected for project {project_uid}")
+                    
+                    except Exception as e:
+                        print(f"❌ [THIRD-PARTY] Detection failed: {e}")
+                        logger.error(f"❌ Third-party detection failed: {e}", exc_info=True)
+                        # Continue generation even if detection fails (fail gracefully)
+                        detected_services = None
+                else:
+                    if not dev_mode_enabled:
+                        print(f"⏭️ [THIRD-PARTY] Skipping - dev_mode disabled for {project_uid}")
+                        logger.info(f"⏭️ Skipping third-party detection (dev_mode disabled) for project {project_uid}")
+                    else:
+                        print(f"⏭️ [THIRD-PARTY] Skipping - chat mode for {project_uid}")
+                        logger.info(f"⏭️ Skipping third-party detection (chat mode) for project {project_uid}")
                 
                 # Use implementation prompt with context from previous conversations, existing files, AND uploaded files
                 combined_context = context
@@ -544,8 +655,13 @@ class StreamingService:
                         else:
                             combined_context = error_section
                 
-                full_prompt = StaticPromptHandler.get_system_prompt(prompt, context=combined_context, dev_mode=dev_mode_enabled)
-                logger.info(f"🚀 Using implementation mode for project {project_uid} with context, existing files, uploaded files, and dev_mode={dev_mode_enabled}")
+                full_prompt = StaticPromptHandler.get_system_prompt(
+                    prompt, 
+                    context=combined_context, 
+                    dev_mode=dev_mode_enabled,
+                    third_party_services=detected_services
+                )
+                logger.info(f"🚀 Using implementation mode for project {project_uid} with context, existing files, uploaded files, dev_mode={dev_mode_enabled}, and {len(detected_services) if detected_services else 0} third-party services")
             
             logger.info(f"🚀 Starting generation for project {project_uid} | Chat: {ischat}")
             
@@ -555,8 +671,7 @@ class StreamingService:
             # Send initial connection heartbeat
             yield heartbeat_handler.get_heartbeat_sse()
             
-            # Initialize streaming using model manager with automatic fallback
-            model_manager = ModelManager()
+            # Model manager already initialized for generic detection - reuse it
             preferred_model = (model or "openai").lower()
             logger.info(
                 f"🤖 Preferred streaming model '{preferred_model}' requested for project {project_uid}"
@@ -598,7 +713,6 @@ class StreamingService:
                     event = await asyncio.wait_for(queue.get(), timeout=1.5)
                     
                     if event["type"] == "token":
-                        logger.debug(f"🔹 Token: Event")
                         # Accumulate AI response content for memory (for both chat and implementation modes)
                         ai_response_content += event["content"]
                         
@@ -658,7 +772,7 @@ class StreamingService:
                                     job_type="generation"
                                 )
                             except Exception as checkpoint_err:
-                                logger.error(f"❌ Failed to update ai_generation checkpoint: {checkpoint_err}")
+                                logger.error(f"❌ Failed to update ai_generation checkpoint: {checkpoint_err}", exc_info=True)
                         
                         if project_uid and ai_response_content.strip():
                             try:
@@ -693,7 +807,7 @@ class StreamingService:
                                 StreamingService._track_session(project_uid)
                                 
                             except Exception as e:
-                                logger.error(f"Failed to save conversation to phase: {e}")
+                                logger.error(f"Failed to save conversation to phase: {e}", exc_info=True)
                         elif not project_uid:
                             logger.warning(f"⚠️ No project_uid provided for phase save (chat: {ischat})")
 
@@ -710,7 +824,7 @@ class StreamingService:
                                     )
                                     logger.info(f"✅ Session {project_uid} marked as COMPLETED (chat mode)")
                                 except Exception as status_err:
-                                    logger.error(f"❌ Failed to update session status: {status_err}")
+                                    logger.error(f"❌ Failed to update session status: {status_err}", exc_info=True)
                             
                             final_completion_event = {
                                 "event": "completion",
@@ -741,7 +855,7 @@ class StreamingService:
                                         )
                                         logger.info(f"✅ Session {project_uid} marked as COMPLETED (generic response)")
                                     except Exception as status_err:
-                                        logger.error(f"❌ Failed to update session status: {status_err}")
+                                        logger.error(f"❌ Failed to update session status: {status_err}", exc_info=True)
                                 
                                 final_completion_event = {
                                     "event": "generic_completion",
@@ -781,12 +895,12 @@ class StreamingService:
                                         files_saved = len(final_result['artifact'])
                                         
                                     except Exception as save_err:
-                                        logger.error(f"❌ File save failed after retries: {save_err}")
+                                        logger.error(f"❌ File save failed after retries: {save_err}", exc_info=True)
                                         # Checkpoint status already updated by retry helper
                                         project_path = None
                                         saved_files = []
                                 else:
-                                    logger.error(f"No project_uid provided for saving artifacts")
+                                    logger.error(f"No project_uid provided for saving artifacts", exc_info=True)
                                 
                             
                         # Trigger Git operations BEFORE sending completion event
@@ -814,7 +928,7 @@ class StreamingService:
                                     )
                                     logger.info(f"✅ Git commit completed for {project_uid}")
                                 except Exception as git_err:
-                                    logger.error(f"❌ Git commit failed after retries: {git_err}")
+                                    logger.error(f"❌ Git commit failed after retries: {git_err}", exc_info=True)
                                     git_deployment_success = False
                                     git_error_message = f"Git commit failed: {str(git_err)}"
                                     raise  # Re-raise to trigger outer exception handler
@@ -828,7 +942,7 @@ class StreamingService:
                                     )
                                     logger.info(f"✅ GitHub push completed for {project_uid}")
                                 except Exception as push_err:
-                                    logger.error(f"❌ GitHub push failed: {push_err}")
+                                    logger.error(f"❌ GitHub push failed: {push_err}", exc_info=True)
                                     git_deployment_success = False
                                     git_error_message = f"GitHub push failed: {str(push_err)}"
                                     raise  # Re-raise to trigger outer exception handler
@@ -841,10 +955,15 @@ class StreamingService:
                         
                         # Send completion or error event based on Git/deploy success
                         if git_deployment_success:
-                            # Send final completion event
+                            # Always send normal completion event (devmode content already streamed during generation)
                             final_completion_event = parser.get_completion_event(project_uid, files_saved)
                             final_completion_event["data"]["ischat"] = False
                             yield f"data: {json.dumps(final_completion_event)}\n\n"
+                            
+                            # Log if devmode message was present (informational only)
+                            devmode_message = final_result.get('devmode', '').strip()
+                            if devmode_message:
+                                logger.info(f"ℹ️ Dev Mode content was streamed - {files_saved} frontend files generated with localStorage")
                         else:
                             # Send error event for Git/deploy failure
                             error_event = {
@@ -863,7 +982,7 @@ class StreamingService:
                         break
                     
                     elif event["type"] == "error":
-                        logger.error(f"❌ Generation error: {event}")
+                        logger.error(f"❌ Generation error: {event}", exc_info=True)
                         
                         # Note: Worker's error event handler will update session status to FAILED
                         # This avoids duplicate status updates and race conditions
@@ -900,7 +1019,7 @@ class StreamingService:
             logger.info("✅ Generation task fully awaited")
 
         except Exception as e:
-            logger.error(f"💥 Stream generation failed: {e}")
+            logger.error(f"💥 Stream generation failed: {e}", exc_info=True)
             
             # Note: Worker's error event handler will update session status to FAILED
             # This avoids duplicate status updates and race conditions
@@ -985,14 +1104,14 @@ class StreamingService:
                         else:
                             logger.warning(f"⚠️ Project not found for saving summary: {project_uid}")
                     except Exception as db_error:
-                        logger.error(f"❌ Failed to save project summary to database: {db_error}")
+                        logger.error(f"❌ Failed to save project summary to database: {db_error}", exc_info=True)
                         try:
                             db_session.rollback()
                         except:
-                            logger.error("❌ Failed to rollback database session after summary save error")
+                            logger.error("❌ Failed to rollback database session after summary save error", exc_info=True)
                     
                 except Exception as summary_error:
-                    logger.error(f"❌ Project summary generation failed: {summary_error}")
+                    logger.error(f"❌ Project summary generation failed: {summary_error}", exc_info=True)
             
             # Skip all deployment/preview logic in chat mode or if no artifacts generated
             if ischat or (final_result and not final_result.get('artifact') and not is_generation_error):
@@ -1001,7 +1120,7 @@ class StreamingService:
                     # memory_service.clear_conversation(project_uid=project_uid)
                     logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
                 except Exception as e:
-                    logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
+                    logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}", exc_info=True)
                 # Send final done event for chat mode
                 final_done_event = {
                     "event": "done",
@@ -1038,7 +1157,7 @@ class StreamingService:
                     )
                     logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
                 except Exception as deploy_err:
-                    logger.error(f"❌ Deployment failed for {project_uid}: {deploy_err}")
+                    logger.error(f"❌ Deployment failed for {project_uid}: {deploy_err}", exc_info=True)
                     vercel_result = None
 
                 logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
@@ -1058,17 +1177,17 @@ class StreamingService:
                         memory_service.clear_conversation(project_uid=project_uid)
                         logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
                     except Exception as e:
-                        logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
+                        logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}", exc_info=True)
 
                     # Take screenshot silently in background (non-blocking)
                     try:
                         # app_url = copy.deepcopy(result['urls']['app_url'])
                         asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
                     except Exception as e:
-                        logger.error(f"Failed to start background screenshot task for {project_uid}: {e}")
+                        logger.error(f"Failed to start background screenshot task for {project_uid}: {e}", exc_info=True)
 
                 else:
-                    logger.error(f"❌ Vercel deployment failed for {project_uid}: {vercel_result}")
+                    logger.error(f"❌ Vercel deployment failed for {project_uid}: {vercel_result}", exc_info=True)
                     
                     # Note: Session status will be updated to FAILED by generation_worker.py
                     # when it receives the deployment_failed event. This avoids race conditions.
@@ -1092,7 +1211,7 @@ class StreamingService:
                     }
                     yield f"data: {json.dumps(failure_event)}\n\n"
             else:
-                logger.error(f"❌ Deployment failed: No project Path for {project_uid}")
+                logger.error(f"❌ Deployment failed: No project Path for {project_uid}", exc_info=True)
                 
                 # Note: Session status will be updated to FAILED by generation_worker.py
                 # when it receives the deployment_failed event
@@ -1134,7 +1253,7 @@ class StreamingService:
                     db.commit()
 
                 except Exception as e:
-                    logger.error(f"Failed to update project for preview URL update: {e}")
+                    logger.error(f"Failed to update project for preview URL update: {e}", exc_info=True)
                     try:
                         db.rollback()
                     except:
@@ -1185,10 +1304,10 @@ class StreamingService:
             if screenshot_result.get('success'):
                 logger.info(f"✅ Screenshot process completed for project {project_uid}")
             else:
-                logger.error(f"❌ Screenshot failed for project {project_uid}: {screenshot_result.get('error', 'Unknown error')}")
+                logger.error(f"❌ Screenshot failed for project {project_uid}: {screenshot_result.get('error', 'Unknown error')}", exc_info=True)
                 
         except Exception as e:
-            logger.error(f"❌ Background screenshot process failed for project {project_uid}: {e}")
+            logger.error(f"❌ Background screenshot process failed for project {project_uid}: {e}", exc_info=True)
     
     @staticmethod
     async def get_conversation_history(memory_key: str, project_uid: str = None) -> dict:
@@ -1210,7 +1329,7 @@ class StreamingService:
             
             return {"success": True, "message": "LangChain session memory cleared successfully"}
         except Exception as e:
-            logger.error(f"Failed to clear LangChain session memory: {e}")
+            logger.error(f"Failed to clear LangChain session memory: {e}", exc_info=True)
             return {"error": str(e)}
     
     @staticmethod
@@ -1264,5 +1383,5 @@ class StreamingService:
             return files_context
             
         except Exception as e:
-            logger.error(f"Error getting existing files for project {project_uid}: {e}")
+            logger.error(f"Error getting existing files for project {project_uid}: {e}", exc_info=True)
             return ""
