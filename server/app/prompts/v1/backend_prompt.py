@@ -417,6 +417,58 @@ FRONTEND INTEGRATION (when backend is present):
   - Create .env.example in client/ with VITE_API_URL=http://localhost:8000
 </backend_frontend_integration>
 
+<backend_testing>
+⚠️ CRITICAL: API TEST COVERAGE (MANDATORY when backend is implemented)
+  
+  RULE: When implementing backend OR adding new API endpoints, ALWAYS generate corresponding test cases.
+  
+  TEST FILE STRUCTURE:
+  backend/tests/test_api.py
+  
+  REQUIRED TESTS (for each endpoint):
+  1. Happy Path: Test endpoint with valid data returns success (200/201)
+  2. Validation: Test with missing/invalid data returns 400
+  3. Auth: Test without token returns 401, invalid token returns 401
+  4. Not Found: Test with non-existent resource returns 404
+  5. DB Connection: Test database connection is active
+  
+  TEST TEMPLATE:
+  ```python
+  import pytest
+  from fastapi.testclient import TestClient
+  from app.main import app
+  
+  client = TestClient(app)
+  
+  def test_endpoint_name_success():
+      \"\"\"Test endpoint with valid data\"\"\"
+      response = client.post("/endpoint", json={{"key": "value"}}, headers={{"Authorization": "Bearer token"}})
+      assert response.status_code == 200
+      assert "expected_key" in response.json()
+  
+  def test_endpoint_name_validation_error():
+      \"\"\"Test endpoint with invalid data\"\"\"
+      response = client.post("/endpoint", json={{}}, headers={{"Authorization": "Bearer token"}})
+      assert response.status_code == 400
+  
+  def test_endpoint_name_unauthorized():
+      \"\"\"Test endpoint without authentication\"\"\"
+      response = client.post("/endpoint", json={{"key": "value"}})
+      assert response.status_code == 401
+  
+  def test_database_connection():
+      \"\"\"Test database connection is active\"\"\"
+      from app.database import SessionLocal
+      db = SessionLocal()
+      assert db.bind.connect().closed == False
+      db.close()
+  ```
+  
+  EXECUTION: pytest backend/tests/ -v
+  
+  ⚠️ DO NOT skip test generation - tests ensure application stability and prevent regressions.
+</backend_testing>
+
 ═════════════════════════════════════════════════════════════════════════════
 END OF BACKEND CONTEXT SUPPLEMENT
 ═════════════════════════════════════════════════════════════════════════════
