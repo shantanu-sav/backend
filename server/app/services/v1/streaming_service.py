@@ -30,9 +30,9 @@ from app.models.database import get_db
 
 # import service
 from app.services.v1.session_service import SessionService
-from .memory_service import memory_service
+from .redis_memory_service import get_redis_memory_instance
 from .stream_parser_service import StreamingContentParser
-from .memory_service import MemoryPhase
+from .redis_memory_service import MemoryPhase
 from .screenshot_service import ScreenshotService
 from .git_service import git_service
 from app.services.v1.project_service import ProjectService
@@ -66,13 +66,14 @@ from app.core.constants import (
     STATIC_FILES_PATH, 
     MAX_FILE_SIZE_BYTES, 
     ALLOWED_FILE_EXTENSIONS,
+    EXCLUDED_DIRECTORIES,
     MAX_UPLOADED_FILE_SIZE_BYTES,
     SSE_HEARTBEAT_INTERVAL
 )
 from app.core.config import settings
 
 class StreamingService:
-    """Service for handling streaming generation with LangChain memory"""
+    """Service for handling streaming generation with Redis memory (custom strategy pattern)"""
     
     # Thread-safe session tracking for cleanup
     _session_access = {}  # session_key -> last_access_time
@@ -370,13 +371,8 @@ class StreamingService:
         
         logger.info(f"Stream: User ID {user_id} | Model: {model} | Project: {project_uid} | Chat: {ischat} | len(files): {len(files)}")
 
-        # Load or create context memory - properly initialize with memory key
-        if project_uid:
-            memory_key = memory_service._sanitize_memory_key(project_uid)
-            langchain_memory = memory_service._get_or_create_langchain_memory(memory_key, workspace_id=workspace_id, user_id=user_id)
-            logger.info(f"✅ Memory initialized for project {project_uid} with {len(langchain_memory.chat_memory.messages)} existing messages")
-        else:
-            logger.warning("⚠️ No project_uid provided for memory initialization")
+        # Note: Redis memory is initialized later when needed for context retrieval
+        # Context is retrieved using get_phase_memory() and get_all_phases_memory_new()
 
         if len(files) > 0:
             project_service = ProjectService(db)
@@ -442,7 +438,10 @@ class StreamingService:
                 logger.info(f"📄 Loaded {len(file_records)} uploaded files for project {project_uid}")
                 # add files context to memory as FILES phase
                 logger.info(f"prompt from the user: {prompt}   | files_context: {files_context}")
-                memory_service.add_conversation_turn(
+                logger.info(f"🚀 STREAMING SERVICE: About to call redis add_conversation_turn for {project_uid}:{MemoryPhase.FILES}")
+                memory_service = await get_redis_memory_instance()
+                logger.info(f"🚀 STREAMING SERVICE: Got redis memory instance, calling add_conversation_turn...")
+                await memory_service.add_conversation_turn(
                                             user_message=prompt,
                                             ai_response=files_context,
                                             project_uid=project_uid,
@@ -451,6 +450,7 @@ class StreamingService:
                                             workspace_id=workspace_id,
                                             phase=MemoryPhase.FILES
                                         )
+                logger.info(f"🚀 STREAMING SERVICE: add_conversation_turn completed for {project_uid}:{MemoryPhase.FILES}")
                 logger.info(f"💾 Added FILES context for {project_uid} - uploaded files auto-saved")
             else:
                 logger.warning(f"⚠️ No file records found for project {project.id} with file IDs: {files}") 
@@ -470,8 +470,9 @@ class StreamingService:
             if project_uid:
                 try:                   
                     # Fast single check: WEB phase first
-                    web_context = memory_service.get_phase_memory(project_uid, MemoryPhase.WEB, workspace_id=workspace_id, user_id=user_id)
-                    chat_context = memory_service.get_phase_memory(project_uid, MemoryPhase.CHAT, workspace_id=workspace_id, user_id=user_id)
+                    memory_service = await get_redis_memory_instance()
+                    web_context = await memory_service.get_phase_memory(project_uid, MemoryPhase.WEB, workspace_id=workspace_id, user_id=user_id)
+                    chat_context = await memory_service.get_phase_memory(project_uid, MemoryPhase.CHAT, workspace_id=workspace_id, user_id=user_id)
 
                     if web_context.strip() or chat_context.strip():
                         # WEB or CHAT exists - combine them (fastest path)
@@ -484,9 +485,9 @@ class StreamingService:
                         context = "\n\n".join(context_parts)
                         logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
-                        # Neither WEB nor CHAT exists - get all phases at once
-                        context = memory_service.get_all_phases_memory_new(project_uid,workspace_id=workspace_id, user_id=user_id)
-                        logger.info(f"🔄 Using all phases for {project_uid}")
+                        # Neither WEB nor CHAT exists - get all phases at once (BUSINESS, QA, FILES, etc.)
+                        context = await memory_service.get_all_phases_memory_new(project_uid, workspace_id=workspace_id, user_id=user_id)
+                        logger.info(f"🔄 Using all phases (BUSINESS, QA, WEB, CHAT, FILES) for {project_uid}")
 
                 except Exception as e:
                     # Fast fail - no elaborate fallbacks
@@ -776,9 +777,13 @@ class StreamingService:
                         
                         if project_uid and ai_response_content.strip():
                             try:
+                                logger.info(f"🚀 STREAMING SERVICE: About to save conversation to Redis for {project_uid}, ischat={ischat}")
                                 if ischat:
                                     # Save chat mode conversation to CHAT phase (accumulate)
-                                    memory_service.add_conversation_turn(
+                                    logger.info(f"🚀 STREAMING SERVICE: Getting redis instance for CHAT phase...")
+                                    memory_service = await get_redis_memory_instance()
+                                    logger.info(f"🚀 STREAMING SERVICE: Calling add_conversation_turn for CHAT phase...")
+                                    await memory_service.add_conversation_turn(
                                         user_message=prompt,
                                         ai_response=ai_response_content,
                                         project_uid=project_uid,
@@ -790,9 +795,10 @@ class StreamingService:
                                     logger.info(f"💾 Added CHAT conversation for {project_uid} - context history auto-saved")
                                 else:
                                     # Save implementation mode conversation to WEB phase (replace)
+                                    logger.info(f"🚀 STREAMING SERVICE: Calling replace_phase_memory for WEB phase...")
                                     if selected_element is not None:
                                         prompt = selected_element_prompt
-                                    memory_service.replace_phase_memory(
+                                    await memory_service.replace_phase_memory(
                                         project_id=project.id,
                                         project_uid=project_uid,
                                         user_id=user_id,
@@ -1116,11 +1122,13 @@ class StreamingService:
             # Skip all deployment/preview logic in chat mode or if no artifacts generated
             if ischat or (final_result and not final_result.get('artifact') and not is_generation_error):
                 try:
-                    logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
-                    # memory_service.clear_conversation(project_uid=project_uid)
-                    logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
+                    # logger.info(f"🧹 Clearing Redis memory after successful deployment for {project_uid}")
+                    # # memory_service = await get_redis_memory_instance()
+                    # await memory_service.clear_conversation(project_uid=project_uid)
+                    # logger.info(f"✅ Redis memory cleared successfully for {project_uid}")
+                    pass
                 except Exception as e:
-                    logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}", exc_info=True)
+                    logger.error(f"❌ Failed to clear Redis memory for {project_uid}: {e}", exc_info=True)
                 # Send final done event for chat mode
                 final_done_event = {
                     "event": "done",
@@ -1171,13 +1179,15 @@ class StreamingService:
                     # Session status is updated to COMPLETED in generation_worker.py when "done" event is received
                     # Deployment checkpoint is handled in vercel_deployment_operation()
 
-                    # Clear LangChain memory after successful deployment
+                    # Clear Redis memory after successful deployment
                     try:
-                        logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
-                        memory_service.clear_conversation(project_uid=project_uid)
-                        logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
+                        # logger.info(f"🧹 Clearing Redis memory after successful deployment for {project_uid}")
+                        # memory_service = await get_redis_memory_instance()
+                        # await memory_service.clear_conversation(project_uid=project_uid)
+                        # logger.info(f"✅ Redis memory cleared successfully for {project_uid}")
+                        pass
                     except Exception as e:
-                        logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}", exc_info=True)
+                        logger.error(f"❌ Failed to clear Redis memory for {project_uid}: {e}", exc_info=True)
 
                     # Take screenshot silently in background (non-blocking)
                     try:
@@ -1311,31 +1321,36 @@ class StreamingService:
     
     @staticmethod
     async def get_conversation_history(memory_key: str, project_uid: str = None) -> dict:
-        """Get conversation history from LangChain memory"""
+        """Get conversation history from Redis memory"""
         if memory_key:
             StreamingService._track_session(project_uid)
-        return memory_service.get_conversation_history(memory_key, project_uid)
+        # Use get_all_phases_memory to get conversation history
+        memory_service = await get_redis_memory_instance()
+        context = await memory_service.get_all_phases_memory(project_uid)
+        return {"history": context, "project_uid": project_uid}
     
     @staticmethod
     async def clear_session_memory(project_uid: str = None) -> dict:
-        """Clear LangChain conversation memory for a session"""
+        """Clear Redis conversation memory for a session"""
         try:
-            memory_service.clear_conversation(project_uid)
+            memory_service = await get_redis_memory_instance()
+            await memory_service.clear_conversation(project_uid)
 
             # Remove from session tracking (thread-safe)
             session_key = f"project_uid"
             with StreamingService._session_lock:
                 StreamingService._session_access.pop(session_key, None)
             
-            return {"success": True, "message": "LangChain session memory cleared successfully"}
+            return {"success": True, "message": "Redis session memory cleared successfully"}
         except Exception as e:
-            logger.error(f"Failed to clear LangChain session memory: {e}", exc_info=True)
+            logger.error(f"Failed to clear Redis session memory: {e}", exc_info=True)
             return {"error": str(e)}
     
     @staticmethod
     async def get_memory_stats() -> dict:
-        """Get LangChain memory statistics"""
-        basic_stats = memory_service.get_memory_stats()
+        """Get Redis memory statistics"""
+        memory_service = await get_redis_memory_instance()
+        basic_stats = await memory_service.get_memory_stats()
         with StreamingService._session_lock:
             basic_stats["active_session_tracking"] = len(StreamingService._session_access)
         return basic_stats
@@ -1350,18 +1365,20 @@ class StreamingService:
                 return ""
             
             files_context = "EXISTING PROJECT FILES (for reference and updates):\n\n"
-            files_folder = "files"
-    
+            
             # Get all files recursively
             for file_path in project_path.rglob("*"):
-                if file_path.is_file() and not file_path.name.startswith('.'):
+                if file_path.is_file():
                     relative_path = file_path.relative_to(project_path)
                     
-                    # Skip all files in the 'files' directory completely
-                    if relative_path.parts[0] == files_folder:
+                    # Skip hidden files and files in excluded directories
+                    if file_path.name.startswith('.'):
                         continue
-                        
-                    logger.info(f"Processing file: {relative_path}")
+                    
+                    # Check if file is in any excluded directory
+                    if any(excluded_dir in relative_path.parts for excluded_dir in EXCLUDED_DIRECTORIES):
+                        continue
+                    
                     try:
                         # Read text files only (excluding binaries and large files)
                         if file_path.suffix in ALLOWED_FILE_EXTENSIONS:
@@ -1373,11 +1390,10 @@ class StreamingService:
                             with open(file_path, 'r', encoding='utf-8') as f:
                                 content = f.read()
                             files_context += f"--- {relative_path} ---\n{content}\n\n"
-                        else:
-                            files_context += f"--- {relative_path} ---\n[Binary file]\n\n"
+                        # Skip binary files entirely - don't add them to context
                             
                     except Exception as e:
-                        logger.warning(f"Could not read file {file_path}: {e}")
+                        logger.debug(f"Skipped file {relative_path}: {e}")
             
             logger.info(f"Loaded existing files context for project {project_uid}")
             return files_context

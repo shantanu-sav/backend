@@ -18,6 +18,7 @@ except Exception:
 # File processing constants
 MAX_FILE_SIZE_BYTES = 50000  # 50KB limit for file content loading
 ALLOWED_FILE_EXTENSIONS = ['.html', '.css', '.js', '.jsx', '.ts', '.tsx', '.json', '.md', '.txt', '.py']
+EXCLUDED_DIRECTORIES = {'.git', 'node_modules', '__pycache__', '.next', 'dist', 'build', 'files'}  # Directories to exclude from file scanning
 
 # Request validation constants
 MAX_UPLOADED_FILE_SIZE_BYTES = 1024 * 1024  # 1MB limit for uploaded files
