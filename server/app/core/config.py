@@ -144,6 +144,9 @@ class Settings(BaseSettings):
     neon_api_key: str = Field(..., env="NEON_API_KEY")
     neon_org_id: str = Field(..., env="NEON_ORG_ID")
 
+    # Supabase Database Configuration
+    supabase_api_key: str = Field(..., env="SUPABASE_API_KEY")
+    supabase_org_id: str = Field(..., env="SUPABASE_ORG_ID")
 
     # Git/GitHub Configuration
     github_username: str = Field(GITHUB_USERNAME, env="GITHUB_USERNAME")
@@ -158,6 +161,9 @@ class Settings(BaseSettings):
     #vercel configuration
     vercel_token: str = Field(..., env="VERCEL_TOKEN")
     vercel_team_id: str = Field(VERCEL_TEAM_ID, env="VERCEL_TEAM_ID")
+
+    # Fly.io Configuration
+    fly_api_token: Optional[str] = Field(None, env="FLY_API_TOKEN")
 
     # Redis Configuration
     redis_host: str = Field(..., env="REDIS_HOST")
