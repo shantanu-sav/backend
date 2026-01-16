@@ -58,8 +58,8 @@ jobs:
       SECRET_KEY: ${{ secrets.SECRET_KEY }}
       ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
       ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ github.base_ref == 'develop' && secrets.DEV_OPENAI_API_KEY || (github.base_ref == 'staging' && secrets.STAGING_OPENAI_API_KEY || secrets.OPENAI_API_KEY) }}
+      ANTHROPIC_API_KEY: ${{ github.base_ref == 'develop' && secrets.DEV_ANTHROPIC_API_KEY || (github.base_ref == 'staging' && secrets.STAGING_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY) }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       CLOUDINARY_CLOUD_NAME : ${{ secrets.CLOUDINARY_CLOUD_NAME }}  
       CLOUDINARY_API_KEY : ${{ secrets.CLOUDINARY_API_KEY }}  
@@ -117,8 +117,8 @@ jobs:
       SECRET_KEY: ${{ secrets.SECRET_KEY }}
       ADMIN_USERNAME: ${{ secrets.ADMIN_USERNAME }}
       ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ github.base_ref == 'develop' && secrets.DEV_OPENAI_API_KEY || (github.base_ref == 'staging' && secrets.STAGING_OPENAI_API_KEY || secrets.OPENAI_API_KEY) }}
+      ANTHROPIC_API_KEY: ${{ github.base_ref == 'develop' && secrets.DEV_ANTHROPIC_API_KEY || (github.base_ref == 'staging' && secrets.STAGING_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY) }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       CLOUDINARY_CLOUD_NAME : ${{ secrets.CLOUDINARY_CLOUD_NAME }}  
       CLOUDINARY_API_KEY : ${{ secrets.CLOUDINARY_API_KEY }}  
