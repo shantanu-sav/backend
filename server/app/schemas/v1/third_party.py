@@ -12,6 +12,7 @@ class DetectedService(BaseModel):
     env_variables: List[str] = Field(default_factory=list, description="Required environment variable names")
     credential_message: str = Field(..., description="Instructions for obtaining credentials (max 200 chars)")
     setup_code_summary: Optional[str] = Field(None, description="Brief description of setup code to generate")
+    deployment_target: str = Field(..., description="Where secrets should be deployed: 'backend' (Fly.io), 'frontend' (Vercel), or 'both'")
     
     class Config:
         json_schema_extra = {
@@ -20,7 +21,8 @@ class DetectedService(BaseModel):
                 "npm_package": "stripe",
                 "env_variables": ["STRIPE_SECRET_KEY", "STRIPE_PUBLIC_KEY"],
                 "credential_message": "Get API keys from https://dashboard.stripe.com/apikeys",
-                "setup_code_summary": "Initialize Stripe client with secret key"
+                "setup_code_summary": "Initialize Stripe client with secret key",
+                "deployment_target": "backend"
             }
         }
 
@@ -41,7 +43,8 @@ class ThirdPartyDetectionResult(BaseModel):
                         "npm_package": "stripe",
                         "env_variables": ["STRIPE_SECRET_KEY", "STRIPE_PUBLIC_KEY"],
                         "credential_message": "Get API keys from https://dashboard.stripe.com/apikeys",
-                        "setup_code_summary": "Initialize Stripe client with secret key"
+                        "setup_code_summary": "Initialize Stripe client with secret key",
+                        "deployment_target": "backend"
                     }
                 ],
                 "total_services": 1,
