@@ -30,7 +30,18 @@ FILE_CONTENT_SIZE_LIMIT = 1048576  # 1MB limit for file content fetching
 # Git/GitHub Configuration Constants
 GITHUB_API_BASE_URL = "https://api.github.com"
 GITHUB_USERNAME = "vibesav"
-GITHUB_REPO_PREFIX = "vibeprod-"
+
+# Dynamic repo prefix based on environment (aligned with config.py)
+_environment = os.getenv("ENVIRONMENT", "local").lower()
+if _environment == "prod":
+    GITHUB_REPO_PREFIX = "vibeprod-"
+elif _environment == "stag" or _environment == "staging":
+    GITHUB_REPO_PREFIX = "vibestag-"
+elif _environment == "dev" or _environment == "development":
+    GITHUB_REPO_PREFIX = "vibedev-"
+elif _environment == "local":
+    GITHUB_REPO_PREFIX = "vibelocal-"  # Local development prefix
+
 GITHUB_EMAIL = "vibe@sav.com"
 GIT_USER_NAME = "vibesav"
 GIT_USER_EMAIL = "vibe@sav.com"
