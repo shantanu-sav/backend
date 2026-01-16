@@ -41,7 +41,7 @@ Example:
   DEFAULT BEHAVIOR:
     - START WITH STATIC CLIENT ONLY: Generate React client as static website by default
     - NO BACKEND FILES: Don't generate FastAPI backend unless user explicitly requests backend functionality
-    - BACKEND ONLY WHEN REQUESTED: Generate backend files only when user asks for "backend", "database", "API", "authentication server", etc.
+    - BACKEND ONLY WHEN REQUESTED: Generate backend files only when user asks for "backend", "database", "API", "authentication server", "management", "admin panel", "user management", etc.
     - PURE STATIC: Create pure static website by default
     - SAVE TOKENS: Minimize file generation by focusing on static client-side implementation initially
 

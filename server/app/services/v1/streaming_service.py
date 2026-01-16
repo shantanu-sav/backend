@@ -552,10 +552,15 @@ class StreamingService:
                     return
                 
                 # Determine if third-party detection should run (before actual detection)
-                should_detect, detection_reason = PromptRoutingValidator.should_run_third_party_detection(
-                    dev_mode=bool(dev_mode_enabled),
-                    is_chat=ischat
-                )
+                # ALWAYS run detection on FIRST generation to capture user's integration intent
+                # For subsequent generations with dev_mode enabled, also run to update backend integrations
+                should_detect = True  # Always detect third-party services
+                detection_reason = "Running third-party detection for integration requirements"
+                
+                if ischat:
+                    should_detect = False
+                    detection_reason = "⏭️ Skipping third-party detection (chat mode)"
+                
                 logger.info(detection_reason)
                 
                 # Third-party integration detection (only when validator approves)
@@ -591,7 +596,8 @@ class StreamingService:
                                         "npm_package": s.npm_package,
                                         "env_variables": s.env_variables,
                                         "credential_message": s.credential_message,
-                                        "setup_code_summary": s.setup_code_summary
+                                        "setup_code_summary": s.setup_code_summary,
+                                        "deployment_target": getattr(s, 'deployment_target', 'backend')
                                     } for s in detected_services],
                                     "total_services": detection_result.total_services,
                                     "total_env_vars": detection_result.total_env_vars,
@@ -616,12 +622,8 @@ class StreamingService:
                         # Continue generation even if detection fails (fail gracefully)
                         detected_services = None
                 else:
-                    if not dev_mode_enabled:
-                        print(f"⏭️ [THIRD-PARTY] Skipping - dev_mode disabled for {project_uid}")
-                        logger.info(f"⏭️ Skipping third-party detection (dev_mode disabled) for project {project_uid}")
-                    else:
-                        print(f"⏭️ [THIRD-PARTY] Skipping - chat mode for {project_uid}")
-                        logger.info(f"⏭️ Skipping third-party detection (chat mode) for project {project_uid}")
+                    print(f"⏭️ [THIRD-PARTY] Skipping - chat mode for {project_uid}")
+                    logger.info(f"⏭️ Skipping third-party detection (chat mode) for project {project_uid}")
                 
                 # Use implementation prompt with context from previous conversations, existing files, AND uploaded files
                 combined_context = context
