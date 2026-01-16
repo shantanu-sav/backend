@@ -13,6 +13,7 @@ import os
 from app.models.database import get_db
 from app.models.project import Project
 from app.models.third_party_data import ThirdPartyData
+from app.core.constants import GITHUB_REPO_PREFIX
 from app.schemas.v1.third_party_secrets import (
     ThirdPartySecretCreate,
     ThirdPartySecretUpdate,
@@ -25,6 +26,7 @@ from app.schemas.v1.third_party_secrets import (
     ThirdPartyServicesResponse
 )
 from app.services.v1.third_party_vault_service import third_party_vault_service
+from app.services.v1.third_party_deployment_service import third_party_deployment_service
 
 logger = logging.getLogger(__name__)
 
@@ -155,11 +157,70 @@ async def store_third_party_secrets(
             f"✅ Stored {len(stored_services)} third-party services for project {project_uid}"
         )
         
-        return ThirdPartyServicesResponse(
+        # Step 4: Deploy secrets to respective platforms
+        deployment_results = []
+        for service_info, stored_service in zip(services_metadata, stored_services):
+            deployment_target = service_info["deployment_target"]
+            
+            # Get secrets for this specific service
+            service_secrets = {}
+            if isinstance(secret_data.third_party[services_metadata.index(service_info)].env_variables, dict):
+                service_secrets = secret_data.third_party[services_metadata.index(service_info)].env_variables
+            
+            if service_secrets:  # Only deploy if there are actual secret values
+                logger.info(f"🚀 Deploying secrets for {service_info['service_name']} to {deployment_target}")
+                
+                try:
+                    # Determine proper app/project name based on deployment target
+                    if deployment_target == "backend":
+                        # Fly.io backend: backend-{project_uid}
+                        app_or_project_name = f"backend-{project_uid}-development"
+                    elif deployment_target == "frontend":
+                        # Vercel frontend: {GITHUB_REPO_PREFIX}{project_uid}
+                        app_or_project_name = f"{GITHUB_REPO_PREFIX}{project_uid}"
+                    else:  # both
+                        # Use both naming conventions (will be handled in deploy_secrets_by_target)
+                        app_or_project_name = {
+                            "backend": f"backend-{project_uid}-development",
+                            "frontend": f"{GITHUB_REPO_PREFIX}{project_uid}"
+                        }
+                    
+                    deploy_result = third_party_deployment_service.deploy_secrets_by_target(
+                        deployment_target=deployment_target,
+                        app_or_project_name=app_or_project_name,
+                        secrets=service_secrets
+                    )
+                    
+                    deployment_results.append({
+                        "service_name": service_info["service_name"],
+                        "deployment_target": deployment_target,
+                        "result": deploy_result
+                    })
+                    
+                    if deploy_result.get('success'):
+                        logger.info(f"✅ Successfully deployed {service_info['service_name']} to {deployment_target}")
+                    else:
+                        logger.warning(f"⚠️ Deployment failed for {service_info['service_name']}: {deploy_result.get('error')}")
+                        
+                except Exception as deploy_error:
+                    logger.error(f"❌ Deployment error for {service_info['service_name']}: {str(deploy_error)}")
+                    deployment_results.append({
+                        "service_name": service_info["service_name"],
+                        "deployment_target": deployment_target,
+                        "result": {"success": False, "error": str(deploy_error)}
+                    })
+        
+        response = ThirdPartyServicesResponse(
             project_uid=project_uid,
             services=[ThirdPartyDataResponse.from_orm(s) for s in stored_services],
             total_count=len(stored_services)
         )
+        
+        # Add deployment results to response metadata if any deployments were attempted
+        if deployment_results:
+            logger.info(f"📊 Deployment summary: {len([r for r in deployment_results if r['result'].get('success')])} successful, {len([r for r in deployment_results if not r['result'].get('success')])} failed")
+        
+        return response
         
     except HTTPException:
         raise
