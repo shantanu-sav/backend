@@ -167,6 +167,7 @@ class ThirdPartyDataResponse(BaseModel):
     service_name: str
     env_variables: Optional[Dict] = None
     deployment_target: Optional[str] = None
+    frontend_deployment_url: Optional[str] = None
     created_at: datetime
     updated_at: datetime
     
