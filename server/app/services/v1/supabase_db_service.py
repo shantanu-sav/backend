@@ -376,6 +376,200 @@ class SupabaseDBService:
         
         return connection_uris
     
+    def get_project_api_keys(self, project_ref: str) -> Dict[str, str]:
+        """
+        Get API keys for a project or branch
+        
+        Args:
+            project_ref (str): Project reference (can be main project ref or branch project_ref)
+            
+        Returns:
+            Dict containing publishable_key and secret_key (short format keys)
+            
+        Raises:
+            SupabaseAPIError: If fetching API keys fails
+        """
+        logger.info(f"Fetching API keys for project ref: {project_ref}")
+
+        # Try multiple possible endpoints to get API keys
+        try:
+            # Try the api-keys endpoint first
+            response_data = self._make_request('GET', f'projects/{project_ref}/api-keys')
+            print(f"API Keys response data: {response_data}")
+
+            # Extract keys from response
+            # Look for new format keys (publishable and secret) - these are shorter
+            publishable_key = None
+            secret_key = None
+
+            # Also keep legacy keys as fallback
+            anon_key = None
+            service_role_key = None
+
+            if isinstance(response_data, list):
+                # Keys are in a list format
+                for key_info in response_data:
+                    key_type = key_info.get('type')
+
+                    # Prioritize new publishable/secret keys
+                    if key_type == 'publishable':
+                        publishable_key = key_info.get('api_key')
+                    elif key_type == 'secret':
+                        secret_key = key_info.get('api_key')
+                    # Fallback to legacy keys
+                    elif key_info.get('name') == 'anon':
+                        anon_key = key_info.get('api_key')
+                    elif key_info.get('name') == 'service_role':
+                        service_role_key = key_info.get('api_key')
+            elif isinstance(response_data, dict):
+                publishable_key = response_data.get('publishable') or response_data.get('publishable_key')
+                secret_key = response_data.get('secret') or response_data.get('secret_key')
+                anon_key = response_data.get('anon') or response_data.get('anon_key')
+                service_role_key = response_data.get('service_role') or response_data.get('service_role_key')
+
+        except SupabaseAPIError as e:
+            logger.warning(f"api-keys endpoint failed: {e.message}, trying project details endpoint")
+
+            # Fallback: Try getting from project details
+            try:
+                project_data = self._make_request('GET', f'projects/{project_ref}')
+                publishable_key = project_data.get('publishable_key')
+                secret_key = project_data.get('secret_key')
+                anon_key = project_data.get('anon_key') or project_data.get('apiKeys', {}).get('anon')
+                service_role_key = project_data.get('service_role_key') or project_data.get('apiKeys', {}).get('service_role')
+            except SupabaseAPIError as e2:
+                logger.error(f"Failed to get API keys from both endpoints: {e2.message}")
+                raise SupabaseAPIError(f"Unable to retrieve API keys for {project_ref}")
+
+        api_keys = {
+            'publishable_key': publishable_key,
+            'secret_key': secret_key,
+            'anon_key': anon_key,
+            'service_role_key': service_role_key,
+            'project_ref': project_ref,
+            'api_url': f"https://{project_ref}.supabase.co",
+            'rest_url': f"https://{project_ref}.supabase.co/rest/v1/"
+        }
+
+        print(f"API keys retrieved for project ref: {project_ref}")
+        return api_keys
+
+    def get_api_keys_for_all_branches(self, project_id: str) -> Dict[str, Dict[str, str]]:
+        """
+        Get API keys for all branches in a project
+        
+        Args:
+            project_id (str): ID of the project
+            
+        Returns:
+            Dictionary mapping branch names to their API keys
+        """
+        branches = self.get_branches(project_id)
+        api_keys = {}
+
+        for branch in branches:
+            branch_name = branch['name']
+            branch_ref = branch.get('project_ref')
+
+            if branch_ref:
+                try:
+                    keys = self.get_project_api_keys(branch_ref)
+                    api_keys[branch_name] = keys
+                    print(f"Retrieved API keys for branch '{branch_name}'")
+                except SupabaseAPIError as e:
+                    print(f"Failed to get API keys for branch {branch_name}: {e.message}")
+                    api_keys[branch_name] = None
+            else:
+                print(f"Branch '{branch_name}' has no project_ref")
+                api_keys[branch_name] = None
+
+        return api_keys
+
+    def get_project_jwt_secret(self, project_ref: str) -> Optional[str]:
+        """
+        Get JWT secret for a project or branch
+        
+        Args:
+            project_ref (str): Project reference (can be main project ref or branch project_ref)
+            
+        Returns:
+            JWT secret string or None if not found
+        """
+        print(f"Fetching JWT secret for project ref: {project_ref}")
+
+        # Try multiple endpoints to get JWT secret
+        jwt_secret = None
+        
+        # Try 1: Get from project details endpoint
+        try:
+            project_data = self._make_request('GET', f'projects/{project_ref}')
+            print(f"Project details response data: {project_data}")
+            
+            if isinstance(project_data, dict):
+                jwt_secret = (
+                    project_data.get('jwt_secret') or 
+                    project_data.get('jwtSecret') or
+                    project_data.get('database', {}).get('jwt_secret')
+                )
+            
+            if jwt_secret:
+                print(f"✓ JWT secret retrieved from project details for: {project_ref}")
+                return jwt_secret
+        except SupabaseAPIError as e:
+            print(f"Project details endpoint failed: {e.message}")
+        
+        # Try 2: Get from api-keys endpoint (might include JWT secret)
+        try:
+            api_keys_data = self._make_request('GET', f'projects/{project_ref}/api-keys')
+            print(f"API Keys response data for JWT: {api_keys_data}")
+            
+            if isinstance(api_keys_data, dict):
+                jwt_secret = api_keys_data.get('jwt_secret') or api_keys_data.get('jwtSecret')
+            
+            if jwt_secret:
+                print(f"✓ JWT secret retrieved from api-keys for: {project_ref}")
+                return jwt_secret
+        except SupabaseAPIError as e:
+            print(f"API keys endpoint failed: {e.message}")
+        
+        # Try 3: Get from settings endpoint
+        try:
+            settings_data = self._make_request('GET', f'projects/{project_ref}/settings')
+            print(f"Settings response data for JWT: {settings_data}")
+            
+            if isinstance(settings_data, dict):
+                jwt_secret = settings_data.get('jwt_secret') or settings_data.get('jwtSecret')
+            
+            if jwt_secret:
+                print(f"✓ JWT secret retrieved from settings for: {project_ref}")
+                return jwt_secret
+        except SupabaseAPIError as e:
+            print(f"Settings endpoint failed: {e.message}")
+        
+        # Try 4: Get from secrets endpoint
+        try:
+            secrets_data = self._make_request('GET', f'projects/{project_ref}/secrets')
+            print(f"Secrets response data for JWT: {secrets_data}")
+            
+            if isinstance(secrets_data, dict):
+                jwt_secret = secrets_data.get('jwt_secret') or secrets_data.get('jwtSecret')
+            elif isinstance(secrets_data, list) and len(secrets_data) > 0:
+                # If it's a list, look for jwt_secret in the items
+                for secret_item in secrets_data:
+                    if isinstance(secret_item, dict):
+                        jwt_secret = secret_item.get('jwt_secret') or secret_item.get('jwtSecret')
+                        if jwt_secret:
+                            break
+            
+            if jwt_secret:
+                print(f"✓ JWT secret retrieved from secrets for: {project_ref}")
+                return jwt_secret
+        except SupabaseAPIError as e:
+            print(f"Secrets endpoint failed: {e.message}")
+        
+        print(f"⚠️ JWT secret not found for project ref: {project_ref} after trying all endpoints")
+        return None
+    
     def create_project_with_branches(self, project_name: str, db_password: str, region: str = "us-east-1") -> Dict[str, Any]:
         """
         Convenience method to create a project with both main and dev branches and test connectivity
@@ -451,6 +645,40 @@ class SupabaseDBService:
             logger.info("Fetching connection URIs with branch-specific passwords...")
             connection_uris = self.get_connection_uris_for_all_branches(project_id, main_branch_password=db_password)
             logger.info(f"Connection URIs: {connection_uris}")
+            
+            # Fetch API keys for both branches
+            logger.info("Fetching API keys for all branches...")
+            all_api_keys = self.get_api_keys_for_all_branches(project_id)
+            logger.info(f"API keys fetched for {len(all_api_keys)} branches")
+            print(f"API keys fetched for {len(all_api_keys)} branches")
+            
+            # Extract publishable keys for storage
+            api_keys_for_storage = {}
+            for branch_name, keys in all_api_keys.items():
+                if keys:
+                    api_keys_for_storage[branch_name] = keys.get('publishable_key') or keys.get('anon_key')
+                else:
+                    api_keys_for_storage[branch_name] = None
+            
+            # Fetch JWT secrets for both branches
+            logger.info("Fetching JWT secrets for all branches...")
+            jwt_secrets = {}
+            for branch in branches:
+                branch_name = branch['name']
+                branch_ref = branch.get('project_ref')
+                if branch_ref:
+                    try:
+                        jwt_secret = self.get_project_jwt_secret(branch_ref)
+                        jwt_secrets[branch_name] = jwt_secret
+                        if jwt_secret:
+                            print(f"✓ JWT secret fetched for branch '{branch_name}'")
+                        else:
+                            print(f"⚠️ JWT secret not available for branch '{branch_name}'")
+                    except Exception as e:
+                        logger.error(f"❌ Error fetching JWT secret for branch {branch_name}: {str(e)}")
+                        jwt_secrets[branch_name] = None
+                else:
+                    jwt_secrets[branch_name] = None
             
             # Test database connectivity for both branches
             connectivity_tests = {}
@@ -541,6 +769,8 @@ class SupabaseDBService:
                 'dev_branch': dev_branch_info,
                 'all_branches': branches,
                 'connection_uris': connection_uris,
+                'api_keys': api_keys_for_storage,
+                'jwt_secrets': jwt_secrets,
                 'connectivity_tests': connectivity_tests,
                 'database_setup_results': database_setup_results,
                 'rls_setup_results': rls_setup_results,

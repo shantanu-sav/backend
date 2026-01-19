@@ -229,6 +229,7 @@ class SupabaseProjectPoolService:
                     db_password=db_password,
                     region=region
                 )
+                print(f"result: {result}")
                 if result.get('success') and result.get('all_tests_passed'):
                     # Extract project_ref (project IDs) for both branches from all_branches
                     branches = result.get('all_branches', [])
@@ -247,19 +248,23 @@ class SupabaseProjectPoolService:
                         'development': dev_project_id
                     }
                     
-                    # TODO: Extract API keys and JWT secrets from Supabase API
-                    # For now, use placeholders - these should be fetched from Supabase
+                    # Extract API keys from result (already fetched by supabase service)
+                    api_keys_data = result.get('api_keys', {})
                     api_keys = {
-                        'main': 'PLACEHOLDER_MAIN_API_KEY',
-                        'development': 'PLACEHOLDER_DEV_API_KEY'
+                        'main': api_keys_data.get('main'),
+                        'development': api_keys_data.get('development')
                     }
                     
+                    # Extract JWT secrets from result (already fetched by supabase service)
+                    jwt_secrets_data = result.get('jwt_secrets', {})
                     jwt_secrets = {
-                        'main': 'PLACEHOLDER_MAIN_JWT_SECRET',
-                        'development': 'PLACEHOLDER_DEV_JWT_SECRET'
+                        'main': jwt_secrets_data.get('main'),
+                        'development': jwt_secrets_data.get('development')
                     }
                     
                     logger.info(f"Extracted project IDs - Main: {main_project_id}, Dev: {dev_project_id}")
+                    logger.info(f"API keys - Main: {'✓' if api_keys['main'] else '✗'}, Dev: {'✓' if api_keys['development'] else '✗'}")
+                    logger.info(f"JWT secrets - Main: {'✓' if jwt_secrets['main'] else '✗'}, Dev: {'✓' if jwt_secrets['development'] else '✗'}")
                     
                     # Add to pool
                     pool_entry = self.add_project_to_pool(
