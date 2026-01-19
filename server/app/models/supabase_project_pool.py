@@ -19,9 +19,18 @@ class SupabaseProjectPool(Base):
     # Primary key
     id = Column(Integer, primary_key=True, index=True)
     
-    # Supabase project identification
-    supabase_project_id = Column(String(255), unique=True, nullable=False, index=True)
+    # Supabase project identification (JSON)
+    # Format: {"development": "<dev_project_id>", "main": "<main_project_id>"}
+    supabase_project_id = Column(JSON, nullable=False)
     supabase_project_name = Column(String(255), nullable=False)
+    
+    # API Keys (JSON)
+    # Format: {"development": "<dev_api_key>", "main": "<main_api_key>"}
+    api_keys = Column(JSON, nullable=False)
+    
+    # JWT Secrets (JSON)
+    # Format: {"development": "<dev_jwt_secret>", "main": "<main_jwt_secret>"}
+    jwt_secrets = Column(JSON, nullable=False)
     
     # Connection configuration (JSON)
     # Format: {"development": "<dev_uri>", "main": "<main_uri>"}
@@ -52,6 +61,8 @@ class SupabaseProjectPool(Base):
             'id': self.id,
             'supabase_project_id': self.supabase_project_id,
             'supabase_project_name': self.supabase_project_name,
+            'api_keys': self.api_keys,
+            'jwt_secrets': self.jwt_secrets,
             'connection_config': self.connection_config,
             'project_uid': self.project_uid,
             'created_at': self.created_at.isoformat() if self.created_at else None,
