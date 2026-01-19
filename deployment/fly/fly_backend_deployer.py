@@ -482,7 +482,8 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
         app_name: str, 
         backend_path: str,
         environment: str = "production",
-        database_url: Optional[str] = None
+        database_url: Optional[str] = None,
+        third_party_secrets: Optional[Dict[str, str]] = None
     ) -> Dict[str, any]:
         """
         Deploy backend application to Fly.io.
@@ -492,6 +493,7 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
             backend_path: Path to backend directory
             environment: Environment (development/staging/production)
             database_url: Database connection URL to set as secret (optional)
+            third_party_secrets: Third-party integration secrets from Vault (optional)
             
         Returns:
             Dict with deployment status and info
@@ -553,6 +555,15 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
                 if not secrets_result['success']:
                     logger.warning(f"⚠️ Failed to set some secrets: {secrets_result.get('error')}")
             
+            # Post-deployment: Set third-party integration secrets
+            if third_party_secrets:
+                logger.info(f"🔐 Setting {len(third_party_secrets)} third-party integration secrets...")
+                tp_secrets_result = self.set_fly_secrets(app_name, third_party_secrets)
+                if tp_secrets_result['success']:
+                    logger.info(f"✅ Third-party secrets set successfully")
+                else:
+                    logger.warning(f"⚠️ Failed to set third-party secrets: {tp_secrets_result.get('error')}")
+            
             # Post-deployment: Run alembic upgrade
             logger.info(f"🔄 Running database migrations...")
             alembic_result = self.run_alembic_upgrade(app_name)
@@ -587,7 +598,8 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
         branch: str = "main",
         backend_folder: str = "backend",
         environment: str = "production",
-        database_url: Optional[str] = None
+        database_url: Optional[str] = None,
+        third_party_secrets: Optional[Dict[str, str]] = None
     ) -> Dict[str, any]:
         """
         Complete workflow: Clone GitHub repo and deploy backend to Fly.io.
@@ -599,6 +611,7 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
             backend_folder: Folder name containing backend code (default: "backend")
             environment: Environment (development/staging/production)
             database_url: Database connection URL to set as secret (optional)
+            third_party_secrets: Third-party integration secrets from Vault (optional)
             
         Returns:
             Dict with deployment status and info
@@ -628,7 +641,7 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
             logger.info(f"✅ Found backend folder: {backend_path}")
             
             # Deploy to Fly.io
-            deploy_result = self.deploy_to_fly(app_name, backend_path, environment, database_url)
+            deploy_result = self.deploy_to_fly(app_name, backend_path, environment, database_url, third_party_secrets)
             
             return deploy_result
             
