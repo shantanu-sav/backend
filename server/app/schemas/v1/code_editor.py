@@ -2,7 +2,7 @@
 Code Editor API schemas for file operations
 """
 from pydantic import BaseModel, Field
-from typing import Optional, List
+from typing import Optional, List, Dict
 
 
 class FileItem(BaseModel):
@@ -273,6 +273,7 @@ class FilesUpdateResponse(BaseModel):
     results: List[FileUpdateResult] = Field(..., description="Detailed results per file")
     commitSha: Optional[str] = Field(None, description="Git commit SHA if successful")
     message: str = Field(..., description="Summary message")
+    deploymentInfo: Optional[Dict] = Field(None, description="Auto-deployment information for backend/frontend")
 
 
 class ValidationIssue(BaseModel):

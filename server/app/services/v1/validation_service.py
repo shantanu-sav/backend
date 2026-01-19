@@ -6,6 +6,7 @@ import base64
 import requests
 import json
 import time
+import re
 from typing import Dict, Optional, List
 from pathlib import Path
 from datetime import datetime
@@ -72,6 +73,25 @@ class ValidationService:
             
             logger.info(f"🔍 Starting validation for {len(files)} files in {owner}/{repo_name}")
             
+            # Step 0: Validate user is not trying to modify protected files
+            protected_patterns = [
+                r'node_modules/',
+                r'\.git/',
+                r'\.env',
+                r'package-lock\.json',
+                r'yarn\.lock',
+                r'Dockerfile',
+                r'docker-compose',
+                r'\.github/',
+                r'\.vscode/',
+            ]
+            
+            for file_data in files:
+                file_name = file_data.get('name', '')
+                for pattern in protected_patterns:
+                    if re.search(pattern, file_name):
+                        return _error_response(f"Cannot modify protected file: {file_name}")
+            
             # Step 1: Get base branch SHA
             base_branch = "development"
             ref_response = requests.get(
@@ -126,7 +146,7 @@ class ValidationService:
             
             logger.info(f"🔒 Stripped {total_secrets_stripped} secrets from {len(all_repo_files)} repository context files")
             
-            # Validate all secrets were properly replaced
+            # Validate all secrets were properly replaced (only check for inline secrets, not protected paths)
             if total_secrets_stripped > 0:
                 for file_data in stripped_repo_files:
                     is_safe, violations = secret_stripper.validate_safe(file_data['value'])
@@ -265,7 +285,7 @@ class ValidationService:
         
         # Abort if secret stripping failed
         if total_secrets_stripped > 0:
-            # Validate all secrets were properly replaced
+            # Validate all secrets were properly replaced (only check for inline secrets, not protected paths)
             for file_data in stripped_files:
                 is_safe, violations = secret_stripper.validate_safe(file_data['value'])
                 if not is_safe:

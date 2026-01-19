@@ -96,12 +96,13 @@ class SecretStripper:
         
         return restored_content
     
-    def validate_safe(self, content: str) -> Tuple[bool, List[str]]:
+    def validate_safe(self, content: str, file_path: str = "") -> Tuple[bool, List[str]]:
         """
         Validate that content is safe (no inline secrets, protected paths)
         
         Args:
             content: Content to validate
+            file_path: Path of the file being validated (optional, for protected path checks)
             
         Returns:
             Tuple of (is_safe, list_of_violations)
@@ -124,22 +125,23 @@ class SecretStripper:
                 
                 violations.append(f"Found inline secret: {secret_type}")
         
-        # Check for protected paths
-        protected_patterns = [
-            r'node_modules/',
-            r'\.git/',
-            r'\.env',
-            r'package-lock\.json',
-            r'yarn\.lock',
-            r'Dockerfile',
-            r'docker-compose',
-            r'\.github/',
-            r'\.vscode/',
-        ]
-        
-        for pattern in protected_patterns:
-            if re.search(pattern, content):
-                violations.append(f"Attempting to modify protected path: {pattern}")
+        # Check for protected paths only if file_path is provided
+        if file_path:
+            protected_patterns = [
+                r'node_modules/',
+                r'\.git/',
+                r'\.env',
+                r'package-lock\.json',
+                r'yarn\.lock',
+                r'Dockerfile',
+                r'docker-compose',
+                r'\.github/',
+                r'\.vscode/',
+            ]
+            
+            for pattern in protected_patterns:
+                if re.search(pattern, file_path):
+                    violations.append(f"Attempting to modify protected path: {pattern}")
         
         is_safe = len(violations) == 0
         return is_safe, violations
