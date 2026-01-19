@@ -14,6 +14,8 @@ from app.services.v1.user_service import UserService
 from app.core.config import settings
 from app.core.constants import STATIC_FILES_PATH
 from app.models.deployment import Deployment, DeploymentType, DeploymentStatus
+from app.models.supabase_project_pool import SupabaseProjectPool
+from app.models.third_party_data import ThirdPartyData
 import logging
 from app.core.constants import GITHUB_REPO_PREFIX
 from pydantic import BaseModel
@@ -23,7 +25,9 @@ import asyncio
 
 # Use existing deployer and GitHub service
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
+from deployment.fly.fly_backend_deployer import FlyBackendDeployer
 from app.services.v1.github_service import github_service
+from app.services.v1.third_party_vault_service import third_party_vault_service
 
 from app.core.constants import DEPLOYMENT_TYPE_SAV, DEPLOYMENT_TYPE_EXTERNAL, DEPLOYMENT_TYPE_CASE
 
@@ -32,12 +36,18 @@ router = APIRouter(prefix="/deploy", tags=["Deploy"])
 
 # Request schema for publish endpoint
 
-# Initialize deployer once
+# Initialize deployers once
 try:
     vercel_deployer = VercelDeployer(token=settings.vercel_token, team_id=settings.vercel_team_id)
 except Exception as e:
     print(f"Warning: Could not initialize Vercel deployer: {e}")
     vercel_deployer = None
+
+try:
+    fly_deployer = FlyBackendDeployer()
+except Exception as e:
+    print(f"Warning: Could not initialize Fly deployer: {e}")
+    fly_deployer = None
 
 
 @router.post("/projects/{project_uid}/publish")
@@ -106,9 +116,224 @@ async def publish_to_production(
         
         logger.info(f"✅ GitHub API merge successful for project {project_uid}")
         
+        # Step 3: Deploy backend to Fly.io production from GitHub
+        backend_url = None
+        if fly_deployer:
+            try:
+                logger.info(f"🚀 Deploying backend to Fly.io production from GitHub for project {project_uid}")
+                
+                # Get GitHub repository URL from deployment record
+                dev_deployment = db.query(Deployment).filter(
+                    Deployment.project_id == project.id,
+                    Deployment.deployment_type == DeploymentType.DEVELOPMENT
+                ).first()
+                
+                if not dev_deployment or not dev_deployment.github_repo_url:
+                    logger.error(f"No GitHub repository URL found for project {project_uid}")
+                    raise HTTPException(status_code=404, detail="GitHub repository URL not found in deployment record")
+                
+                github_repo_url = dev_deployment.github_repo_url
+                logger.info(f"Using GitHub repository URL from deployment: {github_repo_url}")
+                fly_app_name = f"backend-{project_uid}-production"
+                
+                # Get main branch database URL from Supabase pool
+                supabase_project = db.query(SupabaseProjectPool).filter(
+                    SupabaseProjectPool.project_uid == project_uid
+                ).first()
+                
+                main_db_url = None
+                if supabase_project and supabase_project.connection_config:
+                    main_db_url = supabase_project.connection_config.get("main")
+                    logger.info(f"Using main branch database URL from Supabase pool for production")
+                else:
+                    logger.warning(f"No Supabase project found for {project_uid}, production deployment may fail without database")
+                
+                # Step 3.5: Fetch third-party secrets from database and Vault
+                third_party_secrets = {}
+                try:
+                    logger.info(f"🔐 Fetching third-party integration secrets for project {project_uid}")
+                    
+                    # Query third-party data records for this project
+                    third_party_records = db.query(ThirdPartyData).filter(
+                        ThirdPartyData.project_uid == project_uid,
+                        ThirdPartyData.deployment_target.in_(['backend'])
+                    ).all()
+                    
+                    if third_party_records:
+                        logger.info(f"Found {len(third_party_records)} third-party integration(s) for backend")
+                        
+                        # Collect all required secret keys from third_party_records
+                        required_keys = set()
+                        for record in third_party_records:
+                            if record.env_variables and isinstance(record.env_variables, dict):
+                                # Extract keys from env_variable_keys array
+                                keys = record.env_variables.get('env_variable_keys', [])
+                                if isinstance(keys, list):
+                                    required_keys.update(keys)
+                                    logger.info(f"Service '{record.service_name}' requires keys: {keys}")
+                                else:
+                                    logger.warning(f"⚠️ Invalid env_variable_keys format for service '{record.service_name}'")
+                        
+                        if required_keys:
+                            logger.info(f"Total required keys from third-party integrations: {list(required_keys)}")
+                            
+                            # Retrieve secrets from Vault for this project
+                            vault_secrets = third_party_vault_service.retrieve_secrets(project_uid=project_uid)
+                            
+                            if vault_secrets:
+                                logger.info(f"Retrieved {len(vault_secrets)} total secrets from Vault")
+                                
+                                # Filter: only include keys that are in required_keys
+                                filtered_secrets = {}
+                                for key in required_keys:
+                                    if key in vault_secrets:
+                                        filtered_secrets[key] = vault_secrets[key]
+                                        logger.info(f"✅ Matched secret key: {key}")
+                                    else:
+                                        logger.warning(f"⚠️ Required key '{key}' not found in Vault for project {project_uid}")
+                                
+                                if filtered_secrets:
+                                    third_party_secrets.update(filtered_secrets)
+                                    logger.info(f"✅ Using {len(filtered_secrets)} matched secrets from Vault")
+                                else:
+                                    logger.warning(f"⚠️ No matching secrets found in Vault for required keys")
+                            else:
+                                logger.warning(f"⚠️ No secrets found in Vault for project {project_uid}")
+                                for key in required_keys:
+                                    logger.warning(f"⚠️ Missing required key in Vault: {key}")
+                        else:
+                            logger.warning(f"⚠️ No environment variables defined in third-party records")
+                    else:
+                        logger.info(f"No third-party integrations configured for backend deployment")
+                        
+                except Exception as tp_error:
+                    logger.error(f"❌ Error fetching third-party secrets: {str(tp_error)}")
+                    # Don't fail deployment, continue without third-party secrets
+                    logger.warning(f"⚠️ Continuing deployment without third-party secrets")
+                
+                # Deploy from GitHub main branch (already merged)
+                fly_result = fly_deployer.deploy_from_github(
+                    github_url=github_repo_url,
+                    app_name=fly_app_name,
+                    branch="main",  # Deploy from main branch after merge
+                    backend_folder="backend",
+                    environment="production",
+                    database_url=main_db_url,
+                    third_party_secrets=third_party_secrets  # Pass third-party secrets to deployer
+                )
+                
+                if fly_result.get('success'):
+                    backend_url = fly_result.get('app_url')
+                    logger.info(f"✅ Backend deployed to Fly.io: {backend_url}")
+                    
+                    # Update project with production backend URL
+                    if hasattr(project, 'backend_production_url'):
+                        project.backend_production_url = backend_url
+                        db.commit()
+                else:
+                    logger.error(f"❌ Fly.io deployment failed: {fly_result.get('error')}")
+                    # Don't fail the whole publish, continue with frontend
+                    
+            except Exception as fly_error:
+                logger.error(f"❌ Error deploying backend to Fly.io: {str(fly_error)}")
+                # Don't fail the whole publish, continue with frontend
+        
+        # Step 4: Set production environment variable in Vercel
         vercel_project_name = f"{GITHUB_REPO_PREFIX}{project_uid}"
         
-        # step 3: Get the latest production deployment info from Vercel with retry logic
+        if backend_url and vercel_deployer:
+            try:
+                logger.info(f"🔧 Setting VITE_API_URL={backend_url} for production in Vercel")
+                vercel_deployer.upsert_environment_variable(
+                    project_name=vercel_project_name,
+                    key="VITE_API_URL",
+                    value=backend_url,
+                    target=["production"]  # Only for production
+                )
+                logger.info(f"✅ Production environment variable set in Vercel")
+                
+            except Exception as env_error:
+                logger.error(f"❌ Failed to set Vercel environment variable: {str(env_error)}")
+                # Don't fail the whole publish
+        
+        # Step 4.5: Set third-party secrets for frontend in Vercel
+        if vercel_deployer:
+            try:
+                logger.info(f"🔐 Fetching third-party integration secrets for frontend deployment")
+                
+                # Query third-party data records for frontend
+                frontend_third_party_records = db.query(ThirdPartyData).filter(
+                    ThirdPartyData.project_uid == project_uid,
+                    ThirdPartyData.deployment_target.in_(['frontend'])
+                ).all()
+                
+                if frontend_third_party_records:
+                    logger.info(f"Found {len(frontend_third_party_records)} third-party integration(s) for frontend")
+                    
+                    # Collect all required secret keys from third_party_records
+                    frontend_required_keys = set()
+                    for record in frontend_third_party_records:
+                        if record.env_variables and isinstance(record.env_variables, dict):
+                            # Extract keys from env_variable_keys array
+                            keys = record.env_variables.get('env_variable_keys', [])
+                            if isinstance(keys, list):
+                                frontend_required_keys.update(keys)
+                                logger.info(f"Frontend service '{record.service_name}' requires keys: {keys}")
+                            else:
+                                logger.warning(f"⚠️ Invalid env_variable_keys format for frontend service '{record.service_name}'")
+                    
+                    if frontend_required_keys:
+                        logger.info(f"Total required frontend keys from third-party integrations: {list(frontend_required_keys)}")
+                        
+                        # Retrieve secrets from Vault for this project
+                        frontend_vault_secrets = third_party_vault_service.retrieve_secrets(project_uid=project_uid)
+                        
+                        if frontend_vault_secrets:
+                            logger.info(f"Retrieved {len(frontend_vault_secrets)} total secrets from Vault for frontend")
+                            
+                            # Filter: only include keys that are in required_keys
+                            filtered_frontend_secrets = {}
+                            for key in frontend_required_keys:
+                                if key in frontend_vault_secrets:
+                                    filtered_frontend_secrets[key] = frontend_vault_secrets[key]
+                                    logger.info(f"✅ Matched frontend secret key: {key}")
+                                else:
+                                    logger.warning(f"⚠️ Required frontend key '{key}' not found in Vault for project {project_uid}")
+                            
+                            if filtered_frontend_secrets:
+                                logger.info(f"🔧 Setting {len(filtered_frontend_secrets)} third-party secrets in Vercel for production")
+                                
+                                # Set each secret as Vercel environment variable
+                                for secret_key, secret_value in filtered_frontend_secrets.items():
+                                    try:
+                                        vercel_deployer.upsert_environment_variable(
+                                            project_name=vercel_project_name,
+                                            key=secret_key,
+                                            value=secret_value,
+                                            target=["production"]
+                                        )
+                                        logger.info(f"✅ Set frontend secret: {secret_key}")
+                                    except Exception as secret_error:
+                                        logger.error(f"❌ Failed to set frontend secret {secret_key}: {str(secret_error)}")
+                                
+                                logger.info(f"✅ Frontend third-party secrets configured in Vercel")
+                            else:
+                                logger.warning(f"⚠️ No matching frontend secrets found in Vault for required keys")
+                        else:
+                            logger.warning(f"⚠️ No secrets found in Vault for frontend deployment")
+                            for key in frontend_required_keys:
+                                logger.warning(f"⚠️ Missing required frontend key in Vault: {key}")
+                    else:
+                        logger.warning(f"⚠️ No environment variables defined in frontend third-party records")
+                else:
+                    logger.info(f"No third-party integrations configured for frontend deployment")
+                    
+            except Exception as frontend_tp_error:
+                logger.error(f"❌ Error fetching frontend third-party secrets: {str(frontend_tp_error)}")
+                # Don't fail deployment, continue without frontend third-party secrets
+                logger.warning(f"⚠️ Continuing deployment without frontend third-party secrets")
+        
+        # Step 5: Get the latest production deployment info from Vercel with retry logic
         max_retries = 30
         retry_delay = 2  # seconds
         deployment_info = None
@@ -116,14 +341,12 @@ async def publish_to_production(
         deployment_status = None
         deployment_id = None
         
-        logger.info(f"⏳ Waiting 5 seconds before starting deployment polling...")
-        await asyncio.sleep(5)
-        
         logger.info(f"⏳ Polling Vercel for deployment to reach READY state (max {max_retries} retries)...")
         
         for attempt in range(1, max_retries + 1):
             try:
                 deployment_info = vercel_deployer.get_latest_production_deployment(vercel_project_name)
+                print(f"vercel deployment info: {deployment_info}")
                 
                 if not deployment_info.get("success"):
                     logger.warning(f"Attempt {attempt}/{max_retries}: No production deployment found - {deployment_info.get('error')}")
@@ -187,6 +410,77 @@ async def publish_to_production(
                 status_code=500,
                 detail="Failed to retrieve deployment information from Vercel"
             )
+        
+        # Log the current deployment status before redeployment check
+        logger.info(f"📊 Current deployment status before redeployment: status={deployment_status}, id={deployment_id}")
+        
+        # Step 5.5: Trigger redeployment to apply environment variable changes
+        redeploy_result = None
+        if deployment_status == "READY" and deployment_id:
+            try:
+                logger.info(f"🔄 Triggering redeployment to apply environment variable changes for deployment {deployment_id}")
+                redeploy_result = vercel_deployer.redeploy_deployment(
+                    deployment_id=deployment_id,
+                    project_name=vercel_project_name,
+                    target="production"
+                )
+                print(f"redeploy result: {redeploy_result}")
+                
+                if redeploy_result.get("success"):
+                    new_deployment_id = redeploy_result.get("id")
+                    logger.info(f"✅ Redeployment triggered successfully. New deployment ID: {new_deployment_id}")
+                    
+                    # Poll the new deployment until it's READY
+                    logger.info(f"⏳ Polling new deployment {new_deployment_id} for READY state...")
+                    for attempt in range(1, max_retries + 1):
+                        try:
+                            new_deployment_info = vercel_deployer.get_deployment_status(new_deployment_id)
+                            logger.info(f"new deployment info: {new_deployment_info}")
+                            new_status = new_deployment_info.get("status")  # get_deployment_status returns "status" key
+                            
+                            logger.info(f"Attempt {attempt}/{max_retries}: New deployment status={new_status}")
+                            
+                            if new_status == "READY":
+                                logger.info(f"✅ New deployment reached READY state")
+                                # Update all deployment variables with new deployment info
+                                deployment_url = new_deployment_info.get("url")
+                                deployment_status = new_status
+                                deployment_id = new_deployment_id
+                                break
+                            
+                            if new_status in ["BUILDING", "QUEUED", "INITIALIZING"]:
+                                if attempt < max_retries:
+                                    await asyncio.sleep(retry_delay)
+                                    continue
+                                else:
+                                    logger.warning(f"Max retries reached, new deployment still in {new_status} state")
+                                    break
+                            
+                            if new_status in ["ERROR", "CANCELED"]:
+                                logger.error(f"New deployment failed with status: {new_status}")
+                                break
+                            
+                        except Exception as poll_error:
+                            logger.warning(f"Attempt {attempt}/{max_retries}: Error polling new deployment - {str(poll_error)}")
+                            if attempt < max_retries:
+                                await asyncio.sleep(retry_delay)
+                                continue
+                            else:
+                                logger.error(f"Failed to poll new deployment after {max_retries} attempts")
+                                break
+                else:
+                    logger.warning(f"Redeployment failed: {redeploy_result.get('error')}")
+                    
+            except Exception as redeploy_error:
+                logger.error(f"❌ Error triggering redeployment: {str(redeploy_error)}")
+                # Don't fail the whole publish, continue with existing deployment
+        else:
+            if deployment_status != "READY":
+                logger.warning(f"⚠️ Skipping redeployment: deployment status is '{deployment_status}' (expected 'READY')")
+            elif not deployment_id:
+                logger.warning(f"⚠️ Skipping redeployment: no deployment_id available")
+            else:
+                logger.warning(f"⚠️ Skipping redeployment: unknown reason (status={deployment_status}, id={deployment_id})")
         
         # Ensure https:// prefix
         if deployment_url and not deployment_url.startswith("http"):

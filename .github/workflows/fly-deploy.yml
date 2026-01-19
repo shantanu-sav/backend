@@ -77,7 +77,9 @@ jobs:
           REDIS_HOST="${{ secrets.STAGING_REDIS_HOST || secrets.REDIS_HOST }}" \
           REDIS_URL="${{ secrets.STAGING_REDIS_URL || secrets.REDIS_URL }}" \
           SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
-          SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}"
+          SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}" \
+          SUPABASE_API_KEY="${{ secrets.SUPABASE_API_KEY || secrets.SUPABASE_API_KEY }}" \
+          SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID || secrets.SUPABASE_ORG_ID }}"
 
         echo "✅ Staging secrets set!"
         echo "🚀 Deploying to staging..."
@@ -150,8 +152,8 @@ jobs:
               SECRET_KEY="${{ secrets.SECRET_KEY || secrets.SECRET_KEY }}" \
               ADMIN_USERNAME="${{ secrets.ADMIN_USERNAME || secrets.ADMIN_USERNAME }}" \
               ADMIN_PASSWORD="${{ secrets.ADMIN_PASSWORD || secrets.ADMIN_PASSWORD }}" \
-              OPENAI_API_KEY="${{ secrets.OPENAI_API_KEY || secrets.OPENAI_API_KEY }}" \
-              ANTHROPIC_API_KEY="${{ secrets.ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
+              OPENAI_API_KEY="${{ secrets.DEV_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}" \
+              ANTHROPIC_API_KEY="${{ secrets.DEV_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
               GOOGLE_API_KEY="${{ secrets.GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}" \
               FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" \
               DATABASE_URL="${{ secrets.DEV_DATABASE_URL || secrets.DEV_DATABASE_URL }}"\
@@ -168,7 +170,9 @@ jobs:
               REDIS_HOST="${{ secrets.DEV_REDIS_HOST || secrets.REDIS_HOST }}" \
               REDIS_URL="${{ secrets.DEV_REDIS_URL || secrets.REDIS_URL }}" \
               SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
-              SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}"
+              SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}" \
+              SUPABASE_API_KEY="${{ secrets.SUPABASE_API_KEY || secrets.SUPABASE_API_KEY }}" \
+              SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID || secrets.SUPABASE_ORG_ID }}"
             echo "✅ Develop secrets set!"
           else
             echo "✅ Secrets already configured, skipping setup"
@@ -263,7 +267,9 @@ jobs:
           REDIS_HOST="${{ secrets.PROD_REDIS_HOST || secrets.REDIS_HOST }}" \
           REDIS_URL="${{ secrets.PROD_REDIS_URL || secrets.REDIS_URL }}" \
           SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
-          SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}"
+          SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}" \
+          SUPABASE_API_KEY="${{ secrets.SUPABASE_API_KEY || secrets.SUPABASE_API_KEY }}" \
+          SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID || secrets.SUPABASE_ORG_ID }}"
 
         echo "✅ Production secrets set!"
         echo "🚀 Deploying to production..."

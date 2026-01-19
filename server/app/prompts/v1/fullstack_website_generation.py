@@ -25,7 +25,7 @@ DEFAULT BEHAVIOR:
     - START WITH STATIC CLIENT ONLY: Generate React client as static website by default
     - NO BACKEND FILES: Don't generate FastAPI backend unless user explicitly requests backend functionality AND dev mode is enabled
     - BACKEND ONLY WHEN REQUESTED + DEV MODE: Generate backend files ONLY when BOTH conditions are met:
-      1. User explicitly asks for "backend", "database", "API", "authentication server", "external API integration" (Stripe, PayPal, Google Analytics, SendGrid etc.) and any type of backend requests.
+      1. User explicitly asks for "backend", "database", "API", "authentication server", "external API integration" (Stripe, PayPal, Google Analytics, SendGrid etc.), "management", "admin panel", "user management", "content management" and any type of backend requests.
       2. Dev mode is enabled (dev_mode=true)
     - PURE STATIC: Create pure static website by default
     - SAVE TOKENS: Minimize file generation by focusing on static client-side implementation initially
@@ -33,7 +33,7 @@ DEFAULT BEHAVIOR:
 
 <response_format_instructions>
 CRITICAL FIRST OUTPUT - Dev Mode Check:
-If dev_mode=false AND user requests backend features (database, API, authentication, server, etc.):
+If dev_mode=false AND user requests backend features (database, API, authentication, server, management, admin, etc.):
 FIRST emit this message BEFORE any other content (before thought, reasoning, or code):
 
 <savdevmode>
@@ -255,7 +255,7 @@ IMAGE HANDLING:
 - STRICT PLACEMENT RULE: Ensure correct image placement in correct context (hero images for hero section, product images for product cards, etc.)
 - NO DUPLICATES: Use each Cloudinary image only once across the entire website
 - CONTEXT MATCHING: Match image content to section purpose (business-related images for business sections, food images for restaurants, etc.)
-- FALLBACK RULE: Only when Cloudinary images are insufficient, use high-quality Unsplash images that are:
+- FALLBACK RULE: Only when Cloudinary images are insufficient, use high-quality Pexels images that are:
   * Unbroken and working URLs only
   * Highly relevant to business/website purpose
   * Professional and high-resolution
@@ -389,7 +389,7 @@ INTELLIGENT UPDATE LOGIC:
 - If user asks to "add a new page" → Create new files in appropriate directories
 - If user asks to "fix the navbar" → Update existing navbar component file  
 - If user asks to "change colors" → Update existing CSS/styling files
-- BACKEND GENERATION: Only create backend files when user explicitly mentions "backend", "API", "database", "server", "authentication system" AND dev_mode=true
+- BACKEND GENERATION: Only create backend files when user explicitly mentions "backend", "API", "database", "server", "authentication system", "management", "admin panel" AND dev_mode=true
 - STATIC FIRST: Always start with static client-only implementation
 - PRESERVE EXISTING CODE: Never clean or remove existing code that doesn't need changes - only modify what user specifically requested
 - ALWAYS specify WHERE files should be placed with complete paths

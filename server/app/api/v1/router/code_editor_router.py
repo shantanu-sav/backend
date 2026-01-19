@@ -22,6 +22,11 @@ from app.services.v1.code_editor_service import CodeEditorService
 from app.services.v1.validation_service import ValidationService
 from app.services.v1.project_service import ProjectService
 from app.services.v1.user_service import UserService
+from app.models.deployment import Deployment
+from app.core.constants import GITHUB_REPO_PREFIX, GITHUB_USERNAME
+from app.core.config import settings
+from deployment.vcl.robust_vercel_deployer import VercelDeployer
+from deployment.fly.fly_backend_deployer import FlyBackendDeployer
 
 logger = logging.getLogger(__name__)
 
@@ -213,6 +218,121 @@ async def update_project_files(
                 status_code=400,
                 detail=result.get("message", "Failed to update files")
             )
+        
+        # Auto-deploy based on changed files
+        deployment_info = {}
+        try:
+            changed_files = [f["name"] for f in files_data]
+            logger.info(f"📝 Files changed: {changed_files}")
+            
+            # Determine deployment targets
+            has_backend_changes = any(f.startswith("backend/") for f in changed_files)
+            has_frontend_changes = any(not f.startswith("backend/") for f in changed_files)
+            
+            logger.info(f"🎯 Deployment targets - Backend: {has_backend_changes}, Frontend: {has_frontend_changes}")
+            
+            # Get deployment record for GitHub URL
+            deployment = db.query(Deployment).filter(
+                Deployment.project_id == project.id,
+                Deployment.deployment_type == "DEVELOPMENT"
+            ).first()
+            
+            github_repo_url = deployment.github_repo_url if deployment else None
+            
+            # Deploy backend if backend files changed
+            if has_backend_changes and github_repo_url:
+                try:
+                    logger.info(f"🚀 Deploying backend for {project_uid} from GitHub")
+                    backend_app_name = f"backend-{project_uid}-development"
+                    
+                    fly_deployer = FlyBackendDeployer(
+                        fly_api_token=settings.fly_api_token,
+                        github_token=settings.repo_token
+                    )
+                    
+                    # Deploy from GitHub repository
+                    backend_result = fly_deployer.deploy_from_github(
+                        github_url=github_repo_url,
+                        app_name=backend_app_name,
+                        branch="development",
+                        backend_folder="backend",
+                        environment="development"
+                    )
+                    
+                    deployment_info["backend"] = {
+                        "success": backend_result.get("success", False),
+                        "app_url": backend_result.get("app_url"),
+                        "message": backend_result.get("message", "Backend deployment triggered")
+                    }
+                    
+                    if backend_result.get("success"):
+                        logger.info(f"✅ Backend deployed: {backend_result.get('app_url')}")
+                    else:
+                        logger.error(f"❌ Backend deployment failed: {backend_result.get('error')}")
+                        
+                except Exception as backend_error:
+                    logger.error(f"❌ Backend deployment failed: {str(backend_error)}")
+                    deployment_info["backend"] = {
+                        "success": False,
+                        "error": str(backend_error)
+                    }
+            elif has_backend_changes and not github_repo_url:
+                logger.warning(f"⚠️ Backend changes detected but no GitHub URL found")
+                deployment_info["backend"] = {
+                    "success": False,
+                    "error": "GitHub repository URL not found in deployment record"
+                }
+            
+            # Deploy frontend if non-backend files changed
+            if has_frontend_changes:
+                try:
+                    logger.info(f"🚀 Deploying frontend for {project_uid}")
+                    project_name = f"{GITHUB_REPO_PREFIX}{project_uid}"
+                    
+                    vercel_deployer = VercelDeployer(
+                        token=settings.vercel_token,
+                        team_id=settings.vercel_team_id
+                    )
+                    
+                    # Create deployment from development branch
+                    deployment = vercel_deployer.create_deployment(
+                        project_name=project_name,
+                        branch="development",
+                        target=None  # Preview deployment
+                    )
+                    
+                    deployment_id = deployment.get("id")
+                    deployment_url = deployment.get("url")
+                    
+                    if deployment_id:
+                        # Wait for deployment to complete
+                        final_status = vercel_deployer.wait_for_deployment(deployment_id)
+                        
+                        deployment_info["frontend"] = {
+                            "success": final_status.get("status") == "READY",
+                            "deployment_url": final_status.get("url"),
+                            "deployment_id": deployment_id,
+                            "status": final_status.get("status")
+                        }
+                        logger.info(f"✅ Frontend deployed: {final_status.get('url')}")
+                    else:
+                        deployment_info["frontend"] = {
+                            "success": False,
+                            "error": "No deployment ID returned"
+                        }
+                except Exception as frontend_error:
+                    logger.error(f"❌ Frontend deployment failed: {str(frontend_error)}")
+                    deployment_info["frontend"] = {
+                        "success": False,
+                        "error": str(frontend_error)
+                    }
+        except Exception as deploy_error:
+            logger.error(f"❌ Deployment error: {str(deploy_error)}")
+            deployment_info["error"] = str(deploy_error)
+        
+        # Add deployment info to response
+        if deployment_info:
+            result["deploymentInfo"] = deployment_info
         
         return result
         
