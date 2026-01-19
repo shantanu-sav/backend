@@ -30,37 +30,34 @@ class SupabaseProjectPoolService:
         """
         self.supabase_service = supabase_db_service
     
-    def add_project_to_pool(self, db: Session, supabase_project_id: str, 
-                           supabase_project_name: str, connection_config: Dict[str, str]) -> SupabaseProjectPool:
+    def add_project_to_pool(self, db: Session, supabase_project_id: Dict[str, str], 
+                           supabase_project_name: str, connection_config: Dict[str, str],
+                           api_keys: Dict[str, str], jwt_secrets: Dict[str, str]) -> SupabaseProjectPool:
         """
         Add a Supabase project to the pool
         
         Args:
             db (Session): Database session
-            supabase_project_id (str): Unique Supabase project identifier
+            supabase_project_id (dict): Supabase project identifiers for both branches
+                                       Format: {"development": "<dev_id>", "main": "<main_id>"}
             supabase_project_name (str): Human-readable project name
             connection_config (dict): Connection URIs for development and main branches
                                      Format: {"development": "<uri>", "main": "<uri>"}
+            api_keys (dict): API keys for development and main branches
+                            Format: {"development": "<dev_key>", "main": "<main_key>"}
+            jwt_secrets (dict): JWT secrets for development and main branches
+                               Format: {"development": "<dev_secret>", "main": "<main_secret>"}
         
         Returns:
             SupabaseProjectPool: The created pool entry
-            
-        Raises:
-            ValueError: If project already exists in pool
         """
-        # Check if project already exists
-        existing = db.query(SupabaseProjectPool).filter(
-            SupabaseProjectPool.supabase_project_id == supabase_project_id
-        ).first()
-        
-        if existing:
-            raise ValueError(f"Project {supabase_project_id} already exists in pool")
-        
         # Create new pool entry
         pool_entry = SupabaseProjectPool(
             supabase_project_id=supabase_project_id,
             supabase_project_name=supabase_project_name,
             connection_config=connection_config,
+            api_keys=api_keys,
+            jwt_secrets=jwt_secrets,
             project_uid=None  # Not allocated yet
         )
         
@@ -68,7 +65,7 @@ class SupabaseProjectPoolService:
         db.commit()
         db.refresh(pool_entry)
         
-        logger.info(f"Added Supabase project {supabase_project_id} to pool")
+        logger.info(f"Added Supabase project to pool: main={supabase_project_id.get('main')}, dev={supabase_project_id.get('development')}")
         return pool_entry
     
     def get_unallocated_project(self, db: Session) -> Optional[SupabaseProjectPool]:
@@ -232,14 +229,46 @@ class SupabaseProjectPoolService:
                     db_password=db_password,
                     region=region
                 )
-                
                 if result.get('success') and result.get('all_tests_passed'):
+                    # Extract project_ref (project IDs) for both branches from all_branches
+                    branches = result.get('all_branches', [])
+                    main_project_id = None
+                    dev_project_id = None
+                    
+                    for branch in branches:
+                        if branch.get('name') == 'main':
+                            main_project_id = branch.get('project_ref')
+                        elif branch.get('name') == 'development':
+                            dev_project_id = branch.get('project_ref')
+                    
+                    # Create project ID JSON structure
+                    project_ids = {
+                        'main': main_project_id,
+                        'development': dev_project_id
+                    }
+                    
+                    # TODO: Extract API keys and JWT secrets from Supabase API
+                    # For now, use placeholders - these should be fetched from Supabase
+                    api_keys = {
+                        'main': 'PLACEHOLDER_MAIN_API_KEY',
+                        'development': 'PLACEHOLDER_DEV_API_KEY'
+                    }
+                    
+                    jwt_secrets = {
+                        'main': 'PLACEHOLDER_MAIN_JWT_SECRET',
+                        'development': 'PLACEHOLDER_DEV_JWT_SECRET'
+                    }
+                    
+                    logger.info(f"Extracted project IDs - Main: {main_project_id}, Dev: {dev_project_id}")
+                    
                     # Add to pool
                     pool_entry = self.add_project_to_pool(
                         db=db,
-                        supabase_project_id=result['project']['project_id'],
+                        supabase_project_id=project_ids,
                         supabase_project_name=project_name,
-                        connection_config=result['connection_uris']
+                        connection_config=result['connection_uris'],
+                        api_keys=api_keys,
+                        jwt_secrets=jwt_secrets
                     )
                     
                     results['successful'] += 1
