@@ -190,10 +190,10 @@ async def store_third_party_secrets(
                         app_or_project_name=app_or_project_name,
                         secrets=service_secrets
                     )
-                    
                     deployment_results.append({
                         "service_name": service_info["service_name"],
                         "deployment_target": deployment_target,
+                        "frontend_deployment_url": deploy_result.get("deployment_url"),
                         "result": deploy_result
                     })
                     
@@ -210,10 +210,26 @@ async def store_third_party_secrets(
                         "result": {"success": False, "error": str(deploy_error)}
                     })
         
+        # Build response services with deployment URLs
+        response_services = []
+        for stored_service in stored_services:
+            service_data = ThirdPartyDataResponse.from_orm(stored_service)
+            
+            # Find matching deployment result to add frontend URL
+            for deploy_result in deployment_results:
+                if deploy_result["service_name"] == stored_service.service_name:
+                    # Add frontend deployment URL if available
+                    deployment_url = deploy_result.get("frontend_deployment_url")
+                    if deployment_url:
+                        service_data.frontend_deployment_url = deployment_url
+                    break
+            
+            response_services.append(service_data)
+        
         response = ThirdPartyServicesResponse(
             project_uid=project_uid,
-            services=[ThirdPartyDataResponse.from_orm(s) for s in stored_services],
-            total_count=len(stored_services)
+            services=response_services,
+            total_count=len(response_services)
         )
         
         # Add deployment results to response metadata if any deployments were attempted
