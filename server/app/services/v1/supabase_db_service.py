@@ -455,6 +455,7 @@ class SupabaseDBService:
             # Test database connectivity for both branches
             connectivity_tests = {}
             database_setup_results = {}
+            rls_setup_results = {}
             
             # Test MAIN (PROD) database connectivity
             if connection_uris.get('main'):
@@ -474,6 +475,16 @@ class SupabaseDBService:
                         logger.info("✅ MAIN (PROD) database functions setup completed!")
                     else:
                         logger.error(f"❌ MAIN (PROD) database functions setup FAILED: {main_setup_result['error']}")
+                    
+                    # Setup automatic RLS trigger for main branch
+                    logger.info("Setting up automatic RLS for MAIN (PROD)...")
+                    main_rls_result = self.setup_auto_rls_trigger(connection_uris['main'])
+                    rls_setup_results['main'] = main_rls_result
+                    
+                    if main_rls_result['success']:
+                        logger.info("✅ MAIN (PROD) automatic RLS trigger setup completed!")
+                    else:
+                        logger.error(f"❌ MAIN (PROD) automatic RLS trigger setup FAILED: {main_rls_result['error']}")
                 else:
                     logger.error(f"❌ MAIN (PROD) database connectivity test FAILED: {main_test_result['error']}")
             
@@ -495,20 +506,33 @@ class SupabaseDBService:
                         logger.info("✅ DEVELOPMENT database functions setup completed!")
                     else:
                         logger.error(f"❌ DEVELOPMENT database functions setup FAILED: {dev_setup_result['error']}")
+                    
+                    # Setup automatic RLS trigger for development branch
+                    logger.info("Setting up automatic RLS for DEVELOPMENT...")
+                    dev_rls_result = self.setup_auto_rls_trigger(connection_uris['development'])
+                    rls_setup_results['development'] = dev_rls_result
+                    
+                    if dev_rls_result['success']:
+                        logger.info("✅ DEVELOPMENT automatic RLS trigger setup completed!")
+                    else:
+                        logger.error(f"❌ DEVELOPMENT automatic RLS trigger setup FAILED: {dev_rls_result['error']}")
                 else:
                     logger.error(f"❌ DEVELOPMENT database connectivity test FAILED: {dev_test_result['error']}")
             
-            # Determine overall success based on connectivity tests and database setup
+            # Determine overall success based on connectivity tests, database setup, and RLS setup
             all_tests_passed = (
                 connectivity_tests.get('main', {}).get('success', False) and
                 connectivity_tests.get('development', {}).get('success', False) and
                 database_setup_results.get('main', {}).get('success', False) and
-                database_setup_results.get('development', {}).get('success', False)
+                database_setup_results.get('development', {}).get('success', False) and
+                rls_setup_results.get('main', {}).get('success', False) and
+                rls_setup_results.get('development', {}).get('success', False)
             )
             
             if all_tests_passed:
                 logger.info("🎉 Project created successfully with working DEVELOPMENT and PROD databases!")
                 logger.info("🎉 Database utility functions (list_tables, list_columns) have been created!")
+                logger.info("🔒 Automatic RLS (Row Level Security) has been enabled for all new tables!")
             else:
                 logger.warning("⚠️ Project created but some connectivity tests or setup failed. Check the results for details.")
             
@@ -519,6 +543,7 @@ class SupabaseDBService:
                 'connection_uris': connection_uris,
                 'connectivity_tests': connectivity_tests,
                 'database_setup_results': database_setup_results,
+                'rls_setup_results': rls_setup_results,
                 'all_tests_passed': all_tests_passed,
                 'success': True
             }
@@ -747,6 +772,118 @@ class SupabaseDBService:
                 if conn and not conn.closed:
                     conn.close()
                 logger.info("Database connection closed")
+            except Exception as e:
+                logger.error(f"Error closing database connection: {e}")
+        
+        return results
+    
+    def setup_auto_rls_trigger(self, connection_string: str) -> Dict[str, Any]:
+        """
+        Setup an automatic trigger to enable RLS on any newly created table
+        
+        This creates:
+        1. A function that enables RLS on a table
+        2. An event trigger that runs whenever a new table is created
+        
+        Args:
+            connection_string (str): PostgreSQL connection string
+            
+        Returns:
+            Dict containing setup results
+        """
+        try:
+            import psycopg2
+        except ImportError:
+            return {
+                'success': False,
+                'error': 'psycopg2 library not installed. Install with: pip install psycopg2-binary',
+                'components_created': []
+            }
+        
+        results = {
+            'success': False,
+            'components_created': [],
+            'error': None
+        }
+        
+        conn = None
+        cursor = None
+        
+        # SQL to create the trigger function
+        create_rls_function = """
+        CREATE OR REPLACE FUNCTION public.auto_enable_rls()
+        RETURNS event_trigger
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        AS $$
+        DECLARE
+            obj record;
+        BEGIN
+            FOR obj IN SELECT * FROM pg_event_trigger_ddl_commands()
+            WHERE command_tag = 'CREATE TABLE'
+            LOOP
+                -- Enable RLS on the newly created table
+                EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY', obj.object_identity);
+                RAISE NOTICE 'RLS automatically enabled on table: %', obj.object_identity;
+            END LOOP;
+        END;
+        $$;
+        """
+        
+        # SQL to create the event trigger
+        create_event_trigger = """
+        DROP EVENT TRIGGER IF EXISTS auto_enable_rls_trigger;
+        CREATE EVENT TRIGGER auto_enable_rls_trigger
+        ON ddl_command_end
+        WHEN TAG IN ('CREATE TABLE')
+        EXECUTE FUNCTION public.auto_enable_rls();
+        """
+        
+        try:
+            logger.info("Setting up automatic RLS trigger...")
+            conn = psycopg2.connect(connection_string)
+            cursor = conn.cursor()
+            
+            # Create the RLS function
+            logger.info("Creating auto_enable_rls() function...")
+            cursor.execute(create_rls_function)
+            results['components_created'].append('auto_enable_rls() function')
+            logger.info("✓ auto_enable_rls() function created successfully")
+            
+            # Create the event trigger
+            logger.info("Creating auto_enable_rls_trigger event trigger...")
+            cursor.execute(create_event_trigger)
+            results['components_created'].append('auto_enable_rls_trigger event trigger')
+            logger.info("✓ auto_enable_rls_trigger event trigger created successfully")
+            
+            # Commit the changes
+            conn.commit()
+            logger.info("✓ Automatic RLS trigger setup completed successfully")
+            logger.info("🔒 All new tables will now automatically have RLS enabled!")
+            
+            results['success'] = True
+            
+        except psycopg2.Error as e:
+            error_msg = f"PostgreSQL error while setting up RLS trigger: {str(e)}"
+            logger.error(error_msg)
+            results['error'] = error_msg
+            
+            # Rollback on error
+            if conn:
+                conn.rollback()
+            
+        except Exception as e:
+            error_msg = f"Unexpected error while setting up RLS trigger: {str(e)}"
+            logger.error(error_msg)
+            results['error'] = error_msg
+            
+        finally:
+            # Clean up connections
+            try:
+                if cursor and not cursor.closed:
+                    cursor.close()
+                if conn and not conn.closed:
+                    conn.close()
             except Exception as e:
                 logger.error(f"Error closing database connection: {e}")
         
