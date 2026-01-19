@@ -16,6 +16,7 @@ from .files_upload import FileUpload
 from .ai_api_log import AIAPILog, AIProvider, PromptType
 from .job import Job, JobType, JobStatus, CheckpointStatus
 from .supabase_project_pool import SupabaseProjectPool
+from .third_party_data import ThirdPartyData
 
 __all__ = [
     # Database
@@ -52,4 +53,7 @@ __all__ = [
     
     # Supabase Project Pool models
     "SupabaseProjectPool",
+    
+    # Third Party Data models
+    "ThirdPartyData",
 ]
