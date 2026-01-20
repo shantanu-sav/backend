@@ -1,0 +1,61 @@
+# Fly.io Configuration for Supabase Pool Daemon
+app = "vibe-supabase-daemon"
+primary_region = "sjc"
+
+[build]
+  dockerfile = "Dockerfile.daemon"
+
+[env]
+  # Daemon configuration
+  CHECK_INTERVAL = "300"          # Check pool every 5 minutes (300 seconds)
+  MIN_UNALLOCATED = "3"           # Maintain at least 3 unallocated projects
+  BATCH_SIZE = "2"                # Create 2 projects per batch
+  HEALTH_PORT = "8080"            # Health check port
+  
+  # Python configuration
+  PYTHONUNBUFFERED = "1"
+  PYTHONDONTWRITEBYTECODE = "1"
+
+# Expose internal port for health checks (internal only, not exposed to internet)
+[[services]]
+  internal_port = 8080
+  protocol = "tcp"
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+  max_machines_running = 1
+
+  # Port configuration (required by Fly.io v2)
+  [[services.ports]]
+    port = 80
+    handlers = ["http"]
+    
+  [[services.ports]]
+    port = 443
+    handlers = ["http", "tls"]
+
+  # HTTP health check
+  [[services.http_checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "30s"
+    method = "GET"
+    path = "/healthz"
+
+# Deploy configuration
+[deploy]
+  strategy = "immediate"
+
+# Restart policy - always restart if daemon crashes
+[[restart]]
+  policy = "always"
+
+# Scale configuration - maintain exactly 1 instance
+[scale]
+  count = 1
+
+# VM configuration
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1
