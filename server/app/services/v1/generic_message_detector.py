@@ -29,6 +29,9 @@ ACTION REQUESTS - Return "false":
 2. Programming terms: "python", "javascript", "react", "API", "database"
 3. Technical operations: "fix bug", "update code", "add feature"
 4. Development requests: any specific coding or website building task
+5. Third-party integrations: "stripe", "firebase", "supabase", "payment", "authentication", "auth"
+6. Feature requests with tech: "with [technology]", "using [service]", "integration"
+7. App types: "payment app", "todo app", "dashboard", "e-commerce"
 
 CRITICAL RULES:
 - You MUST respond with ONLY the word "true" or "false"
@@ -46,6 +49,9 @@ EXAMPLES:
 "build a todo app" → false
 "fix the button" → false
 "add python code" → false
+"payment app with stripe" → false
+"stripe integration" → false
+"i want an app with firebase" → false
 
 USER MESSAGE: "{message}"
 

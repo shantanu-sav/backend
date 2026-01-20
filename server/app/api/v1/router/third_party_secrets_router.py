@@ -27,6 +27,7 @@ from app.schemas.v1.third_party_secrets import (
 )
 from app.services.v1.third_party_vault_service import third_party_vault_service
 from app.services.v1.third_party_deployment_service import third_party_deployment_service
+from app.services.v1.chat_history_service import ChatHistoryService
 
 logger = logging.getLogger(__name__)
 
@@ -235,6 +236,40 @@ async def store_third_party_secrets(
         # Add deployment results to response metadata if any deployments were attempted
         if deployment_results:
             logger.info(f"📊 Deployment summary: {len([r for r in deployment_results if r['result'].get('success')])} successful, {len([r for r in deployment_results if not r['result'].get('success')])} failed")
+        
+        # Save secret metadata (keys only, not values) to existing chat history
+        try:
+            saved_count = 0
+            for service_info in services_metadata:
+                # Create a string message for each secret key
+                secret_keys = service_info["metadata"].get("env_variable_keys", [])
+                service_name = service_info["service_name"]
+                deployment_target = service_info["deployment_target"]
+                
+                # Format: Simple, non-technical message
+                secret_messages = [
+                    f"{key} has been successfully added to {service_name}"
+                    for key in secret_keys
+                ]
+                
+                secret_metadata = "\n".join(secret_messages)
+                
+                # Only updates existing chat history records, doesn't create new ones
+                success = ChatHistoryService.save_secret_metadata(
+                    project_id=project.id,  # Use project.id (integer) not project_uid (string)
+                    user_id=project.creator_id,
+                    secret_data=secret_metadata
+                )
+                if success:
+                    saved_count += 1
+            
+            if saved_count > 0:
+                logger.info(f"💾 Saved {saved_count} secret metadata to existing chat history for project {project_uid}")
+            else:
+                logger.info(f"ℹ️ No existing chat history found for project {project_uid} - secrets stored but not in chat history")
+        except Exception as chat_error:
+            # Don't fail the request if chat history save fails
+            logger.warning(f"⚠️ Failed to save secret metadata to chat history: {chat_error}")
         
         return response
         
