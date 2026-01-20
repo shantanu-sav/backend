@@ -172,6 +172,7 @@ class Settings(BaseSettings):
     # Supervisor Configuration
     supervisor_username: str = Field(..., env="SUPERVISOR_USERNAME")
     supervisor_password: str = Field(..., env="SUPERVISOR_PASSWORD")
+    supabase_pool_size: int = Field(10, env="SUPABASE_POOL_SIZE")
 
     # Environment and docs access control  
     environment: str = environment
