@@ -33,14 +33,7 @@ jobs:
     
     - name: 📦 Checkout code
       uses: actions/checkout@v4
-    - name: 🔐 Install CA certificates
-      run: |
-        sed -i 's|deb.debian.org|archive.debian.org|g' /etc/apt/sources.list
-        sed -i '/security.debian.org/d' /etc/apt/sources.list
-        apt-get update
-        apt-get install -y ca-certificates
-        update-ca-certificates
-
+    
     - name: 🛠️ Set up Fly CLI
       uses: superfly/flyctl-actions/setup-flyctl@master
 
@@ -152,7 +145,7 @@ jobs:
             DATABASE_URL="$DATABASE_URL" \
             HASHICORP_ROLE_ID="${{ secrets.DEV_HASHICORP_ROLE_ID }}" \
             HASHICORP_SECRET_ID="${{ secrets.DEV_HASHICORP_SECRET_ID }}" \
-            ENVIRONMENT="DEV" \
+            ENVIRONMENT="STAGING" \
             CLOUDINARY_CLOUD_NAME="${{ secrets.DEV_CLOUDINARY_CLOUD_NAME }}" \
             CLOUDINARY_API_KEY="${{ secrets.DEV_CLOUDINARY_API_KEY }}" \
             CLOUDINARY_API_SECRET="${{ secrets.DEV_CLOUDINARY_API_SECRET }}" \
