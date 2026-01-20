@@ -1,4 +1,4 @@
-"""
+﻿"""
 Third-Party Integrations Prompt - Injected when third_party_services detected
 This module contains third-party service integration instructions that are dynamically added
 to the main prompt when external services (Stripe, PayPal, SendGrid, etc.) are required.
@@ -36,6 +36,12 @@ def get_third_party_context(third_party_services: list) -> str:
     context += """Apply these rules for ANY third-party service (Stripe, PayPal, SendGrid, Twilio, 
 Google Analytics, AWS, Firebase, Auth0, etc.):
 
+⚠️ CRITICAL: DON'T MIX FRONTEND & BACKEND SECRETS
+- Stripe, Twilio, SendGrid → backend/.env ONLY (secret keys stay server-side)
+- Mixpanel, Google Analytics, Intercom → client/.env ONLY (public tokens, VITE_ prefix)
+- Firebase, Supabase → ONLY if user explicitly requests BOTH client + server SDKs, otherwise choose one side
+- Default rule: Pick ONE side (frontend OR backend), not both unless specifically needed
+
 ─────────────────────────────────────────────────────────────────────────────
 📦 PACKAGE INSTALLATION
 ─────────────────────────────────────────────────────────────────────────────
@@ -49,36 +55,58 @@ Google Analytics, AWS, Firebase, Auth0, etc.):
 ─────────────────────────────────────────────────────────────────────────────
 🔐 ENVIRONMENT VARIABLES (CRITICAL)
 ─────────────────────────────────────────────────────────────────────────────
-✓ ALWAYS create ACTUAL .env files (not just .env.example):
-  - Generate both client/.env AND client/.env.example
-  - Generate both backend/.env AND backend/.env.example (when backend present)
-  - Use PLACEHOLDER values in .env files for security
-  - .env files are ready to use after user adds real credentials
+✓ ALWAYS create .env.example files with placeholder values:
+  - client/.env.example - Template for required frontend variables
+  - backend/.env.example - Template for required backend variables (when backend exists)
 
-✓ Client Environment (client/.env):
+✓ Client Environment (client/.env.example):
   - MUST use VITE_ prefix for frontend access
-  - Include public/publishable keys only
-  - Format: VITE_[SERVICE]_[KEY_TYPE]=PLACEHOLDER_get_from_[service]_dashboard
+  - Use descriptive placeholder values
+  - Format: VITE_[SERVICE]_[KEY_TYPE]=your_token_here
   - Examples:
-    * VITE_STRIPE_PUBLISHABLE_KEY=PLACEHOLDER
-    * VITE_GOOGLE_ANALYTICS_ID=PLACEHOLDER
-    * VITE_FIREBASE_API_KEY=PLACEHOLDER
+    * VITE_MIXPANEL_TOKEN=your_mixpanel_token_here
+    * VITE_GOOGLE_ANALYTICS_ID=your_ga_id_here
+    * VITE_INTERCOM_APP_ID=your_intercom_id_here
+    * VITE_FIREBASE_API_KEY=your_firebase_key_here
 
-✓ Backend Environment (backend/.env - if backend needed):
+✓ Backend Environment (backend/.env.example - if backend needed):
   - NO VITE_ prefix for backend variables
-  - Include secret/private keys, API keys, tokens
+  - Use descriptive placeholder values
   - Examples:
-    * STRIPE_SECRET_KEY=PLACEHOLDER
-    * SENDGRID_API_KEY=PLACEHOLDER
-    * AWS_ACCESS_KEY_ID=PLACEHOLDER
-    * JWT_SECRET_KEY=PLACEHOLDER
+    * STRIPE_SECRET_KEY=your_stripe_secret_here
+    * SENDGRID_API_KEY=your_sendgrid_key_here
+    * AWS_ACCESS_KEY_ID=your_aws_key_here
+    * JWT_SECRET_KEY=your_jwt_secret_here
     * DATABASE_URL=postgresql://user:pass@localhost:5432/dbname
   - NEVER include: POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB
     (these go in docker-compose.yml only)
 
 ─────────────────────────────────────────────────────────────────────────────
-💳 SERVICE CONFIGURATION FILES
+💳 SERVICE CONFIGURATION & CODE USAGE
 ─────────────────────────────────────────────────────────────────────────────
+✓ ALWAYS use environment variables in code (NEVER hardcode tokens):
+  
+  Frontend (React/Vite):
+  ```javascript
+  import mixpanel from 'mixpanel-browser';
+  
+  // ✅ CORRECT - Load from environment variable
+  const token = import.meta.env.VITE_MIXPANEL_TOKEN;
+  if (token) {
+    mixpanel.init(token, {
+      debug: true,
+      track_pageview: true,
+      persistence: 'localStorage',
+    });
+  }
+  ```
+  
+  ❌ WRONG - NEVER hardcode:
+  ```javascript
+  const MIXPANEL_TOKEN = 'YOUR_MIXPANEL_TOKEN'; // NEVER DO THIS
+  mixpanel.init(MIXPANEL_TOKEN); // WRONG
+  ```
+
 ✓ Create config file: client/src/config/[serviceName].js
   Structure:
   ```javascript
