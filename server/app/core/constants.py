@@ -81,3 +81,16 @@ PRODUCTION_ENV = "prod"
 
 # Supabase API Configuration
 SUPABASE_BASE_URL = "https://api.supabase.com/v1"
+
+
+if _environment == "prod":
+    SUPABASE_BASE_NAME = "vibeprod-"
+elif _environment == "stag" or _environment == "staging":
+    SUPABASE_BASE_NAME = "vibestag-"
+elif _environment == "dev" or _environment == "development":
+    SUPABASE_BASE_NAME = "vibedev-"
+elif _environment == "local":
+    SUPABASE_BASE_NAME = "vibelocal-"  # Local development prefix
+
+
+
