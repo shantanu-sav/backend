@@ -1,4 +1,4 @@
-name: 🤖 Deploy Supabase Daemon to Fly.io
+name: 🤖 Deploy Supabase Daemon to Fly.io !!!
 
 on:
   push:
