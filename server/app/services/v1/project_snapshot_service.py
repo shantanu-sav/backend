@@ -232,7 +232,7 @@ class ProjectSnapshotService:
             memory_service = await get_redis_memory_instance()
             
             # Get all phases memory
-            all_phases_context = await memory_service.get_all_phases_memory(project_uid, workspace_id=workspace_id, user_id=user_id)
+            all_phases_context = await memory_service.get_all_phases_memory_new(project_uid, workspace_id=workspace_id, user_id=user_id)
             
             # Get memory stats for metadata
             memory_stats = await memory_service.get_memory_stats()
