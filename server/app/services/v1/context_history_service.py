@@ -113,7 +113,10 @@ class ContextHistoryService:
             # Get project_id
             project = db.query(Project).filter(Project.project_uid == project_uid).first()
             if not project:
+                logger.warning(f"❌ Project not found for project_uid={project_uid}")
                 return {}
+            
+            logger.info(f"🔍 Querying ContextHistory for project_id={project.id}, user_id={user_id}, workspace_id={workspace_id}")
             
             # Get context record
             record = db.query(ContextHistory).filter(
@@ -124,12 +127,19 @@ class ContextHistoryService:
                 )
             ).first()
             
+            if not record:
+                logger.warning(f"❌ No ContextHistory record found for project_id={project.id}, user_id={user_id}, workspace_id={workspace_id}")
+                db.close()
+                return {}
+            
+            logger.info(f"✅ Found ContextHistory record with phases: {list(record.context.keys()) if record.context else 'empty'}")
+            
             db.close()
             # Return Redis-compatible format: {"phase": "string_content", ...}
             return record.context if record and record.context else {}
             
         except Exception as e:
-            logger.error(f"Error getting context history: {e}")
+            logger.error(f"Error getting context history for project_uid={project_uid}: {e}", exc_info=True)
             return {}
     
     @staticmethod

@@ -337,8 +337,9 @@ class ConversationMemoryService:
             if phase and project_uid:
                 try:
                     # Validate required parameters
+                    logger.info(f"🔍 SAVE CHECK: project_id={project_id}, user_id={user_id}, workspace_id={workspace_id}, phase={phase}")
                     if project_id is None or user_id is None or workspace_id is None:
-                        logger.error(f"Missing required parameters for context history save - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
+                        logger.error(f"❌ Missing required parameters for context history save - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
                         return
                     
                     context_data = {
@@ -760,18 +761,21 @@ class ConversationMemoryService:
     def get_all_phases_memory_new(self, project_uid: str, workspace_id: int, user_id: int) -> dict:
         """Get all context data directly from database - simple JSON fetch"""
         try:
+            # Log parameters for debugging
+            logger.info(f"🔍 get_all_phases_memory_new called with project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
+            
             # Fetch all context history from database
             context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
             
             if not context_data:
-                logger.warning(f"⚠️ No context data found in database for {project_uid}")
+                logger.warning(f"⚠️ No context data found in database for project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
                 return {}
             
-            logger.info(f"📦 Fetched all context data from DB for {project_uid}")
+            logger.info(f"📦 Fetched all context data from DB for {project_uid}: phases={list(context_data.keys())}")
             return context_data
             
         except Exception as e:
-            logger.error(f"❌ Error getting context from DB: {e}")
+            logger.error(f"❌ Error getting context from DB for project_uid={project_uid}: {e}", exc_info=True)
             return {}
     
     # O(1) Cache Management Methods
