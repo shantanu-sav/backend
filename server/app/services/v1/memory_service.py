@@ -337,9 +337,8 @@ class ConversationMemoryService:
             if phase and project_uid:
                 try:
                     # Validate required parameters
-                    logger.info(f"🔍 SAVE CHECK: project_id={project_id}, user_id={user_id}, workspace_id={workspace_id}, phase={phase}")
                     if project_id is None or user_id is None or workspace_id is None:
-                        logger.error(f"❌ Missing required parameters for context history save - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
+                        logger.error(f"Missing required parameters for context history save - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
                         return
                     
                     context_data = {
@@ -352,7 +351,7 @@ class ConversationMemoryService:
                     
                     logger.debug(f"Saving context phase to history - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
                     
-                    # Fire-and-forget async save (non-blocking)
+                    # Get event loop and schedule the async save
                     loop = asyncio.get_event_loop()
                     loop.create_task(
                         context_history_service.save_context_phase(
@@ -653,7 +652,7 @@ class ConversationMemoryService:
                     "action": "replace"
                 }
                 
-                # Async save (non-blocking)
+                # Get event loop and schedule the async save
                 loop = asyncio.get_event_loop()
                 loop.create_task(
                     context_history_service.save_context_phase(
@@ -771,7 +770,7 @@ class ConversationMemoryService:
                 logger.warning(f"⚠️ No context data found in database for project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
                 return {}
             
-            logger.info(f"📦 Fetched all context data from DB for {project_uid}: phases={list(context_data.keys())}")
+            logger.info(f"📦 Fetched all context data from DB for {project_uid}")
             return context_data
             
         except Exception as e:
