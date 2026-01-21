@@ -1291,7 +1291,7 @@ class RedisMemoryService:
         """Synchronous version of get_all_phases_memory for compatibility"""
         try:
             loop = asyncio.get_event_loop()
-            return loop.run_until_complete(self.get_all_phases_memory(project_uid))
+            return loop.run_until_complete(self.get_all_phases_memory_new(project_uid))
         except Exception as e:
             logger.error(f"Sync get_all_phases_memory failed: {e}")
             return ""

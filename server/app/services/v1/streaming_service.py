@@ -1489,9 +1489,9 @@ class StreamingService:
         """Get conversation history from Redis memory"""
         if memory_key:
             StreamingService._track_session(project_uid)
-        # Use get_all_phases_memory to get conversation history
+        # Use get_all_phases_memory_new to get conversation history
         memory_service = await get_redis_memory_instance()
-        context = await memory_service.get_all_phases_memory(project_uid)
+        context = await memory_service.get_all_phases_memory_new(project_uid)
         return {"history": context, "project_uid": project_uid}
     
     @staticmethod
