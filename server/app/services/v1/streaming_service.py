@@ -497,6 +497,17 @@ class StreamingService:
                         # Neither WEB nor CHAT exists - get all phases at once
                         context = memory_service.get_all_phases_memory_new(project_uid,workspace_id=workspace_id, user_id=user_id)
                         logger.info(f"🔄 Using all phases for {project_uid}")
+                        logger.info(f"📊 get_all_phases_memory_new returned: type={type(context)}, is_empty={not bool(context)}")
+                        if context:
+                            logger.info(f"📊 Context structure: phases={list(context.keys())}, total_length={len(str(context))}")
+                            for phase_name, phase_data in context.items():
+                                if isinstance(phase_data, dict):
+                                    messages = phase_data.get('messages', [])
+                                    logger.info(f"📊 Phase '{phase_name}': {len(messages)} message pairs")
+                                else:
+                                    logger.info(f"📊 Phase '{phase_name}': data_type={type(phase_data)}")
+                        else:
+                            logger.info(f"📊 Context is empty or None")
 
                 except Exception as e:
                     # Fast fail - no elaborate fallbacks
@@ -558,14 +569,20 @@ class StreamingService:
                     return
                 
                 # Determine if third-party detection should run (before actual detection)
-                # ALWAYS run detection on FIRST generation to capture user's integration intent
-                # For subsequent generations with dev_mode enabled, also run to update backend integrations
-                should_detect = True  # Always detect third-party services
-                detection_reason = "Running third-party detection for integration requirements"
+                # Third-party detection ONLY runs when dev_mode is enabled AND not in chat mode
+                # This ensures backend integrations are only detected when backend features are enabled
+                should_detect = False  # Default to false
+                detection_reason = ""
                 
                 if ischat:
                     should_detect = False
                     detection_reason = "⏭️ Skipping third-party detection (chat mode)"
+                elif not dev_mode_enabled:
+                    should_detect = False
+                    detection_reason = "⏭️ Skipping third-party detection (dev_mode disabled)"
+                else:
+                    should_detect = True
+                    detection_reason = "🔍 Running third-party detection (dev_mode enabled + implementation mode)"
                 
                 logger.info(detection_reason)
                 
