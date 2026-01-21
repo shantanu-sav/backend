@@ -743,9 +743,15 @@ class RedisMemoryService:
                 
             client = self.redis_client._redis
             
-            # Get all keys for this project
+            # Get all keys for this project using SCAN (Upstash-compatible)
             pattern = f"{PHASE_PREFIX}:{self._sanitize_project_uid(project_uid)}:*"
-            keys = await client.keys(pattern)
+            keys = []
+            cursor = 0
+            while True:
+                cursor, partial_keys = await client.scan(cursor, match=pattern, count=100)
+                keys.extend(partial_keys)
+                if cursor == 0:
+                    break
             
             if keys:
                 # Delete all phase keys
@@ -827,15 +833,27 @@ class RedisMemoryService:
         try:
             client = self.redis_client._redis
             
-            # Get Redis memory info
-            redis_info = await client.info('memory')
-            
-            # Count our keys
+            # Count our keys using SCAN (Upstash-compatible)
             phase_pattern = f"{PHASE_PREFIX}:*"
             session_pattern = f"{SESSION_PREFIX}:*"
             
-            phase_keys = await client.keys(phase_pattern)
-            session_keys = await client.keys(session_pattern)
+            # Scan for phase keys
+            phase_keys = []
+            cursor = 0
+            while True:
+                cursor, partial_keys = await client.scan(cursor, match=phase_pattern, count=100)
+                phase_keys.extend(partial_keys)
+                if cursor == 0:
+                    break
+            
+            # Scan for session keys
+            session_keys = []
+            cursor = 0
+            while True:
+                cursor, partial_keys = await client.scan(cursor, match=session_pattern, count=100)
+                session_keys.extend(partial_keys)
+                if cursor == 0:
+                    break
             
             # Calculate uptime
             uptime = int(time.time() - self._start_time)
@@ -845,8 +863,6 @@ class RedisMemoryService:
                 "uptime_seconds": uptime,
                 "active_phases": len(phase_keys),
                 "active_sessions": len(session_keys),
-                "redis_memory_used": redis_info.get('used_memory_human', 'unknown'),
-                "redis_memory_peak": redis_info.get('used_memory_peak_human', 'unknown'),
                 "ttl_seconds": self.ttl,
                 "max_phase_size_mb": self.max_phase_size // (1024 * 1024),
                 "connection_status": "connected" if self.redis_client._redis else "disconnected"
@@ -1010,8 +1026,14 @@ class RedisMemoryService:
                 
                 client = self.redis_client._redis
                 
-                # Count keys for monitoring
-                all_keys = await client.keys(f"{KEY_PREFIX}:*")
+                # Count keys for monitoring using SCAN (Upstash-compatible)
+                all_keys = []
+                cursor = 0
+                while True:
+                    cursor, partial_keys = await client.scan(cursor, match=f"{KEY_PREFIX}:*", count=100)
+                    all_keys.extend(partial_keys)
+                    if cursor == 0:
+                        break
                 
                 # Redis handles TTL automatically, but we can log statistics
                 logger.debug(f"🔍 Cleanup check: {len(all_keys)} total keys in Redis")

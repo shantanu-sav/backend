@@ -228,14 +228,17 @@ class ProjectSnapshotService:
         Capture Redis string format - unified format for both Redis and database
         """
         try:
+            # Get Redis memory service instance
+            memory_service = await get_redis_memory_instance()
+            
             # Get all phases memory
-            all_phases_context = memory_service.get_all_phases_memory(project_uid, workspace_id=workspace_id, user_id=user_id)
+            all_phases_context = await memory_service.get_all_phases_memory(project_uid, workspace_id=workspace_id, user_id=user_id)
             
             # Get memory stats for metadata
             memory_stats = await memory_service.get_memory_stats()
             
             return {
-                "redis_phases": redis_phases,  # Same format as database stores
+                "redis_phases": all_phases_context,  # Same format as database stores
                 "stats": memory_stats,
                 "captured_at": datetime.utcnow().isoformat(),
                 "source": "redis_unified"
