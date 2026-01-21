@@ -11,11 +11,15 @@ import string
 from typing import Dict, List, Optional, Any
 from sqlalchemy.orm import Session
 from sqlalchemy import func
+from argon2 import PasswordHasher
 
 from app.models.supabase_project_pool import SupabaseProjectPool
 from app.services.v1.supabase_db_service import SupabaseDBService, SupabaseAPIError
 
 logger = logging.getLogger(__name__)
+
+# Initialize Argon2 password hasher
+ph = PasswordHasher()
 
 
 class SupabaseProjectPoolService:
@@ -29,6 +33,28 @@ class SupabaseProjectPoolService:
             supabase_db_service: Instance of SupabaseDBService for creating projects
         """
         self.supabase_service = supabase_db_service
+    
+    @staticmethod
+    def hash_api_keys(api_keys: Dict[str, str]) -> Dict[str, str]:
+        """
+        Hash API keys using Argon2
+        
+        Args:
+            api_keys (dict): Dictionary of API keys to hash
+                           Format: {"development": "<key>", "main": "<key>"}
+        
+        Returns:
+            Dict with hashed API keys
+        """
+        hashed_keys = {}
+        for branch, key in api_keys.items():
+            if key:
+                hashed_keys[branch] = ph.hash(key)
+                logger.info(f"API key for branch '{branch}' hashed successfully")
+            else:
+                hashed_keys[branch] = None
+                logger.warning(f"No API key provided for branch '{branch}'")
+        return hashed_keys
     
     def add_project_to_pool(self, db: Session, supabase_project_id: Dict[str, str], 
                            supabase_project_name: str, connection_config: Dict[str, str],
@@ -49,12 +75,15 @@ class SupabaseProjectPoolService:
         Returns:
             SupabaseProjectPool: The created pool entry
         """
+        # Hash API keys before storing
+        hashed_api_keys = self.hash_api_keys(api_keys)
+        
         # Create new pool entry
         pool_entry = SupabaseProjectPool(
             supabase_project_id=supabase_project_id,
             supabase_project_name=supabase_project_name,
             connection_config=connection_config,
-            api_keys=api_keys,
+            api_keys=hashed_api_keys,
             project_uid=None  # Not allocated yet
         )
         
