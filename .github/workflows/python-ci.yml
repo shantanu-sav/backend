@@ -77,6 +77,8 @@ jobs:
       SUPABASE_API_KEY: ${{ secrets.SUPABASE_API_KEY }}
       SUPABASE_ORG_ID: ${{ secrets.SUPABASE_ORG_ID }}
       SUPABASE_POOL_SIZE : ${{ secrets.SUPABASE_POOL_SIZE }}
+      SUPABASE_DEFAULT_USER_EMAIL: ${{ secrets.SUPABASE_DEFAULT_USER_EMAIL }}
+      SUPABASE_DEFAULT_USER_PASSWORD: ${{ secrets.SUPABASE_DEFAULT_USER_PASSWORD }}
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -137,6 +139,8 @@ jobs:
       SUPABASE_API_KEY: ${{ secrets.SUPABASE_API_KEY }}
       SUPABASE_ORG_ID: ${{ secrets.SUPABASE_ORG_ID }}
       SUPABASE_POOL_SIZE: ${{ secrets.SUPABASE_POOL_SIZE }}
+      SUPABASE_DEFAULT_USER_EMAIL: ${{ secrets.SUPABASE_DEFAULT_USER_EMAIL }}
+      SUPABASE_DEFAULT_USER_PASSWORD: ${{ secrets.SUPABASE_DEFAULT_USER_PASSWORD }}
 
     steps:
     - name: Checkout code

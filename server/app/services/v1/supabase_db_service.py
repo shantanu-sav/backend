@@ -485,91 +485,7 @@ class SupabaseDBService:
 
         return api_keys
 
-    def get_project_jwt_secret(self, project_ref: str) -> Optional[str]:
-        """
-        Get JWT secret for a project or branch
-        
-        Args:
-            project_ref (str): Project reference (can be main project ref or branch project_ref)
-            
-        Returns:
-            JWT secret string or None if not found
-        """
-        print(f"Fetching JWT secret for project ref: {project_ref}")
 
-        # Try multiple endpoints to get JWT secret
-        jwt_secret = None
-        
-        # Try 1: Get from project details endpoint
-        try:
-            project_data = self._make_request('GET', f'projects/{project_ref}')
-            print(f"Project details response data: {project_data}")
-            
-            if isinstance(project_data, dict):
-                jwt_secret = (
-                    project_data.get('jwt_secret') or 
-                    project_data.get('jwtSecret') or
-                    project_data.get('database', {}).get('jwt_secret')
-                )
-            
-            if jwt_secret:
-                print(f"✓ JWT secret retrieved from project details for: {project_ref}")
-                return jwt_secret
-        except SupabaseAPIError as e:
-            print(f"Project details endpoint failed: {e.message}")
-        
-        # Try 2: Get from api-keys endpoint (might include JWT secret)
-        try:
-            api_keys_data = self._make_request('GET', f'projects/{project_ref}/api-keys')
-            print(f"API Keys response data for JWT: {api_keys_data}")
-            
-            if isinstance(api_keys_data, dict):
-                jwt_secret = api_keys_data.get('jwt_secret') or api_keys_data.get('jwtSecret')
-            
-            if jwt_secret:
-                print(f"✓ JWT secret retrieved from api-keys for: {project_ref}")
-                return jwt_secret
-        except SupabaseAPIError as e:
-            print(f"API keys endpoint failed: {e.message}")
-        
-        # Try 3: Get from settings endpoint
-        try:
-            settings_data = self._make_request('GET', f'projects/{project_ref}/settings')
-            print(f"Settings response data for JWT: {settings_data}")
-            
-            if isinstance(settings_data, dict):
-                jwt_secret = settings_data.get('jwt_secret') or settings_data.get('jwtSecret')
-            
-            if jwt_secret:
-                print(f"✓ JWT secret retrieved from settings for: {project_ref}")
-                return jwt_secret
-        except SupabaseAPIError as e:
-            print(f"Settings endpoint failed: {e.message}")
-        
-        # Try 4: Get from secrets endpoint
-        try:
-            secrets_data = self._make_request('GET', f'projects/{project_ref}/secrets')
-            print(f"Secrets response data for JWT: {secrets_data}")
-            
-            if isinstance(secrets_data, dict):
-                jwt_secret = secrets_data.get('jwt_secret') or secrets_data.get('jwtSecret')
-            elif isinstance(secrets_data, list) and len(secrets_data) > 0:
-                # If it's a list, look for jwt_secret in the items
-                for secret_item in secrets_data:
-                    if isinstance(secret_item, dict):
-                        jwt_secret = secret_item.get('jwt_secret') or secret_item.get('jwtSecret')
-                        if jwt_secret:
-                            break
-            
-            if jwt_secret:
-                print(f"✓ JWT secret retrieved from secrets for: {project_ref}")
-                return jwt_secret
-        except SupabaseAPIError as e:
-            print(f"Secrets endpoint failed: {e.message}")
-        
-        print(f"⚠️ JWT secret not found for project ref: {project_ref} after trying all endpoints")
-        return None
-    
     def create_project_with_branches(self, project_name: str, db_password: str, region: str = "us-east-1") -> Dict[str, Any]:
         """
         Convenience method to create a project with both main and dev branches and test connectivity
@@ -660,26 +576,6 @@ class SupabaseDBService:
                 else:
                     api_keys_for_storage[branch_name] = None
             
-            # Fetch JWT secrets for both branches
-            logger.info("Fetching JWT secrets for all branches...")
-            jwt_secrets = {}
-            for branch in branches:
-                branch_name = branch['name']
-                branch_ref = branch.get('project_ref')
-                if branch_ref:
-                    try:
-                        jwt_secret = self.get_project_jwt_secret(branch_ref)
-                        jwt_secrets[branch_name] = jwt_secret
-                        if jwt_secret:
-                            print(f"✓ JWT secret fetched for branch '{branch_name}'")
-                        else:
-                            print(f"⚠️ JWT secret not available for branch '{branch_name}'")
-                    except Exception as e:
-                        logger.error(f"❌ Error fetching JWT secret for branch {branch_name}: {str(e)}")
-                        jwt_secrets[branch_name] = None
-                else:
-                    jwt_secrets[branch_name] = None
-            
             # Test database connectivity for both branches
             connectivity_tests = {}
             database_setup_results = {}
@@ -713,6 +609,16 @@ class SupabaseDBService:
                         logger.info("✅ MAIN (PROD) automatic RLS trigger setup completed!")
                     else:
                         logger.error(f"❌ MAIN (PROD) automatic RLS trigger setup FAILED: {main_rls_result['error']}")
+                    
+                    # Create default auth user for main branch
+                    logger.info("Creating default auth user for MAIN (PROD)...")
+                    main_auth_user_result = self.create_default_auth_user(
+                        all_api_keys.get('main', {})
+                    )
+                    if main_auth_user_result['success']:
+                        logger.info("✅ MAIN (PROD) default auth user created successfully!")
+                    else:
+                        logger.warning(f"⚠️ MAIN (PROD) default auth user creation: {main_auth_user_result.get('message', 'Failed')}")
                 else:
                     logger.error(f"❌ MAIN (PROD) database connectivity test FAILED: {main_test_result['error']}")
             
@@ -744,6 +650,16 @@ class SupabaseDBService:
                         logger.info("✅ DEVELOPMENT automatic RLS trigger setup completed!")
                     else:
                         logger.error(f"❌ DEVELOPMENT automatic RLS trigger setup FAILED: {dev_rls_result['error']}")
+                    
+                    # Create default auth user for development branch
+                    logger.info("Creating default auth user for DEVELOPMENT...")
+                    dev_auth_user_result = self.create_default_auth_user(
+                        all_api_keys.get('development', {})
+                    )
+                    if dev_auth_user_result['success']:
+                        logger.info("✅ DEVELOPMENT default auth user created successfully!")
+                    else:
+                        logger.warning(f"⚠️ DEVELOPMENT default auth user creation: {dev_auth_user_result.get('message', 'Failed')}")
                 else:
                     logger.error(f"❌ DEVELOPMENT database connectivity test FAILED: {dev_test_result['error']}")
             
@@ -761,6 +677,7 @@ class SupabaseDBService:
                 logger.info("🎉 Project created successfully with working DEVELOPMENT and PROD databases!")
                 logger.info("🎉 Database utility functions (list_tables, list_columns) have been created!")
                 logger.info("🔒 Automatic RLS (Row Level Security) has been enabled for all new tables!")
+                logger.info("👤 Default authentication user created for both branches!")
             else:
                 logger.warning("⚠️ Project created but some connectivity tests or setup failed. Check the results for details.")
             
@@ -770,7 +687,6 @@ class SupabaseDBService:
                 'all_branches': branches,
                 'connection_uris': connection_uris,
                 'api_keys': api_keys_for_storage,
-                'jwt_secrets': jwt_secrets,
                 'connectivity_tests': connectivity_tests,
                 'database_setup_results': database_setup_results,
                 'rls_setup_results': rls_setup_results,
@@ -1048,13 +964,34 @@ class SupabaseDBService:
         AS $$
         DECLARE
             obj record;
+            table_name text;
+            schema_name text;
+            policy_name text;
         BEGIN
             FOR obj IN SELECT * FROM pg_event_trigger_ddl_commands()
             WHERE command_tag = 'CREATE TABLE'
             LOOP
+                -- Extract schema and table name
+                schema_name := split_part(obj.object_identity, '.', 1);
+                table_name := split_part(obj.object_identity, '.', 2);
+                
                 -- Enable RLS on the newly created table
                 EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY', obj.object_identity);
                 RAISE NOTICE 'RLS automatically enabled on table: %', obj.object_identity;
+                
+                -- Create policy name
+                policy_name := 'Allow all operations for authenticated users';
+                
+                -- Drop existing policy if it exists (to avoid conflicts)
+                EXECUTE format('DROP POLICY IF EXISTS %I ON %s', policy_name, obj.object_identity);
+                
+                -- Create policy to allow all operations for authenticated users
+                EXECUTE format(
+                    'CREATE POLICY %I ON %s FOR ALL TO authenticated USING (true) WITH CHECK (true)',
+                    policy_name,
+                    obj.object_identity
+                );
+                RAISE NOTICE 'Policy created on table %: Allow all operations for authenticated users', obj.object_identity;
             END LOOP;
         END;
         $$;
@@ -1089,7 +1026,7 @@ class SupabaseDBService:
             # Commit the changes
             conn.commit()
             logger.info("✓ Automatic RLS trigger setup completed successfully")
-            logger.info("🔒 All new tables will now automatically have RLS enabled!")
+            logger.info("🔒 All new tables will now automatically have RLS enabled with authenticated user policies!")
             
             results['success'] = True
             
@@ -1116,5 +1053,92 @@ class SupabaseDBService:
                     conn.close()
             except Exception as e:
                 logger.error(f"Error closing database connection: {e}")
+        
+        return results
+    
+    def create_default_auth_user(self, branch_api_keys: Dict[str, str]) -> Dict[str, Any]:
+        """
+        Create a default authentication user for a Supabase branch using Platform API
+        
+        Args:
+            branch_api_keys (dict): Dictionary containing API keys for the branch
+            
+        Returns:
+            Dict containing creation results
+        """
+        from app.core.config import settings
+        
+        results = {
+            'success': False,
+            'user_id': None,
+            'email': None,
+            'message': None
+        }
+        
+        # Validate branch API keys
+        if not branch_api_keys or not branch_api_keys.get('project_ref'):
+            results['message'] = 'Branch API keys not available'
+            print(results['message'])
+            return results
+        
+        project_ref = branch_api_keys['project_ref']
+        
+        # Get service role key for authentication
+        service_role_key = branch_api_keys.get('service_role_key') or branch_api_keys.get('secret_key')
+        
+        if not service_role_key:
+            results['message'] = 'Service role key not found in branch API keys'
+            print(results['message'])
+            return results
+        
+        # Get default user credentials from settings
+        email = settings.supabase_default_user_email
+        password = settings.supabase_default_user_password
+        
+        # Use project's Auth Admin API endpoint
+        auth_url = f"https://{project_ref}.supabase.co/auth/v1/admin/users"
+        
+        headers = {
+            'Authorization': f'Bearer {service_role_key}',
+            'apikey': service_role_key,
+            'Content-Type': 'application/json'
+        }
+        
+        payload = {
+            'email': email,
+            'password': password,
+            'email_confirm': True  # Auto-confirm email
+        }
+        
+        try:
+            print(f"Creating default auth user '{email}' for project {project_ref}...")
+            response = requests.post(auth_url, json=payload, headers=headers, timeout=30)
+            
+            if response.status_code in [200, 201]:
+                user_data = response.json()
+                results['success'] = True
+                results['user_id'] = user_data.get('id')
+                results['email'] = user_data.get('email')
+                results['message'] = f"User '{email}' created successfully"
+                print(f"✓ Default auth user created: {email} (ID: {results['user_id']})")
+            elif response.status_code == 422 or 'already registered' in response.text.lower() or 'already exists' in response.text.lower():
+                # User already exists
+                results['success'] = True
+                results['email'] = email
+                results['message'] = f"User '{email}' already exists"
+                print(f"✓ Default auth user already exists: {email}")
+            else:
+                error_msg = f"Failed to create user: Status {response.status_code} - {response.text}"
+                results['message'] = error_msg
+                print(error_msg)
+                
+        except requests.RequestException as e:
+            error_msg = f"Request failed while creating auth user: {str(e)}"
+            results['message'] = error_msg
+            print(error_msg)
+        except Exception as e:
+            error_msg = f"Unexpected error while creating auth user: {str(e)}"
+            results['message'] = error_msg
+            print(error_msg)
         
         return results
