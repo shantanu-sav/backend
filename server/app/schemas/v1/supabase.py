@@ -30,3 +30,14 @@ class SupabaseProjectNotFoundResponse(BaseModel):
         default="No Supabase project has been allocated to this backend project",
         description="Detailed message"
     )
+
+
+class SupabaseAuthRequest(BaseModel):
+    """Request body for Supabase authentication"""
+    project_uid: str = Field(..., description="Backend project UID")
+    branch: str = Field(..., description="Branch name (main or development)")
+
+
+class SupabaseAuthResponse(BaseModel):
+    """Response containing Supabase JWT access token"""
+    access_token: str
