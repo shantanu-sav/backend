@@ -21,7 +21,6 @@ def upgrade() -> None:
     Upgrade database schema:
     1. Change supabase_project_id from String to JSON
     2. Add api_keys column (JSON)
-    3. Add jwt_secrets column (JSON)
     """
     # Drop the unique constraint and index on supabase_project_id before altering
     op.drop_constraint('supabase_projects_pool_supabase_project_id_key', 'supabase_projects_pool', type_='unique')
@@ -40,24 +39,17 @@ def upgrade() -> None:
                   sa.Column('api_keys', postgresql.JSON(astext_type=sa.Text()), nullable=False, 
                            server_default='{}'))
     
-    op.add_column('supabase_projects_pool', 
-                  sa.Column('jwt_secrets', postgresql.JSON(astext_type=sa.Text()), nullable=False,
-                           server_default='{}'))
-    
     # Remove server defaults after adding columns
     op.alter_column('supabase_projects_pool', 'api_keys', server_default=None)
-    op.alter_column('supabase_projects_pool', 'jwt_secrets', server_default=None)
 
 
 def downgrade() -> None:
     """
     Downgrade database schema:
-    1. Remove jwt_secrets column
-    2. Remove api_keys column
-    3. Change supabase_project_id back to String
+    1. Remove api_keys column
+    2. Change supabase_project_id back to String
     """
     # Drop new columns
-    op.drop_column('supabase_projects_pool', 'jwt_secrets')
     op.drop_column('supabase_projects_pool', 'api_keys')
     
     # Change supabase_project_id back from JSON to String

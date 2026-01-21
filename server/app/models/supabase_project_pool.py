@@ -28,10 +28,6 @@ class SupabaseProjectPool(Base):
     # Format: {"development": "<dev_api_key>", "main": "<main_api_key>"}
     api_keys = Column(JSON, nullable=False)
     
-    # JWT Secrets (JSON)
-    # Format: {"development": "<dev_jwt_secret>", "main": "<main_jwt_secret>"}
-    jwt_secrets = Column(JSON, nullable=False)
-    
     # Connection configuration (JSON)
     # Format: {"development": "<dev_uri>", "main": "<main_uri>"}
     connection_config = Column(JSON, nullable=False)
@@ -62,7 +58,6 @@ class SupabaseProjectPool(Base):
             'supabase_project_id': self.supabase_project_id,
             'supabase_project_name': self.supabase_project_name,
             'api_keys': self.api_keys,
-            'jwt_secrets': self.jwt_secrets,
             'connection_config': self.connection_config,
             'project_uid': self.project_uid,
             'created_at': self.created_at.isoformat() if self.created_at else None,

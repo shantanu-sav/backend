@@ -32,7 +32,7 @@ class SupabaseProjectPoolService:
     
     def add_project_to_pool(self, db: Session, supabase_project_id: Dict[str, str], 
                            supabase_project_name: str, connection_config: Dict[str, str],
-                           api_keys: Dict[str, str], jwt_secrets: Dict[str, str]) -> SupabaseProjectPool:
+                           api_keys: Dict[str, str]) -> SupabaseProjectPool:
         """
         Add a Supabase project to the pool
         
@@ -45,8 +45,6 @@ class SupabaseProjectPoolService:
                                      Format: {"development": "<uri>", "main": "<uri>"}
             api_keys (dict): API keys for development and main branches
                             Format: {"development": "<dev_key>", "main": "<main_key>"}
-            jwt_secrets (dict): JWT secrets for development and main branches
-                               Format: {"development": "<dev_secret>", "main": "<main_secret>"}
         
         Returns:
             SupabaseProjectPool: The created pool entry
@@ -57,7 +55,6 @@ class SupabaseProjectPoolService:
             supabase_project_name=supabase_project_name,
             connection_config=connection_config,
             api_keys=api_keys,
-            jwt_secrets=jwt_secrets,
             project_uid=None  # Not allocated yet
         )
         
@@ -255,16 +252,8 @@ class SupabaseProjectPoolService:
                         'development': api_keys_data.get('development')
                     }
                     
-                    # Extract JWT secrets from result (already fetched by supabase service)
-                    jwt_secrets_data = result.get('jwt_secrets', {})
-                    jwt_secrets = {
-                        'main': jwt_secrets_data.get('main'),
-                        'development': jwt_secrets_data.get('development')
-                    }
-                    
                     logger.info(f"Extracted project IDs - Main: {main_project_id}, Dev: {dev_project_id}")
                     logger.info(f"API keys - Main: {'✓' if api_keys['main'] else '✗'}, Dev: {'✓' if api_keys['development'] else '✗'}")
-                    logger.info(f"JWT secrets - Main: {'✓' if jwt_secrets['main'] else '✗'}, Dev: {'✓' if jwt_secrets['development'] else '✗'}")
                     
                     # Add to pool
                     pool_entry = self.add_project_to_pool(
@@ -272,8 +261,7 @@ class SupabaseProjectPoolService:
                         supabase_project_id=project_ids,
                         supabase_project_name=project_name,
                         connection_config=result['connection_uris'],
-                        api_keys=api_keys,
-                        jwt_secrets=jwt_secrets
+                        api_keys=api_keys
                     )
                     
                     results['successful'] += 1
