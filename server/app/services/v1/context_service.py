@@ -337,9 +337,13 @@ class ContextService:
             #     logger.info("ℹ️  No Cloudinary URLs available for replacement")
 
             # Store business context in BUSINESS phase (context history is handled automatically)
+            business_prompt = user_prompt or "Business context request"
+            business_context = scraped_context_generated_context or "No context generated"
+            
+            # Store business context in BUSINESS phase (context history is handled automatically)
             memory_service.add_conversation_turn(
-                user_message=f"Business Context: {user_prompt}",
-                ai_response=scraped_context_generated_context,
+                user_message=f"Business Context: {business_prompt}",
+                ai_response=business_context,
                 project_uid=project_uid,
                 project_id=project_id,
                 user_id=user_id,
