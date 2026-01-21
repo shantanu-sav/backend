@@ -146,41 +146,37 @@ jobs:
           fi
             
           echo "🔍 Checking existing secrets..."
-          SECRET_COUNT=$(flyctl secrets list --app "$DEVELOP_APP" 2>/dev/null | grep -c "SECRET_KEY" || echo "0")
+          flyctl secrets list --app "$DEVELOP_APP" || echo "No secrets found or app doesn't exist yet"
           
-          if [ "$SECRET_COUNT" -eq "0" ]; then
-            echo "🔐 Setting up Develop secrets for the first time..."
-            flyctl secrets set --app "$DEVELOP_APP" \
-              SECRET_KEY="${{ secrets.SECRET_KEY || secrets.SECRET_KEY }}" \
-              ADMIN_USERNAME="${{ secrets.ADMIN_USERNAME || secrets.ADMIN_USERNAME }}" \
-              ADMIN_PASSWORD="${{ secrets.ADMIN_PASSWORD || secrets.ADMIN_PASSWORD }}" \
-              OPENAI_API_KEY="${{ secrets.DEV_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}" \
-              ANTHROPIC_API_KEY="${{ secrets.DEV_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
-              GOOGLE_API_KEY="${{ secrets.GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}" \
-              FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" \
-              DATABASE_URL="${{ secrets.DEV_DATABASE_URL || secrets.DEV_DATABASE_URL }}"\
-              HASHICORP_ROLE_ID="${{ secrets.DEV_HASHICORP_ROLE_ID || secrets.DEV_HASHICORP_ROLE_ID }}" \
-              HASHICORP_SECRET_ID="${{ secrets.DEV_HASHICORP_SECRET_ID || secrets.DEV_HASHICORP_SECRET_ID }}" \
-              ENVIRONMENT="DEV"\
-              CLOUDINARY_CLOUD_NAME="${{ secrets.DEV_CLOUDINARY_CLOUD_NAME || secrets.DEV_CLOUDINARY_CLOUD_NAME }}" \
-              CLOUDINARY_API_KEY="${{ secrets.DEV_CLOUDINARY_API_KEY || secrets.DEV_CLOUDINARY_API_KEY }}" \
-              CLOUDINARY_API_SECRET="${{ secrets.DEV_CLOUDINARY_API_SECRET || secrets.DEV_CLOUDINARY_API_SECRET }}" \
-              NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
-              NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"\
-              REPO_TOKEN="${{ secrets.REPO_TOKEN || secrets.REPO_TOKEN }}" \
-              VERCEL_TOKEN="${{ secrets.VERCEL_TOKEN || secrets.VERCEL_TOKEN }}"\
-              REDIS_HOST="${{ secrets.DEV_REDIS_HOST || secrets.REDIS_HOST }}" \
-              REDIS_URL="${{ secrets.DEV_REDIS_URL || secrets.REDIS_URL }}" \
-              SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
-              SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}" \
-              SUPABASE_API_KEY="${{ secrets.SUPABASE_API_KEY || secrets.SUPABASE_API_KEY }}" \
-              SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID || secrets.SUPABASE_ORG_ID }}" \
+          echo "🔐 Setting up Develop secrets... Aka Updating...."
+          flyctl secrets set --app "$DEVELOP_APP" \
+            SECRET_KEY="${{ secrets.SECRET_KEY || secrets.SECRET_KEY }}" \
+            ADMIN_USERNAME="${{ secrets.ADMIN_USERNAME || secrets.ADMIN_USERNAME }}" \
+            ADMIN_PASSWORD="${{ secrets.ADMIN_PASSWORD || secrets.ADMIN_PASSWORD }}" \
+            OPENAI_API_KEY="${{ secrets.DEV_OPENAI_API_KEY || secrets.OPENAI_API_KEY }}" \
+            ANTHROPIC_API_KEY="${{ secrets.DEV_ANTHROPIC_API_KEY || secrets.ANTHROPIC_API_KEY }}" \
+            GOOGLE_API_KEY="${{ secrets.GOOGLE_API_KEY || secrets.GOOGLE_API_KEY }}" \
+            FLY_API_TOKEN="${{ secrets.FLY_API_TOKEN }}" \
+            DATABASE_URL="${{ secrets.DEV_DATABASE_URL || secrets.DEV_DATABASE_URL }}"\
+            HASHICORP_ROLE_ID="${{ secrets.DEV_HASHICORP_ROLE_ID || secrets.DEV_HASHICORP_ROLE_ID }}" \
+            HASHICORP_SECRET_ID="${{ secrets.DEV_HASHICORP_SECRET_ID || secrets.DEV_HASHICORP_SECRET_ID }}" \
+            ENVIRONMENT="DEV"\
+            CLOUDINARY_CLOUD_NAME="${{ secrets.DEV_CLOUDINARY_CLOUD_NAME || secrets.DEV_CLOUDINARY_CLOUD_NAME }}" \
+            CLOUDINARY_API_KEY="${{ secrets.DEV_CLOUDINARY_API_KEY || secrets.DEV_CLOUDINARY_API_KEY }}" \
+            CLOUDINARY_API_SECRET="${{ secrets.DEV_CLOUDINARY_API_SECRET || secrets.DEV_CLOUDINARY_API_SECRET }}" \
+            NEON_API_KEY="${{ secrets.NEON_API_KEY || secrets.NEON_API_KEY }}" \
+            NEON_ORG_ID="${{ secrets.NEON_ORG_ID || secrets.NEON_ORG_ID }}"\
+            REPO_TOKEN="${{ secrets.REPO_TOKEN || secrets.REPO_TOKEN }}" \
+            VERCEL_TOKEN="${{ secrets.VERCEL_TOKEN || secrets.VERCEL_TOKEN }}"\
+            REDIS_HOST="${{ secrets.DEV_REDIS_HOST || secrets.REDIS_HOST }}" \
+            REDIS_URL="${{ secrets.DEV_REDIS_URL || secrets.REDIS_URL }}" \
+            SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
+            SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}" \
+            SUPABASE_API_KEY="${{ secrets.SUPABASE_API_KEY || secrets.SUPABASE_API_KEY }}" \
+            SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID || secrets.SUPABASE_ORG_ID }}" \
               SUPABASE_DEFAULT_USER_EMAIL="${{ secrets.SUPABASE_DEFAULT_USER_EMAIL || secrets.SUPABASE_DEFAULT_USER_EMAIL }}" \   
               SUPABASE_DEFAULT_USER_PASSWORD="${{ secrets.SUPABASE_DEFAULT_USER_PASSWORD || secrets.SUPABASE_DEFAULT_USER_PASSWORD }}" \
-            echo "✅ Develop secrets set!"
-          else
-            echo "✅ Secrets already configured, skipping setup"
-          fi
+          echo "✅ Develop secrets set!"
           
           echo "🚀 Deploying to Develop..."
           flyctl deploy --app "$DEVELOP_APP" --config server/fly.develop.toml --remote-only --build-arg NO_CACHE=1

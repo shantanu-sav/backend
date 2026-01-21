@@ -37,8 +37,8 @@ async def get_memory_status_by_project(
         qa_memory = await memory_service.get_phase_memory(project_uid, MemoryPhase.QA)
         code_memory = await memory_service.get_phase_memory(project_uid, MemoryPhase.WEB)  # Using WEB instead of CODE
         
-        # Get conversation history (using get_all_phases_memory)
-        all_context = await memory_service.get_all_phases_memory(project_uid)
+        # Get conversation history (using get_all_phases_memory_new)
+        all_context = await memory_service.get_all_phases_memory_new(project_uid)
         conversation_history = {"history": all_context, "project_uid": project_uid}
         
         # Get general memory stats

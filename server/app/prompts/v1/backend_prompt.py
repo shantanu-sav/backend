@@ -403,6 +403,23 @@ def get_db():
     finally:
         db.close()
   </savAction>
+
+  <savAction type="file" filePath="backend/app/routes/auth.py">
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+from ..database import get_db
+from ..models.user import User
+
+router = APIRouter()
+
+def get_current_user(db: Session = Depends(get_db)):
+    # Implement JWT token validation here
+    return db.query(User).first()  # Placeholder - replace with actual auth logic
+
+@router.get("/me")
+async def get_current_user_profile(current_user: User = Depends(get_current_user)):
+    return current_user
+  </savAction>
 </backend_artifact_templates>
 
 <backend_frontend_integration>

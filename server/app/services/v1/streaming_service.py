@@ -349,10 +349,10 @@ class StreamingService:
         model_manager = ModelManager()
         
         # GENERIC MESSAGE DETECTION - Override is_chat if generic message detected
-        is_generic = generic_message_detector.is_generic_message(prompt, model_manager)
-        if is_generic:
-            logger.info(f"🔍 Generic message detected - forcing is_chat=True")
-            ischat = True  # Force chat mode for generic messages
+        # is_generic = generic_message_detector.is_generic_message(prompt, model_manager)
+        # if is_generic:
+        #     logger.info(f"🔍 Generic message detected - forcing is_chat=True")
+        #     ischat = True  # Force chat mode for generic messages
                 
         # Track session and do simple cleanup
         if project_uid:
@@ -489,7 +489,7 @@ class StreamingService:
                         logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
                         # Neither WEB nor CHAT exists - get all phases at once (BUSINESS, QA, FILES, etc.)
-                        context = await memory_service.get_all_phases_memory_new(project_uid, workspace_id=workspace_id, user_id=user_id)
+                        context = await memory_service.get_all_phases_memory_new(project_uid)
                         logger.info(f"🔄 Using all phases (BUSINESS, QA, WEB, CHAT, FILES) for {project_uid}")
 
                 except Exception as e:
@@ -1489,9 +1489,9 @@ class StreamingService:
         """Get conversation history from Redis memory"""
         if memory_key:
             StreamingService._track_session(project_uid)
-        # Use get_all_phases_memory to get conversation history
+        # Use get_all_phases_memory_new to get conversation history
         memory_service = await get_redis_memory_instance()
-        context = await memory_service.get_all_phases_memory(project_uid)
+        context = await memory_service.get_all_phases_memory_new(project_uid)
         return {"history": context, "project_uid": project_uid}
     
     @staticmethod
