@@ -20,7 +20,7 @@ from app.models.deployment import Deployment, DeploymentStatus
 
 #import services
 from app.services.v1.github_service import github_service
-from app.services.v1.redis_memory_service import get_redis_memory_instance
+from app.services.v1.memory_service import memory_service, MemoryPhase
 from app.services.v1.context_history_service import context_history_service
 
 from app.core.constants import STATIC_FILES_PATH
@@ -228,14 +228,13 @@ class ProjectSnapshotService:
         Capture Redis string format - unified format for both Redis and database
         """
         try:
-            # Get Redis memory service instance
-            memory_service = await get_redis_memory_instance()
+            # Using database memory_service singleton
             
             # Get all phases memory
-            all_phases_context = await memory_service.get_all_phases_memory_new(project_uid, workspace_id=workspace_id, user_id=user_id)
+            all_phases_context = memory_service.get_all_phases_memory_new(project_uid, workspace_id=workspace_id, user_id=user_id)
             
             # Get memory stats for metadata
-            memory_stats = await memory_service.get_memory_stats()
+            memory_stats = memory_service.get_memory_stats()
             
             return {
                 "redis_phases": all_phases_context,  # Same format as database stores
@@ -689,17 +688,17 @@ class ProjectSnapshotService:
                     logger.info(f"🔄 CHECKPOINT 3 RESTORE: Found {len(redis_phases)} phases")
                     
                     try:
-                        # Clean Redis keys first, then restore
-                        memory_service = await get_redis_memory_instance()
+                        # Clean database memory first, then restore
+                        # Using database memory_service singleton
                         
-                        # CLEAN existing Redis keys for project
-                        logger.info(f"🧹 Cleaning Redis keys for project {project_uid}")
-                        await memory_service.clear_conversation(project_uid)
+                        # CLEAN existing database memory for project
+                        logger.info(f"🧹 Cleaning database memory for project {project_uid}")
+                        memory_service.clear_conversation(project_uid)
                         
                         # Restore phases to Redis
                         for phase, phase_content in redis_phases.items():
                             if phase_content and isinstance(phase_content, str):
-                                await memory_service.replace_phase_memory(
+                                memory_service.replace_phase_memory(
                                     project_id=project_id,
                                     project_uid=project_uid,
                                     phase=phase,

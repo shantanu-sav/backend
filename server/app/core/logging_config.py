@@ -40,7 +40,7 @@ class CompactJSONFormatter(logging.Formatter):
             log_obj["user_id"] = record.user_id
 
         # Add error info if present
-        if record.exc_info:
+        if record.exc_info and record.exc_info[0] is not None:
             log_obj["error"] = str(record.exc_info[1])
             log_obj["error_type"] = record.exc_info[0].__name__
 
