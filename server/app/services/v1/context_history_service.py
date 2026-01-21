@@ -25,7 +25,7 @@ class ContextHistoryService:
     _pending_lock = threading.Lock()
     
     @staticmethod
-    async def save_context_phase(project_uid: str, project_id: int, user_id: int, workspace_id: int, phase: str, phase_data: dict):
+    def save_context_phase(project_uid: str, project_id: int, user_id: int, workspace_id: int, phase: str, phase_data: dict):
         """Save context data as Redis-compatible strings - same format as Redis"""
         try:
             phase_key = f"{project_uid}_{phase}"
@@ -56,7 +56,7 @@ class ContextHistoryService:
                 )
                 db.add(record)
                 db.flush()
-                logger.info(f"Created new context record for {project_uid}")
+                logger.info(f"✅ SAVE: Created new context record - project_uid={project_uid}, project_id={project_id}, user_id={user_id}, workspace_id={workspace_id}")
             
             # Handle phase data - store as Redis-compatible strings
             if record.context is None:
@@ -91,7 +91,7 @@ class ContextHistoryService:
             flag_modified(record, 'context')
             db.commit()
             
-            logger.info(f"Saved phase '{phase}' for project {project_uid} (Redis string format)")
+            logger.info(f"✅ SAVE: Saved phase '{phase}' - project_uid={project_uid}, project_id={project_id}, user_id={user_id}, workspace_id={workspace_id}")
             
         except Exception as e:
             logger.error(f"Error saving context phase: {e}")
@@ -135,8 +135,7 @@ class ContextHistoryService:
             logger.info(f"✅ Found ContextHistory record with phases: {list(record.context.keys()) if record.context else 'empty'}")
             
             db.close()
-            # Return Redis-compatible format: {"phase": "string_content", ...}
-            return record.context if record and record.context else {}
+            return record.context or {}
             
         except Exception as e:
             logger.error(f"Error getting context history for project_uid={project_uid}: {e}", exc_info=True)

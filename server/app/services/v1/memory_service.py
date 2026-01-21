@@ -352,13 +352,11 @@ class ConversationMemoryService:
                     
                     logger.debug(f"Saving context phase to history - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
                     
-                    # Get event loop and schedule the async save
-                    loop = asyncio.get_event_loop()
-                    loop.create_task(
-                        context_history_service.save_context_phase(
-                            project_uid, project_id, user_id, workspace_id, phase, context_data
-                        )
+                    # Save synchronously to ensure data persists before continuing
+                    context_history_service.save_context_phase(
+                        project_uid, project_id, user_id, workspace_id, phase, context_data
                     )
+                    logger.info(f"✅ Context saved synchronously for phase {phase}")
                 except Exception as e:
                     logger.error(f"Failed to save to context history: {e}")
             
@@ -653,13 +651,11 @@ class ConversationMemoryService:
                     "action": "replace"
                 }
                 
-                # Get event loop and schedule the async save
-                loop = asyncio.get_event_loop()
-                loop.create_task(
-                    context_history_service.save_context_phase(
-                        project_uid, project_id, user_id, workspace_id, phase, context_data
-                    )
+                # Save synchronously to ensure data persists before continuing
+                context_history_service.save_context_phase(
+                    project_uid, project_id, user_id, workspace_id, phase, context_data
                 )
+                logger.info(f"✅ Context replaced synchronously for phase {phase}")
             except Exception as e:
                 logger.error(f"Failed to save replaced context to context history: {e}")
         
