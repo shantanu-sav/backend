@@ -25,8 +25,8 @@ class ContextHistoryService:
     _pending_lock = threading.Lock()
     
     @staticmethod
-    def save_context_phase(project_uid: str, project_id: int, user_id: int, workspace_id: int, phase: str, phase_data: dict):
-        """Save context data as Redis-compatible strings - same format as Redis"""
+    async def save_context_phase(project_uid: str, project_id: int, user_id: int, workspace_id: int, phase: str, phase_data: dict):
+        """Save context data for a specific phase - simple like memory_service JSON"""
         try:
             phase_key = f"{project_uid}_{phase}"
             
@@ -56,42 +56,45 @@ class ContextHistoryService:
                 )
                 db.add(record)
                 db.flush()
-                logger.info(f"✅ SAVE: Created new context record - project_uid={project_uid}, project_id={project_id}, user_id={user_id}, workspace_id={workspace_id}")
+                logger.info(f"Created new context record for {project_uid}")
             
-            # Handle phase data - store as Redis-compatible strings
+            # Handle phase data similar to memory service _persist_to_file
             if record.context is None:
                 record.context = {}
             
-            # Convert phase_data to Redis string format
-            user_message = phase_data.get("user_message", "")
-            ai_response = phase_data.get("ai_response", "")
-            
-            # Format as Redis string: "User: message\nAssistant: response"
-            new_content = ""
-            if user_message.strip():
-                new_content += f"User: {user_message}"
-            if ai_response.strip():
-                if new_content:
-                    new_content += f"\nAssistant: {ai_response}"
-                else:
-                    new_content = f"Assistant: {ai_response}"
-            
+            # For web phase, replace completely; for other phases, append/add to existing
             if phase == "web":
-                # Web phase: replace completely (like Redis replace_phase_memory)
-                record.context[phase] = new_content
+                # Web phase: replace completely (like memory service replace_phase_memory)
+                record.context[phase] = phase_data
             else:
-                # Other phases: append to existing string content
-                existing_content = record.context.get(phase, "")
-                if existing_content.strip():
-                    record.context[phase] = f"{existing_content}\n{new_content}"
-                else:
-                    record.context[phase] = new_content
+                # Other phases: append to existing data (like memory service _persist_to_file)
+                if phase not in record.context:
+                    # First time for this phase - create with messages list
+                    record.context[phase] = {
+                        "messages": [],
+                        "last_updated": "",
+                        "message_count": 0
+                    }
+                
+                # Add single conversation turn (user + AI as one unit)
+                timestamp = phase_data.get("timestamp", datetime.now().isoformat())
+                conversation_turn = {
+                    "user_message": phase_data.get("user_message", ""),
+                    "ai_response": phase_data.get("ai_response", ""),
+                    "timestamp": timestamp,
+                    "phase": phase
+                }
+                
+                # Append single conversation turn to existing ones
+                record.context[phase]["messages"].append(conversation_turn)
+                record.context[phase]["last_updated"] = timestamp
+                record.context[phase]["message_count"] = len(record.context[phase]["messages"])
             
             # Mark as modified and save
             flag_modified(record, 'context')
             db.commit()
             
-            logger.info(f"✅ SAVE: Saved phase '{phase}' - project_uid={project_uid}, project_id={project_id}, user_id={user_id}, workspace_id={workspace_id}")
+            logger.info(f"Saved phase '{phase}' for project {project_uid}")
             
         except Exception as e:
             logger.error(f"Error saving context phase: {e}")
@@ -106,17 +109,14 @@ class ContextHistoryService:
     
     @staticmethod
     def get_context_history(project_uid: str, user_id: int, workspace_id: int) -> dict:
-        """Get full context history - returns Redis-compatible string format"""
+        """Get full context history - simple like memory_service"""
         try:
             db = next(get_db())
             
             # Get project_id
             project = db.query(Project).filter(Project.project_uid == project_uid).first()
             if not project:
-                logger.warning(f"❌ Project not found for project_uid={project_uid}")
                 return {}
-            
-            logger.info(f"🔍 Querying ContextHistory for project_id={project.id}, user_id={user_id}, workspace_id={workspace_id}")
             
             # Get context record
             record = db.query(ContextHistory).filter(
@@ -127,18 +127,11 @@ class ContextHistoryService:
                 )
             ).first()
             
-            if not record:
-                logger.warning(f"❌ No ContextHistory record found for project_id={project.id}, user_id={user_id}, workspace_id={workspace_id}")
-                db.close()
-                return {}
-            
-            logger.info(f"✅ Found ContextHistory record with phases: {list(record.context.keys()) if record.context else 'empty'}")
-            
             db.close()
-            return record.context or {}
+            return record.context if record and record.context else {}
             
         except Exception as e:
-            logger.error(f"Error getting context history for project_uid={project_uid}: {e}", exc_info=True)
+            logger.error(f"Error getting context history: {e}")
             return {}
     
     @staticmethod
