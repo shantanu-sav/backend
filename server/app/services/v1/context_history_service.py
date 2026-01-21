@@ -135,31 +135,7 @@ class ContextHistoryService:
             logger.info(f"✅ Found ContextHistory record with phases: {list(record.context.keys()) if record.context else 'empty'}")
             
             db.close()
-            
-            # Convert structured data to flat strings for prompt usage
-            if not record.context:
-                return {}
-            
-            formatted_context = {}
-            for phase, phase_data in record.context.items():
-                if isinstance(phase_data, dict) and "messages" in phase_data:
-                    # Convert messages array to string format
-                    messages_list = phase_data.get("messages", [])
-                    formatted_lines = []
-                    for msg in messages_list:
-                        user_msg = msg.get("user_message", "")
-                        ai_msg = msg.get("ai_response", "")
-                        if user_msg:
-                            formatted_lines.append(f"User: {user_msg}")
-                        if ai_msg:
-                            formatted_lines.append(f"Assistant: {ai_msg}")
-                    formatted_context[phase] = "\n".join(formatted_lines)
-                else:
-                    # Already in string format or other format
-                    formatted_context[phase] = phase_data
-            
-            logger.info(f"✅ Formatted {len(formatted_context)} phases for prompt: {list(formatted_context.keys())}")
-            return formatted_context
+            return record.context or {}
             
         except Exception as e:
             logger.error(f"Error getting context history for project_uid={project_uid}: {e}", exc_info=True)
