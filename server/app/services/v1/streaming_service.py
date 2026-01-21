@@ -879,9 +879,9 @@ class StreamingService:
                                     "event": "generic_completion",
                                     "data": {
                                         "message": "Generic response completed",
-                                        "response": ai_response_content,
                                         "ischat": False,
                                         "is_generic": True,
+                                        "is_done": True,
                                         "project_uid": project_uid,
                                         "files_saved": 0
                                     }
