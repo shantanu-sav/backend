@@ -473,6 +473,7 @@ class StreamingService:
             # Get conversation context using optimized phase-based logic
             context = ""
             if project_uid:
+                logger.info(f"🔍 CONTEXT LOAD: Attempting to load context for project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
                 try:                   
                     # Fast single check: WEB phase first
                     # Using database memory_service singleton
