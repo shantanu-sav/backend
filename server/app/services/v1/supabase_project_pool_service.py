@@ -8,18 +8,40 @@ import logging
 import time
 import secrets
 import string
+import base64
 from typing import Dict, List, Optional, Any
 from sqlalchemy.orm import Session
 from sqlalchemy import func
-from argon2 import PasswordHasher
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from cryptography.hazmat.backends import default_backend
 
 from app.models.supabase_project_pool import SupabaseProjectPool
 from app.services.v1.supabase_db_service import SupabaseDBService, SupabaseAPIError
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-# Initialize Argon2 password hasher
-ph = PasswordHasher()
+# Lazy initialization for Fernet cipher
+_fernet_cipher = None
+
+
+def _get_fernet_cipher() -> Fernet:
+    """Get or create the Fernet cipher instance (lazy initialization)"""
+    global _fernet_cipher
+    if _fernet_cipher is None:
+        # Use PBKDF2 to derive a key from the secret key
+        kdf = PBKDF2HMAC(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=b'supabase_api_keys_salt',  # Fixed salt for consistent key generation
+            iterations=100000,
+            backend=default_backend()
+        )
+        key = base64.urlsafe_b64encode(kdf.derive(settings.secret_key.encode()))
+        _fernet_cipher = Fernet(key)
+    return _fernet_cipher
 
 
 class SupabaseProjectPoolService:
@@ -35,26 +57,56 @@ class SupabaseProjectPoolService:
         self.supabase_service = supabase_db_service
     
     @staticmethod
-    def hash_api_keys(api_keys: Dict[str, str]) -> Dict[str, str]:
+    def encrypt_api_keys(api_keys: Dict[str, str]) -> Dict[str, str]:
         """
-        Hash API keys using Argon2
+        Encrypt API keys using Fernet (symmetric encryption)
         
         Args:
-            api_keys (dict): Dictionary of API keys to hash
+            api_keys (dict): Dictionary of API keys to encrypt
                            Format: {"development": "<key>", "main": "<key>"}
         
         Returns:
-            Dict with hashed API keys
+            Dict with encrypted API keys
         """
-        hashed_keys = {}
+        cipher = _get_fernet_cipher()
+        encrypted_keys = {}
         for branch, key in api_keys.items():
             if key:
-                hashed_keys[branch] = ph.hash(key)
-                logger.info(f"API key for branch '{branch}' hashed successfully")
+                # Encrypt the key
+                encrypted_keys[branch] = cipher.encrypt(key.encode()).decode()
+                logger.info(f"API key for branch '{branch}' encrypted successfully")
             else:
-                hashed_keys[branch] = None
+                encrypted_keys[branch] = None
                 logger.warning(f"No API key provided for branch '{branch}'")
-        return hashed_keys
+        return encrypted_keys
+    
+    @staticmethod
+    def decrypt_api_keys(encrypted_keys: Dict[str, str]) -> Dict[str, str]:
+        """
+        Decrypt API keys using Fernet
+        
+        Args:
+            encrypted_keys (dict): Dictionary of encrypted API keys
+                                  Format: {"development": "<encrypted_key>", "main": "<encrypted_key>"}
+        
+        Returns:
+            Dict with decrypted API keys
+        """
+        cipher = _get_fernet_cipher()
+        decrypted_keys = {}
+        for branch, encrypted_key in encrypted_keys.items():
+            if encrypted_key:
+                try:
+                    # Decrypt the key
+                    decrypted_keys[branch] = cipher.decrypt(encrypted_key.encode()).decode()
+                    logger.info(f"API key for branch '{branch}' decrypted successfully")
+                except Exception as e:
+                    logger.error(f"Failed to decrypt API key for branch '{branch}': {str(e)}")
+                    decrypted_keys[branch] = None
+            else:
+                decrypted_keys[branch] = None
+                logger.warning(f"No encrypted API key provided for branch '{branch}'")
+        return decrypted_keys
     
     def add_project_to_pool(self, db: Session, supabase_project_id: Dict[str, str], 
                            supabase_project_name: str, connection_config: Dict[str, str],
@@ -75,15 +127,15 @@ class SupabaseProjectPoolService:
         Returns:
             SupabaseProjectPool: The created pool entry
         """
-        # Hash API keys before storing
-        hashed_api_keys = self.hash_api_keys(api_keys)
+        # Encrypt API keys before storing
+        encrypted_api_keys = self.encrypt_api_keys(api_keys)
         
         # Create new pool entry
         pool_entry = SupabaseProjectPool(
             supabase_project_id=supabase_project_id,
             supabase_project_name=supabase_project_name,
             connection_config=connection_config,
-            api_keys=hashed_api_keys,
+            api_keys=encrypted_api_keys,
             project_uid=None  # Not allocated yet
         )
         
