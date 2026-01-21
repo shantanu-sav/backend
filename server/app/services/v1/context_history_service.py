@@ -118,7 +118,7 @@ class ContextHistoryService:
             if not project:
                 return {}
             
-            # Get context record
+            # Get context record with user_id and workspace_id filter
             record = db.query(ContextHistory).filter(
                 and_(
                     ContextHistory.project_id == project.id,
@@ -126,6 +126,16 @@ class ContextHistoryService:
                     ContextHistory.workspace_id == workspace_id
                 )
             ).first()
+            
+            # Fallback: If no record found with filters, try project_id only
+            if not record:
+                logger.info(f"📊 No context found with user_id={user_id}, workspace_id={workspace_id}, trying project_id only for {project_uid}")
+                record = db.query(ContextHistory).filter(
+                    ContextHistory.project_id == project.id
+                ).first()
+                
+                if record:
+                    logger.info(f"✅ Found context with project_id only (stored with user_id={record.user_id}, workspace_id={record.workspace_id})")
             
             db.close()
             return record.context if record and record.context else {}
