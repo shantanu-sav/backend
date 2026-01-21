@@ -8,7 +8,7 @@ from app.prompts.v1.web_search import web_search
 from app.prompts.v1.fallback_business_prompt import fallback_business_prompt
 from app.prompts.v1.validation_prompt import validation_prompt
 from app.core.exceptions import AppException
-from app.services.v1.redis_memory_service import get_redis_memory_instance, MemoryPhase
+from app.services.v1.memory_service import memory_service, MemoryPhase
 from app.services.v1.chat_history_service import ChatHistoryService
 from scraper.batch_crawler_simple import get_crawler_results_optimized as get_crawler_results
 from app.utils.retry_helper import execute_checkpoint_with_retry
@@ -75,8 +75,8 @@ class ContextService:
                 # Store QA answers in memory service
                 qa_answers = questions or "No questions provided"
                 
-                memory_service = await get_redis_memory_instance()
-                await memory_service.add_conversation_turn(
+                # Using database memory_service singleton
+                memory_service.add_conversation_turn(
                     user_message="QA Session Answers",
                     ai_response=qa_answers,
                     project_uid=project_uid,
@@ -340,8 +340,8 @@ class ContextService:
             business_prompt = user_prompt or "Business context request"
             business_context = scraped_context_generated_context or "No context generated"
             
-            memory_service = await get_redis_memory_instance()
-            await memory_service.add_conversation_turn(
+            # Using database memory_service singleton
+            memory_service.add_conversation_turn(
                 user_message=f"Business Context: {business_prompt}",
                 ai_response=business_context,
                 project_uid=project_uid,
@@ -528,8 +528,8 @@ class ContextService:
     async def get_project_context(self, project_uid: str, phase: str) -> str:
         """Get context for specific phase"""
         try:
-            memory_service = await get_redis_memory_instance()
-            return await memory_service.get_phase_memory(project_uid, phase)
+            # Using database memory_service singleton
+            return memory_service.get_phase_memory(project_uid, phase)
         except Exception as e:
             logger.error(f"Error getting project context: {e}")
             return ""

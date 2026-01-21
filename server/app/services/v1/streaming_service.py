@@ -31,9 +31,8 @@ from app.models.database import get_db
 
 # import service
 from app.services.v1.session_service import SessionService
-from .redis_memory_service import get_redis_memory_instance
+from .memory_service import memory_service, MemoryPhase
 from .stream_parser_service import StreamingContentParser
-from .redis_memory_service import MemoryPhase
 from .screenshot_service import ScreenshotService
 from .git_service import git_service
 from app.services.v1.project_service import ProjectService
@@ -376,10 +375,13 @@ class StreamingService:
 
         # Note: Redis memory is initialized later when needed for context retrieval
         # Context is retrieved using get_phase_memory() and get_all_phases_memory_new()
+        
+        # Load project ALWAYS (needed for dev_mode check and metadata)
+        project_service = ProjectService(db)
+        project = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
+        logger.info(f"📂 Loaded project {project_uid} - dev_mode: {getattr(project, 'dev_mode', None)}")
 
         if len(files) > 0:
-            project_service = ProjectService(db)
-            project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
 
             # Get file records using project_id and file_ids
             file_records = FileUpload.get_files_by_project_and_file_ids(db, project.id, files)
@@ -441,10 +443,10 @@ class StreamingService:
                 logger.info(f"📄 Loaded {len(file_records)} uploaded files for project {project_uid}")
                 # add files context to memory as FILES phase
                 logger.info(f"prompt from the user: {prompt}   | files_context: {files_context}")
-                logger.info(f"🚀 STREAMING SERVICE: About to call redis add_conversation_turn for {project_uid}:{MemoryPhase.FILES}")
-                memory_service = await get_redis_memory_instance()
-                logger.info(f"🚀 STREAMING SERVICE: Got redis memory instance, calling add_conversation_turn...")
-                await memory_service.add_conversation_turn(
+                logger.info(f"🚀 STREAMING SERVICE: About to call add_conversation_turn for {project_uid}:{MemoryPhase.FILES}")
+                # Using database memory_service singleton
+                logger.info(f"🚀 STREAMING SERVICE: Got memory instance, calling add_conversation_turn...")
+                memory_service.add_conversation_turn(
                                             user_message=prompt,
                                             ai_response=files_context,
                                             project_uid=project_uid,
@@ -473,9 +475,9 @@ class StreamingService:
             if project_uid:
                 try:                   
                     # Fast single check: WEB phase first
-                    memory_service = await get_redis_memory_instance()
-                    web_context = await memory_service.get_phase_memory(project_uid, MemoryPhase.WEB, workspace_id=workspace_id, user_id=user_id)
-                    chat_context = await memory_service.get_phase_memory(project_uid, MemoryPhase.CHAT, workspace_id=workspace_id, user_id=user_id)
+                    # Using database memory_service singleton
+                    web_context = memory_service.get_phase_memory(project_uid, MemoryPhase.WEB, workspace_id=workspace_id, user_id=user_id)
+                    chat_context = memory_service.get_phase_memory(project_uid, MemoryPhase.CHAT, workspace_id=workspace_id, user_id=user_id)
 
                     if web_context.strip() or chat_context.strip():
                         # WEB or CHAT exists - combine them (fastest path)
@@ -489,7 +491,7 @@ class StreamingService:
                         logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
                         # Neither WEB nor CHAT exists - get all phases at once (BUSINESS, QA, FILES, etc.)
-                        context = await memory_service.get_all_phases_memory_new(project_uid)
+                        context = memory_service.get_all_phases_memory_new(project_uid, workspace_id=workspace_id, user_id=user_id)
                         logger.info(f"🔄 Using all phases (BUSINESS, QA, WEB, CHAT, FILES) for {project_uid}")
 
                 except Exception as e:
@@ -785,10 +787,10 @@ class StreamingService:
                                 logger.info(f"🚀 STREAMING SERVICE: About to save conversation to Redis for {project_uid}, ischat={ischat}")
                                 if ischat:
                                     # Save chat mode conversation to CHAT phase (accumulate)
-                                    logger.info(f"🚀 STREAMING SERVICE: Getting redis instance for CHAT phase...")
-                                    memory_service = await get_redis_memory_instance()
+                                    logger.info(f"🚀 STREAMING SERVICE: Using memory service for CHAT phase...")
+                                    # Using database memory_service singleton
                                     logger.info(f"🚀 STREAMING SERVICE: Calling add_conversation_turn for CHAT phase...")
-                                    await memory_service.add_conversation_turn(
+                                    memory_service.add_conversation_turn(
                                         user_message=prompt,
                                         ai_response=ai_response_content,
                                         project_uid=project_uid,
@@ -803,7 +805,7 @@ class StreamingService:
                                     logger.info(f"🚀 STREAMING SERVICE: Calling replace_phase_memory for WEB phase...")
                                     if selected_element is not None:
                                         prompt = selected_element_prompt
-                                    await memory_service.replace_phase_memory(
+                                    memory_service.replace_phase_memory(
                                         project_id=project.id,
                                         project_uid=project_uid,
                                         user_id=user_id,
@@ -1485,21 +1487,21 @@ class StreamingService:
             logger.error(f"❌ Background screenshot process failed for project {project_uid}: {e}", exc_info=True)
     
     @staticmethod
-    async def get_conversation_history(memory_key: str, project_uid: str = None) -> dict:
+    async def get_conversation_history(memory_key: str, project_uid: str = None, workspace_id: int = None, user_id: int = None) -> dict:
         """Get conversation history from Redis memory"""
         if memory_key:
             StreamingService._track_session(project_uid)
-        # Use get_all_phases_memory_new to get conversation history
-        memory_service = await get_redis_memory_instance()
-        context = await memory_service.get_all_phases_memory_new(project_uid)
+        # Use get_all_phases_memory to get conversation history
+        # Using database memory_service singleton
+        context = memory_service.get_all_phases_memory_new(project_uid, workspace_id=workspace_id, user_id=user_id)
         return {"history": context, "project_uid": project_uid}
     
     @staticmethod
     async def clear_session_memory(project_uid: str = None) -> dict:
         """Clear Redis conversation memory for a session"""
         try:
-            memory_service = await get_redis_memory_instance()
-            await memory_service.clear_conversation(project_uid)
+            # Using database memory_service singleton
+            memory_service.clear_conversation(project_uid)
 
             # Remove from session tracking (thread-safe)
             session_key = f"project_uid"
@@ -1513,9 +1515,9 @@ class StreamingService:
     
     @staticmethod
     async def get_memory_stats() -> dict:
-        """Get Redis memory statistics"""
-        memory_service = await get_redis_memory_instance()
-        basic_stats = await memory_service.get_memory_stats()
+        """Get memory statistics"""
+        # Using database memory_service singleton
+        basic_stats = memory_service.get_memory_stats()
         with StreamingService._session_lock:
             basic_stats["active_session_tracking"] = len(StreamingService._session_access)
         return basic_stats
