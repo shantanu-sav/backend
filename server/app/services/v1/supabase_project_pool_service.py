@@ -307,8 +307,7 @@ class SupabaseProjectPoolService:
                     db_password=db_password,
                     region=region
                 )
-                print(f"result: {result}")
-                if result.get('success') and result.get('all_tests_passed'):
+                if result.get('success') and result.get('all_setup_successful'):
                     # Extract project_ref (project IDs) for both branches from all_branches
                     branches = result.get('all_branches', [])
                     main_project_id = None
