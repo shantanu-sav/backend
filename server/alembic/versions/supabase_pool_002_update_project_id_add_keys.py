@@ -22,8 +22,8 @@ def upgrade() -> None:
     1. Change supabase_project_id from String to JSON
     2. Add api_keys column (JSON)
     """
-    # Drop the unique constraint and index on supabase_project_id before altering
-    op.drop_constraint('supabase_projects_pool_supabase_project_id_key', 'supabase_projects_pool', type_='unique')
+    # Drop the unique index on supabase_project_id before altering
+    # Note: supabase_pool_001 created a UNIQUE INDEX, not a UNIQUE CONSTRAINT
     op.drop_index('ix_supabase_projects_pool_supabase_project_id', table_name='supabase_projects_pool')
     
     # Change supabase_project_id from String to JSON
@@ -59,8 +59,6 @@ def downgrade() -> None:
                     type_=sa.String(length=255),
                     existing_nullable=False)
     
-    # Re-add the unique constraint and index
-    op.create_unique_constraint('supabase_projects_pool_supabase_project_id_key', 
-                               'supabase_projects_pool', ['supabase_project_id'])
+    # Re-add the unique index (matching what supabase_pool_001 created)
     op.create_index('ix_supabase_projects_pool_supabase_project_id', 
-                   'supabase_projects_pool', ['supabase_project_id'], unique=False)
+                   'supabase_projects_pool', ['supabase_project_id'], unique=True)
