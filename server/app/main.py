@@ -169,12 +169,10 @@ async def startup():
     
     # Initialize Redis for idempotency and caching
     try:
-        redis_client = RedisClient()
         await redis_client.initialize()
         logger.info("✅ Redis initialized successfully (idempotency enabled)")
         
         # Start background health monitor
-        import asyncio
         asyncio.create_task(redis_health_monitor())
         logger.info("✅ Redis health monitor started")
         
