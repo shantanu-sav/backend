@@ -11,6 +11,22 @@ BACKEND_SUPPLEMENT = """
 ═════════════════════════════════════════════════════════════════════════════
 
 <backend_implementation_rules>
+🚨 MANDATORY TECHNOLOGY STACK - ABSOLUTE REQUIREMENTS 🚨
+  ❌ FORBIDDEN TECHNOLOGIES (NEVER USE UNDER ANY CIRCUMSTANCES):
+    - SQLite, MySQL, MariaDB, MongoDB (ONLY PostgreSQL allowed)
+    - Express.js, Node.js, Django, Flask, Rails (ONLY FastAPI allowed)
+    - Raw SQL files (ONLY Alembic migrations allowed)
+    - Any non-Python backend frameworks
+  
+  ✅ REQUIRED TECHNOLOGY STACK (NO SUBSTITUTIONS ALLOWED):
+    - Backend Framework: FastAPI (Python) - MANDATORY, NO ALTERNATIVES
+    - Database: PostgreSQL - MANDATORY, NO ALTERNATIVES
+    - ORM: SQLAlchemy - MANDATORY
+    - Migrations: Alembic - MANDATORY
+    - Container: Docker + Docker Compose - MANDATORY
+    - Password Hashing: Argon2 - MANDATORY
+    - Authentication: JWT with python-jose - MANDATORY
+
 BACKEND (FastAPI + Docker + PostgreSQL)
   - FastAPI framework with async/await patterns
   - CRITICAL: Endpoint naming WITHOUT trailing slashes (e.g., /users NOT /users/) to avoid routing errors

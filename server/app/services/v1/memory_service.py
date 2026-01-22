@@ -760,19 +760,86 @@ class ConversationMemoryService:
     def get_all_phases_memory_new(self, project_uid: str, workspace_id: int, user_id: int) -> dict:
         """Get all context data directly from database - simple JSON fetch"""
         try:
+            # Log parameters for debugging
+            logger.info(f"🔍 get_all_phases_memory_new called with project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
+            
             # Fetch all context history from database
             context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
             
             if not context_data:
-                logger.warning(f"⚠️ No context data found in database for {project_uid}")
+                logger.warning(f"⚠️ No context data found in database for project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
                 return {}
             
             logger.info(f"📦 Fetched all context data from DB for {project_uid}")
             return context_data
             
         except Exception as e:
-            logger.error(f"❌ Error getting context from DB: {e}")
+            logger.error(f"❌ Error getting context from DB for project_uid={project_uid}: {e}", exc_info=True)
             return {}
+    
+    def get_all_context_phases(self, project_uid: str, workspace_id: int, user_id: int) -> str:
+        """Get formatted context from all known phases using get_phase_memory"""
+        try:
+            logger.info(f"🔍 get_all_context_phases called with project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
+            logger.info(f"📋 Attempting to fetch phases: BUSINESS, QA, WEB, CHAT")
+            
+            # Get all known phases using get_phase_memory (already returns formatted text)
+            business_context = self.get_phase_memory(project_uid, MemoryPhase.BUSINESS, workspace_id=workspace_id, user_id=user_id)
+            qa_context = self.get_phase_memory(project_uid, MemoryPhase.QA, workspace_id=workspace_id, user_id=user_id)
+            web_context = self.get_phase_memory(project_uid, MemoryPhase.WEB, workspace_id=workspace_id, user_id=user_id)
+            chat_context = self.get_phase_memory(project_uid, MemoryPhase.CHAT, workspace_id=workspace_id, user_id=user_id)
+            
+            # Log which phases have data
+            phases_with_data = []
+            phases_empty = []
+            
+            # Combine all phases that have content
+            context_parts = []
+            if business_context.strip():
+                context_parts.append(f"[BUSINESS CONTEXT]\n{business_context}")
+                phases_with_data.append(f"BUSINESS ({len(business_context)} chars)")
+                logger.info(f"✅ BUSINESS context loaded: {len(business_context)} chars")
+            else:
+                phases_empty.append("BUSINESS")
+                
+            if qa_context.strip():
+                context_parts.append(f"[QA CONTEXT]\n{qa_context}")
+                phases_with_data.append(f"QA ({len(qa_context)} chars)")
+                logger.info(f"✅ QA context loaded: {len(qa_context)} chars")
+            else:
+                phases_empty.append("QA")
+                
+            if web_context.strip():
+                context_parts.append(f"[WEB CONTEXT]\n{web_context}")
+                phases_with_data.append(f"WEB ({len(web_context)} chars)")
+                logger.info(f"✅ WEB context loaded: {len(web_context)} chars")
+            else:
+                phases_empty.append("WEB")
+                
+            if chat_context.strip():
+                context_parts.append(f"[CHAT CONTEXT]\n{chat_context}")
+                phases_with_data.append(f"CHAT ({len(chat_context)} chars)")
+                logger.info(f"✅ CHAT context loaded: {len(chat_context)} chars")
+            else:
+                phases_empty.append("CHAT")
+            
+            # Summary logging
+            if phases_with_data:
+                logger.info(f"📊 Phases WITH data: {', '.join(phases_with_data)}")
+            if phases_empty:
+                logger.info(f"📭 Phases EMPTY: {', '.join(phases_empty)}")
+            
+            if context_parts:
+                combined_context = "\n\n".join(context_parts)
+                logger.info(f"✅ Combined {len(context_parts)} phases, total context length: {len(combined_context)} chars")
+                return combined_context
+            else:
+                logger.info(f"⚠️ No context found in any phase for {project_uid}")
+                return ""
+                
+        except Exception as e:
+            logger.error(f"❌ Error getting all context phases for project_uid={project_uid}: {e}", exc_info=True)
+            return ""
     
     # O(1) Cache Management Methods
     def _update_phase_cache(self, memory_key: str, phase: str, user_message: str, ai_response: str):
