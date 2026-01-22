@@ -8,14 +8,40 @@ import logging
 import time
 import secrets
 import string
+import base64
 from typing import Dict, List, Optional, Any
 from sqlalchemy.orm import Session
 from sqlalchemy import func
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from cryptography.hazmat.backends import default_backend
 
 from app.models.supabase_project_pool import SupabaseProjectPool
 from app.services.v1.supabase_db_service import SupabaseDBService, SupabaseAPIError
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+# Lazy initialization for Fernet cipher
+_fernet_cipher = None
+
+
+def _get_fernet_cipher() -> Fernet:
+    """Get or create the Fernet cipher instance (lazy initialization)"""
+    global _fernet_cipher
+    if _fernet_cipher is None:
+        # Use PBKDF2 to derive a key from the secret key
+        kdf = PBKDF2HMAC(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=b'supabase_api_keys_salt',  # Fixed salt for consistent key generation
+            iterations=100000,
+            backend=default_backend()
+        )
+        key = base64.urlsafe_b64encode(kdf.derive(settings.secret_key.encode()))
+        _fernet_cipher = Fernet(key)
+    return _fernet_cipher
 
 
 class SupabaseProjectPoolService:
@@ -30,37 +56,86 @@ class SupabaseProjectPoolService:
         """
         self.supabase_service = supabase_db_service
     
-    def add_project_to_pool(self, db: Session, supabase_project_id: str, 
-                           supabase_project_name: str, connection_config: Dict[str, str]) -> SupabaseProjectPool:
+    @staticmethod
+    def encrypt_api_keys(api_keys: Dict[str, str]) -> Dict[str, str]:
+        """
+        Encrypt API keys using Fernet (symmetric encryption)
+        
+        Args:
+            api_keys (dict): Dictionary of API keys to encrypt
+                           Format: {"development": "<key>", "main": "<key>"}
+        
+        Returns:
+            Dict with encrypted API keys
+        """
+        cipher = _get_fernet_cipher()
+        encrypted_keys = {}
+        for branch, key in api_keys.items():
+            if key:
+                # Encrypt the key
+                encrypted_keys[branch] = cipher.encrypt(key.encode()).decode()
+                logger.info(f"API key for branch '{branch}' encrypted successfully")
+            else:
+                encrypted_keys[branch] = None
+                logger.warning(f"No API key provided for branch '{branch}'")
+        return encrypted_keys
+    
+    @staticmethod
+    def decrypt_api_keys(encrypted_keys: Dict[str, str]) -> Dict[str, str]:
+        """
+        Decrypt API keys using Fernet
+        
+        Args:
+            encrypted_keys (dict): Dictionary of encrypted API keys
+                                  Format: {"development": "<encrypted_key>", "main": "<encrypted_key>"}
+        
+        Returns:
+            Dict with decrypted API keys
+        """
+        cipher = _get_fernet_cipher()
+        decrypted_keys = {}
+        for branch, encrypted_key in encrypted_keys.items():
+            if encrypted_key:
+                try:
+                    # Decrypt the key
+                    decrypted_keys[branch] = cipher.decrypt(encrypted_key.encode()).decode()
+                    logger.info(f"API key for branch '{branch}' decrypted successfully")
+                except Exception as e:
+                    logger.error(f"Failed to decrypt API key for branch '{branch}': {str(e)}")
+                    decrypted_keys[branch] = None
+            else:
+                decrypted_keys[branch] = None
+                logger.warning(f"No encrypted API key provided for branch '{branch}'")
+        return decrypted_keys
+    
+    def add_project_to_pool(self, db: Session, supabase_project_id: Dict[str, str], 
+                           supabase_project_name: str, connection_config: Dict[str, str],
+                           api_keys: Dict[str, str]) -> SupabaseProjectPool:
         """
         Add a Supabase project to the pool
         
         Args:
             db (Session): Database session
-            supabase_project_id (str): Unique Supabase project identifier
+            supabase_project_id (dict): Supabase project identifiers for both branches
+                                       Format: {"development": "<dev_id>", "main": "<main_id>"}
             supabase_project_name (str): Human-readable project name
             connection_config (dict): Connection URIs for development and main branches
                                      Format: {"development": "<uri>", "main": "<uri>"}
+            api_keys (dict): API keys for development and main branches
+                            Format: {"development": "<dev_key>", "main": "<main_key>"}
         
         Returns:
             SupabaseProjectPool: The created pool entry
-            
-        Raises:
-            ValueError: If project already exists in pool
         """
-        # Check if project already exists
-        existing = db.query(SupabaseProjectPool).filter(
-            SupabaseProjectPool.supabase_project_id == supabase_project_id
-        ).first()
-        
-        if existing:
-            raise ValueError(f"Project {supabase_project_id} already exists in pool")
+        # Encrypt API keys before storing
+        encrypted_api_keys = self.encrypt_api_keys(api_keys)
         
         # Create new pool entry
         pool_entry = SupabaseProjectPool(
             supabase_project_id=supabase_project_id,
             supabase_project_name=supabase_project_name,
             connection_config=connection_config,
+            api_keys=encrypted_api_keys,
             project_uid=None  # Not allocated yet
         )
         
@@ -68,7 +143,7 @@ class SupabaseProjectPoolService:
         db.commit()
         db.refresh(pool_entry)
         
-        logger.info(f"Added Supabase project {supabase_project_id} to pool")
+        logger.info(f"Added Supabase project to pool: main={supabase_project_id.get('main')}, dev={supabase_project_id.get('development')}")
         return pool_entry
     
     def get_unallocated_project(self, db: Session) -> Optional[SupabaseProjectPool]:
@@ -232,14 +307,41 @@ class SupabaseProjectPoolService:
                     db_password=db_password,
                     region=region
                 )
-                
-                if result.get('success') and result.get('all_tests_passed'):
+                if result.get('success') and result.get('all_setup_successful'):
+                    # Extract project_ref (project IDs) for both branches from all_branches
+                    branches = result.get('all_branches', [])
+                    main_project_id = None
+                    dev_project_id = None
+                    
+                    for branch in branches:
+                        if branch.get('name') == 'main':
+                            main_project_id = branch.get('project_ref')
+                        elif branch.get('name') == 'development':
+                            dev_project_id = branch.get('project_ref')
+                    
+                    # Create project ID JSON structure
+                    project_ids = {
+                        'main': main_project_id,
+                        'development': dev_project_id
+                    }
+                    
+                    # Extract API keys from result (already fetched by supabase service)
+                    api_keys_data = result.get('api_keys', {})
+                    api_keys = {
+                        'main': api_keys_data.get('main'),
+                        'development': api_keys_data.get('development')
+                    }
+                    
+                    logger.info(f"Extracted project IDs - Main: {main_project_id}, Dev: {dev_project_id}")
+                    logger.info(f"API keys - Main: {'✓' if api_keys['main'] else '✗'}, Dev: {'✓' if api_keys['development'] else '✗'}")
+                    
                     # Add to pool
                     pool_entry = self.add_project_to_pool(
                         db=db,
-                        supabase_project_id=result['project']['project_id'],
+                        supabase_project_id=project_ids,
                         supabase_project_name=project_name,
-                        connection_config=result['connection_uris']
+                        connection_config=result['connection_uris'],
+                        api_keys=api_keys
                     )
                     
                     results['successful'] += 1

@@ -79,7 +79,9 @@ jobs:
           SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
           SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}" \
           SUPABASE_API_KEY="${{ secrets.SUPABASE_API_KEY || secrets.SUPABASE_API_KEY }}" \
-          SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID || secrets.SUPABASE_ORG_ID }}"
+          SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID || secrets.SUPABASE_ORG_ID }}" \
+          SUPABASE_DEFAULT_USER_EMAIL="${{ secrets.SUPABASE_DEFAULT_USER_EMAIL || secrets.SUPABASE_DEFAULT_USER_EMAIL }}" \
+          SUPABASE_DEFAULT_USER_PASSWORD="${{ secrets.SUPABASE_DEFAULT_USER_PASSWORD || secrets.SUPABASE_DEFAULT_USER_PASSWORD }}"
 
         echo "✅ Staging secrets set!"
         echo "🚀 Deploying to staging..."
@@ -171,7 +173,9 @@ jobs:
             SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
             SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}" \
             SUPABASE_API_KEY="${{ secrets.SUPABASE_API_KEY || secrets.SUPABASE_API_KEY }}" \
-            SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID || secrets.SUPABASE_ORG_ID }}"
+            SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID || secrets.SUPABASE_ORG_ID }}" \
+            SUPABASE_DEFAULT_USER_EMAIL="${{ secrets.SUPABASE_DEFAULT_USER_EMAIL || secrets.SUPABASE_DEFAULT_USER_EMAIL }}" \   
+            SUPABASE_DEFAULT_USER_PASSWORD="${{ secrets.SUPABASE_DEFAULT_USER_PASSWORD || secrets.SUPABASE_DEFAULT_USER_PASSWORD }}" \
           echo "✅ Develop secrets set!"
           
           echo "🚀 Deploying to Develop..."
@@ -265,7 +269,9 @@ jobs:
           SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME || secrets.SUPERVISOR_USERNAME }}" \
           SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD || secrets.SUPERVISOR_PASSWORD }}" \
           SUPABASE_API_KEY="${{ secrets.SUPABASE_API_KEY || secrets.SUPABASE_API_KEY }}" \
-          SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID || secrets.SUPABASE_ORG_ID }}"
+          SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID || secrets.SUPABASE_ORG_ID }}" \
+          SUPABASE_DEFAULT_USER_EMAIL="${{ secrets.SUPABASE_DEFAULT_USER_EMAIL || secrets.SUPABASE_DEFAULT_USER_EMAIL }}" \   
+          SUPABASE_DEFAULT_USER_PASSWORD="${{ secrets.SUPABASE_DEFAULT_USER_PASSWORD || secrets.SUPABASE_DEFAULT_USER_PASSWORD }}"
 
         echo "✅ Production secrets set!"
         echo "🚀 Deploying to production..."

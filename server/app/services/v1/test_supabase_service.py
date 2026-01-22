@@ -284,11 +284,26 @@ def test_create_project_with_dev_branch(project_name: str, db_password: str, reg
                 else:
                     print(f"      Error: {setup_result.get('error')}")
         
+        # RLS setup results
+        rls_setup_results = result.get('rls_setup_results', {})
+        if rls_setup_results:
+            print(f"\n🔒 RLS (Row Level Security) Setup:")
+            for branch_name, rls_result in rls_setup_results.items():
+                status = "✅ SUCCESS" if rls_result.get('success') else "❌ FAILED"
+                print(f"   {branch_name}: {status}")
+                if rls_result.get('success'):
+                    components = rls_result.get('components_created', [])
+                    print(f"      Components created: {', '.join(components)}")
+                    print(f"      Note: All new tables will automatically have RLS enabled!")
+                else:
+                    print(f"      Error: {rls_result.get('error')}")
+        
         # Overall status
         print("\n" + "=" * 80)
-        if result.get('all_tests_passed'):
+        if result.get('all_setup_successful'):
             print("🎉 All tests passed! Project is ready to use!")
             print("🎉 Database utility functions are now available!")
+            print("🔒 Automatic RLS is enabled - all new tables will have RLS enabled automatically!")
         else:
             print("⚠️ Some tests failed. Check details above.")
         

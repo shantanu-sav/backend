@@ -10,9 +10,11 @@ import requests
 from typing import Dict, List, Optional, Any
 from dataclasses import dataclass
 import time
+import psycopg2
 
 from app.core.config import settings
 from app.core.constants import SUPABASE_BASE_URL
+from app.sql import supabase_queries
 
 logger = logging.getLogger(__name__)
 
@@ -376,6 +378,113 @@ class SupabaseDBService:
         
         return connection_uris
     
+    def get_project_api_keys(self, project_ref: str) -> Dict[str, str]:
+        """
+        Get API keys for a project or branch
+        
+        Args:
+            project_ref (str): Project reference (can be main project ref or branch project_ref)
+            
+        Returns:
+            Dict containing publishable_key and secret_key (short format keys)
+            
+        Raises:
+            SupabaseAPIError: If fetching API keys fails
+        """
+        logger.info(f"Fetching API keys for project ref: {project_ref}")
+
+        # Try multiple possible endpoints to get API keys
+        try:
+            # Try the api-keys endpoint first
+            response_data = self._make_request('GET', f'projects/{project_ref}/api-keys')
+
+            # Extract keys from response
+            # Look for new format keys (publishable and secret) - these are shorter
+            publishable_key = None
+            secret_key = None
+
+            # Also keep legacy keys as fallback
+            anon_key = None
+            service_role_key = None
+
+            if isinstance(response_data, list):
+                # Keys are in a list format
+                for key_info in response_data:
+                    key_type = key_info.get('type')
+
+                    # Prioritize new publishable/secret keys
+                    if key_type == 'publishable':
+                        publishable_key = key_info.get('api_key')
+                    elif key_type == 'secret':
+                        secret_key = key_info.get('api_key')
+                    # Fallback to legacy keys
+                    elif key_info.get('name') == 'anon':
+                        anon_key = key_info.get('api_key')
+                    elif key_info.get('name') == 'service_role':
+                        service_role_key = key_info.get('api_key')
+            elif isinstance(response_data, dict):
+                publishable_key = response_data.get('publishable') or response_data.get('publishable_key')
+                secret_key = response_data.get('secret') or response_data.get('secret_key')
+                anon_key = response_data.get('anon') or response_data.get('anon_key')
+                service_role_key = response_data.get('service_role') or response_data.get('service_role_key')
+
+        except SupabaseAPIError as e:
+            logger.warning(f"api-keys endpoint failed: {e.message}, trying project details endpoint")
+
+            # Fallback: Try getting from project details
+            try:
+                project_data = self._make_request('GET', f'projects/{project_ref}')
+                publishable_key = project_data.get('publishable_key')
+                secret_key = project_data.get('secret_key')
+                anon_key = project_data.get('anon_key') or project_data.get('apiKeys', {}).get('anon')
+                service_role_key = project_data.get('service_role_key') or project_data.get('apiKeys', {}).get('service_role')
+            except SupabaseAPIError as e2:
+                logger.error(f"Failed to get API keys from both endpoints: {e2.message}")
+                raise SupabaseAPIError(f"Unable to retrieve API keys for {project_ref}")
+
+        api_keys = {
+            'publishable_key': publishable_key,
+            'secret_key': secret_key,
+            'anon_key': anon_key,
+            'service_role_key': service_role_key,
+            'project_ref': project_ref,
+            'api_url': f"https://{project_ref}.supabase.co",
+            'rest_url': f"https://{project_ref}.supabase.co/rest/v1/"
+        }
+        return api_keys
+
+    def get_api_keys_for_all_branches(self, project_id: str) -> Dict[str, Dict[str, str]]:
+        """
+        Get API keys for all branches in a project
+        
+        Args:
+            project_id (str): ID of the project
+            
+        Returns:
+            Dictionary mapping branch names to their API keys
+        """
+        branches = self.get_branches(project_id)
+        api_keys = {}
+
+        for branch in branches:
+            branch_name = branch['name']
+            branch_ref = branch.get('project_ref')
+
+            if branch_ref:
+                try:
+                    keys = self.get_project_api_keys(branch_ref)
+                    api_keys[branch_name] = keys
+                    logger.info(f"Retrieved API keys for branch '{branch_name}'")
+                except SupabaseAPIError as e:
+                    logger.error(f"Failed to get API keys for branch {branch_name}: {e.message}")
+                    api_keys[branch_name] = None
+            else:
+                logger.warning(f"Branch '{branch_name}' has no project_ref")
+                api_keys[branch_name] = None
+
+        return api_keys
+
+
     def create_project_with_branches(self, project_name: str, db_password: str, region: str = "us-east-1") -> Dict[str, Any]:
         """
         Convenience method to create a project with both main and dev branches and test connectivity
@@ -452,9 +561,24 @@ class SupabaseDBService:
             connection_uris = self.get_connection_uris_for_all_branches(project_id, main_branch_password=db_password)
             logger.info(f"Connection URIs: {connection_uris}")
             
+            # Fetch API keys for both branches
+            logger.info("Fetching API keys for all branches...")
+            all_api_keys = self.get_api_keys_for_all_branches(project_id)
+            logger.info(f"API keys fetched for {len(all_api_keys)} branches")
+            logger.info(f"API keys fetched for {len(all_api_keys)} branches")
+            
+            # Extract publishable keys for storage
+            api_keys_for_storage = {}
+            for branch_name, keys in all_api_keys.items():
+                if keys:
+                    api_keys_for_storage[branch_name] = keys.get('publishable_key') or keys.get('anon_key')
+                else:
+                    api_keys_for_storage[branch_name] = None
+            
             # Test database connectivity for both branches
             connectivity_tests = {}
             database_setup_results = {}
+            rls_setup_results = {}
             
             # Test MAIN (PROD) database connectivity
             if connection_uris.get('main'):
@@ -474,6 +598,26 @@ class SupabaseDBService:
                         logger.info("✅ MAIN (PROD) database functions setup completed!")
                     else:
                         logger.error(f"❌ MAIN (PROD) database functions setup FAILED: {main_setup_result['error']}")
+                    
+                    # Setup automatic RLS trigger for main branch
+                    logger.info("Setting up automatic RLS for MAIN (PROD)...")
+                    main_rls_result = self.setup_auto_rls_trigger(connection_uris['main'])
+                    rls_setup_results['main'] = main_rls_result
+                    
+                    if main_rls_result['success']:
+                        logger.info("✅ MAIN (PROD) automatic RLS trigger setup completed!")
+                    else:
+                        logger.error(f"❌ MAIN (PROD) automatic RLS trigger setup FAILED: {main_rls_result['error']}")
+                    
+                    # Create default auth user for main branch
+                    logger.info("Creating default auth user for MAIN (PROD)...")
+                    main_auth_user_result = self.create_default_auth_user(
+                        all_api_keys.get('main', {})
+                    )
+                    if main_auth_user_result['success']:
+                        logger.info("✅ MAIN (PROD) default auth user created successfully!")
+                    else:
+                        logger.warning(f"⚠️ MAIN (PROD) default auth user creation: {main_auth_user_result.get('message', 'Failed')}")
                 else:
                     logger.error(f"❌ MAIN (PROD) database connectivity test FAILED: {main_test_result['error']}")
             
@@ -495,20 +639,44 @@ class SupabaseDBService:
                         logger.info("✅ DEVELOPMENT database functions setup completed!")
                     else:
                         logger.error(f"❌ DEVELOPMENT database functions setup FAILED: {dev_setup_result['error']}")
+                    
+                    # Setup automatic RLS trigger for development branch
+                    logger.info("Setting up automatic RLS for DEVELOPMENT...")
+                    dev_rls_result = self.setup_auto_rls_trigger(connection_uris['development'])
+                    rls_setup_results['development'] = dev_rls_result
+                    
+                    if dev_rls_result['success']:
+                        logger.info("✅ DEVELOPMENT automatic RLS trigger setup completed!")
+                    else:
+                        logger.error(f"❌ DEVELOPMENT automatic RLS trigger setup FAILED: {dev_rls_result['error']}")
+                    
+                    # Create default auth user for development branch
+                    logger.info("Creating default auth user for DEVELOPMENT...")
+                    dev_auth_user_result = self.create_default_auth_user(
+                        all_api_keys.get('development', {})
+                    )
+                    if dev_auth_user_result['success']:
+                        logger.info("✅ DEVELOPMENT default auth user created successfully!")
+                    else:
+                        logger.warning(f"⚠️ DEVELOPMENT default auth user creation: {dev_auth_user_result.get('message', 'Failed')}")
                 else:
                     logger.error(f"❌ DEVELOPMENT database connectivity test FAILED: {dev_test_result['error']}")
             
-            # Determine overall success based on connectivity tests and database setup
-            all_tests_passed = (
+            # Determine overall success based on connectivity tests, database setup, and RLS setup
+            all_setup_successful = (
                 connectivity_tests.get('main', {}).get('success', False) and
                 connectivity_tests.get('development', {}).get('success', False) and
                 database_setup_results.get('main', {}).get('success', False) and
-                database_setup_results.get('development', {}).get('success', False)
+                database_setup_results.get('development', {}).get('success', False) and
+                rls_setup_results.get('main', {}).get('success', False) and
+                rls_setup_results.get('development', {}).get('success', False)
             )
             
-            if all_tests_passed:
+            if all_setup_successful:
                 logger.info("🎉 Project created successfully with working DEVELOPMENT and PROD databases!")
                 logger.info("🎉 Database utility functions (list_tables, list_columns) have been created!")
+                logger.info("🔒 Automatic RLS (Row Level Security) has been enabled for all new tables!")
+                logger.info("👤 Default authentication user created for both branches!")
             else:
                 logger.warning("⚠️ Project created but some connectivity tests or setup failed. Check the results for details.")
             
@@ -517,9 +685,11 @@ class SupabaseDBService:
                 'dev_branch': dev_branch_info,
                 'all_branches': branches,
                 'connection_uris': connection_uris,
+                'api_keys': api_keys_for_storage,
                 'connectivity_tests': connectivity_tests,
                 'database_setup_results': database_setup_results,
-                'all_tests_passed': all_tests_passed,
+                'rls_setup_results': rls_setup_results,
+                'all_setup_successful': all_setup_successful,
                 'success': True
             }
         
@@ -540,7 +710,7 @@ class SupabaseDBService:
                 'all_branches': [],
                 'connection_uris': {},
                 'connectivity_tests': {},
-                'all_tests_passed': False,
+                'all_setup_successful': False,
                 'success': False,
                 'error': f"Failed to create database branches. Project has been deleted. Please try again. Error: {str(e)}"
             }
@@ -573,15 +743,6 @@ class SupabaseDBService:
         Returns:
             Dict containing test results
         """
-        try:
-            import psycopg2
-        except ImportError:
-            return {
-                'success': False,
-                'error': 'psycopg2 library not installed. Install with: pip install psycopg2-binary',
-                'details': {}
-            }
-        
         results = {
             'success': False,
             'connection_test': False,
@@ -652,15 +813,6 @@ class SupabaseDBService:
         Returns:
             Dict containing setup results
         """
-        try:
-            import psycopg2
-        except ImportError:
-            return {
-                'success': False,
-                'error': 'psycopg2 library not installed. Install with: pip install psycopg2-binary',
-                'functions_created': []
-            }
-        
         results = {
             'success': False,
             'functions_created': [],
@@ -670,38 +822,6 @@ class SupabaseDBService:
         conn = None
         cursor = None
         
-        # SQL queries to create utility functions
-        create_list_tables_function = """
-        CREATE OR REPLACE FUNCTION public.list_tables()
-        RETURNS TABLE (table_name text)
-        LANGUAGE sql
-        SECURITY DEFINER
-        AS $$
-          SELECT table_name
-          FROM information_schema.tables
-          WHERE table_schema = 'public'
-            AND table_type = 'BASE TABLE';
-        $$;
-        """
-        
-        create_list_columns_function = """
-        CREATE OR REPLACE FUNCTION public.list_columns(t text)
-        RETURNS TABLE (
-          column_name text,
-          data_type text,
-          is_nullable text
-        )
-        LANGUAGE sql
-        SECURITY DEFINER
-        AS $$
-          SELECT column_name, data_type, is_nullable
-          FROM information_schema.columns
-          WHERE table_schema = 'public'
-            AND table_name = t
-          ORDER BY ordinal_position;
-        $$;
-        """
-        
         try:
             logger.info("Setting up database utility functions...")
             conn = psycopg2.connect(connection_string)
@@ -709,13 +829,13 @@ class SupabaseDBService:
             
             # Create list_tables function
             logger.info("Creating list_tables() function...")
-            cursor.execute(create_list_tables_function)
+            cursor.execute(supabase_queries.LIST_TABLES_FUNCTION)
             results['functions_created'].append('list_tables()')
             logger.info("✓ list_tables() function created successfully")
             
             # Create list_columns function
             logger.info("Creating list_columns(t text) function...")
-            cursor.execute(create_list_columns_function)
+            cursor.execute(supabase_queries.LIST_COLUMNS_FUNCTION)
             results['functions_created'].append('list_columns(t text)')
             logger.info("✓ list_columns(t text) function created successfully")
             
@@ -749,5 +869,165 @@ class SupabaseDBService:
                 logger.info("Database connection closed")
             except Exception as e:
                 logger.error(f"Error closing database connection: {e}")
+        
+        return results
+    
+    def setup_auto_rls_trigger(self, connection_string: str) -> Dict[str, Any]:
+        """
+        Setup an automatic trigger to enable RLS on any newly created table
+        
+        This creates:
+        1. A function that enables RLS on a table
+        2. An event trigger that runs whenever a new table is created
+        
+        Args:
+            connection_string (str): PostgreSQL connection string
+            
+        Returns:
+            Dict containing setup results
+        """
+        results = {
+            'success': False,
+            'components_created': [],
+            'error': None
+        }
+        
+        conn = None
+        cursor = None
+        
+        try:
+            logger.info("Setting up automatic RLS trigger...")
+            conn = psycopg2.connect(connection_string)
+            cursor = conn.cursor()
+            
+            # Create the RLS function
+            logger.info("Creating auto_enable_rls() function...")
+            cursor.execute(supabase_queries.AUTO_ENABLE_RLS_FUNCTION)
+            results['components_created'].append('auto_enable_rls() function')
+            logger.info("✓ auto_enable_rls() function created successfully")
+            
+            # Create the event trigger
+            logger.info("Creating auto_enable_rls_trigger event trigger...")
+            cursor.execute(supabase_queries.AUTO_ENABLE_RLS_TRIGGER)
+            results['components_created'].append('auto_enable_rls_trigger event trigger')
+            logger.info("✓ auto_enable_rls_trigger event trigger created successfully")
+            
+            # Commit the changes
+            conn.commit()
+            logger.info("✓ Automatic RLS trigger setup completed successfully")
+            logger.info("🔒 All new tables will now automatically have RLS enabled with authenticated user policies!")
+            
+            results['success'] = True
+            
+        except psycopg2.Error as e:
+            error_msg = f"PostgreSQL error while setting up RLS trigger: {str(e)}"
+            logger.error(error_msg)
+            results['error'] = error_msg
+            
+            # Rollback on error
+            if conn:
+                conn.rollback()
+            
+        except Exception as e:
+            error_msg = f"Unexpected error while setting up RLS trigger: {str(e)}"
+            logger.error(error_msg)
+            results['error'] = error_msg
+            
+        finally:
+            # Clean up connections
+            try:
+                if cursor and not cursor.closed:
+                    cursor.close()
+                if conn and not conn.closed:
+                    conn.close()
+            except Exception as e:
+                logger.error(f"Error closing database connection: {e}")
+        
+        return results
+    
+    def create_default_auth_user(self, branch_api_keys: Dict[str, str]) -> Dict[str, Any]:
+        """
+        Create a default authentication user for a Supabase branch using Platform API
+        
+        Args:
+            branch_api_keys (dict): Dictionary containing API keys for the branch
+            
+        Returns:
+            Dict containing creation results
+        """
+        from app.core.config import settings
+        
+        results = {
+            'success': False,
+            'user_id': None,
+            'email': None,
+            'message': None
+        }
+        
+        # Validate branch API keys
+        if not branch_api_keys or not branch_api_keys.get('project_ref'):
+            results['message'] = 'Branch API keys not available'
+            logger.error(results['message'])
+            return results
+        
+        project_ref = branch_api_keys['project_ref']
+        
+        # Get service role key for authentication
+        service_role_key = branch_api_keys.get('service_role_key') or branch_api_keys.get('secret_key')
+        
+        if not service_role_key:
+            results['message'] = 'Service role key not found in branch API keys'
+            logger.error(results['message'])
+            return results
+        
+        # Get default user credentials from settings
+        email = settings.supabase_default_user_email
+        password = settings.supabase_default_user_password
+        
+        # Use project's Auth Admin API endpoint
+        auth_url = f"https://{project_ref}.supabase.co/auth/v1/admin/users"
+        
+        headers = {
+            'Authorization': f'Bearer {service_role_key}',
+            'apikey': service_role_key,
+            'Content-Type': 'application/json'
+        }
+        
+        payload = {
+            'email': email,
+            'password': password,
+            'email_confirm': True  # Auto-confirm email
+        }
+        
+        try:
+            logger.info(f"Creating default auth user '{email}' for project {project_ref}...")
+            response = requests.post(auth_url, json=payload, headers=headers, timeout=30)
+            
+            if response.status_code in [200, 201]:
+                user_data = response.json()
+                results['success'] = True
+                results['user_id'] = user_data.get('id')
+                results['email'] = user_data.get('email')
+                results['message'] = f"User '{email}' created successfully"
+                logger.info(f"✓ Default auth user created: {email} (ID: {results['user_id']})")
+            elif response.status_code == 422 or 'already registered' in response.text.lower() or 'already exists' in response.text.lower():
+                # User already exists
+                results['success'] = True
+                results['email'] = email
+                results['message'] = f"User '{email}' already exists"
+                logger.info(f"✓ Default auth user already exists: {email}")
+            else:
+                error_msg = f"Failed to create user: Status {response.status_code} - {response.text}"
+                results['message'] = error_msg
+                logger.error(error_msg)
+                
+        except requests.RequestException as e:
+            error_msg = f"Request failed while creating auth user: {str(e)}"
+            results['message'] = error_msg
+            logger.error(error_msg)
+        except Exception as e:
+            error_msg = f"Unexpected error while creating auth user: {str(e)}"
+            results['message'] = error_msg
+            logger.error(error_msg)
         
         return results

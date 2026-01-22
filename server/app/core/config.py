@@ -147,6 +147,10 @@ class Settings(BaseSettings):
     # Supabase Database Configuration
     supabase_api_key: str = Field(..., env="SUPABASE_API_KEY")
     supabase_org_id: str = Field(..., env="SUPABASE_ORG_ID")
+    
+    # Supabase Default Auth User Configuration
+    supabase_default_user_email: str = Field(..., env="SUPABASE_DEFAULT_USER_EMAIL")
+    supabase_default_user_password: str = Field(..., env="SUPABASE_DEFAULT_USER_PASSWORD")
 
     # Git/GitHub Configuration
     github_username: str = Field(GITHUB_USERNAME, env="GITHUB_USERNAME")
