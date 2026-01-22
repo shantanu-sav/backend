@@ -2,10 +2,7 @@
 Pydantic schemas for Supabase data API responses
 """
 from pydantic import BaseModel, Field
-from typing import Dict, Optional
-from datetime import datetime
-
-
+from typing import Optional
 class SupabaseProjectBranchInfo(BaseModel):
     """Information for a single Supabase project branch"""
     project_id: Optional[str] = Field(None, description="Supabase project ID for this branch")

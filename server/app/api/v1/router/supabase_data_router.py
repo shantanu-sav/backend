@@ -185,7 +185,7 @@ async def supabase_auth_login(
         # Extract project ID for the specified branch
         project_ids = pool_project.supabase_project_id or {}
         branch_project_id = project_ids.get(auth_request.branch)
-        print("Branch Project ID:", branch_project_id)
+        logger.info(f"Branch Project ID: {branch_project_id}")
         if not branch_project_id:
             raise HTTPException(
                 status_code=404,
@@ -200,7 +200,7 @@ async def supabase_auth_login(
         encrypted_api_keys = pool_project.api_keys or {}
         decrypted_api_keys = pool_service.decrypt_api_keys(encrypted_api_keys)
         branch_api_key = decrypted_api_keys.get(auth_request.branch)
-        print("Branch API Key:", branch_api_key)
+        logger.info(f"Branch API Key: {branch_api_key}")
         if not branch_api_key:
             raise HTTPException(
                 status_code=500,

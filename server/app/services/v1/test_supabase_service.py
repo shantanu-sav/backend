@@ -300,7 +300,7 @@ def test_create_project_with_dev_branch(project_name: str, db_password: str, reg
         
         # Overall status
         print("\n" + "=" * 80)
-        if result.get('all_tests_passed'):
+        if result.get('all_setup_successful'):
             print("🎉 All tests passed! Project is ready to use!")
             print("🎉 Database utility functions are now available!")
             print("🔒 Automatic RLS is enabled - all new tables will have RLS enabled automatically!")
