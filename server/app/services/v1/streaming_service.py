@@ -494,20 +494,9 @@ class StreamingService:
                         context = "\n\n".join(context_parts)
                         logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
-                        # Neither WEB nor CHAT exists - get all phases at once
-                        context = memory_service.get_all_phases_memory_new(project_uid,workspace_id=workspace_id, user_id=user_id)
-                        logger.info(f"🔄 Using all phases for {project_uid}")
-                        logger.info(f"📊 get_all_phases_memory_new returned: type={type(context)}, is_empty={not bool(context)}")
-                        if context:
-                            logger.info(f"📊 Context structure: phases={list(context.keys())}, total_length={len(str(context))}")
-                            for phase_name, phase_data in context.items():
-                                if isinstance(phase_data, dict):
-                                    messages = phase_data.get('messages', [])
-                                    logger.info(f"📊 Phase '{phase_name}': {len(messages)} message pairs")
-                                else:
-                                    logger.info(f"📊 Phase '{phase_name}': data_type={type(phase_data)}")
-                        else:
-                            logger.info(f"📊 Context is empty or None")
+                        # Neither WEB nor CHAT exists - get all phases using new method
+                        context = memory_service.get_all_context_phases(project_uid, workspace_id=workspace_id, user_id=user_id)
+                        logger.info(f"🔄 Using all context phases for {project_uid} - context {context}")
 
                 except Exception as e:
                     # Fast fail - no elaborate fallbacks
