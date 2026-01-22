@@ -59,7 +59,7 @@ class ContextService:
         project_uid: str = None,
         project_id: int = None, 
         user_id: int = None,  # Changed to int for DB compatibility
-        workspace_id: str = None,
+        workspace_id: int = None,  # Fixed: should be int, not str
         isqa: bool = False,
         questions: str = None,
         db: Optional[Session] = None  # Add db session parameter
@@ -70,15 +70,22 @@ class ContextService:
         Yields:
             SSE events at each processing step
         """
-        try:           
-            if isqa:
-                # Store QA answers in memory service
-                qa_answers = questions or "No questions provided"
+        try:
+            # Validate required parameters for context history saves
+            if project_id is None:
+                logger.error(f"❌ Missing project_id for context save - project_uid: {project_uid}")
+            if user_id is None:
+                logger.error(f"❌ Missing user_id for context save - project_uid: {project_uid}")
+            if workspace_id is None:
+                logger.error(f"❌ Missing workspace_id for context save - project_uid: {project_uid}")
+            
+            if isqa:                
+                logger.info(f"💾 Saving QA context - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}")
                 
                 # Using database memory_service singleton
                 memory_service.add_conversation_turn(
                     user_message="QA Session Answers",
-                    ai_response=qa_answers,
+                    ai_response=questions,
                     project_uid=project_uid,
                     project_id=project_id,
                     user_id=user_id,
@@ -339,6 +346,8 @@ class ContextService:
             # Store business context in BUSINESS phase (context history is handled automatically)
             business_prompt = user_prompt or "Business context request"
             business_context = scraped_context_generated_context or "No context generated"
+            
+            logger.info(f"💾 Saving BUSINESS context - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}")
             
             # Store business context in BUSINESS phase (context history is handled automatically)
             memory_service.add_conversation_turn(
