@@ -25,7 +25,7 @@ from app.core.logging_config import setup_logging
 logger = logging.getLogger(__name__)
 # Initialize logging for worker process (before logger = logging.getLogger)
 setup_logging(
-    log_level=settings.LOG_LEVEL,
+    log_level=settings.log_level,
     dev_mode=(settings.environment.lower() == "development")
 )
 

@@ -57,11 +57,7 @@ def initialize_vault_secrets(environment):
 # Load environment variables from .env file
 load_dotenv(override=True)
 
-# First thing in the app
-setup_logging(
-    log_level="INFO",
-    dev_mode=os.getenv("ENVIRONMENT") == "development"
-)
+
 # Only initialize HashiCorp Vault secrets in non-local environments
 environment = os.environ.get("ENVIRONMENT", "local").lower()
 
@@ -188,7 +184,6 @@ class Settings(BaseSettings):
     
     # Environment and docs access control  
     environment: str = environment
-    LOG_LEVEL: str = Field("INFO", env="LOG_LEVEL")
 
 settings = Settings()
 
@@ -209,7 +204,12 @@ def get_docs_config():
             "redoc_url": "/redoc",
             "openapi_url": "/openapi.json"
         }
-
+    
+# First thing in the app
+setup_logging(
+    log_level=settings.log_level,
+    dev_mode=os.getenv("ENVIRONMENT") == "development"
+)
 
 print("=" * 100)
 print("ALL SETTINGS:")
