@@ -6,6 +6,8 @@ import os
 from dotenv import load_dotenv
 from app.utils.hashicorp_utils import get_hashicorp_oauth_token, get_hashicorp_variables
 from app.core.constants import GITHUB_USERNAME, GITHUB_REPO_PREFIX, GITHUB_EMAIL, GIT_USER_NAME, GIT_USER_EMAIL, VERCEL_TEAM_ID, PRODUCTION_ENV
+from app.core.logging_config import setup_logging
+
 
 
 logger = logging.getLogger(__name__)
@@ -54,6 +56,8 @@ def initialize_vault_secrets(environment):
 
 # Load environment variables from .env file
 load_dotenv(override=True)
+
+
 # Only initialize HashiCorp Vault secrets in non-local environments
 environment = os.environ.get("ENVIRONMENT", "local").lower()
 
@@ -177,7 +181,7 @@ class Settings(BaseSettings):
     supervisor_username: str = Field(..., env="SUPERVISOR_USERNAME")
     supervisor_password: str = Field(..., env="SUPERVISOR_PASSWORD")
     supabase_pool_size: int = Field(10, env="SUPABASE_POOL_SIZE")
-
+    
     # Environment and docs access control  
     environment: str = environment
 
@@ -200,7 +204,12 @@ def get_docs_config():
             "redoc_url": "/redoc",
             "openapi_url": "/openapi.json"
         }
-
+    
+# First thing in the app
+setup_logging(
+    log_level=settings.log_level,
+    dev_mode=os.getenv("ENVIRONMENT") == "development"
+)
 
 print("=" * 100)
 print("ALL SETTINGS:")

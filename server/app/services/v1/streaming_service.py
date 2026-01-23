@@ -579,7 +579,6 @@ class StreamingService:
                 detected_services = None
                 if should_detect:
                     try:
-                        print(f"🔍 [THIRD-PARTY] Running detection for project {project_uid}")
                         logger.info(f"🔍 Running third-party detection for project {project_uid}")
                         # Run detection in thread pool to avoid blocking
                         detection_result: ThirdPartyDetectionResult = await asyncio.to_thread(
@@ -593,7 +592,7 @@ class StreamingService:
                         if detection_result.total_services > 0:
                             detected_services = detection_result.services
                             service_names = ', '.join([s.service_name for s in detected_services])
-                            print(f"✅ [THIRD-PARTY] Detected services: {service_names}")
+                            logger.info(f"✅ [THIRD-PARTY] Detected services: {service_names}")
                             logger.info(
                                 f"✅ Detected {detection_result.total_services} third-party services: "
                                 f"{service_names}"

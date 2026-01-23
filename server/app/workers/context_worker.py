@@ -24,9 +24,14 @@ from app.services.v1.job_service import JobService
 from app.models.job import JobType
 from app.core.config import settings
 from app.core.redis_client import parse_redis_url
+from app.core.logging_config import setup_logging
 
 logger = logging.getLogger(__name__)
-
+# Initialize logging for worker process (before logger = logging.getLogger)
+setup_logging(
+    log_level=settings.log_level,
+    dev_mode=(settings.environment.lower() == "development")
+)
 # Production configuration
 REDIS_OPERATION_TIMEOUT = 5.0  # Timeout for Redis operations in seconds
 # Stop check configuration (optional - requires frontend stop button)
