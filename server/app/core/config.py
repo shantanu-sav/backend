@@ -122,6 +122,7 @@ class Settings(BaseSettings):
 
     # Logging
     log_level: str = Field("INFO", env="LOG_LEVEL")
+    log_path: str = Field("app/logs", env="LOG_PATH")
 
     # AI Model API Keys
     openai_api_key: Optional[str] = Field(None, env="OPENAI_API_KEY")
@@ -208,6 +209,7 @@ def get_docs_config():
 # First thing in the app
 setup_logging(
     log_level=settings.log_level,
+    log_dir=settings.log_path,
     dev_mode=os.getenv("ENVIRONMENT") == "development"
 )
 

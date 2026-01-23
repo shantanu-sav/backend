@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 # Initialize logging for worker process (before logger = logging.getLogger)
 setup_logging(
     log_level=settings.log_level,
+    log_dir=settings.log_path,
     dev_mode=(settings.environment.lower() == "development")
 )
 # Production configuration

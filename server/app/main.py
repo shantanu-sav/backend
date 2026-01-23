@@ -52,7 +52,7 @@ import asyncio
 # Configure logging using settings
 setup_logging(
     log_level=settings.log_level,
-    log_dir=os.getenv("LOG_DIR", "logs"),
+    log_dir=settings.log_path,
     app_name="vibe_coder",
     compact=True,
     dev_mode=settings.debug,
