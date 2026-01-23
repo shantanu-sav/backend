@@ -188,7 +188,7 @@ class Settings(BaseSettings):
     
     # Environment and docs access control  
     environment: str = environment
-    LOG_LEVEL: str = Field(..., env="LOG_LEVEL")
+    LOG_LEVEL: str = Field("INFO", env="LOG_LEVEL")
 
 settings = Settings()
 
