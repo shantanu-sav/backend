@@ -122,7 +122,7 @@ class Settings(BaseSettings):
 
     # Logging
     log_level: str = Field("INFO", env="LOG_LEVEL")
-    log_path: str = Field("/app/logs", env="LOG_PATH")
+    log_path: str = Field("app/logs", env="LOG_PATH")
 
     # AI Model API Keys
     openai_api_key: Optional[str] = Field(None, env="OPENAI_API_KEY")

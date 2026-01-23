@@ -109,7 +109,7 @@ def setup_logging(
 
         # Create logs directory
         log_path = Path(log_dir)
-        log_path.mkdir(exist_ok=True)
+        log_path.mkdir(exist_ok=True, parents=True)
 
         # Get root logger
         root_logger = logging.getLogger()
