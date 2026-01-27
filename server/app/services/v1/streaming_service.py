@@ -884,9 +884,10 @@ class StreamingService:
                                     "event": "generic_completion",
                                     "data": {
                                         "message": "Generic response completed",
+                                        "response": chat_mode_content,  # ✅ Include actual AI response text
                                         "ischat": False,
                                         "is_generic": True,
-                                        "is_done": True,
+                                        "is_done": True,  # ✅ Correct - final event
                                         "project_uid": project_uid,
                                         "files_saved": 0
                                     }
