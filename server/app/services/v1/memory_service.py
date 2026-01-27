@@ -306,6 +306,9 @@ class ConversationMemoryService:
     def add_conversation_turn(self,user_message: str, ai_response: str, project_uid: str = None, project_id: int = None, phase: str = None, user_id: int = None, workspace_id: int = None):
         """Add a complete conversation turn using LangChain memory"""
         try:
+            logger.info(f"🔵 add_conversation_turn called - project_uid: {project_uid}, phase: {phase}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}")
+            logger.info(f"📥 Input: user_message length={len(user_message)}, ai_response length={len(ai_response)}")
+            
             # Use phase-based memory if phase is provided
             if phase:
                 memory_key = self._get_phase_memory_key(project_uid, phase)
@@ -338,7 +341,7 @@ class ConversationMemoryService:
                 try:
                     # Validate required parameters
                     if project_id is None or user_id is None or workspace_id is None:
-                        logger.error(f"Missing required parameters for context history save - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
+                        logger.error(f"❌ Missing required parameters for context history save - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
                         return
                     
                     context_data = {
@@ -349,17 +352,20 @@ class ConversationMemoryService:
                         "project_uid": project_uid
                     }
                     
-                    logger.debug(f"Saving context phase to history - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
+                    logger.info(f"📤 Scheduling async save to context_history - project_uid: {project_uid}, project_id: {project_id}, phase: {phase}")
                     
                     # Get event loop and schedule the async save
                     loop = asyncio.get_event_loop()
-                    loop.create_task(
+                    task = loop.create_task(
                         context_history_service.save_context_phase(
                             project_uid, project_id, user_id, workspace_id, phase, context_data
                         )
                     )
+                    logger.info(f"✅ Async task created for context_history save - task: {task}")
                 except Exception as e:
-                    logger.error(f"Failed to save to context history: {e}")
+                    logger.error(f"❌ Failed to save to context history: {e}")
+            else:
+                logger.warning(f"⚠️ Skipping context_history save - phase: {phase}, project_uid: {project_uid}")
             
             logger.info(f"💾 Saved conversation turn to LangChain memory for {memory_key} (phase: {phase or 'legacy'})")
         except Exception as e:

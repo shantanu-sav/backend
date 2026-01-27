@@ -29,6 +29,9 @@ class ContextHistoryService:
         """Save context data for a specific phase - simple like memory_service JSON"""
         db = None
         try:
+            logger.info(f"🟢 save_context_phase CALLED - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
+            logger.info(f"📦 phase_data keys: {list(phase_data.keys()) if phase_data else 'None'}")
+            
             # Validate required parameters
             if not project_uid:
                 logger.error(f"❌ save_context_phase: Missing project_uid")
@@ -87,16 +90,20 @@ class ContextHistoryService:
             # For web phase, replace completely; for other phases, append/add to existing
             if phase == "web":
                 # Web phase: replace completely (like memory service replace_phase_memory)
+                logger.info(f"📝 Replacing WEB phase data (replace mode)")
                 record.context[phase] = phase_data
             else:
                 # Other phases: append to existing data (like memory service _persist_to_file)
                 if phase not in record.context:
                     # First time for this phase - create with messages list
+                    logger.info(f"📝 Creating NEW phase entry for '{phase}'")
                     record.context[phase] = {
                         "messages": [],
                         "last_updated": "",
                         "message_count": 0
                     }
+                else:
+                    logger.info(f"📝 Appending to EXISTING phase entry for '{phase}' (current count: {record.context[phase].get('message_count', 0)})")
                 
                 # Add single conversation turn (user + AI as one unit)
                 timestamp = phase_data.get("timestamp", datetime.now().isoformat())
@@ -111,12 +118,15 @@ class ContextHistoryService:
                 record.context[phase]["messages"].append(conversation_turn)
                 record.context[phase]["last_updated"] = timestamp
                 record.context[phase]["message_count"] = len(record.context[phase]["messages"])
+                
+                logger.info(f"📊 Phase '{phase}' now has {record.context[phase]['message_count']} messages")
             
             # Mark as modified and save
             flag_modified(record, 'context')
             db.commit()
             
-            logger.info(f"✅ Saved phase '{phase}' for project {project_uid} (project_id: {project_id})")
+            logger.info(f"✅✅✅ Successfully COMMITTED phase '{phase}' to database for project {project_uid} (project_id: {project_id})")
+            logger.info(f"📋 Final context structure for project: {list(record.context.keys())}")
             
         except Exception as e:
             logger.error(f"❌ Error saving context phase '{phase}' for {project_uid}: {e}", exc_info=True)
@@ -133,12 +143,17 @@ class ContextHistoryService:
     def get_context_history(project_uid: str, user_id: int, workspace_id: int) -> dict:
         """Get full context history - simple like memory_service"""
         try:
+            logger.info(f"🔵 get_context_history CALLED - project_uid: {project_uid}, user_id: {user_id}, workspace_id: {workspace_id}")
+            
             db = next(get_db())
             
             # Get project_id
             project = db.query(Project).filter(Project.project_uid == project_uid).first()
             if not project:
+                logger.warning(f"⚠️ Project not found for project_uid: {project_uid}")
                 return {}
+            
+            logger.info(f"✅ Found project with id: {project.id}")
             
             # Get context record with user_id and workspace_id filter
             record = db.query(ContextHistory).filter(
@@ -151,7 +166,7 @@ class ContextHistoryService:
             
             # Fallback: If no record found with filters, try project_id only
             if not record:
-                logger.info(f"📊 No context found with user_id={user_id}, workspace_id={workspace_id}, trying project_id only for {project_uid}")
+                logger.info(f"📊 No context found with user_id={user_id}, workspace_id={workspace_id}, trying fallback by project_id only for {project_uid}")
                 record = db.query(ContextHistory).filter(
                     ContextHistory.project_id == project.id
                 ).first()
@@ -159,11 +174,21 @@ class ContextHistoryService:
                 if record:
                     logger.info(f"✅ Found context with project_id only (stored with user_id={record.user_id}, workspace_id={record.workspace_id})")
             
+            if record and record.context:
+                logger.info(f"✅✅ Retrieved context with phases: {list(record.context.keys())}")
+                for phase_name, phase_content in record.context.items():
+                    if isinstance(phase_content, dict) and 'message_count' in phase_content:
+                        logger.info(f"  📋 Phase '{phase_name}': {phase_content.get('message_count', 0)} messages")
+                    else:
+                        logger.info(f"  📋 Phase '{phase_name}': custom data structure")
+            else:
+                logger.warning(f"⚠️ No context record found in database for project {project_uid}")
+            
             db.close()
             return record.context if record and record.context else {}
             
         except Exception as e:
-            logger.error(f"Error getting context history: {e}")
+            logger.error(f"❌ Error getting context history: {e}", exc_info=True)
             return {}
     
     @staticmethod
@@ -180,11 +205,15 @@ class ContextHistoryService:
     def get_specific_phases_direct(db: Session, project_uid: str, user_id: int, phases: list, workspace_id: int = 1) -> dict:
         """Get specific phases data directly with provided db session - for memory_service integration"""
         try:
+            logger.info(f"🔵 get_specific_phases_direct CALLED - project_uid: {project_uid}, user_id: {user_id}, workspace_id: {workspace_id}, requested_phases: {phases}")
+            
             # Get project_id
             project = db.query(Project).filter(Project.project_uid == project_uid).first()
             if not project:
-                logger.warning(f"No project found with project_uid: {project_uid}")
+                logger.warning(f"⚠️ No project found with project_uid: {project_uid}")
                 return {}
+            
+            logger.info(f"✅ Found project with id: {project.id}")
             
             # Get context record
             record = db.query(ContextHistory).filter(
@@ -196,8 +225,10 @@ class ContextHistoryService:
             ).first()
             
             if not record or not record.context:
-                logger.info(f"No context record found for project {project_uid}")
+                logger.warning(f"⚠️ No context record found in database for project {project_uid}")
                 return {}
+            
+            logger.info(f"✅ Found context record with phases: {list(record.context.keys())}")
             
             # Extract requested phases data
             phases_data = {}
@@ -205,8 +236,14 @@ class ContextHistoryService:
                 phase_data = record.context.get(phase)
                 if phase_data:
                     phases_data[phase] = phase_data
+                    if isinstance(phase_data, dict) and 'message_count' in phase_data:
+                        logger.info(f"  ✅ Extracted phase '{phase}': {phase_data.get('message_count', 0)} messages")
+                    else:
+                        logger.info(f"  ✅ Extracted phase '{phase}': custom data")
+                else:
+                    logger.warning(f"  ⚠️ Phase '{phase}' NOT found in context")
 
-            logger.info(f"Retrieved {len(phases_data)} phases for project {project_uid}")
+            logger.info(f"✅✅ Retrieved {len(phases_data)}/{len(phases)} requested phases for project {project_uid}")
             return phases_data
             
         except Exception as e:

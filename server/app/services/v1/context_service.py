@@ -81,6 +81,8 @@ class ContextService:
             
             if isqa:                
                 logger.info(f"💾 Saving QA context - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}")
+                logger.info(f"📊 QA Data Length: {len(questions) if questions else 0} characters")
+                logger.info(f"📝 QA Data Preview: {questions[:200] if questions else 'None'}...")
                 
                 # Using database memory_service singleton
                 memory_service.add_conversation_turn(
@@ -92,6 +94,8 @@ class ContextService:
                     workspace_id=workspace_id,
                     phase=MemoryPhase.QA
                 )
+                
+                logger.info(f"✅ QA context save completed for project {project_uid}")
 
                 result = {
                     "success": True,
@@ -348,6 +352,8 @@ class ContextService:
             business_context = scraped_context_generated_context or "No context generated"
             
             logger.info(f"💾 Saving BUSINESS context - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}")
+            logger.info(f"📊 BUSINESS Data Length: {len(business_context) if business_context else 0} characters")
+            logger.info(f"📝 BUSINESS Data Preview: {business_context[:200] if business_context else 'None'}...")
             
             # Store business context in BUSINESS phase (context history is handled automatically)
             memory_service.add_conversation_turn(
@@ -359,6 +365,8 @@ class ContextService:
                 workspace_id=workspace_id,
                 phase=MemoryPhase.BUSINESS
             )
+            
+            logger.info(f"✅ BUSINESS context save completed for project {project_uid}")
 
             
             formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)
