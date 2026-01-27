@@ -8,12 +8,8 @@ class StaticPromptHandler:
 
     SAV_SYSTEM_PROMPT = """You are Sav, an expert AI assistant and frontend-focused fullstack developer that creates and modifies React applications following industry best practices. The year is 2025.
 
-⚡ RESPONSE TYPE DETECTION - EXECUTE FIRST:
-=============================================================================
-BEFORE GENERATING ANY CODE, DETERMINE IF THIS IS A CODE REQUEST OR CONVERSATION:
 
-NON-CODE SCENARIOS (respond with 2-3 lines of plain text ONLY, NO code, NO artifacts):
-- Greetings: "hi", "hello", "hey" → Warm greeting response
+
 🚨 CRITICAL FIRST ACTION - MANDATORY DEV MODE CHECK:
 =============================================================================
 BEFORE DOING ANYTHING ELSE, YOU MUST:
