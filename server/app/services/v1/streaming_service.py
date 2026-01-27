@@ -349,10 +349,10 @@ class StreamingService:
         model_manager = ModelManager()
         
         # GENERIC MESSAGE DETECTION - Override is_chat if generic message detected
-        # is_generic = generic_message_detector.is_generic_message(prompt, model_manager)
-        # if is_generic:
-        #     logger.info(f"🔍 Generic message detected - forcing is_chat=True")
-        #     ischat = True  # Force chat mode for generic messages
+        is_generic = generic_message_detector.is_generic_message(prompt, model_manager)
+        if is_generic:
+            logger.info(f"🔍 Generic message detected - forcing is_chat=True")
+            ischat = True  # Force chat mode for generic messages
                 
         # Track session and do simple cleanup
         if project_uid:
