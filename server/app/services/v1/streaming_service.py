@@ -1174,23 +1174,9 @@ class StreamingService:
                 # 🆕 STEP 1: ALLOCATE SUPABASE & DEPLOY BACKEND FIRST (if dev_mode enabled)
                 backend_app_url = None  # Initialize backend URL
                 
-                # Refresh project from database to ensure we have latest dev_mode value
-                if not project and project_uid and db:
-                    try:
-                        project = db.query(Project).filter(Project.project_uid == project_uid).first()
-                        logger.info(f"🔄 Refreshed project from database for {project_uid}")
-                    except Exception as refresh_err:
-                        logger.warning(f"⚠️ Could not refresh project from database: {refresh_err}")
-                
-                # Check if backend deployment is needed (dev_mode enabled)
-                logger.info(f"🔍 Checking backend deployment eligibility for {project_uid}")
-                logger.info(f"   project exists: {project is not None}")
-                if project:
-                    logger.info(f"   project.dev_mode: {getattr(project, 'dev_mode', 'ATTRIBUTE_NOT_FOUND')}")
-                    logger.info(f"   project.id: {project.id if hasattr(project, 'id') else 'NO_ID'}")
-                
-                # Only deploy backend if dev_mode is enabled
-                if project and hasattr(project, 'dev_mode') and project.dev_mode:
+                # Only deploy backend if dev_mode is enabled (using already-retrieved variable)
+                if dev_mode_enabled:
+                    logger.info(f" Dev mode is enabled: {dev_mode_enabled}")
                     try:
                         logger.info(f"🗄️ Starting backend deployment workflow for {project_uid}...")
                         
