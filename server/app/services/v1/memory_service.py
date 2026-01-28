@@ -90,6 +90,18 @@ class ConversationMemoryService:
         sanitized_key = self._sanitize_memory_key(memory_key)
         return self.memory_dir / f"project_{sanitized_key}.json"
 
+    def _ensure_memory_loaded(self, memory_key: str, workspace_id: int, user_id: int) -> None:
+        """Ensure memory is loaded from database exactly once (thread-safe, idempotent)"""
+        # Check if already loaded to avoid repeated work
+        with self._loaded_lock:
+            if memory_key in self._loaded_memories:
+                return  # Already loaded, nothing to do
+        
+        # Not loaded yet - trigger the loading process
+        logger.info(f"🔄 Memory not loaded yet for {memory_key}, triggering load from database")
+        # This will load from DB if needed and mark as loaded
+        self._get_or_create_langchain_memory(memory_key, workspace_id, user_id)
+    
     def _get_or_create_langchain_memory(self, memory_key: str, workspace_id: int, user_id: int) -> ConversationBufferWindowMemory:
         """Get or create LangChain buffer window memory (thread-safe)"""
         with self._memory_lock:
@@ -597,6 +609,10 @@ class ConversationMemoryService:
         """Get phase context with O(1) retrieval via cache"""
         memory_key = self._get_phase_memory_key(project_uid, phase)
         
+        # CONSISTENCY FIX: Ensure memory is loaded ONCE before cache access
+        # This prevents partial loads when multiple phases are requested
+        self._ensure_memory_loaded(memory_key, workspace_id, user_id)
+        
         # O(1) cache lookup
         with self._cache_lock:
             if memory_key in self._phase_cache and phase in self._phase_cache[memory_key]:
@@ -788,6 +804,12 @@ class ConversationMemoryService:
         try:
             logger.info(f"🔍 get_all_context_phases called with project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
             logger.info(f"📋 Attempting to fetch phases: BUSINESS, QA, WEB, CHAT")
+            
+            # CONSISTENCY FIX: Pre-load memory atomically ONCE before fetching any phases
+            # This ensures all phases are loaded from database in single operation
+            memory_key = self._sanitize_memory_key(project_uid)
+            self._ensure_memory_loaded(memory_key, workspace_id, user_id)
+            logger.info(f"✅ Memory pre-loaded atomically for {project_uid}")
             
             # Get all known phases using get_phase_memory (already returns formatted text)
             business_context = self.get_phase_memory(project_uid, MemoryPhase.BUSINESS, workspace_id=workspace_id, user_id=user_id)
