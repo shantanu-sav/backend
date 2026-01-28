@@ -927,7 +927,7 @@ class ConversationMemoryService:
             return ""
     
     def get_all_context_phases(self, project_uid: str, workspace_id: int, user_id: int) -> str:
-        """Get ALL context data from database without filtering - returns complete JSON as string"""
+        """Get formatted context from all known phases using get_phase_memory"""
         try:
             logger.info(f"🔍 get_all_context_phases called with project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
             
