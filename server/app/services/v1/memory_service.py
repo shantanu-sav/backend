@@ -757,8 +757,8 @@ class ConversationMemoryService:
             logger.error(f"Failed to get all phases memory for {project_uid}: {e}")
             return ""
         
-    def get_all_phases_memory_new(self, project_uid: str, workspace_id: int, user_id: int) -> str:
-        """Get all context data directly from database - returns JSON string with retry logic"""
+    def get_all_phases_memory_new(self, project_uid: str, workspace_id: int, user_id: int) -> dict:
+        """Get all context data directly from database - simple JSON fetch"""
         try:
             # Fetch all context history from database
             context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
@@ -767,17 +767,8 @@ class ConversationMemoryService:
                 logger.warning(f"⚠️ No context data found in database for {project_uid}")
                 return {}
             
-            # Convert dict to JSON string
-            try:
-                context_json_string = json.dumps(context_data, indent=2, ensure_ascii=False)
-                logger.info(f"📦 Fetched all context data from DB for {project_uid} - {len(context_json_string)} chars")
-                return context_json_string
-            except Exception as json_error:
-                logger.error(f"❌ JSON serialization failed: {json_error}")
-                # Fallback: convert to string representation
-                context_string = str(context_data)
-                logger.info(f"✅ Using string representation - {len(context_string)} chars")
-                return context_string
+            logger.info(f"📦 Fetched all context data from DB for {project_uid}")
+            return context_data
             
         except Exception as e:
             logger.error(f"❌ Error getting context from DB: {e}")
