@@ -579,6 +579,7 @@ class SupabaseDBService:
             connectivity_tests = {}
             database_setup_results = {}
             rls_setup_results = {}
+            auth_user_results = {}
             
             # Test MAIN (PROD) database connectivity
             if connection_uris.get('main'):
@@ -611,13 +612,13 @@ class SupabaseDBService:
                     
                     # Create default auth user for main branch
                     logger.info("Creating default auth user for MAIN (PROD)...")
-                    main_auth_user_result = self.create_default_auth_user(
+                    auth_user_results['main'] = self.create_default_auth_user(
                         all_api_keys.get('main', {})
                     )
-                    if main_auth_user_result['success']:
+                    if auth_user_results['main']['success']:
                         logger.info("✅ MAIN (PROD) default auth user created successfully!")
                     else:
-                        logger.warning(f"⚠️ MAIN (PROD) default auth user creation: {main_auth_user_result.get('message', 'Failed')}")
+                        logger.warning(f"⚠️ MAIN (PROD) default auth user creation: {auth_user_results['main'].get('message', 'Failed')}")
                 else:
                     logger.error(f"❌ MAIN (PROD) database connectivity test FAILED: {main_test_result['error']}")
             
@@ -652,24 +653,26 @@ class SupabaseDBService:
                     
                     # Create default auth user for development branch
                     logger.info("Creating default auth user for DEVELOPMENT...")
-                    dev_auth_user_result = self.create_default_auth_user(
+                    auth_user_results['development'] = self.create_default_auth_user(
                         all_api_keys.get('development', {})
                     )
-                    if dev_auth_user_result['success']:
+                    if auth_user_results['development']['success']:
                         logger.info("✅ DEVELOPMENT default auth user created successfully!")
                     else:
-                        logger.warning(f"⚠️ DEVELOPMENT default auth user creation: {dev_auth_user_result.get('message', 'Failed')}")
+                        logger.warning(f"⚠️ DEVELOPMENT default auth user creation: {auth_user_results['development'].get('message', 'Failed')}")
                 else:
                     logger.error(f"❌ DEVELOPMENT database connectivity test FAILED: {dev_test_result['error']}")
             
-            # Determine overall success based on connectivity tests, database setup, and RLS setup
+            # Determine overall success based on all setup steps including auth user creation
             all_setup_successful = (
                 connectivity_tests.get('main', {}).get('success', False) and
                 connectivity_tests.get('development', {}).get('success', False) and
                 database_setup_results.get('main', {}).get('success', False) and
                 database_setup_results.get('development', {}).get('success', False) and
                 rls_setup_results.get('main', {}).get('success', False) and
-                rls_setup_results.get('development', {}).get('success', False)
+                rls_setup_results.get('development', {}).get('success', False) and
+                auth_user_results.get('main', {}).get('success', False) and
+                auth_user_results.get('development', {}).get('success', False)
             )
             
             if all_setup_successful:
