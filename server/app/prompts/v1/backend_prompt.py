@@ -518,8 +518,11 @@ FRONTEND INTEGRATION (when backend is present):
       \"\"\"Test database connection is active\"\"\"
       from app.database import SessionLocal
       db = SessionLocal()
-      assert db.bind.connect().closed == False
-      db.close()
+      try:
+          result = db.execute("SELECT 1").scalar()
+          assert result == 1
+      finally:
+          db.close()
   ```
   
   EXECUTION: pytest backend/tests/ -v
