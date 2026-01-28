@@ -495,7 +495,7 @@ class StreamingService:
                         logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
                         # Neither WEB nor CHAT exists - get all phases using new method
-                        context = memory_service.get_all_context_phases(project_uid, workspace_id=workspace_id, user_id=user_id)
+                        context = memory_service.get_all_phases_memory_new(project_uid, workspace_id=workspace_id, user_id=user_id)
                         logger.info(f"🔄 Using all context phases for {project_uid} - context {context}")
 
                 except Exception as e:
