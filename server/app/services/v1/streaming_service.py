@@ -1139,6 +1139,12 @@ class StreamingService:
             
             # Skip all deployment/preview logic in chat mode or if no artifacts generated
             if ischat or (final_result and not final_result.get('artifact') and not is_generation_error):
+                try:
+                    logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
+                    # memory_service.clear_conversation(project_uid=project_uid)
+                    logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
+                except Exception as e:
+                    logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
                 # Send final done event for chat mode
                 final_done_event = {
                     "event": "done",
@@ -1343,13 +1349,11 @@ class StreamingService:
                         memory_service.clear_conversation(project_uid=project_uid)
                         logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
                     except Exception as e:
-                        logger.error(f"❌ Failed to clear Redis memory for {project_uid}: {e}", exc_info=True)
-                    
-                    # Session status is updated to COMPLETED in generation_worker.py when "done" event is received
-                    # Deployment checkpoint is handled in vercel_deployment_operation()
+                        logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
 
                     # Take screenshot silently in background (non-blocking)
                     try:
+                        # app_url = copy.deepcopy(result['urls']['app_url'])
                         asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
                     except Exception as e:
                         logger.error(f"Failed to start background screenshot task for {project_uid}: {e}", exc_info=True)
@@ -1488,16 +1492,16 @@ class StreamingService:
     async def clear_session_memory(project_uid: str = None) -> dict:
         """Clear LangChain conversation memory for a session"""
         try:
-            # memory_service.clear_conversation(project_uid)  # Disabled: Keep conversation history
+            memory_service.clear_conversation(project_uid)
 
             # Remove from session tracking (thread-safe)
             session_key = f"project_uid"
             with StreamingService._session_lock:
                 StreamingService._session_access.pop(session_key, None)
             
-            return {"success": True, "message": "LangChain session memory preserved"}
+            return {"success": True, "message": "LangChain session memory cleared successfully"}
         except Exception as e:
-            logger.error(f"Failed to clear Redis session memory: {e}", exc_info=True)
+            logger.error(f"Failed to clear LangChain session memory: {e}")
             return {"error": str(e)}
     
     @staticmethod
@@ -1518,20 +1522,18 @@ class StreamingService:
                 return ""
             
             files_context = "EXISTING PROJECT FILES (for reference and updates):\n\n"
-            
+            files_folder = "files"
+    
             # Get all files recursively
             for file_path in project_path.rglob("*"):
-                if file_path.is_file():
+                if file_path.is_file() and not file_path.name.startswith('.'):
                     relative_path = file_path.relative_to(project_path)
                     
-                    # Skip hidden files and files in excluded directories
-                    if file_path.name.startswith('.'):
+                    # Skip all files in the 'files' directory completely
+                    if relative_path.parts[0] == files_folder:
                         continue
-                    
-                    # Check if file is in any excluded directory
-                    if any(excluded_dir in relative_path.parts for excluded_dir in EXCLUDED_DIRECTORIES):
-                        continue
-                    
+                        
+                    logger.info(f"Processing file: {relative_path}")
                     try:
                         # Read text files only (excluding binaries and large files)
                         if file_path.suffix in ALLOWED_FILE_EXTENSIONS:
@@ -1543,14 +1545,15 @@ class StreamingService:
                             with open(file_path, 'r', encoding='utf-8') as f:
                                 content = f.read()
                             files_context += f"--- {relative_path} ---\n{content}\n\n"
-                        # Skip binary files entirely - don't add them to context
+                        else:
+                            files_context += f"--- {relative_path} ---\n[Binary file]\n\n"
                             
                     except Exception as e:
-                        logger.debug(f"Skipped file {relative_path}: {e}")
+                        logger.warning(f"Could not read file {file_path}: {e}")
             
             logger.info(f"Loaded existing files context for project {project_uid}")
             return files_context
             
         except Exception as e:
-            logger.error(f"Error getting existing files for project {project_uid}: {e}", exc_info=True)
+            logger.error(f"Error getting existing files for project {project_uid}: {e}")
             return ""

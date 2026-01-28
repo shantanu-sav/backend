@@ -90,18 +90,6 @@ class ConversationMemoryService:
         sanitized_key = self._sanitize_memory_key(memory_key)
         return self.memory_dir / f"project_{sanitized_key}.json"
 
-    def _ensure_memory_loaded(self, memory_key: str, workspace_id: int, user_id: int) -> None:
-        """Ensure memory is loaded from database exactly once (thread-safe, idempotent)"""
-        # Check if already loaded to avoid repeated work
-        with self._loaded_lock:
-            if memory_key in self._loaded_memories:
-                return  # Already loaded, nothing to do
-        
-        # Not loaded yet - trigger the loading process
-        logger.info(f"🔄 Memory not loaded yet for {memory_key}, triggering load from database")
-        # This will load from DB if needed and mark as loaded
-        self._get_or_create_langchain_memory(memory_key, workspace_id, user_id)
-    
     def _get_or_create_langchain_memory(self, memory_key: str, workspace_id: int, user_id: int) -> ConversationBufferWindowMemory:
         """Get or create LangChain buffer window memory (thread-safe)"""
         with self._memory_lock:
@@ -234,10 +222,8 @@ class ConversationMemoryService:
             context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
             
             if not context_data:
-                logger.info(f"📭 No context in DB for {project_uid}")
+                logger.info(f"📭 No context data found in database for {project_uid}")
                 return False
-            
-            logger.info(f"📦 DB returned {len(context_data)} phases for {project_uid}")
             
             langchain_memory = self.langchain_memories[memory_key]
             total_messages_loaded = 0
@@ -262,22 +248,18 @@ class ConversationMemoryService:
                                     # Update phase cache for fast retrieval
                                     self._update_phase_cache(memory_key, phase, user_message, ai_response)
                                     total_messages_loaded += 2  # user + ai messages
-                    else:
-                        logger.warning(f"⚠️ Phase '{phase}' has no messages array")
-                else:
-                    logger.warning(f"⚠️ Phase '{phase}' data is invalid")
                                     
                         
             
             if total_messages_loaded > 0:
-                logger.info(f"✅ Loaded {total_messages_loaded} messages from DB for {project_uid}")
+                logger.info(f"🗄️ Database loaded {total_messages_loaded} messages from all phases for {project_uid}")
                 return True
             else:
-                logger.warning(f"⚠️ DB had {len(context_data)} phases but no valid messages for {project_uid}")
+                logger.info(f"📭 No valid messages found in any phase for {project_uid}")
                 return False
             
         except Exception as e:
-            logger.error(f"❌ DB load failed for {memory_key}: {e}")
+            logger.error(f"❌ Database loading failed for {memory_key}: {e}")
             return False
 
     def _load_existing_into_langchain_from_file(self, memory_key: str):
@@ -324,9 +306,6 @@ class ConversationMemoryService:
     def add_conversation_turn(self,user_message: str, ai_response: str, project_uid: str = None, project_id: int = None, phase: str = None, user_id: int = None, workspace_id: int = None):
         """Add a complete conversation turn using LangChain memory"""
         try:
-            logger.info(f"🔵 add_conversation_turn called - project_uid: {project_uid}, phase: {phase}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}")
-            logger.info(f"📥 Input: user_message length={len(user_message)}, ai_response length={len(ai_response)}")
-            
             # Use phase-based memory if phase is provided
             if phase:
                 memory_key = self._get_phase_memory_key(project_uid, phase)
@@ -354,12 +333,12 @@ class ConversationMemoryService:
             # Also persist to file for backup
             self._persist_to_file(memory_key, user_message, ai_response, phase)
             
-            # Save to context history service (non-blocking but reliable)
+            # Save to context history service (non-blocking)
             if phase and project_uid:
                 try:
                     # Validate required parameters
                     if project_id is None or user_id is None or workspace_id is None:
-                        logger.error(f"❌ Missing required parameters for context history save - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
+                        logger.error(f"Missing required parameters for context history save - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
                         return
                     
                     context_data = {
@@ -370,26 +349,21 @@ class ConversationMemoryService:
                         "project_uid": project_uid
                     }
                     
-                    # Run async save in a safe background thread to ensure it executes
-                    def _safe_async_save():
-                        try:
-                            asyncio.run(
-                                context_history_service.save_context_phase(
-                                    project_uid, project_id, user_id, workspace_id, phase, context_data
-                                )
-                            )
-                            logger.info(f"✅ Context saved to DB for {project_uid} phase={phase}")
-                        except Exception as save_error:
-                            logger.error(f"❌ Background save failed for {project_uid}: {save_error}")
+                    logger.debug(f"Saving context phase to history - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
                     
-                    # Execute in background thread
-                    save_thread = threading.Thread(target=_safe_async_save, daemon=True)
-                    save_thread.start()
+                    # Get event loop and schedule the async save
+                    loop = asyncio.get_event_loop()
+                    loop.create_task(
+                        context_history_service.save_context_phase(
+                            project_uid, project_id, user_id, workspace_id, phase, context_data
+                        )
+                    )
                 except Exception as e:
-                    logger.error(f"❌ Failed to schedule DB save: {e}")
+                    logger.error(f"Failed to save to context history: {e}")
             
+            logger.info(f"💾 Saved conversation turn to LangChain memory for {memory_key} (phase: {phase or 'legacy'})")
         except Exception as e:
-            logger.error(f"❌ Failed to add conversation turn: {e}")
+            logger.error(f"Failed to add conversation turn: {e}")
 
     def get_conversation_context(self, project_uid: str = None, workspace_id: int = None, user_id: int = None) -> str:
         """Get formatted conversation context - clean project-based approach"""
@@ -617,10 +591,6 @@ class ConversationMemoryService:
         """Get phase context with O(1) retrieval via cache"""
         memory_key = self._get_phase_memory_key(project_uid, phase)
         
-        # CONSISTENCY FIX: Ensure memory is loaded ONCE before cache access
-        # This prevents partial loads when multiple phases are requested
-        self._ensure_memory_loaded(memory_key, workspace_id, user_id)
-        
         # O(1) cache lookup
         with self._cache_lock:
             if memory_key in self._phase_cache and phase in self._phase_cache[memory_key]:
@@ -670,7 +640,7 @@ class ConversationMemoryService:
         # Also update file
         self._persist_to_file(memory_key, user_message, ai_response, phase)
         
-        # Save to context history service (non-blocking but reliable) - replace existing phase data
+        # Save to context history service (non-blocking) - replace existing phase data
         if phase and project_uid:
             try:                    
                 context_data = {
@@ -682,23 +652,15 @@ class ConversationMemoryService:
                     "action": "replace"
                 }
                 
-                # Run async save in a safe background thread
-                def _safe_async_save():
-                    try:
-                        asyncio.run(
-                            context_history_service.save_context_phase(
-                                project_uid, project_id, user_id, workspace_id, phase, context_data
-                            )
-                        )
-                        logger.info(f"✅ Replaced phase saved to DB for {project_uid} phase={phase}")
-                    except Exception as save_error:
-                        logger.error(f"❌ Background replace save failed for {project_uid}: {save_error}")
-                
-                # Execute in background thread
-                save_thread = threading.Thread(target=_safe_async_save, daemon=True)
-                save_thread.start()
+                # Get event loop and schedule the async save
+                loop = asyncio.get_event_loop()
+                loop.create_task(
+                    context_history_service.save_context_phase(
+                        project_uid, project_id, user_id, workspace_id, phase, context_data
+                    )
+                )
             except Exception as e:
-                logger.error(f"❌ Failed to schedule replaced context save: {e}")
+                logger.error(f"Failed to save replaced context to context history: {e}")
         
         logger.info(f"🔄 Replaced phase {phase} content for project {project_uid}")
 
@@ -798,37 +760,12 @@ class ConversationMemoryService:
     def get_all_phases_memory_new(self, project_uid: str, workspace_id: int, user_id: int) -> str:
         """Get all context data directly from database - returns JSON string with retry logic"""
         try:
-            # Log parameters for debugging
-            logger.info(f"🔍 get_all_phases_memory_new called with project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
-            
-            # Fetch all context history from database with retry
-            max_retries = 2
-            context_data = None
-            
-            for attempt in range(max_retries):
-                try:
-                    context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
-                    
-                    if context_data:
-                        logger.info(f"✅ Context fetch successful (attempt {attempt + 1})")
-                        break
-                    else:
-                        logger.warning(f"⚠️ Empty context returned (attempt {attempt + 1}/{max_retries})")
-                        if attempt < max_retries - 1:
-                            time.sleep(0.5)
-                            continue
-                            
-                except Exception as fetch_error:
-                    logger.error(f"❌ Context fetch failed (attempt {attempt + 1}/{max_retries}): {fetch_error}")
-                    if attempt < max_retries - 1:
-                        time.sleep(1)
-                        continue
-                    else:
-                        raise
+            # Fetch all context history from database
+            context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
             
             if not context_data:
-                logger.warning(f"⚠️ No context data found in database for project_uid={project_uid} after {max_retries} attempts")
-                return ""
+                logger.warning(f"⚠️ No context data found in database for {project_uid}")
+                return {}
             
             # Convert dict to JSON string
             try:
@@ -843,78 +780,8 @@ class ConversationMemoryService:
                 return context_string
             
         except Exception as e:
-            logger.error(f"❌ Error getting context from DB for project_uid={project_uid}: {e}", exc_info=True)
-            return ""
-    
-    def get_all_context_phases(self, project_uid: str, workspace_id: int, user_id: int) -> str:
-        """Get formatted context from all known phases using get_phase_memory"""
-        try:
-            logger.info(f"🔍 get_all_context_phases called with project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
-            logger.info(f"📋 Attempting to fetch phases: BUSINESS, QA, WEB, CHAT")
-            
-            # CONSISTENCY FIX: Pre-load memory atomically ONCE before fetching any phases
-            # This ensures all phases are loaded from database in single operation
-            memory_key = self._sanitize_memory_key(project_uid)
-            self._ensure_memory_loaded(memory_key, workspace_id, user_id)
-            logger.info(f"✅ Memory pre-loaded atomically for {project_uid}")
-            
-            # Get all known phases using get_phase_memory (already returns formatted text)
-            business_context = self.get_phase_memory(project_uid, MemoryPhase.BUSINESS, workspace_id=workspace_id, user_id=user_id)
-            qa_context = self.get_phase_memory(project_uid, MemoryPhase.QA, workspace_id=workspace_id, user_id=user_id)
-            web_context = self.get_phase_memory(project_uid, MemoryPhase.WEB, workspace_id=workspace_id, user_id=user_id)
-            chat_context = self.get_phase_memory(project_uid, MemoryPhase.CHAT, workspace_id=workspace_id, user_id=user_id)
-            
-            # Log which phases have data
-            phases_with_data = []
-            phases_empty = []
-            
-            # Combine all phases that have content
-            context_parts = []
-            if business_context.strip():
-                context_parts.append(f"[BUSINESS CONTEXT]\n{business_context}")
-                phases_with_data.append(f"BUSINESS ({len(business_context)} chars)")
-                logger.info(f"✅ BUSINESS context loaded: {len(business_context)} chars")
-            else:
-                phases_empty.append("BUSINESS")
-                
-            if qa_context.strip():
-                context_parts.append(f"[QA CONTEXT]\n{qa_context}")
-                phases_with_data.append(f"QA ({len(qa_context)} chars)")
-                logger.info(f"✅ QA context loaded: {len(qa_context)} chars")
-            else:
-                phases_empty.append("QA")
-                
-            if web_context.strip():
-                context_parts.append(f"[WEB CONTEXT]\n{web_context}")
-                phases_with_data.append(f"WEB ({len(web_context)} chars)")
-                logger.info(f"✅ WEB context loaded: {len(web_context)} chars")
-            else:
-                phases_empty.append("WEB")
-                
-            if chat_context.strip():
-                context_parts.append(f"[CHAT CONTEXT]\n{chat_context}")
-                phases_with_data.append(f"CHAT ({len(chat_context)} chars)")
-                logger.info(f"✅ CHAT context loaded: {len(chat_context)} chars")
-            else:
-                phases_empty.append("CHAT")
-            
-            # Summary logging
-            if phases_with_data:
-                logger.info(f"📊 Phases WITH data: {', '.join(phases_with_data)}")
-            if phases_empty:
-                logger.info(f"📭 Phases EMPTY: {', '.join(phases_empty)}")
-            
-            if context_parts:
-                combined_context = "\n\n".join(context_parts)
-                logger.info(f"✅ Combined {len(context_parts)} phases, total context length: {len(combined_context)} chars")
-                return combined_context
-            else:
-                logger.info(f"⚠️ No context found in any phase for {project_uid}")
-                return ""
-                
-        except Exception as e:
-            logger.error(f"❌ Error getting all context phases for project_uid={project_uid}: {e}", exc_info=True)
-            return ""
+            logger.error(f"❌ Error getting context from DB: {e}")
+            return {}
     
     # O(1) Cache Management Methods
     def _update_phase_cache(self, memory_key: str, phase: str, user_message: str, ai_response: str):
