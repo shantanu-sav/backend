@@ -75,15 +75,20 @@ class ThirdPartyDetectionService:
             detection_time_ms = (time.time() - start_time) * 1000
             total_env_vars = sum(len(service.env_variables) for service in services)
             
+            # Log detailed detection results for debugging
+            if services:
+                logger.info(f"✅ Detection complete: {len(services)} services found in {detection_time_ms:.0f}ms")
+                for service in services:
+                    deployment = getattr(service, 'deployment_target', 'unknown')
+                    logger.info(f"   📦 {service.service_name} ({service.npm_package or 'no-package'}) - {deployment} - {len(service.env_variables)} env vars")
+            else:
+                logger.info(f"✅ Detection complete: No services detected in {detection_time_ms:.0f}ms")
+            
             result = ThirdPartyDetectionResult(
                 services=services,
                 total_services=len(services),
                 total_env_vars=total_env_vars,
                 detection_time_ms=detection_time_ms
-            )
-            
-            logger.info(
-                f"✅ Detection complete: {result.total_services} services found in {detection_time_ms:.0f}ms"
             )
             
             return result

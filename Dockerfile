@@ -54,6 +54,9 @@ COPY supervisor/supervisord.conf /etc/supervisor/conf.d/supervisord.conf
 # Create necessary directories
 RUN mkdir -p /app/logs /app/crawl_results
 
+# Set proper permissions for logs directory
+RUN chmod 777 /app/logs
+
 # Expose ports
 EXPOSE 8000 9001
 

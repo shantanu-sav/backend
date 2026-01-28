@@ -11,6 +11,22 @@ BACKEND_SUPPLEMENT = """
 ═════════════════════════════════════════════════════════════════════════════
 
 <backend_implementation_rules>
+🚨 MANDATORY TECHNOLOGY STACK - ABSOLUTE REQUIREMENTS 🚨
+  ❌ FORBIDDEN TECHNOLOGIES (NEVER USE UNDER ANY CIRCUMSTANCES):
+    - SQLite, MySQL, MariaDB, MongoDB (ONLY PostgreSQL allowed)
+    - Express.js, Node.js, Django, Flask, Rails (ONLY FastAPI allowed)
+    - Raw SQL files (ONLY Alembic migrations allowed)
+    - Any non-Python backend frameworks
+  
+  ✅ REQUIRED TECHNOLOGY STACK (NO SUBSTITUTIONS ALLOWED):
+    - Backend Framework: FastAPI (Python) - MANDATORY, NO ALTERNATIVES
+    - Database: PostgreSQL - MANDATORY, NO ALTERNATIVES
+    - ORM: SQLAlchemy - MANDATORY
+    - Migrations: Alembic - MANDATORY
+    - Container: Docker + Docker Compose - MANDATORY
+    - Password Hashing: Argon2 - MANDATORY
+    - Authentication: JWT with python-jose - MANDATORY
+
 BACKEND (FastAPI + Docker + PostgreSQL)
   - FastAPI framework with async/await patterns
   - CRITICAL: Endpoint naming WITHOUT trailing slashes (e.g., /users NOT /users/) to avoid routing errors
@@ -133,6 +149,7 @@ PYTHON CODE QUALITY (CRITICAL when generating backend):
   - NAMING: snake_case functions/vars, PascalCase classes
   - TYPE HINTS: Include for all function parameters and returns
   - ERROR HANDLING: Specific try/except blocks with proper HTTP status codes
+  - Pydantic schemas: Always add model_config = ConfigDict(from_attributes=True)
 </python_backend_standards>
 
 <backend_libraries>
@@ -150,7 +167,17 @@ Backend Libraries (when dev_mode=true AND backend requested):
 </backend_libraries>
 
 <backend_code_patterns>
-1. FastAPI Route (PROPER INDENTATION):
+1. Pydantic Schema:
+   ```python
+from pydantic import BaseModel, ConfigDict
+
+class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    email: str
+   ```
+
+2. FastAPI Route:
    ```python
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -165,7 +192,7 @@ async def register_user(user: UserCreate, db: Session = Depends(get_db)):
     return user_response
    ```
 
-2. Authentication Hook (when backend present):
+3. Authentication Hook (when backend present):
    ```typescript
    import { useState, useContext } from 'react';
    
@@ -188,7 +215,7 @@ async def register_user(user: UserCreate, db: Session = Depends(get_db)):
    };
    ```
 
-3. API Service (when backend present):
+5. API Service (when backend present):
    ```typescript
    import axios from 'axios';
    
@@ -402,6 +429,23 @@ def get_db():
         yield db
     finally:
         db.close()
+  </savAction>
+
+  <savAction type="file" filePath="backend/app/routes/auth.py">
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.orm import Session
+from ..database import get_db
+from ..models.user import User
+
+router = APIRouter()
+
+def get_current_user(db: Session = Depends(get_db)):
+    # Implement JWT token validation here
+    return db.query(User).first()  # Placeholder - replace with actual auth logic
+
+@router.get("/me")
+async def get_current_user_profile(current_user: User = Depends(get_current_user)):
+    return current_user
   </savAction>
 </backend_artifact_templates>
 
