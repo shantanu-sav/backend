@@ -1165,12 +1165,16 @@ class StreamingService:
                 # Show preview event before deployment starts
                 yield f"data: {json.dumps(parser.get_preview_event(project_uid, files_saved))}\n\n"
 
-                # 🆕 STEP 1: ALLOCATE SUPABASE & DEPLOY BACKEND FIRST (if dev_mode enabled)
+                # 🆕 STEP 1: ALLOCATE SUPABASE & DEPLOY BACKEND FIRST (if backend folder exists)
                 backend_app_url = None  # Initialize backend URL
                 
-                # Only deploy backend if dev_mode is enabled (using already-retrieved variable)
-                if dev_mode_enabled:
-                    logger.info(f" Dev mode is enabled: {dev_mode_enabled}")
+                # Check if backend folder exists in the project path
+                backend_folder_path = Path(project_path) / "backend"
+                backend_exists = backend_folder_path.exists() and backend_folder_path.is_dir()
+                
+                # Only deploy backend if backend folder exists in project
+                if backend_exists:
+                    logger.info(f"✅ Backend folder detected at: {backend_folder_path}")
                     try:
                         logger.info(f"🗄️ Starting backend deployment workflow for {project_uid}...")
                         
@@ -1303,7 +1307,7 @@ class StreamingService:
                     except Exception as allocation_err:
                         logger.error(f"❌ Backend deployment workflow error: {allocation_err}", exc_info=True)
                 else:
-                    logger.info(f"ℹ️ Skipping backend deployment - dev_mode not enabled for project {project_uid}")
+                    logger.info(f"ℹ️ Skipping backend deployment - no backend folder found for project {project_uid}")
                 
                 # 🆕 STEP 2: DEPLOY FRONTEND TO VERCEL (with backend URL if available)
                 logger.info(f"🚀 Deploying frontend to Vercel for {project_uid}")
