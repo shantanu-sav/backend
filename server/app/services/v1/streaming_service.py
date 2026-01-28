@@ -474,58 +474,36 @@ class StreamingService:
         
         try:
             # Get conversation context using optimized phase-based logic
-            # ALWAYS fetch context for consistency
             context = ""
             if project_uid:
                 logger.info(f"🔍 CONTEXT LOAD: Attempting to load context for project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
                 try:                   
-                    # Strategy: Fetch context based on mode and phase priority
-                    # CHAT and WEB modes: Use WEB/CHAT context if available, otherwise fetch ALL
-                    # Other modes: Fetch ALL context phases (includes BUSINESS, QA, WEB, CHAT, FILES)
-                    
-                    # Fast single check: WEB and CHAT phase first
+                    # Fast single check: WEB phase first
                     # Using database memory_service singleton
                     web_context = memory_service.get_phase_memory(project_uid, MemoryPhase.WEB, workspace_id=workspace_id, user_id=user_id)
                     chat_context = memory_service.get_phase_memory(project_uid, MemoryPhase.CHAT, workspace_id=workspace_id, user_id=user_id)
 
-                    if (web_context.strip() or chat_context.strip()) and ischat:
-                        # For CHAT mode: Use WEB/CHAT context only if they exist (fastest path)
+                    if web_context.strip() or chat_context.strip():
+                        # WEB or CHAT exists - combine them (fastest path)
                         context_parts = []
                         if web_context.strip():
                             context_parts.append(f"[WEB CONTEXT]\n{web_context}")
-                            logger.info(f"✅ WEB context loaded: {len(web_context)} chars")
                         if chat_context.strip():
                             context_parts.append(f"[CHAT CONTEXT]\n{chat_context}")
-                            logger.info(f"✅ CHAT context loaded: {len(chat_context)} chars")
                         
                         context = "\n\n".join(context_parts)
-                        logger.info(f"🌐 Using WEB and CHAT context for {project_uid} (CHAT mode)")
+                        logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
-                        # For non-CHAT modes OR when WEB/CHAT don't exist: Get ALL phases
-                        # This includes critical BUSINESS and QA phases
-                        logger.info(f"📦 Fetching ALL context phases for {project_uid} (mode: {'CHAT' if ischat else 'GEN'})")
-                        context = memory_service.get_all_phases_memory_new(project_uid, workspace_id=workspace_id, user_id=user_id)
-                        
-                        if context:
-                            logger.info(f"✅ ALL context phases loaded: {len(context)} chars")
-                            # Log context preview for verification (first 200 chars)
-                            context_preview = context[:200] + "..." if len(context) > 200 else context
-                            logger.info(f"📄 CONTEXT PREVIEW: {context_preview}")
-                        else:
-                            logger.warning(f"⚠️ No context found for {project_uid}")
+                        # Neither WEB nor CHAT exists - get all phases using new method
+                        context = memory_service.get_all_context_phases(project_uid, workspace_id=workspace_id, user_id=user_id)
+                        logger.info(f"🔄 Using all context phases for {project_uid} - context {context}")
 
                 except Exception as e:
                     # Fast fail - no elaborate fallbacks
-                    logger.error(f"❌ Phase context fetch failed for {project_uid}: {e}")
+                    logger.warning(f"Phase context failed for {project_uid}: {e}")
                     context = ""
             else:
                 logger.warning(f"⚠️ No project_uid provided")
-            
-            # CHECKPOINT 1: Log base context state before combination
-            context_is_str = isinstance(context, str)
-            context_len = len(context) if context and context_is_str else 0
-            has_data = bool(context and (context.strip() if context_is_str else context))
-            logger.info(f"🔵 CHECKPOINT 1 - BASE CONTEXT: length={context_len}, has_data={has_data}, type={type(context).__name__}")
 
             # Manipulate the Prompt by Apply EFFICIENT CATCHING if selected element provided
             selected_element_prompt = None
@@ -546,20 +524,10 @@ class StreamingService:
             if ischat:
                 # Use discussion prompt for all chat scenarios (generic and technical)
                 combined_context = context
-                logger.info(f"🔵 CHECKPOINT 2A - CHAT MODE START: base_context={len(context) if context else 0} chars")
-                
                 if files_context:
                     combined_context = f"{context}\n\n{files_context}" if context else files_context
-                    logger.info(f"📎 Added files_context to CHAT: total={len(combined_context)} chars")
-                
-                context_is_str = isinstance(combined_context, str)
-                context_len = len(combined_context) if combined_context and context_is_str else 0
-                has_data = bool(combined_context and (combined_context.strip() if context_is_str else combined_context))
-                logger.info(f"🔵 CHECKPOINT 2B - CHAT COMBINED: {context_len} chars, has_data={has_data}")
                 
                 full_prompt = DiscussionPrompts.get_discussion_prompt(prompt, context=combined_context)
-                
-                logger.info(f"🔵 CHECKPOINT 3 - CHAT FINAL PROMPT: length={len(full_prompt)}, context_passed={bool(combined_context)}")
                 logger.info(f"🗣️ Using discussion mode for session {project_uid} - no file generation")
             else:
                 # Get dev mode status from project (database-driven, single source of truth)
@@ -670,17 +638,10 @@ class StreamingService:
                 
                 # Use implementation prompt with context from previous conversations, existing files, AND uploaded files
                 combined_context = context
-                logger.info(f"� CHECKPOINT 2A - GEN MODE START: base_context={len(context) if context else 0} chars")
-                logger.info(f"📝 CONTEXT COMPONENTS: context={len(context) if context else 0}, existing_files={len(existing_files_context) if existing_files_context else 0}, uploaded_files={len(files_context) if files_context else 0}")
-                
                 if existing_files_context:
                     combined_context = f"{context}\n\n{existing_files_context}" if context else existing_files_context
-                    logger.info(f"📂 Added existing_files: combined={len(combined_context)} chars")
                 if files_context:
                     combined_context = f"{combined_context}\n\n{files_context}" if combined_context else files_context
-                    logger.info(f"📎 Added uploaded_files: combined={len(combined_context)} chars")
-                
-                logger.info(f"🔵 CHECKPOINT 2B - GEN COMBINED: {len(combined_context) if combined_context else 0} chars, has_data={bool(combined_context and combined_context.strip())}")
                 
                 # Add user-reported errors to context if provided
                 if errors and isinstance(errors, dict):
