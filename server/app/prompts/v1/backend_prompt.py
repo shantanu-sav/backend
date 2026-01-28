@@ -149,6 +149,7 @@ PYTHON CODE QUALITY (CRITICAL when generating backend):
   - NAMING: snake_case functions/vars, PascalCase classes
   - TYPE HINTS: Include for all function parameters and returns
   - ERROR HANDLING: Specific try/except blocks with proper HTTP status codes
+  - Pydantic schemas: Always add model_config = ConfigDict(from_attributes=True)
 </python_backend_standards>
 
 <backend_libraries>
@@ -166,7 +167,17 @@ Backend Libraries (when dev_mode=true AND backend requested):
 </backend_libraries>
 
 <backend_code_patterns>
-1. FastAPI Route (PROPER INDENTATION):
+1. Pydantic Schema:
+   ```python
+from pydantic import BaseModel, ConfigDict
+
+class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    email: str
+   ```
+
+2. FastAPI Route:
    ```python
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -181,7 +192,7 @@ async def register_user(user: UserCreate, db: Session = Depends(get_db)):
     return user_response
    ```
 
-2. Authentication Hook (when backend present):
+3. Authentication Hook (when backend present):
    ```typescript
    import { useState, useContext } from 'react';
    
@@ -204,7 +215,7 @@ async def register_user(user: UserCreate, db: Session = Depends(get_db)):
    };
    ```
 
-3. API Service (when backend present):
+5. API Service (when backend present):
    ```typescript
    import axios from 'axios';
    
