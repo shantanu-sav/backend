@@ -230,29 +230,58 @@ class ConversationMemoryService:
             # Use memory_key as project_uid if project_uid not provided
             project_uid = project_uid or memory_key
             
-            # Get ALL context data directly from database - simple and clean
-            context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
+            # Get ALL context data directly from database with retry
+            max_retries = 2
+            context_data = None
+            
+            for attempt in range(max_retries):
+                try:
+                    context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
+                    
+                    if context_data:
+                        logger.info(f"✅ DB fetch successful (attempt {attempt + 1})")
+                        break  # Success - got data
+                    else:
+                        logger.warning(f"⚠️ DB returned empty context (attempt {attempt + 1}/{max_retries})")
+                        if attempt < max_retries - 1:
+                            time.sleep(0.5)
+                            continue
+                            
+                except Exception as fetch_error:
+                    logger.error(f"❌ DB fetch failed (attempt {attempt + 1}/{max_retries}): {fetch_error}")
+                    if attempt < max_retries - 1:
+                        time.sleep(1)
+                        continue
+                    else:
+                        raise
             
             if not context_data:
-                logger.info(f"📭 No context in DB for {project_uid}")
+                logger.info(f"📭 No context in DB for {project_uid} after {max_retries} attempts")
                 return False
             
-            logger.info(f"📦 DB returned {len(context_data)} phases for {project_uid}")
+            logger.info(f"📦 DB returned {len(context_data)} phases for {project_uid}: {list(context_data.keys())}")
             
             langchain_memory = self.langchain_memories[memory_key]
             total_messages_loaded = 0
             
             # Load all phases data as they exist in database - no ordering needed
             for phase, phase_data in context_data.items():
+                logger.info(f"🔍 Processing phase '{phase}': type={type(phase_data)}, is_dict={isinstance(phase_data, dict)}")
+                
                 if phase_data and isinstance(phase_data, dict):
                     # Handle phase with messages array structure
                     messages = phase_data.get('messages', [])
                     
+                    logger.info(f"📨 Phase '{phase}' messages: type={type(messages)}, count={len(messages) if isinstance(messages, list) else 'N/A'}, structure_keys={list(phase_data.keys())}")
+                    
                     if messages and isinstance(messages, list):
-                        for message_pair in messages:
+                        logger.info(f"✅ Phase '{phase}' has {len(messages)} message entries to process")
+                        for idx, message_pair in enumerate(messages):
                             if isinstance(message_pair, dict):
                                 user_message = message_pair.get('user_message', '').strip()
                                 ai_response = message_pair.get('ai_response', '').strip()
+                                
+                                logger.debug(f"  Message {idx}: user_msg_len={len(user_message)}, ai_msg_len={len(ai_response)}, keys={list(message_pair.keys())}")
                                 
                                 if user_message and ai_response:
                                     # Add to LangChain memory with phase prefix for organization
@@ -262,10 +291,14 @@ class ConversationMemoryService:
                                     # Update phase cache for fast retrieval
                                     self._update_phase_cache(memory_key, phase, user_message, ai_response)
                                     total_messages_loaded += 2  # user + ai messages
+                                else:
+                                    logger.warning(f"⚠️ Message {idx} in phase '{phase}' missing content: user_msg={bool(user_message)}, ai_msg={bool(ai_response)}")
+                            else:
+                                logger.warning(f"⚠️ Message {idx} in phase '{phase}' is not a dict: {type(message_pair)}")
                     else:
-                        logger.warning(f"⚠️ Phase '{phase}' has no messages array")
+                        logger.warning(f"⚠️ Phase '{phase}' has no valid messages array - empty or wrong type")
                 else:
-                    logger.warning(f"⚠️ Phase '{phase}' data is invalid")
+                    logger.warning(f"⚠️ Phase '{phase}' data is invalid or empty")
                                     
                         
             
@@ -354,7 +387,7 @@ class ConversationMemoryService:
             # Also persist to file for backup
             self._persist_to_file(memory_key, user_message, ai_response, phase)
             
-            # Save to context history service (non-blocking but reliable)
+            # Save to context history service (non-blocking but reliable with retry for critical phases)
             if phase and project_uid:
                 try:
                     # Validate required parameters
@@ -370,26 +403,72 @@ class ConversationMemoryService:
                         "project_uid": project_uid
                     }
                     
-                    # Run async save in a safe background thread to ensure it executes
-                    def _safe_async_save():
-                        try:
-                            asyncio.run(
-                                context_history_service.save_context_phase(
-                                    project_uid, project_id, user_id, workspace_id, phase, context_data
+                    # All phases are critical - require verification and synchronous completion
+                    # Use Event to track success/failure without blocking unnecessarily
+                    save_success = threading.Event()
+                    save_error_container = {"error": None}
+                    
+                    # Run async save in a safe background thread with retry and verification
+                    def _safe_async_save_with_retry():
+                        max_retries = 2  # Always retry once (2 attempts total) for all phases
+                        for attempt in range(max_retries):
+                            try:
+                                asyncio.run(
+                                    context_history_service.save_context_phase(
+                                        project_uid, project_id, user_id, workspace_id, phase, context_data
+                                    )
                                 )
-                            )
-                            logger.info(f"✅ Context saved to DB for {project_uid} phase={phase}")
-                        except Exception as save_error:
-                            logger.error(f"❌ Background save failed for {project_uid}: {save_error}")
+                                logger.info(f"✅ Context saved to DB for {project_uid} phase={phase} (attempt {attempt + 1})")
+                                
+                                # Verify the save by attempting to read it back (all phases are critical)
+                                time.sleep(0.5)  # Brief delay to ensure DB commit
+                                verify_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
+                                if verify_data and phase in verify_data:
+                                    logger.info(f"✅ VERIFIED: Phase '{phase}' successfully saved and retrieved from DB")
+                                    save_success.set()  # Signal success
+                                    return
+                                else:
+                                    logger.warning(f"⚠️ VERIFY FAILED: Phase '{phase}' not found after save (attempt {attempt + 1})")
+                                    if attempt < max_retries - 1:
+                                        continue  # Retry
+                                    else:
+                                        error = ValueError(f"Phase '{phase}' save verification failed after {max_retries} attempts")
+                                        save_error_container["error"] = error
+                                        return
+                                    
+                            except Exception as save_error:
+                                logger.error(f"❌ Background save failed for {project_uid} phase={phase} (attempt {attempt + 1}): {save_error}")
+                                if attempt < max_retries - 1:
+                                    logger.info(f"🔄 Retrying save for phase '{phase}' (attempt {attempt + 2}/{max_retries})")
+                                    time.sleep(1)  # Wait before retry
+                                else:
+                                    logger.error(f"❌ CRITICAL FAILURE: Phase '{phase}' save failed after {max_retries} attempts")
+                                    save_error_container["error"] = ValueError(f"Phase '{phase}' save failed after {max_retries} attempts: {save_error}")
+                                    return
                     
                     # Execute in background thread
-                    save_thread = threading.Thread(target=_safe_async_save, daemon=True)
+                    save_thread = threading.Thread(target=_safe_async_save_with_retry, daemon=False)
                     save_thread.start()
+                    
+                    # Wait for success event or thread completion
+                    # Only apply timeout if save doesn't complete successfully
+                    if not save_success.wait(timeout=10):  # Wait up to 10s for success signal
+                        # Timeout occurred - thread didn't signal success in time
+                        if save_thread.is_alive():
+                            logger.error(f"❌ CRITICAL TIMEOUT: Phase '{phase}' save thread timed out after 10s")
+                            raise TimeoutError(f"Phase '{phase}' save timed out after 10 seconds")
+                    
+                    # Check if there was an error during save
+                    if save_error_container["error"]:
+                        raise save_error_container["error"]
+                
                 except Exception as e:
                     logger.error(f"❌ Failed to schedule DB save: {e}")
+                    raise  # Re-raise to prevent silent failure
             
         except Exception as e:
             logger.error(f"❌ Failed to add conversation turn: {e}")
+            raise  # Re-raise to prevent silent failure
 
     def get_conversation_context(self, project_uid: str = None, workspace_id: int = None, user_id: int = None) -> str:
         """Get formatted conversation context - clean project-based approach"""
@@ -682,17 +761,25 @@ class ConversationMemoryService:
                     "action": "replace"
                 }
                 
-                # Run async save in a safe background thread
+                # Run async save in a safe background thread with retry
                 def _safe_async_save():
-                    try:
-                        asyncio.run(
-                            context_history_service.save_context_phase(
-                                project_uid, project_id, user_id, workspace_id, phase, context_data
+                    max_retries = 2
+                    for attempt in range(max_retries):
+                        try:
+                            asyncio.run(
+                                context_history_service.save_context_phase(
+                                    project_uid, project_id, user_id, workspace_id, phase, context_data
+                                )
                             )
-                        )
-                        logger.info(f"✅ Replaced phase saved to DB for {project_uid} phase={phase}")
-                    except Exception as save_error:
-                        logger.error(f"❌ Background replace save failed for {project_uid}: {save_error}")
+                            logger.info(f"✅ Replaced phase saved to DB for {project_uid} phase={phase} (attempt {attempt + 1})")
+                            return
+                        except Exception as save_error:
+                            logger.error(f"❌ Background replace save failed for {project_uid} (attempt {attempt + 1}): {save_error}")
+                            if attempt < max_retries - 1:
+                                logger.info(f"🔄 Retrying replace save (attempt {attempt + 2}/{max_retries})")
+                                time.sleep(1)
+                            else:
+                                logger.error(f"❌ Replace save failed after {max_retries} attempts")
                 
                 # Execute in background thread
                 save_thread = threading.Thread(target=_safe_async_save, daemon=True)
@@ -795,36 +882,82 @@ class ConversationMemoryService:
             logger.error(f"Failed to get all phases memory for {project_uid}: {e}")
             return ""
         
-    def get_all_phases_memory_new(self, project_uid: str, workspace_id: int, user_id: int) -> dict:
-        """Get all context data directly from database - simple JSON fetch"""
+    def get_all_phases_memory_new(self, project_uid: str, workspace_id: int, user_id: int) -> str:
+        """Get all context data directly from database - returns JSON string"""
         try:
             # Log parameters for debugging
             logger.info(f"🔍 get_all_phases_memory_new called with project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
             
-            # Fetch all context history from database
-            context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
+            # Fetch all context history from database with retry
+            max_retries = 2
+            context_data = None
+            
+            for attempt in range(max_retries):
+                try:
+                    context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
+                    
+                    if context_data:
+                        logger.info(f"✅ Context fetch successful (attempt {attempt + 1})")
+                        break
+                    else:
+                        logger.warning(f"⚠️ Empty context returned (attempt {attempt + 1}/{max_retries})")
+                        if attempt < max_retries - 1:
+                            time.sleep(0.5)
+                            continue
+                            
+                except Exception as fetch_error:
+                    logger.error(f"❌ Context fetch failed (attempt {attempt + 1}/{max_retries}): {fetch_error}")
+                    if attempt < max_retries - 1:
+                        time.sleep(1)
+                        continue
+                    else:
+                        raise
             
             if not context_data:
-                logger.warning(f"⚠️ No context data found in database for project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
-                return {}
+                logger.warning(f"⚠️ No context data found in database for project_uid={project_uid} after {max_retries} attempts")
+                return ""
             
-            logger.info(f"📦 Fetched all context data from DB for {project_uid}")
-            return context_data
+            # Convert dict to JSON string
+            context_json_string = json.dumps(context_data, indent=2, ensure_ascii=False)
+            logger.info(f"📦 Fetched all context data from DB for {project_uid} - {len(context_json_string)} chars")
+            return context_json_string
             
         except Exception as e:
             logger.error(f"❌ Error getting context from DB for project_uid={project_uid}: {e}", exc_info=True)
-            return {}
+            return ""
     
     def get_all_context_phases(self, project_uid: str, workspace_id: int, user_id: int) -> str:
         """Get ALL context data from database without filtering - returns complete JSON as string"""
         try:
             logger.info(f"🔍 get_all_context_phases called with project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
             
-            # Get ALL raw context data directly from database without filtering
-            context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
+            # Get ALL raw context data directly from database with retry
+            max_retries = 2
+            context_data = None
+            
+            for attempt in range(max_retries):
+                try:
+                    context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
+                    
+                    if context_data:
+                        logger.info(f"✅ Context fetch successful (attempt {attempt + 1})")
+                        break
+                    else:
+                        logger.warning(f"⚠️ Empty context returned (attempt {attempt + 1}/{max_retries})")
+                        if attempt < max_retries - 1:
+                            time.sleep(0.5)
+                            continue
+                            
+                except Exception as fetch_error:
+                    logger.error(f"❌ Context fetch failed (attempt {attempt + 1}/{max_retries}): {fetch_error}")
+                    if attempt < max_retries - 1:
+                        time.sleep(1)
+                        continue
+                    else:
+                        raise
             
             if not context_data:
-                logger.info(f"📭 No context data found in database for {project_uid}")
+                logger.info(f"📭 No context data found in database for {project_uid} after {max_retries} attempts")
                 return ""
             
             # Convert entire JSON to formatted string WITHOUT filtering anything
