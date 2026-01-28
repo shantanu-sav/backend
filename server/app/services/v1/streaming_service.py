@@ -1347,6 +1347,14 @@ class StreamingService:
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
                     logger.info(f"✅ Frontend Preview URL for {project_uid}: {app_url}")
                     
+                    # Clear LangChain memory after successful deployment
+                    try:
+                        logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
+                        memory_service.clear_conversation(project_uid=project_uid)
+                        logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
+                    except Exception as e:
+                        logger.error(f"❌ Failed to clear Redis memory for {project_uid}: {e}", exc_info=True)
+                    
                     # Session status is updated to COMPLETED in generation_worker.py when "done" event is received
                     # Deployment checkpoint is handled in vercel_deployment_operation()
 
