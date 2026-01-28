@@ -26,118 +26,139 @@ class ContextHistoryService:
     
     @staticmethod
     async def save_context_phase(project_uid: str, project_id: int, user_id: int, workspace_id: int, phase: str, phase_data: dict):
-        """Save context data for a specific phase - simple like memory_service JSON"""
-        db = None
-        try:
-            logger.info(f"🟢 save_context_phase CALLED - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
-            logger.info(f"📦 phase_data keys: {list(phase_data.keys()) if phase_data else 'None'}")
-            
-            # Validate required parameters
-            if not project_uid:
-                logger.error(f"❌ save_context_phase: Missing project_uid")
-                return
-            if project_id is None:
-                logger.error(f"❌ save_context_phase: Missing project_id for {project_uid}")
-                return
-            if user_id is None:
-                logger.error(f"❌ save_context_phase: Missing user_id for {project_uid}")
-                return
-            if workspace_id is None:
-                logger.error(f"❌ save_context_phase: Missing workspace_id for {project_uid}")
-                return
-            
-            phase_key = f"{project_uid}_{phase}"
-            
-            # Thread-safe check for pending saves
-            with ContextHistoryService._pending_lock:
-                if phase_key in ContextHistoryService._pending_saves:
-                    logger.debug(f"⏭️ Skipping duplicate save for {phase_key}")
+        """Save context data for a specific phase with retry logic - simple like memory_service JSON"""
+        max_retries = 2  # Always retry once (2 attempts total) for all phases
+        last_error = None
+        
+        for attempt in range(max_retries):
+            db = None
+            try:
+                if attempt > 0:
+                    logger.info(f"🔄 Retry attempt {attempt + 1}/{max_retries} for phase '{phase}' in {project_uid}")
+                
+                logger.info(f"🟢 save_context_phase CALLED - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase} (attempt {attempt + 1})")
+                logger.info(f"📦 phase_data keys: {list(phase_data.keys()) if phase_data else 'None'}")
+                
+                # Validate required parameters
+                if not project_uid:
+                    logger.error(f"❌ save_context_phase: Missing project_uid")
                     return
-                ContextHistoryService._pending_saves.add(phase_key)
-            
-            db = next(get_db())
-            
-            logger.info(f"🔍 Looking for context record - project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
-            
-            # Get or create context record using the provided project_id
-            record = db.query(ContextHistory).filter(
-                and_(
-                    ContextHistory.project_id == project_id,
-                    ContextHistory.user_id == user_id,
-                    ContextHistory.workspace_id == workspace_id
-                )
-            ).first()
-            
-            if not record:
-                logger.info(f"📝 Creating new context record for {project_uid} (project_id: {project_id})")
-                # Create new record with empty context
-                record = ContextHistory(
-                    project_id=project_id,
-                    user_id=user_id,
-                    workspace_id=workspace_id,
-                    context={}
-                )
-                db.add(record)
-                db.flush()
-                logger.info(f"✅ Created new context record for {project_uid}")
-            else:
-                logger.info(f"✅ Found existing context record for {project_uid}")
-            
-            # Handle phase data similar to memory service _persist_to_file
-            if record.context is None:
-                record.context = {}
-            
-            # For web phase, replace completely; for other phases, append/add to existing
-            if phase == "web":
-                # Web phase: replace completely (like memory service replace_phase_memory)
-                logger.info(f"📝 Replacing WEB phase data (replace mode)")
-                record.context[phase] = phase_data
-            else:
-                # Other phases: append to existing data (like memory service _persist_to_file)
-                if phase not in record.context:
-                    # First time for this phase - create with messages list
-                    logger.info(f"📝 Creating NEW phase entry for '{phase}'")
-                    record.context[phase] = {
-                        "messages": [],
-                        "last_updated": "",
-                        "message_count": 0
-                    }
+                if project_id is None:
+                    logger.error(f"❌ save_context_phase: Missing project_id for {project_uid}")
+                    return
+                if user_id is None:
+                    logger.error(f"❌ save_context_phase: Missing user_id for {project_uid}")
+                    return
+                if workspace_id is None:
+                    logger.error(f"❌ save_context_phase: Missing workspace_id for {project_uid}")
+                    return
+                
+                phase_key = f"{project_uid}_{phase}"
+                
+                # Thread-safe check for pending saves
+                with ContextHistoryService._pending_lock:
+                    if phase_key in ContextHistoryService._pending_saves:
+                        logger.debug(f"⏭️ Skipping duplicate save for {phase_key}")
+                        return
+                    ContextHistoryService._pending_saves.add(phase_key)
+                
+                db = next(get_db())
+                
+                logger.info(f"🔍 Looking for context record - project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}, phase: {phase}")
+                
+                # Get or create context record using the provided project_id
+                record = db.query(ContextHistory).filter(
+                    and_(
+                        ContextHistory.project_id == project_id,
+                        ContextHistory.user_id == user_id,
+                        ContextHistory.workspace_id == workspace_id
+                    )
+                ).first()
+                
+                if not record:
+                    logger.info(f"📝 Creating new context record for {project_uid} (project_id: {project_id})")
+                    # Create new record with empty context
+                    record = ContextHistory(
+                        project_id=project_id,
+                        user_id=user_id,
+                        workspace_id=workspace_id,
+                        context={}
+                    )
+                    db.add(record)
+                    db.flush()
+                    logger.info(f"✅ Created new context record for {project_uid}")
                 else:
-                    logger.info(f"📝 Appending to EXISTING phase entry for '{phase}' (current count: {record.context[phase].get('message_count', 0)})")
+                    logger.info(f"✅ Found existing context record for {project_uid}")
                 
-                # Add single conversation turn (user + AI as one unit)
-                timestamp = phase_data.get("timestamp", datetime.now().isoformat())
-                conversation_turn = {
-                    "user_message": phase_data.get("user_message", ""),
-                    "ai_response": phase_data.get("ai_response", ""),
-                    "timestamp": timestamp,
-                    "phase": phase
-                }
+                # Handle phase data similar to memory service _persist_to_file
+                if record.context is None:
+                    record.context = {}
                 
-                # Append single conversation turn to existing ones
-                record.context[phase]["messages"].append(conversation_turn)
-                record.context[phase]["last_updated"] = timestamp
-                record.context[phase]["message_count"] = len(record.context[phase]["messages"])
+                # For web phase, replace completely; for other phases, append/add to existing
+                if phase == "web":
+                    # Web phase: replace completely (like memory service replace_phase_memory)
+                    logger.info(f"📝 Replacing WEB phase data (replace mode)")
+                    record.context[phase] = phase_data
+                else:
+                    # Other phases: append to existing data (like memory service _persist_to_file)
+                    if phase not in record.context:
+                        # First time for this phase - create with messages list
+                        logger.info(f"📝 Creating NEW phase entry for '{phase}'")
+                        record.context[phase] = {
+                            "messages": [],
+                            "last_updated": "",
+                            "message_count": 0
+                        }
+                    else:
+                        logger.info(f"📝 Appending to EXISTING phase entry for '{phase}' (current count: {record.context[phase].get('message_count', 0)})")
+                    
+                    # Add single conversation turn (user + AI as one unit)
+                    timestamp = phase_data.get("timestamp", datetime.now().isoformat())
+                    conversation_turn = {
+                        "user_message": phase_data.get("user_message", ""),
+                        "ai_response": phase_data.get("ai_response", ""),
+                        "timestamp": timestamp,
+                        "phase": phase
+                    }
+                    
+                    # Append single conversation turn to existing ones
+                    record.context[phase]["messages"].append(conversation_turn)
+                    record.context[phase]["last_updated"] = timestamp
+                    record.context[phase]["message_count"] = len(record.context[phase]["messages"])
+                    
+                    logger.info(f"📊 Phase '{phase}' now has {record.context[phase]['message_count']} messages")
                 
-                logger.info(f"📊 Phase '{phase}' now has {record.context[phase]['message_count']} messages")
-            
-            # Mark as modified and save
-            flag_modified(record, 'context')
-            db.commit()
-            
-            logger.info(f"✅✅✅ Successfully COMMITTED phase '{phase}' to database for project {project_uid} (project_id: {project_id})")
-            logger.info(f"📋 Final context structure for project: {list(record.context.keys())}")
-            
-        except Exception as e:
-            logger.error(f"❌ Error saving context phase '{phase}' for {project_uid}: {e}", exc_info=True)
-            if db:
-                db.rollback()
-        finally:
-            # Always remove from pending saves
-            with ContextHistoryService._pending_lock:
-                ContextHistoryService._pending_saves.discard(phase_key)
-            if db:
-                db.close()
+                # Mark as modified and save
+                flag_modified(record, 'context')
+                db.commit()
+                
+                logger.info(f"✅✅✅ Successfully COMMITTED phase '{phase}' to database for project {project_uid} (project_id: {project_id}) on attempt {attempt + 1}")
+                logger.info(f"📋 Final context structure for project: {list(record.context.keys())}")
+                
+                # Success - exit retry loop
+                return
+                
+            except Exception as e:
+                last_error = e
+                logger.error(f"❌ Error saving context phase '{phase}' for {project_uid} (attempt {attempt + 1}/{max_retries}): {e}", exc_info=True)
+                if db:
+                    db.rollback()
+                
+                # If not last attempt, wait before retry
+                if attempt < max_retries - 1:
+                    await asyncio.sleep(1)  # 1 second delay before retry
+                    logger.info(f"🔄 Retrying save for phase '{phase}' after error...")
+                    
+            finally:
+                # Always remove from pending saves
+                with ContextHistoryService._pending_lock:
+                    ContextHistoryService._pending_saves.discard(phase_key)
+                if db:
+                    db.close()
+        
+        # If we exhausted all retries, log final error
+        if last_error:
+            logger.error(f"❌ CRITICAL: Failed to save phase '{phase}' for {project_uid} after {max_retries} attempts. Last error: {last_error}")
     
     @staticmethod
     def get_context_history(project_uid: str, user_id: int, workspace_id: int) -> dict:

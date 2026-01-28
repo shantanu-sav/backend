@@ -795,25 +795,56 @@ class ConversationMemoryService:
             logger.error(f"Failed to get all phases memory for {project_uid}: {e}")
             return ""
         
-    def get_all_phases_memory_new(self, project_uid: str, workspace_id: int, user_id: int) -> dict:
-        """Get all context data directly from database - simple JSON fetch"""
+    def get_all_phases_memory_new(self, project_uid: str, workspace_id: int, user_id: int) -> str:
+        """Get all context data directly from database - returns JSON string with retry logic"""
         try:
             # Log parameters for debugging
             logger.info(f"🔍 get_all_phases_memory_new called with project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
             
-            # Fetch all context history from database
-            context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
+            # Fetch all context history from database with retry
+            max_retries = 2
+            context_data = None
+            
+            for attempt in range(max_retries):
+                try:
+                    context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
+                    
+                    if context_data:
+                        logger.info(f"✅ Context fetch successful (attempt {attempt + 1})")
+                        break
+                    else:
+                        logger.warning(f"⚠️ Empty context returned (attempt {attempt + 1}/{max_retries})")
+                        if attempt < max_retries - 1:
+                            time.sleep(0.5)
+                            continue
+                            
+                except Exception as fetch_error:
+                    logger.error(f"❌ Context fetch failed (attempt {attempt + 1}/{max_retries}): {fetch_error}")
+                    if attempt < max_retries - 1:
+                        time.sleep(1)
+                        continue
+                    else:
+                        raise
             
             if not context_data:
-                logger.warning(f"⚠️ No context data found in database for project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
-                return {}
+                logger.warning(f"⚠️ No context data found in database for project_uid={project_uid} after {max_retries} attempts")
+                return ""
             
-            logger.info(f"📦 Fetched all context data from DB for {project_uid}")
-            return context_data
+            # Convert dict to JSON string
+            try:
+                context_json_string = json.dumps(context_data, indent=2, ensure_ascii=False)
+                logger.info(f"📦 Fetched all context data from DB for {project_uid} - {len(context_json_string)} chars")
+                return context_json_string
+            except Exception as json_error:
+                logger.error(f"❌ JSON serialization failed: {json_error}")
+                # Fallback: convert to string representation
+                context_string = str(context_data)
+                logger.info(f"✅ Using string representation - {len(context_string)} chars")
+                return context_string
             
         except Exception as e:
             logger.error(f"❌ Error getting context from DB for project_uid={project_uid}: {e}", exc_info=True)
-            return {}
+            return ""
     
     def get_all_context_phases(self, project_uid: str, workspace_id: int, user_id: int) -> str:
         """Get formatted context from all known phases using get_phase_memory"""
