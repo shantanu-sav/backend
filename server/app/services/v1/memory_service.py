@@ -234,8 +234,10 @@ class ConversationMemoryService:
             context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
             
             if not context_data:
-                logger.info(f"📭 No context data found in database for {project_uid}")
+                logger.info(f"📭 No context in DB for {project_uid}")
                 return False
+            
+            logger.info(f"📦 DB returned {len(context_data)} phases for {project_uid}")
             
             langchain_memory = self.langchain_memories[memory_key]
             total_messages_loaded = 0
@@ -260,18 +262,22 @@ class ConversationMemoryService:
                                     # Update phase cache for fast retrieval
                                     self._update_phase_cache(memory_key, phase, user_message, ai_response)
                                     total_messages_loaded += 2  # user + ai messages
+                    else:
+                        logger.warning(f"⚠️ Phase '{phase}' has no messages array")
+                else:
+                    logger.warning(f"⚠️ Phase '{phase}' data is invalid")
                                     
                         
             
             if total_messages_loaded > 0:
-                logger.info(f"🗄️ Database loaded {total_messages_loaded} messages from all phases for {project_uid}")
+                logger.info(f"✅ Loaded {total_messages_loaded} messages from DB for {project_uid}")
                 return True
             else:
-                logger.info(f"📭 No valid messages found in any phase for {project_uid}")
+                logger.warning(f"⚠️ DB had {len(context_data)} phases but no valid messages for {project_uid}")
                 return False
             
         except Exception as e:
-            logger.error(f"❌ Database loading failed for {memory_key}: {e}")
+            logger.error(f"❌ DB load failed for {memory_key}: {e}")
             return False
 
     def _load_existing_into_langchain_from_file(self, memory_key: str):
@@ -348,7 +354,7 @@ class ConversationMemoryService:
             # Also persist to file for backup
             self._persist_to_file(memory_key, user_message, ai_response, phase)
             
-            # Save to context history service (non-blocking)
+            # Save to context history service (non-blocking but reliable)
             if phase and project_uid:
                 try:
                     # Validate required parameters
@@ -364,24 +370,26 @@ class ConversationMemoryService:
                         "project_uid": project_uid
                     }
                     
-                    logger.info(f"📤 Scheduling async save to context_history - project_uid: {project_uid}, project_id: {project_id}, phase: {phase}")
+                    # Run async save in a safe background thread to ensure it executes
+                    def _safe_async_save():
+                        try:
+                            asyncio.run(
+                                context_history_service.save_context_phase(
+                                    project_uid, project_id, user_id, workspace_id, phase, context_data
+                                )
+                            )
+                            logger.info(f"✅ Context saved to DB for {project_uid} phase={phase}")
+                        except Exception as save_error:
+                            logger.error(f"❌ Background save failed for {project_uid}: {save_error}")
                     
-                    # Get event loop and schedule the async save
-                    loop = asyncio.get_event_loop()
-                    task = loop.create_task(
-                        context_history_service.save_context_phase(
-                            project_uid, project_id, user_id, workspace_id, phase, context_data
-                        )
-                    )
-                    logger.info(f"✅ Async task created for context_history save - task: {task}")
+                    # Execute in background thread
+                    save_thread = threading.Thread(target=_safe_async_save, daemon=True)
+                    save_thread.start()
                 except Exception as e:
-                    logger.error(f"❌ Failed to save to context history: {e}")
-            else:
-                logger.warning(f"⚠️ Skipping context_history save - phase: {phase}, project_uid: {project_uid}")
+                    logger.error(f"❌ Failed to schedule DB save: {e}")
             
-            logger.info(f"💾 Saved conversation turn to LangChain memory for {memory_key} (phase: {phase or 'legacy'})")
         except Exception as e:
-            logger.error(f"Failed to add conversation turn: {e}")
+            logger.error(f"❌ Failed to add conversation turn: {e}")
 
     def get_conversation_context(self, project_uid: str = None, workspace_id: int = None, user_id: int = None) -> str:
         """Get formatted conversation context - clean project-based approach"""
@@ -662,7 +670,7 @@ class ConversationMemoryService:
         # Also update file
         self._persist_to_file(memory_key, user_message, ai_response, phase)
         
-        # Save to context history service (non-blocking) - replace existing phase data
+        # Save to context history service (non-blocking but reliable) - replace existing phase data
         if phase and project_uid:
             try:                    
                 context_data = {
@@ -674,15 +682,23 @@ class ConversationMemoryService:
                     "action": "replace"
                 }
                 
-                # Get event loop and schedule the async save
-                loop = asyncio.get_event_loop()
-                loop.create_task(
-                    context_history_service.save_context_phase(
-                        project_uid, project_id, user_id, workspace_id, phase, context_data
-                    )
-                )
+                # Run async save in a safe background thread
+                def _safe_async_save():
+                    try:
+                        asyncio.run(
+                            context_history_service.save_context_phase(
+                                project_uid, project_id, user_id, workspace_id, phase, context_data
+                            )
+                        )
+                        logger.info(f"✅ Replaced phase saved to DB for {project_uid} phase={phase}")
+                    except Exception as save_error:
+                        logger.error(f"❌ Background replace save failed for {project_uid}: {save_error}")
+                
+                # Execute in background thread
+                save_thread = threading.Thread(target=_safe_async_save, daemon=True)
+                save_thread.start()
             except Exception as e:
-                logger.error(f"Failed to save replaced context to context history: {e}")
+                logger.error(f"❌ Failed to schedule replaced context save: {e}")
         
         logger.info(f"🔄 Replaced phase {phase} content for project {project_uid}")
 
