@@ -642,12 +642,6 @@ Example: "calculator with backend" → React + localStorage (NO FastAPI)
         else:
             logger.info("⏭️ Third-party prompt skipped")
         
-        # Log context inclusion
-        if context and context.strip():
-            logger.info(f"✅ GEN PROMPT: Including context ({len(context)} chars)")
-        else:
-            logger.info("🆕 GEN PROMPT: No context provided")
-        
         return f"""{StaticPromptHandler.SAV_SYSTEM_PROMPT}
 
 {backend_context}
