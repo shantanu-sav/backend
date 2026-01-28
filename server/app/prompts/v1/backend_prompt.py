@@ -484,20 +484,34 @@ FRONTEND INTEGRATION (when backend is present):
   
   client = TestClient(app)
   
-  def test_endpoint_name_success():
-      \"\"\"Test endpoint with valid data\"\"\"
-      response = client.post("/endpoint", json={{"key": "value"}}, headers={{"Authorization": "Bearer token"}})
+  @pytest.fixture
+  def valid_token():
+      \"\"\"Generate a valid JWT token for testing protected endpoints\"\"\"
+      # Create test user and generate real token
+      response = client.post("/auth/register", json={{"email": "test@example.com", "password": "testpass123"}})
+      login_response = client.post("/auth/login", json={{"email": "test@example.com", "password": "testpass123"}})
+      return login_response.json()["access_token"]
+  
+  def test_endpoint_name_success(valid_token):
+      \"\"\"Test endpoint with valid data and authentication\"\"\"
+      response = client.post("/endpoint", json={{"key": "value"}}, headers={{"Authorization": f"Bearer {{valid_token}}"}})
       assert response.status_code == 200
       assert "expected_key" in response.json()
   
-  def test_endpoint_name_validation_error():
-      \"\"\"Test endpoint with invalid data\"\"\"
-      response = client.post("/endpoint", json={{}}, headers={{"Authorization": "Bearer token"}})
+  def test_endpoint_name_validation_error(valid_token):
+      \"\"\"Test endpoint with invalid data but valid auth (isolate validation testing)\"\"\"
+      response = client.post("/endpoint", json={{}}, headers={{"Authorization": f"Bearer {{valid_token}}"}})
       assert response.status_code == 400
+      assert "detail" in response.json()
   
   def test_endpoint_name_unauthorized():
-      \"\"\"Test endpoint without authentication\"\"\"
+      \"\"\"Test endpoint without authentication token\"\"\"
       response = client.post("/endpoint", json={{"key": "value"}})
+      assert response.status_code == 401
+  
+  def test_endpoint_name_invalid_token():
+      \"\"\"Test endpoint with invalid/expired token\"\"\"
+      response = client.post("/endpoint", json={{"key": "value"}}, headers={{"Authorization": "Bearer invalid_token_12345"}})
       assert response.status_code == 401
   
   def test_database_connection():
