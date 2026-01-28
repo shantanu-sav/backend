@@ -29,13 +29,17 @@ async def get_memory_status_by_project(
     try:
         logger.info(f"🔍 Getting memory status for project {project_uid} by user {current_user.get('username')}")
         
+        # Get Redis memory service instance
+        # Using database memory_service singleton
+        
         # Get memory status for all phases
         business_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.BUSINESS)
         qa_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.QA)
-        code_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.CODE)
+        code_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.WEB)  # Using WEB instead of CODE
         
-        # Get conversation history
-        conversation_history = memory_service.get_conversation_history(session_id=project_uid, project_uid=project_uid)
+        # Get conversation history (using get_all_phases_memory)
+        all_context = memory_service.get_all_phases_memory_new(project_uid, workspace_id=workspace_id, user_id=user_id)
+        conversation_history = {"history": all_context, "project_uid": project_uid}
         
         # Get general memory stats
         memory_stats = memory_service.get_memory_stats()
@@ -110,9 +114,10 @@ async def get_all_projects_memory_status(
                 project_uid = file_path.stem.replace("project_", "").replace("_status", "")
                 
                 # Get current memory status
+                # Using database memory_service singleton
                 business_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.BUSINESS)
                 qa_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.QA)
-                code_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.CODE)
+                code_memory = memory_service.get_phase_memory(project_uid, MemoryPhase.WEB)  # Using WEB instead of CODE
                 
                 project_status = {
                     "project_uid": project_uid,
@@ -133,6 +138,7 @@ async def get_all_projects_memory_status(
                 continue
         
         # Prepare combined status
+        # Using database memory_service singleton
         combined_status = {
             "timestamp": datetime.now().isoformat(),
             "requested_by": current_user.get('username'),

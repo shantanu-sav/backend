@@ -20,7 +20,7 @@ from app.models.deployment import Deployment, DeploymentStatus
 
 #import services
 from app.services.v1.github_service import github_service
-from app.services.v1.memory_service import memory_service
+from app.services.v1.memory_service import memory_service, MemoryPhase
 from app.services.v1.context_history_service import context_history_service
 
 from app.core.constants import STATIC_FILES_PATH
@@ -225,26 +225,28 @@ class ProjectSnapshotService:
 
     async def _capture_context_history(self, project_uid: str, user_id: int, workspace_id: int) -> Dict:
         """
-        Capture context from memory service
+        Capture Redis string format - unified format for both Redis and database
         """
         try:
-            # Get all phases memory
-            all_phases_context = memory_service.get_all_phases_memory(project_uid, workspace_id=workspace_id, user_id=user_id)
+            # Using database memory_service singleton
             
-            # Get memory stats
+            # Get all phases memory
+            all_phases_context = memory_service.get_all_phases_memory_new(project_uid, workspace_id=workspace_id, user_id=user_id)
+            
+            # Get memory stats for metadata
             memory_stats = memory_service.get_memory_stats()
             
             return {
-                "context": all_phases_context,
+                "redis_phases": all_phases_context,  # Same format as database stores
                 "stats": memory_stats,
                 "captured_at": datetime.utcnow().isoformat(),
-                "source": "memory_service"
+                "source": "redis_unified"
             }
             
         except Exception as e:
             logger.error(f"❌ Context capture failed: {e}")
             return {
-                "context": "",
+                "redis_phases": {},
                 "error": str(e),
                 "captured_at": datetime.utcnow().isoformat()
             }
@@ -659,12 +661,7 @@ class ProjectSnapshotService:
             logger.info(f"💬 CHECKPOINT 2: Restoring chat history from snapshot")
             
             chat_messages_restored = 0
-            
-            # Direct restore: move snapshot chat_history to chat_history table
-            logger.info(f"snapshot.chat_history: {snapshot.chat_history}")
             if snapshot.chat_history:
-                logger.info(f"📥 Found chat history in snapshot, attempting to restore")
-                
                 chat_record = self.db.query(ChatHistory).filter(
                     ChatHistory.project_id == project_id,
                     ChatHistory.user_id == user_id,
@@ -673,11 +670,11 @@ class ProjectSnapshotService:
                 
                 if chat_record:
                     chat_record.chat_history = snapshot.chat_history
-                    logger.info(f"✅ CHECKPOINT 2 SUCCESS: Chat history successfully updated from snapshot")
+                    logger.info(f"✅ CHECKPOINT 2 SUCCESS: Chat history restored")
                 else:
-                    logger.info(f"ℹ️ CHECKPOINT 2 SKIPPED: No existing chat history record to update")
+                    logger.info(f"ℹ️ CHECKPOINT 2 SKIPPED: No existing chat record to update")
             else:
-                logger.info(f"ℹ️ CHECKPOINT 2 SKIPPED: No chat history found in snapshot")
+                logger.info(f"ℹ️ CHECKPOINT 2 SKIPPED: No chat history in snapshot")
             
             # ===========================
             # CHECKPOINT 3: CONTEXT
@@ -686,30 +683,47 @@ class ProjectSnapshotService:
             
             context_restored = False
             if snapshot.context and isinstance(snapshot.context, dict):
-                try:
-                    context_data = snapshot.context.get('context', '')
-                    if context_data:
-                        # 1. Load context directly into LangChain memory using new method
-                        context_restored = memory_service.load_context_json_to_memory(project_uid, snapshot.context)
-
-                        # Save context phases to database
-                        try:
-                            await context_history_service.restore_context_from_snapshot(
-                                project_uid=project_uid,
-                                project_id=project_id,
-                                user_id=user_id,
-                                workspace_id=workspace_id,
-                                snapshot_context=snapshot.context
-                            )
-                            logger.info(f"📦 CHECKPOINT 3 DATABASE: Context phases restored to context_history table")
-                        except Exception as db_error:
-                            logger.warning(f"⚠️ CHECKPOINT 3 DATABASE WARNING: Failed to restore context to database: {db_error}")
+                redis_phases = snapshot.context.get('redis_phases', {})
+                if redis_phases and isinstance(redis_phases, dict):
+                    logger.info(f"🔄 CHECKPOINT 3 RESTORE: Found {len(redis_phases)} phases")
+                    
+                    try:
+                        # Clean database memory first, then restore
+                        # Using database memory_service singleton
                         
-                        logger.info(f"✅ CHECKPOINT 3 SUCCESS: Context restored to LangChain memory and database: {context_restored}")
-                    else:
-                        logger.info(f"ℹ️ CHECKPOINT 3 SKIPPED: No context data in snapshot")
-                except Exception as e:
-                    logger.warning(f"⚠️ CHECKPOINT 3 WARNING: Failed to process context: {e}")
+                        # CLEAN existing database memory for project
+                        logger.info(f"🧹 Cleaning database memory for project {project_uid}")
+                        memory_service.clear_conversation(project_uid)
+                        
+                        # Restore phases to Redis
+                        for phase, phase_content in redis_phases.items():
+                            if phase_content and isinstance(phase_content, str):
+                                memory_service.replace_phase_memory(
+                                    project_id=project_id,
+                                    project_uid=project_uid,
+                                    phase=phase,
+                                    user_message="",
+                                    ai_response=phase_content,
+                                    user_id=user_id,
+                                    workspace_id=workspace_id
+                                )
+                        
+                        # Restore to database
+                        await context_history_service.restore_context_from_snapshot(
+                            project_uid=project_uid,
+                            project_id=project_id,
+                            user_id=user_id,
+                            workspace_id=workspace_id,
+                            snapshot_context=redis_phases
+                        )
+                        
+                        context_restored = True
+                        logger.info(f"✅ CHECKPOINT 3 SUCCESS: Context restored")
+                        
+                    except Exception as e:
+                        logger.error(f"❌ CHECKPOINT 3 ERROR: {e}")
+                else:
+                    logger.info(f"ℹ️ CHECKPOINT 3 SKIPPED: No phases in snapshot")
             else:
                 logger.info(f"ℹ️ CHECKPOINT 3 SKIPPED: No context data in snapshot")
             

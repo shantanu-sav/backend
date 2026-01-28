@@ -1128,11 +1128,181 @@ class GitHubService:
             if response.status_code in [201, 204]:
                 return {
                     "success": True,
-                    "message": f"Secret {secret_name} created/updated successfully"
+                    "message": f"Secret {secret_name} created/updated successfully",
+                    "secret_name": secret_name,
+                    "status_code": response.status_code
                 }
             else:
                 error_msg = response.json().get("message", "Unknown error") if response.content else f"HTTP {response.status_code}"
-                return {"success": False, "error": f"GitHub API error: {error_msg}"}
+                return {"success": False, "error": f"GitHub API error: {error_msg}", "secret_name": secret_name}
+
+        except Exception as e:
+            return {"success": False, "error": str(e), "secret_name": secret_name}
+
+    async def list_repository_secrets_async(self, project_uid: str) -> Dict:
+        """List all secrets in GitHub repository (non-blocking)"""
+        try:
+            repo_name = self._get_repo_name(project_uid)
+            owner = self._get_repo_owner()
+            
+            logger.info(f"📋 Listing secrets for repository: {owner}/{repo_name}")
+            
+            # Wrap in retry logic
+            async def api_call():
+                return await asyncio.to_thread(
+                    self._list_repository_secrets_sync,
+                    owner,
+                    repo_name
+                )
+            
+            result = await self._call_github_api_with_retry(api_call, max_retries=3)
+            
+            if result['success']:
+                logger.info(f"✅ Listed {result.get('total_count', 0)} secrets for {owner}/{repo_name}")
+            else:
+                logger.error(f"❌ Failed to list secrets for {owner}/{repo_name}: {result.get('error')}")
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ GitHub secrets list error for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
+
+    def _list_repository_secrets_sync(self, owner: str, repo_name: str) -> Dict:
+        """Synchronous GitHub repository secrets listing"""
+        try:
+            if not self.token:
+                return {"success": False, "error": "GitHub token not configured"}
+
+            url = f"{self.base_url}/repos/{owner}/{repo_name}/actions/secrets"
+            response = requests.get(url, headers=self.headers, timeout=10)
+
+            if response.status_code == 200:
+                data = response.json()
+                secrets = [{"name": secret["name"], "created_at": secret["created_at"], "updated_at": secret["updated_at"]} 
+                          for secret in data.get("secrets", [])]
+                return {
+                    "success": True,
+                    "secrets": secrets,
+                    "total_count": data.get("total_count", len(secrets))
+                }
+            else:
+                return {"success": False, "error": f"HTTP {response.status_code}: {response.text}"}
+
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    async def delete_repository_secret_async(self, project_uid: str, secret_name: str) -> Dict:
+        """Delete a secret from GitHub repository (non-blocking)"""
+        try:
+            repo_name = self._get_repo_name(project_uid)
+            owner = self._get_repo_owner()
+            
+            logger.info(f"🗑️ Deleting secret '{secret_name}' from repository: {owner}/{repo_name}")
+            
+            # Wrap in retry logic
+            async def api_call():
+                return await asyncio.to_thread(
+                    self._delete_repository_secret_sync,
+                    owner,
+                    repo_name,
+                    secret_name
+                )
+            
+            result = await self._call_github_api_with_retry(api_call, max_retries=3)
+            
+            if result['success']:
+                logger.info(f"✅ Deleted secret '{secret_name}' from {owner}/{repo_name}")
+            else:
+                logger.error(f"❌ Failed to delete secret '{secret_name}' from {owner}/{repo_name}: {result.get('error')}")
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ GitHub secret deletion error for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
+
+    def _delete_repository_secret_sync(self, owner: str, repo_name: str, secret_name: str) -> Dict:
+        """Synchronous GitHub repository secret deletion"""
+        try:
+            if not self.token:
+                return {"success": False, "error": "GitHub token not configured"}
+
+            url = f"{self.base_url}/repos/{owner}/{repo_name}/actions/secrets/{secret_name}"
+            response = requests.delete(url, headers=self.headers, timeout=10)
+
+            if response.status_code == 204:
+                return {"success": True, "secret_name": secret_name, "message": "Secret deleted successfully"}
+            elif response.status_code == 404:
+                return {"success": False, "error": f"Secret '{secret_name}' not found"}
+            else:
+                return {"success": False, "error": f"HTTP {response.status_code}: {response.text}"}
+
+        except Exception as e:
+            return {"success": False, "error": str(e)}
+
+    async def update_repository_secret_async(self, project_uid: str, secret_name: str, secret_value: str) -> Dict:
+        """Update/create a single secret in GitHub repository (non-blocking)"""
+        try:
+            repo_name = self._get_repo_name(project_uid)
+            owner = self._get_repo_owner()
+            
+            logger.info(f"🔄 Updating secret '{secret_name}' in repository: {owner}/{repo_name}")
+            
+            # Wrap in retry logic
+            async def api_call():
+                return await asyncio.to_thread(
+                    self._update_repository_secret_sync,
+                    owner,
+                    repo_name,
+                    secret_name,
+                    secret_value
+                )
+            
+            result = await self._call_github_api_with_retry(api_call, max_retries=3)
+            
+            if result['success']:
+                logger.info(f"✅ Updated secret '{secret_name}' in {owner}/{repo_name}")
+            else:
+                logger.error(f"❌ Failed to update secret '{secret_name}' in {owner}/{repo_name}: {result.get('error')}")
+            
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ GitHub secret update error for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
+
+    def _update_repository_secret_sync(self, owner: str, repo_name: str, secret_name: str, secret_value: str) -> Dict:
+        """Synchronous GitHub repository secret update/creation"""
+        try:
+            if not self.token:
+                return {"success": False, "error": "GitHub token not configured"}
+
+            # Get repository public key for encryption
+            public_key_result = self._get_repository_public_key_sync(owner, repo_name)
+            if not public_key_result['success']:
+                return {"success": False, "error": f"Failed to get public key: {public_key_result.get('error')}"}
+
+            public_key = public_key_result['public_key']
+            key_id = public_key_result['key_id']
+
+            # Encrypt the secret value
+            encrypted_value = self._encrypt_secret_value(secret_value, public_key)
+
+            # Create/update the secret
+            result = self._create_single_secret_sync(owner, repo_name, secret_name, encrypted_value, key_id)
+            
+            if result['success']:
+                status_code = result.get('status_code')
+                action = "created" if status_code == 201 else "updated"
+                return {
+                    "success": True,
+                    "secret_name": secret_name,
+                    "action": action,
+                    "message": f"Secret '{secret_name}' {action} successfully"
+                }
+            else:
+                return result
 
         except Exception as e:
             return {"success": False, "error": str(e)}

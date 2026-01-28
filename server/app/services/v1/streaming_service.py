@@ -18,13 +18,15 @@ from app.services.v1.ai_log_service import log_ai_api_call
 #deployment imports
 from deployment.deploy import ReactNodeDeployer
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
+from deployment.fly.fly_backend_deployer import FlyBackendDeployer
 
 #import prompts
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
 from app.prompts.v1.inspector_prompt import InspectorPrompt
-from app.prompts.v1.static_website_generation import StaticPromptHandler
+from app.prompts.v1.fullstack_website_generation import StaticPromptHandler
 from app.prompts.v1.project_summary import get_project_summary_prompt
+from app.prompts.v1.generic_chat_prompt import GenericChatPrompts
 from app.models.database import get_db
 
 # import service
@@ -37,6 +39,11 @@ from .git_service import git_service
 from app.services.v1.project_service import ProjectService
 from .streaming_operations import streaming_operations
 from app.utils.retry_helper import execute_checkpoint_with_retry
+from .third_party_detection_service import third_party_detection_service
+from app.schemas.v1.third_party import ThirdPartyDetectionResult
+from .generic_message_detector import generic_message_detector
+from .supabase_db_service import SupabaseDBService
+from .supabase_project_pool_service import SupabaseProjectPoolService
 
 #import models
 from app.models.project import Project
@@ -49,13 +56,20 @@ from app.services.v1.project_database_service import project_database_service
 #
 from deployment.code_utils import copy_template_files
 
+# Initialize logger with proper configuration for trace-level logging
 logger = logging.getLogger(__name__)
+# Ensure logger captures all levels including DEBUG and custom TRACE
+# The actual log level is controlled by root logger configuration in logging_config.py
+# This ensures proper propagation and no level filtering at module level
+logger.setLevel(logging.DEBUG)  # Set to DEBUG to capture all detailed logs
+logger.propagate = True  # Ensure logs propagate to root logger handlers
 
 # Import constants from shared module
 from app.core.constants import (
     STATIC_FILES_PATH, 
     MAX_FILE_SIZE_BYTES, 
     ALLOWED_FILE_EXTENSIONS,
+    EXCLUDED_DIRECTORIES,
     MAX_UPLOADED_FILE_SIZE_BYTES,
     SSE_HEARTBEAT_INTERVAL
 )
@@ -230,7 +244,7 @@ class StreamingService:
                                     yield heartbeat_handler.get_heartbeat_sse()
                             
                             except Exception as e:
-                                logger.error(f"❌ Error processing event {event_id}: {e}")
+                                logger.error(f"❌ Error processing event {event_id}: {e}", exc_info=True)
                                 continue
                         
                         # Flush remaining batch
@@ -330,6 +344,15 @@ class StreamingService:
         errors = None  # dict: {"message": str, "retry_count": int}
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
+        
+        # Initialize model manager early for generic detection
+        model_manager = ModelManager()
+        
+        # GENERIC MESSAGE DETECTION - Override is_chat if generic message detected
+        is_generic = generic_message_detector.is_generic_message(prompt, model_manager)
+        if is_generic:
+            logger.info(f"🔍 Generic message detected - forcing is_chat=True")
+            ischat = True  # Force chat mode for generic messages
                 
         # Track session and do simple cleanup
         if project_uid:
@@ -423,6 +446,9 @@ class StreamingService:
                 logger.info(f"📄 Loaded {len(file_records)} uploaded files for project {project_uid}")
                 # add files context to memory as FILES phase
                 logger.info(f"prompt from the user: {prompt}   | files_context: {files_context}")
+                logger.info(f"🚀 STREAMING SERVICE: About to call add_conversation_turn for {project_uid}:{MemoryPhase.FILES}")
+                # Using database memory_service singleton
+                logger.info(f"🚀 STREAMING SERVICE: Got memory instance, calling add_conversation_turn...")
                 memory_service.add_conversation_turn(
                                             user_message=prompt,
                                             ai_response=files_context,
@@ -432,6 +458,7 @@ class StreamingService:
                                             workspace_id=workspace_id,
                                             phase=MemoryPhase.FILES
                                         )
+                logger.info(f"🚀 STREAMING SERVICE: add_conversation_turn completed for {project_uid}:{MemoryPhase.FILES}")
                 logger.info(f"💾 Added FILES context for {project_uid} - uploaded files auto-saved")
             else:
                 logger.warning(f"⚠️ No file records found for project {project.id} with file IDs: {files}") 
@@ -441,7 +468,7 @@ class StreamingService:
             verceldeployer = VercelDeployer(token=settings.vercel_token, team_id=settings.vercel_team_id)
             logger.info("Deployment manager initialized successfully")
         except Exception as e:
-            logger.error(f"Failed to initialize deployer: {e}")
+            logger.error(f"Failed to initialize deployer: {e}", exc_info=True)
             raise e
             deployer = None
         
@@ -449,8 +476,10 @@ class StreamingService:
             # Get conversation context using optimized phase-based logic
             context = ""
             if project_uid:
+                logger.info(f"🔍 CONTEXT LOAD: Attempting to load context for project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
                 try:                   
                     # Fast single check: WEB phase first
+                    # Using database memory_service singleton
                     web_context = memory_service.get_phase_memory(project_uid, MemoryPhase.WEB, workspace_id=workspace_id, user_id=user_id)
                     chat_context = memory_service.get_phase_memory(project_uid, MemoryPhase.CHAT, workspace_id=workspace_id, user_id=user_id)
 
@@ -465,9 +494,9 @@ class StreamingService:
                         context = "\n\n".join(context_parts)
                         logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
-                        # Neither WEB nor CHAT exists - get all phases at once
-                        context = memory_service.get_all_phases_memory_new(project_uid,workspace_id=workspace_id, user_id=user_id)
-                        logger.info(f"🔄 Using all phases for {project_uid}")
+                        # Neither WEB nor CHAT exists - get all phases using new method
+                        context = memory_service.get_all_phases_memory_new(project_uid, workspace_id=workspace_id, user_id=user_id)
+                        logger.info(f"🔄 Using all context phases for {project_uid} - context {context}")
 
                 except Exception as e:
                     # Fast fail - no elaborate fallbacks
@@ -493,8 +522,7 @@ class StreamingService:
             
             # Choose prompt based on chat mode with context
             if ischat:
-                # Use discussion prompt for chat mode - no implementation, just guidance
-                # Include files context in chat mode as well
+                # Use discussion prompt for all chat scenarios (generic and technical)
                 combined_context = context
                 if files_context:
                     combined_context = f"{context}\n\n{files_context}" if context else files_context
@@ -502,11 +530,111 @@ class StreamingService:
                 full_prompt = DiscussionPrompts.get_discussion_prompt(prompt, context=combined_context)
                 logger.info(f"🗣️ Using discussion mode for session {project_uid} - no file generation")
             else:
-                # Get dev mode status from project
+                # Get dev mode status from project (database-driven, single source of truth)
                 dev_mode_enabled = None
                 if project and hasattr(project, 'dev_mode'):
                     dev_mode_enabled = project.dev_mode
                     logger.info(f"🔧 Dev mode status for project {project_uid}: {dev_mode_enabled}")
+                
+                # PRE-GENERATION VALIDATION: Validate routing logic before detection/generation
+                from app.prompts.v1.prompt_routing_validator import PromptRoutingValidator
+                
+                is_valid, validation_msg = PromptRoutingValidator.validate_pre_generation(
+                    dev_mode=dev_mode_enabled,
+                    is_chat=ischat,
+                    project_uid=project_uid
+                )
+                
+                if not is_valid:
+                    logger.error(f"❌ Pre-generation validation failed: {validation_msg}")
+                    error_event = {
+                        "event": "error",
+                        "data": {
+                            "message": f"Routing validation error: {validation_msg}",
+                            "error": True
+                        }
+                    }
+                    yield f"data: {json.dumps(error_event)}\n\n"
+                    return
+                
+                # Determine if third-party detection should run (before actual detection)
+                # Third-party detection ONLY runs when dev_mode is enabled AND not in chat mode
+                # This ensures backend integrations are only detected when backend features are enabled
+                should_detect = False  # Default to false
+                detection_reason = ""
+                
+                if ischat:
+                    should_detect = False
+                    detection_reason = "⏭️ Skipping third-party detection (chat mode)"
+                elif not dev_mode_enabled:
+                    should_detect = False
+                    detection_reason = "⏭️ Skipping third-party detection (dev_mode disabled)"
+                else:
+                    should_detect = True
+                    detection_reason = "🔍 Running third-party detection (dev_mode enabled + implementation mode)"
+                
+                logger.info(detection_reason)
+                
+                # Third-party integration detection (only when validator approves)
+                detected_services = None
+                if should_detect:
+                    try:
+                        logger.info(f"🔍 Running third-party detection for project {project_uid}")
+                        # Run detection in thread pool to avoid blocking
+                        detection_result: ThirdPartyDetectionResult = await asyncio.to_thread(
+                            third_party_detection_service.detect_integrations,
+                            user_prompt=prompt,
+                            preferred_model=(model or "openai").lower()
+                        )
+                        
+                        print(f"🔍 [THIRD-PARTY] Detection result: {detection_result.total_services} services found")
+                        
+                        if detection_result.total_services > 0:
+                            detected_services = detection_result.services
+                            service_names = ', '.join([s.service_name for s in detected_services])
+                            logger.info(f"✅ [THIRD-PARTY] Detected services: {service_names}")
+                            logger.info(
+                                f"✅ Detected {detection_result.total_services} third-party services: "
+                                f"{service_names}"
+                            )
+                            
+                            # Emit SSE event with detected services (non-blocking)
+                            third_party_event = {
+                                "event": "third_party_detected",
+                                "data": {
+                                    "services": [{
+                                        "service_name": s.service_name,
+                                        "npm_package": s.npm_package,
+                                        "env_variables": s.env_variables,
+                                        "credential_message": s.credential_message,
+                                        "setup_code_summary": s.setup_code_summary,
+                                        "deployment_target": getattr(s, 'deployment_target', 'backend')
+                                    } for s in detected_services],
+                                    "total_services": detection_result.total_services,
+                                    "total_env_vars": detection_result.total_env_vars,
+                                    "project_uid": project_uid
+                                }
+                            }
+                            print(f"📡 [THIRD-PARTY] Emitting SSE event with {detection_result.total_services} services")
+                            
+                            # Store third-party data in parser for chat history
+                            parser.handle_third_party_event(third_party_event['data']['services'])
+                            
+                            # Yield in the format expected by worker parser: data: {"event": "...", "data": {...}}
+                            yield f"data: {json.dumps({'event': 'third_party_detected', 'data': third_party_event['data']})}\n\n"
+                            logger.info(f"📡 Emitted third_party_detected event for project {project_uid}")
+                        else:
+                            print(f"ℹ️ [THIRD-PARTY] No services detected for project {project_uid}")
+                            logger.info(f"ℹ️ No third-party services detected for project {project_uid}")
+                    
+                    except Exception as e:
+                        print(f"❌ [THIRD-PARTY] Detection failed: {e}")
+                        logger.error(f"❌ Third-party detection failed: {e}", exc_info=True)
+                        # Continue generation even if detection fails (fail gracefully)
+                        detected_services = None
+                else:
+                    print(f"⏭️ [THIRD-PARTY] Skipping - chat mode for {project_uid}")
+                    logger.info(f"⏭️ Skipping third-party detection (chat mode) for project {project_uid}")
                 
                 # Use implementation prompt with context from previous conversations, existing files, AND uploaded files
                 combined_context = context
@@ -544,8 +672,13 @@ class StreamingService:
                         else:
                             combined_context = error_section
                 
-                full_prompt = StaticPromptHandler.get_system_prompt(prompt, context=combined_context, dev_mode=dev_mode_enabled)
-                logger.info(f"🚀 Using implementation mode for project {project_uid} with context, existing files, uploaded files, and dev_mode={dev_mode_enabled}")
+                full_prompt = StaticPromptHandler.get_system_prompt(
+                    prompt, 
+                    context=combined_context, 
+                    dev_mode=dev_mode_enabled,
+                    third_party_services=detected_services
+                )
+                logger.info(f"🚀 Using implementation mode for project {project_uid} with context, existing files, uploaded files, dev_mode={dev_mode_enabled}, and {len(detected_services) if detected_services else 0} third-party services")
             
             logger.info(f"🚀 Starting generation for project {project_uid} | Chat: {ischat}")
             
@@ -598,7 +731,6 @@ class StreamingService:
                     event = await asyncio.wait_for(queue.get(), timeout=1.5)
                     
                     if event["type"] == "token":
-                        logger.debug(f"🔹 Token: Event")
                         # Accumulate AI response content for memory (for both chat and implementation modes)
                         ai_response_content += event["content"]
                         
@@ -658,12 +790,16 @@ class StreamingService:
                                     job_type="generation"
                                 )
                             except Exception as checkpoint_err:
-                                logger.error(f"❌ Failed to update ai_generation checkpoint: {checkpoint_err}")
+                                logger.error(f"❌ Failed to update ai_generation checkpoint: {checkpoint_err}", exc_info=True)
                         
                         if project_uid and ai_response_content.strip():
                             try:
+                                logger.info(f"🚀 STREAMING SERVICE: About to save conversation to Redis for {project_uid}, ischat={ischat}")
                                 if ischat:
                                     # Save chat mode conversation to CHAT phase (accumulate)
+                                    logger.info(f"🚀 STREAMING SERVICE: Using memory service for CHAT phase...")
+                                    # Using database memory_service singleton
+                                    logger.info(f"🚀 STREAMING SERVICE: Calling add_conversation_turn for CHAT phase...")
                                     memory_service.add_conversation_turn(
                                         user_message=prompt,
                                         ai_response=ai_response_content,
@@ -676,6 +812,7 @@ class StreamingService:
                                     logger.info(f"💾 Added CHAT conversation for {project_uid} - context history auto-saved")
                                 else:
                                     # Save implementation mode conversation to WEB phase (replace)
+                                    logger.info(f"🚀 STREAMING SERVICE: Calling replace_phase_memory for WEB phase...")
                                     if selected_element is not None:
                                         prompt = selected_element_prompt
                                     memory_service.replace_phase_memory(
@@ -693,7 +830,7 @@ class StreamingService:
                                 StreamingService._track_session(project_uid)
                                 
                             except Exception as e:
-                                logger.error(f"Failed to save conversation to phase: {e}")
+                                logger.error(f"Failed to save conversation to phase: {e}", exc_info=True)
                         elif not project_uid:
                             logger.warning(f"⚠️ No project_uid provided for phase save (chat: {ischat})")
 
@@ -710,7 +847,7 @@ class StreamingService:
                                     )
                                     logger.info(f"✅ Session {project_uid} marked as COMPLETED (chat mode)")
                                 except Exception as status_err:
-                                    logger.error(f"❌ Failed to update session status: {status_err}")
+                                    logger.error(f"❌ Failed to update session status: {status_err}", exc_info=True)
                             
                             final_completion_event = {
                                 "event": "completion",
@@ -741,15 +878,16 @@ class StreamingService:
                                         )
                                         logger.info(f"✅ Session {project_uid} marked as COMPLETED (generic response)")
                                     except Exception as status_err:
-                                        logger.error(f"❌ Failed to update session status: {status_err}")
+                                        logger.error(f"❌ Failed to update session status: {status_err}", exc_info=True)
                                 
                                 final_completion_event = {
                                     "event": "generic_completion",
                                     "data": {
                                         "message": "Generic response completed",
-                                        "response": ai_response_content,
+                                        "response": chat_mode_content,  # ✅ Include actual AI response text
                                         "ischat": False,
                                         "is_generic": True,
+                                        "is_done": True,  # ✅ Correct - final event
                                         "project_uid": project_uid,
                                         "files_saved": 0
                                     }
@@ -781,12 +919,12 @@ class StreamingService:
                                         files_saved = len(final_result['artifact'])
                                         
                                     except Exception as save_err:
-                                        logger.error(f"❌ File save failed after retries: {save_err}")
+                                        logger.error(f"❌ File save failed after retries: {save_err}", exc_info=True)
                                         # Checkpoint status already updated by retry helper
                                         project_path = None
                                         saved_files = []
                                 else:
-                                    logger.error(f"No project_uid provided for saving artifacts")
+                                    logger.error(f"No project_uid provided for saving artifacts", exc_info=True)
                                 
                             
                         # Trigger Git operations BEFORE sending completion event
@@ -814,7 +952,7 @@ class StreamingService:
                                     )
                                     logger.info(f"✅ Git commit completed for {project_uid}")
                                 except Exception as git_err:
-                                    logger.error(f"❌ Git commit failed after retries: {git_err}")
+                                    logger.error(f"❌ Git commit failed after retries: {git_err}", exc_info=True)
                                     git_deployment_success = False
                                     git_error_message = f"Git commit failed: {str(git_err)}"
                                     raise  # Re-raise to trigger outer exception handler
@@ -828,7 +966,7 @@ class StreamingService:
                                     )
                                     logger.info(f"✅ GitHub push completed for {project_uid}")
                                 except Exception as push_err:
-                                    logger.error(f"❌ GitHub push failed: {push_err}")
+                                    logger.error(f"❌ GitHub push failed: {push_err}", exc_info=True)
                                     git_deployment_success = False
                                     git_error_message = f"GitHub push failed: {str(push_err)}"
                                     raise  # Re-raise to trigger outer exception handler
@@ -841,10 +979,15 @@ class StreamingService:
                         
                         # Send completion or error event based on Git/deploy success
                         if git_deployment_success:
-                            # Send final completion event
+                            # Always send normal completion event (devmode content already streamed during generation)
                             final_completion_event = parser.get_completion_event(project_uid, files_saved)
                             final_completion_event["data"]["ischat"] = False
                             yield f"data: {json.dumps(final_completion_event)}\n\n"
+                            
+                            # Log if devmode message was present (informational only)
+                            devmode_message = final_result.get('devmode', '').strip()
+                            if devmode_message:
+                                logger.info(f"ℹ️ Dev Mode content was streamed - {files_saved} frontend files generated with localStorage")
                         else:
                             # Send error event for Git/deploy failure
                             error_event = {
@@ -863,7 +1006,7 @@ class StreamingService:
                         break
                     
                     elif event["type"] == "error":
-                        logger.error(f"❌ Generation error: {event}")
+                        logger.error(f"❌ Generation error: {event}", exc_info=True)
                         
                         # Note: Worker's error event handler will update session status to FAILED
                         # This avoids duplicate status updates and race conditions
@@ -900,7 +1043,7 @@ class StreamingService:
             logger.info("✅ Generation task fully awaited")
 
         except Exception as e:
-            logger.error(f"💥 Stream generation failed: {e}")
+            logger.error(f"💥 Stream generation failed: {e}", exc_info=True)
             
             # Note: Worker's error event handler will update session status to FAILED
             # This avoids duplicate status updates and race conditions
@@ -985,14 +1128,14 @@ class StreamingService:
                         else:
                             logger.warning(f"⚠️ Project not found for saving summary: {project_uid}")
                     except Exception as db_error:
-                        logger.error(f"❌ Failed to save project summary to database: {db_error}")
+                        logger.error(f"❌ Failed to save project summary to database: {db_error}", exc_info=True)
                         try:
                             db_session.rollback()
                         except:
-                            logger.error("❌ Failed to rollback database session after summary save error")
+                            logger.error("❌ Failed to rollback database session after summary save error", exc_info=True)
                     
                 except Exception as summary_error:
-                    logger.error(f"❌ Project summary generation failed: {summary_error}")
+                    logger.error(f"❌ Project summary generation failed: {summary_error}", exc_info=True)
             
             # Skip all deployment/preview logic in chat mode or if no artifacts generated
             if ischat or (final_result and not final_result.get('artifact') and not is_generation_error):
@@ -1028,30 +1171,178 @@ class StreamingService:
                 # Show preview event before deployment starts
                 yield f"data: {json.dumps(parser.get_preview_event(project_uid, files_saved))}\n\n"
 
-                # Deploy to Vercel with checkpoint tracking
-                logger.info(f"Deploying project {project_uid} from {project_path}")
+                # 🆕 STEP 1: ALLOCATE SUPABASE & DEPLOY BACKEND FIRST (if backend folder exists)
+                backend_app_url = None  # Initialize backend URL
+                
+                # Check if backend folder exists in the project path
+                backend_folder_path = Path(project_path) / "backend"
+                backend_exists = backend_folder_path.exists() and backend_folder_path.is_dir()
+                
+                # Only deploy backend if backend folder exists in project
+                if backend_exists:
+                    logger.info(f"✅ Backend folder detected at: {backend_folder_path}")
+                    try:
+                        logger.info(f"🗄️ Starting backend deployment workflow for {project_uid}...")
+                        
+                        # Initialize Supabase pool service
+                        supabase_service = SupabaseDBService()
+                        pool_service = SupabaseProjectPoolService(supabase_service)
+                        
+                        # Check if project already has a Supabase project allocated
+                        existing_allocation = pool_service.get_project_by_backend_uid(db, project_uid)
+                        
+                        if existing_allocation:
+                            logger.info(f"✅ Supabase project already allocated: {existing_allocation.supabase_project_id}")
+                            logger.info(f"   Project Name: {existing_allocation.supabase_project_name}")
+                            logger.info(f"   Allocated At: {existing_allocation.allocated_at}")
+                            allocated_project = existing_allocation
+                        else:
+                            # Allocate a new Supabase project from pool
+                            try:
+                                allocated_project = pool_service.allocate_project_to_backend(db, project_uid)
+                                
+                                logger.info(f"✅ Supabase project allocated successfully")
+                                logger.info(f"   Supabase Project ID: {allocated_project.supabase_project_id}")
+                                logger.info(f"   Supabase Project Name: {allocated_project.supabase_project_name}")
+                                logger.info(f"   Backend Project UID: {project_uid}")
+                                
+                            except ValueError as ve:
+                                # No unallocated projects available
+                                logger.error(f"❌ Supabase allocation failed - no available projects in pool: {ve}")
+                                logger.warning(f"⚠️ Admin action required: Create more Supabase projects in the pool")
+                                raise
+                        
+                        # Update deployment record with database connection strings
+                        try:
+                            # Get or create deployment record for this project
+                            deployment_record = db.query(Deployment).filter(Deployment.project_id == project.id).first()
+                            
+                            if deployment_record:
+                                deployment_record.db_conn_dev_string = allocated_project.connection_config.get('development')
+                                deployment_record.db_conn_prod_string = allocated_project.connection_config.get('main')
+                                db.commit()
+                                logger.info(f"✅ Updated deployment record with database connection strings")
+                            else:
+                                logger.warning(f"⚠️ No deployment record found for project {project_uid}")
+                        except Exception as update_err:
+                            logger.error(f"❌ Failed to update deployment with connection strings: {update_err}")
+                            db.rollback()
+                        
+                        # Add database connection strings to GitHub repository secrets
+                        try:
+                            from app.services.v1.github_service import github_service
+                            
+                            logger.info(f"🔐 Adding database connection strings to GitHub repository secrets...")
+                            
+                            # Prepare secrets dictionary
+                            github_secrets = {
+                                'DATABASE_URL_DEV': allocated_project.connection_config.get('development'),
+                                'DATABASE_URL_PROD': allocated_project.connection_config.get('main')
+                            }
+                            
+                            # Add secrets to GitHub repository (async)
+                            secrets_result = await github_service.create_repository_secrets_async(
+                                project_uid=project_uid,
+                                secrets=github_secrets
+                            )
+                            
+                            if secrets_result.get('success'):
+                                logger.info(f"✅ Database connection strings added to GitHub secrets")
+                                logger.info(f"   Secrets created: DATABASE_URL_DEV, DATABASE_URL_PROD")
+                            else:
+                                logger.error(f"❌ Failed to add GitHub secrets: {secrets_result.get('error')}")
+                        
+                        except Exception as secrets_err:
+                            logger.error(f"❌ GitHub secrets creation error: {secrets_err}", exc_info=True)
+                        
+                        # 🚀 Deploy Backend to Fly.io
+                        try:
+                            logger.info(f"🚀 Starting Fly.io backend deployment for project {project_uid}")
+                            
+                            # Get GitHub URL from deployment record
+                            github_repo_url = deployment_record.github_repo_url
+                            if not github_repo_url:
+                                logger.error(f"❌ No GitHub repo URL found for deployment {deployment_record.id}")
+                            else:
+                                logger.info(f"📦 GitHub repo URL: {github_repo_url}")
+                                
+                                # Initialize Fly deployer with GitHub token
+                                fly_deployer = FlyBackendDeployer(
+                                    fly_api_token=settings.fly_api_token,
+                                    github_token=settings.repo_token
+                                )
+                                
+                                # Generate Fly app name (use project_uid for uniqueness)
+                                fly_app_name = f"backend-{project_uid}-development"
+                                logger.info(f"🏷️ Fly app name: {fly_app_name}")
+                                
+                                # Use development connection string for development environment
+                                database_url = allocated_project.connection_config.get('development')
+                                
+                                # Deploy backend to Fly.io (handles app creation, secrets, deployment internally)
+                                logger.info(f"🚀 Deploying backend to Fly.io with database URL...")
+                                fly_result = fly_deployer.deploy_from_github(
+                                    github_url=github_repo_url,
+                                    app_name=fly_app_name,
+                                    branch="development",
+                                    backend_folder="backend",
+                                    environment="development",
+                                    database_url=database_url
+                                )
+                                
+                                if fly_result.get('success'):
+                                    backend_app_url = fly_result.get('app_url')
+                                    logger.info(f"✅ Backend deployed successfully to Fly.io")
+                                    logger.info(f"   Fly App URL: {backend_app_url}")
+                                    
+                                    # Update deployment record with backend preview URL
+                                    deployment_record.backend_preview_url = backend_app_url
+                                    
+                                    # Update project table with backend preview URL
+                                    project.backend_preview_url = backend_app_url
+                                    
+                                    db.commit()
+                                    logger.info(f"✅ Updated deployment and project with backend preview URL")
+                                    
+                                else:
+                                    logger.error(f"❌ Fly.io deployment failed: {fly_result.get('error')}")
+                                    
+                        except Exception as fly_err:
+                            logger.error(f"❌ Fly.io deployment error: {fly_err}", exc_info=True)
+                        
+                    except Exception as allocation_err:
+                        logger.error(f"❌ Backend deployment workflow error: {allocation_err}", exc_info=True)
+                else:
+                    logger.info(f"ℹ️ Skipping backend deployment - no backend folder found for project {project_uid}")
+                
+                # 🆕 STEP 2: DEPLOY FRONTEND TO VERCEL (with backend URL if available)
+                logger.info(f"🚀 Deploying frontend to Vercel for {project_uid}")
+                
+                # Prepare environment variables for frontend
+                frontend_env_vars = {}
+                if backend_app_url:
+                    frontend_env_vars['VITE_API_URL'] = backend_app_url
+                    logger.info(f"🔗 Setting VITE_API_URL={backend_app_url} for frontend")
                 
                 try:
                     vercel_result = await streaming_operations.vercel_deployment_operation(
                         project_uid=project_uid,
-                        project_path=project_path
+                        project_path=project_path,
+                        env_vars=frontend_env_vars if frontend_env_vars else None
                     )
                     logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
                 except Exception as deploy_err:
-                    logger.error(f"❌ Deployment failed for {project_uid}: {deploy_err}")
+                    logger.error(f"❌ Frontend deployment failed for {project_uid}: {deploy_err}", exc_info=True)
                     vercel_result = None
 
                 logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
                 if vercel_result and vercel_result['status'] == 'READY':
-                    logger.info(f"✅ Deployment successful for {project_uid}")
+                    logger.info(f"✅ Frontend deployment successful for {project_uid}")
                     app_url = copy.deepcopy(vercel_result['final_url'])
                     domains = vercel_result.get('domains', [])
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
-                    logger.info(f"✅ Preview URL for {project_uid}: {app_url}")
+                    logger.info(f"✅ Frontend Preview URL for {project_uid}: {app_url}")
                     
-                    # Session status is updated to COMPLETED in generation_worker.py when "done" event is received
-                    # Deployment checkpoint is handled in vercel_deployment_operation()
-
                     # Clear LangChain memory after successful deployment
                     try:
                         logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
@@ -1065,10 +1356,10 @@ class StreamingService:
                         # app_url = copy.deepcopy(result['urls']['app_url'])
                         asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
                     except Exception as e:
-                        logger.error(f"Failed to start background screenshot task for {project_uid}: {e}")
+                        logger.error(f"Failed to start background screenshot task for {project_uid}: {e}", exc_info=True)
 
                 else:
-                    logger.error(f"❌ Vercel deployment failed for {project_uid}: {vercel_result}")
+                    logger.error(f"❌ Frontend deployment failed for {project_uid}: {vercel_result}", exc_info=True)
                     
                     # Note: Session status will be updated to FAILED by generation_worker.py
                     # when it receives the deployment_failed event. This avoids race conditions.
@@ -1092,7 +1383,7 @@ class StreamingService:
                     }
                     yield f"data: {json.dumps(failure_event)}\n\n"
             else:
-                logger.error(f"❌ Deployment failed: No project Path for {project_uid}")
+                logger.error(f"❌ Deployment failed: No project Path for {project_uid}", exc_info=True)
                 
                 # Note: Session status will be updated to FAILED by generation_worker.py
                 # when it receives the deployment_failed event
@@ -1134,7 +1425,7 @@ class StreamingService:
                     db.commit()
 
                 except Exception as e:
-                    logger.error(f"Failed to update project for preview URL update: {e}")
+                    logger.error(f"Failed to update project for preview URL update: {e}", exc_info=True)
                     try:
                         db.rollback()
                     except:
@@ -1185,10 +1476,10 @@ class StreamingService:
             if screenshot_result.get('success'):
                 logger.info(f"✅ Screenshot process completed for project {project_uid}")
             else:
-                logger.error(f"❌ Screenshot failed for project {project_uid}: {screenshot_result.get('error', 'Unknown error')}")
+                logger.error(f"❌ Screenshot failed for project {project_uid}: {screenshot_result.get('error', 'Unknown error')}", exc_info=True)
                 
         except Exception as e:
-            logger.error(f"❌ Background screenshot process failed for project {project_uid}: {e}")
+            logger.error(f"❌ Background screenshot process failed for project {project_uid}: {e}", exc_info=True)
     
     @staticmethod
     async def get_conversation_history(memory_key: str, project_uid: str = None) -> dict:

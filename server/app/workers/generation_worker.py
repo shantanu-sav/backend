@@ -20,6 +20,15 @@ from app.models.job import JobType
 from arq.connections import RedisSettings
 from app.core.config import settings
 from app.core.redis_client import parse_redis_url
+from app.core.logging_config import setup_logging
+
+logger = logging.getLogger(__name__)
+# Initialize logging for worker process (before logger = logging.getLogger)
+setup_logging(
+    log_level=settings.log_level,
+    log_dir=settings.log_path,
+    dev_mode=(settings.environment.lower() == "development")
+)
 
 logger = logging.getLogger(__name__)
 
