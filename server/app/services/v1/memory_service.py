@@ -800,70 +800,31 @@ class ConversationMemoryService:
             return {}
     
     def get_all_context_phases(self, project_uid: str, workspace_id: int, user_id: int) -> str:
-        """Get formatted context from all known phases using get_phase_memory"""
+        """Get ALL context data from database without filtering - returns complete JSON as string"""
         try:
             logger.info(f"🔍 get_all_context_phases called with project_uid={project_uid}, user_id={user_id}, workspace_id={workspace_id}")
-            logger.info(f"📋 Attempting to fetch phases: BUSINESS, QA, WEB, CHAT")
             
-            # CONSISTENCY FIX: Pre-load memory atomically ONCE before fetching any phases
-            # This ensures all phases are loaded from database in single operation
-            memory_key = self._sanitize_memory_key(project_uid)
-            self._ensure_memory_loaded(memory_key, workspace_id, user_id)
-            logger.info(f"✅ Memory pre-loaded atomically for {project_uid}")
+            # Get ALL raw context data directly from database without filtering
+            context_data = context_history_service.get_context_history(project_uid, user_id, workspace_id)
             
-            # Get all known phases using get_phase_memory (already returns formatted text)
-            business_context = self.get_phase_memory(project_uid, MemoryPhase.BUSINESS, workspace_id=workspace_id, user_id=user_id)
-            qa_context = self.get_phase_memory(project_uid, MemoryPhase.QA, workspace_id=workspace_id, user_id=user_id)
-            web_context = self.get_phase_memory(project_uid, MemoryPhase.WEB, workspace_id=workspace_id, user_id=user_id)
-            chat_context = self.get_phase_memory(project_uid, MemoryPhase.CHAT, workspace_id=workspace_id, user_id=user_id)
-            
-            # Log which phases have data
-            phases_with_data = []
-            phases_empty = []
-            
-            # Combine all phases that have content
-            context_parts = []
-            if business_context.strip():
-                context_parts.append(f"[BUSINESS CONTEXT]\n{business_context}")
-                phases_with_data.append(f"BUSINESS ({len(business_context)} chars)")
-                logger.info(f"✅ BUSINESS context loaded: {len(business_context)} chars")
-            else:
-                phases_empty.append("BUSINESS")
-                
-            if qa_context.strip():
-                context_parts.append(f"[QA CONTEXT]\n{qa_context}")
-                phases_with_data.append(f"QA ({len(qa_context)} chars)")
-                logger.info(f"✅ QA context loaded: {len(qa_context)} chars")
-            else:
-                phases_empty.append("QA")
-                
-            if web_context.strip():
-                context_parts.append(f"[WEB CONTEXT]\n{web_context}")
-                phases_with_data.append(f"WEB ({len(web_context)} chars)")
-                logger.info(f"✅ WEB context loaded: {len(web_context)} chars")
-            else:
-                phases_empty.append("WEB")
-                
-            if chat_context.strip():
-                context_parts.append(f"[CHAT CONTEXT]\n{chat_context}")
-                phases_with_data.append(f"CHAT ({len(chat_context)} chars)")
-                logger.info(f"✅ CHAT context loaded: {len(chat_context)} chars")
-            else:
-                phases_empty.append("CHAT")
-            
-            # Summary logging
-            if phases_with_data:
-                logger.info(f"📊 Phases WITH data: {', '.join(phases_with_data)}")
-            if phases_empty:
-                logger.info(f"📭 Phases EMPTY: {', '.join(phases_empty)}")
-            
-            if context_parts:
-                combined_context = "\n\n".join(context_parts)
-                logger.info(f"✅ Combined {len(context_parts)} phases, total context length: {len(combined_context)} chars")
-                return combined_context
-            else:
-                logger.info(f"⚠️ No context found in any phase for {project_uid}")
+            if not context_data:
+                logger.info(f"📭 No context data found in database for {project_uid}")
                 return ""
+            
+            # Convert entire JSON to formatted string WITHOUT filtering anything
+            # This preserves all data exactly as stored in database
+            try:
+                # Pretty print JSON with indentation for readability
+                context_json_string = json.dumps(context_data, indent=2, ensure_ascii=False)
+                logger.info(f"✅ Loaded ALL context from DB for {project_uid} - {len(context_json_string)} chars (unfiltered)")
+                logger.info(f"📊 Phases in context: {list(context_data.keys())}")
+                return context_json_string
+            except Exception as json_error:
+                logger.error(f"❌ JSON serialization failed: {json_error}")
+                # Fallback: convert to string representation
+                context_string = str(context_data)
+                logger.info(f"✅ Using string representation - {len(context_string)} chars")
+                return context_string
                 
         except Exception as e:
             logger.error(f"❌ Error getting all context phases for project_uid={project_uid}: {e}", exc_info=True)
