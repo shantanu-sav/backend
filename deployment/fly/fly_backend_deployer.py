@@ -371,29 +371,22 @@ class FlyBackendDeployer:
         
         config = config_map.get(environment, config_map["production"])
         
-        fly_toml_content = f"""# Fly.io configuration for {app_name}
-app = "{app_name}"
-primary_region = "iad"
-
-[build]
-
-[http_service]
-  internal_port = {port}
-  force_https = true
-  auto_stop_machines = true
-  auto_start_machines = true
-  min_machines_running = {config['min_machines']}
-
-[[vm]]
-  size = "shared-cpu-2x"
-
-[env]
-  PORT = "{port}"
-  ENVIRONMENT = "{environment}"
-
-[deploy]
-  strategy = "immediate"
-"""
+        # Read template from file
+        template_path = Path(__file__).parent.parent / 'templates' / 'fly.toml.template'
+        
+        if not template_path.exists():
+            raise FlyDeployError(f"Template file not found: {template_path}")
+        
+        with open(template_path, 'r') as f:
+            template_content = f.read()
+        
+        # Replace placeholders in template
+        fly_toml_content = template_content.format(
+            app_name=app_name,
+            port=port,
+            environment=environment,
+            min_machines=config['min_machines']
+        )
         
         fly_toml_path = os.path.join(backend_path, 'fly.toml')
         with open(fly_toml_path, 'w') as f:
@@ -477,6 +470,38 @@ CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --
                 'exists': False,
                 'error': create_result['stderr']
             }
+
+    def _is_retryable_error(self, deploy_result: Dict[str, any]) -> tuple[bool, str]:
+        """
+        Determine if a deployment error is retryable.
+        
+        Args:
+            deploy_result: Result dict from _run_command
+            
+        Returns:
+            Tuple of (is_retryable: bool, error_message: str)
+        """
+        stderr = deploy_result.get('stderr', '')
+        
+        # Check for VM launch failures (Fly.io infrastructure issues)
+        if 'failed to launch VM' in stderr or 'request returned non-2xx status: 500' in stderr:
+            return True, "Fly.io VM launch failure (infrastructure issue)"
+        
+        # Check for other transient errors that might be retryable
+        transient_errors = [
+            'connection refused',
+            'connection timeout',
+            'temporary failure',
+            'service unavailable'
+        ]
+        
+        stderr_lower = stderr.lower()
+        for error_pattern in transient_errors:
+            if error_pattern in stderr_lower:
+                return True, f"Transient error: {error_pattern}"
+        
+        # Non-retryable error
+        return False, deploy_result.get('stderr', 'Unknown error')
 
     def deploy_to_fly(
         self, 
@@ -573,21 +598,21 @@ CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --
                     logger.info(f"✅ Deployment successful on attempt {attempt}!")
                     break
                 
-                # Check if it's a VM launch failure (500 error)
-                stderr = deploy_result.get('stderr', '')
-                if 'failed to launch VM' in stderr or 'request returned non-2xx status: 500' in stderr:
-                    last_error = "Fly.io VM launch failure (infrastructure issue)"
-                    logger.warning(f"⚠️ Attempt {attempt}: VM launch failed with 500 error (Fly.io infrastructure issue)")
+                # Check if error is retryable using helper function
+                is_retryable, error_msg = self._is_retryable_error(deploy_result)
+                last_error = error_msg
+                
+                if is_retryable:
+                    logger.warning(f"⚠️ Attempt {attempt}: {error_msg}")
                     
                     if attempt < max_retries:
-                        wait_time = attempt * 5  # Exponential backoff: 5s, 10s, 15s
+                        wait_time = 5  # Exponential backoff: 5s, 10s, 15s
                         logger.info(f"⏳ Waiting {wait_time}s before retry...")
                         time.sleep(wait_time)
                         continue
                 else:
-                    # Different error, don't retry
-                    last_error = deploy_result['stderr']
-                    logger.error(f"❌ Deployment failed with non-retryable error")
+                    # Non-retryable error, stop immediately
+                    logger.error(f"❌ Deployment failed with non-retryable error: {error_msg}")
                     break
             
             # Check final result

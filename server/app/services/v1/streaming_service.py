@@ -1321,11 +1321,51 @@ class StreamingService:
                                 else:
                                     logger.error(f"❌ Fly.io deployment failed: {fly_result.get('error')}")
                                     
+                                    # Send deployment failure event to frontend
+                                    backend_failure_event = {
+                                        "event": "deployment_failed",
+                                        "data": {
+                                            "error_logs": f"Backend deployment failed: {fly_result.get('error', 'Unknown error')}",
+                                            "deployment_type": "backend",
+                                            "app_name": fly_app_name,
+                                            "is_done": False,
+                                            "error": True,
+                                            "project_uid": project_uid
+                                        }
+                                    }
+                                    yield f"data: {json.dumps(backend_failure_event)}\n\n"
+                                    
                         except Exception as fly_err:
                             logger.error(f"❌ Fly.io deployment error: {fly_err}", exc_info=True)
+                            
+                            # Send deployment failure event to frontend
+                            fly_exception_event = {
+                                "event": "deployment_failed",
+                                "data": {
+                                    "error_logs": f"Fly.io deployment exception: {str(fly_err)}",
+                                    "deployment_type": "backend",
+                                    "is_done": False,
+                                    "error": True,
+                                    "project_uid": project_uid
+                                }
+                            }
+                            yield f"data: {json.dumps(fly_exception_event)}\n\n"
                         
                     except Exception as allocation_err:
                         logger.error(f"❌ Backend deployment workflow error: {allocation_err}", exc_info=True)
+                        
+                        # Send deployment failure event to frontend
+                        allocation_failure_event = {
+                            "event": "deployment_failed",
+                            "data": {
+                                "error_logs": f"Backend deployment workflow failed: {str(allocation_err)}",
+                                "deployment_type": "backend",
+                                "is_done": False,
+                                "error": True,
+                                "project_uid": project_uid
+                            }
+                        }
+                        yield f"data: {json.dumps(allocation_failure_event)}\n\n"
                 else:
                     logger.info(f"ℹ️ Skipping backend deployment - no backend folder found for project {project_uid}")
                 
