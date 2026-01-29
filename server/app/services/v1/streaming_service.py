@@ -1298,11 +1298,25 @@ class StreamingService:
                                     # Update deployment record with backend preview URL
                                     deployment_record.backend_preview_url = backend_app_url
                                     
-                                    # Update project table with backend preview URL
-                                    project.backend_preview_url = backend_app_url
-                                    
-                                    db.commit()
-                                    logger.info(f"✅ Updated deployment and project with backend preview URL")
+                                    # Fetch project from database to ensure it's tracked by session
+                                    try:
+                                        project_service = ProjectService(db)
+                                        db_project = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
+                                        if db_project:
+                                            # Update project table with backend preview URL
+                                            db_project.backend_preview_url = backend_app_url
+                                            db.commit()
+                                            logger.info(f"✅ Updated deployment and project with backend preview URL: {backend_app_url}")
+                                        else:
+                                            logger.error(f"❌ Project {project_uid} not found for user {user_id}")
+                                            # Still commit deployment record update
+                                            db.commit()
+                                    except Exception as project_update_err:
+                                        logger.error(f"❌ Failed to update project with backend URL: {project_update_err}", exc_info=True)
+                                        try:
+                                            db.rollback()
+                                        except:
+                                            pass
                                     
                                 else:
                                     logger.error(f"❌ Fly.io deployment failed: {fly_result.get('error')}")

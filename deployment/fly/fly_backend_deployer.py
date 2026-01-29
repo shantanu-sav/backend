@@ -380,18 +380,19 @@ primary_region = "iad"
 [http_service]
   internal_port = {port}
   force_https = true
-  auto_stop_machines = false
+  auto_stop_machines = true
   auto_start_machines = true
   min_machines_running = {config['min_machines']}
 
 [[vm]]
-  cpu_kind = "shared"
-  cpus = {config['cpus']}
-  memory_mb = {config['memory_mb']}
+  size = "shared-cpu-2x"
 
 [env]
   PORT = "{port}"
   ENVIRONMENT = "{environment}"
+
+[deploy]
+  strategy = "immediate"
 """
         
         fly_toml_path = os.path.join(backend_path, 'fly.toml')
@@ -549,22 +550,51 @@ CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --
                 else:
                     logger.info(f"✅ All secrets set successfully")
             
-            # Deploy with flyctl
+            # Deploy with flyctl with retry logic for VM launch failures
             logger.info(f"📦 Deploying to Fly.io (this may take a few minutes)...")
             
-            deploy_result = self._run_command(
-                ['flyctl', 'deploy', '--app', app_name, '--remote-only', '--ha=false', '--verbose', '--yes'],
-                cwd=backend_path,
-                timeout=600  # 10 minutes timeout
-            )
-            logger.info(f"Deployment result: {deploy_result}")
-            if not deploy_result['success']:
-                raise FlyDeployError(
-                    f"Deployment failed: {deploy_result['stderr']}", 
-                    deploy_result['exit_code']
-                )
+            max_retries = 3
+            deploy_result = None
+            last_error = None
             
-            logger.info(f"✅ Deployment successful!")
+            for attempt in range(1, max_retries + 1):
+                logger.info(f"🔄 Deployment attempt {attempt}/{max_retries}...")
+                
+                deploy_result = self._run_command(
+                    ['flyctl', 'deploy', '--app', app_name, '--remote-only', '--ha=false', '--verbose', '--yes'],
+                    cwd=backend_path,
+                    timeout=600  # 10 minutes timeout
+                )
+                
+                logger.info(f"Deployment attempt {attempt} result: success={deploy_result['success']}")
+                
+                if deploy_result['success']:
+                    logger.info(f"✅ Deployment output: {deploy_result}")
+                    logger.info(f"✅ Deployment successful on attempt {attempt}!")
+                    break
+                
+                # Check if it's a VM launch failure (500 error)
+                stderr = deploy_result.get('stderr', '')
+                if 'failed to launch VM' in stderr or 'request returned non-2xx status: 500' in stderr:
+                    last_error = "Fly.io VM launch failure (infrastructure issue)"
+                    logger.warning(f"⚠️ Attempt {attempt}: VM launch failed with 500 error (Fly.io infrastructure issue)")
+                    
+                    if attempt < max_retries:
+                        wait_time = attempt * 5  # Exponential backoff: 5s, 10s, 15s
+                        logger.info(f"⏳ Waiting {wait_time}s before retry...")
+                        time.sleep(wait_time)
+                        continue
+                else:
+                    # Different error, don't retry
+                    last_error = deploy_result['stderr']
+                    logger.error(f"❌ Deployment failed with non-retryable error")
+                    break
+            
+            # Check final result
+            if not deploy_result or not deploy_result['success']:
+                error_msg = last_error or deploy_result.get('stderr', 'Unknown error')
+                raise FlyDeployError(f"Deployment failed after {max_retries} attempts: {error_msg}", 
+                                    deploy_result.get('exit_code') if deploy_result else None)
             
             # Get app info
             app_url = f"https://{app_name}.fly.dev"
