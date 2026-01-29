@@ -432,8 +432,8 @@ COPY . .
 # Expose port
 EXPOSE 8000
 
-# Run the application
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Run migrations and start the application
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
 """
         
         with open(dockerfile_path, 'w') as f:
@@ -510,19 +510,44 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
             if not app_result['success']:
                 raise FlyDeployError(f"Failed to create/verify app: {app_result.get('error')}")
             
-            # Set DATABASE_URL secret BEFORE deployment if provided
+            # Read .env.example for environment variables BEFORE deployment
+            logger.info(f"📋 Reading .env.example for environment variables...")
+            env_vars = self.read_env_example(backend_path)
+            
+            # Prepare all secrets to set before deployment
+            secrets_to_set = {}
+            
+            # Add DATABASE_URL if provided (this takes priority over .env.example)
             if database_url:
-                logger.info(f"🔐 Setting DATABASE_URL secret for {app_name}")
-                secret_result = self._run_command([
-                    'flyctl', 'secrets', 'set',
-                    f'DATABASE_URL={database_url}',
-                    '--app', app_name
-                ])
+                secrets_to_set['DATABASE_URL'] = database_url
+                logger.info(f"🔐 Preparing DATABASE_URL secret for {app_name}")
+            
+            # Add env vars from .env.example (excluding DATABASE_URL)
+            if env_vars:
+                # Skip DATABASE_URL from .env.example - use only the passed database_url parameter
+                filtered_env_vars = {k: v for k, v in env_vars.items() if k != 'DATABASE_URL'}
+                secrets_to_set.update(filtered_env_vars)
                 
-                if secret_result['success']:
-                    logger.info(f"✅ DATABASE_URL secret set successfully")
+                if 'DATABASE_URL' in env_vars:
+                    logger.info(f"ℹ️ Skipping DATABASE_URL from .env.example (using provided database_url)")
+                
+                logger.info(f"📝 Preparing {len(filtered_env_vars)} environment variables from .env.example")
+            
+            # Add third-party integration secrets if provided
+            if third_party_secrets:
+                for key, value in third_party_secrets.items():
+                    if key not in secrets_to_set:
+                        secrets_to_set[key] = value
+                logger.info(f"🔐 Preparing {len(third_party_secrets)} third-party integration secrets")
+            
+            # Set all secrets BEFORE deployment (so they're available during container startup)
+            if secrets_to_set:
+                logger.info(f"🔐 Setting {len(secrets_to_set)} secrets before deployment...")
+                secrets_result = self.set_fly_secrets(app_name, secrets_to_set)
+                if not secrets_result['success']:
+                    logger.warning(f"⚠️ Failed to set secrets: {secrets_result.get('error')}")
                 else:
-                    logger.warning(f"⚠️ Failed to set DATABASE_URL secret: {secret_result['stderr']}")
+                    logger.info(f"✅ All secrets set successfully")
             
             # Deploy with flyctl
             logger.info(f"📦 Deploying to Fly.io (this may take a few minutes)...")
@@ -540,35 +565,6 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
                 )
             
             logger.info(f"✅ Deployment successful!")
-            
-            # Post-deployment: Set secrets from .env.example
-            logger.info(f"📋 Reading .env.example for environment variables...")
-            env_vars = self.read_env_example(backend_path)
-            
-            if env_vars:
-                # Filter out DATABASE_URL if already set
-                if database_url and 'DATABASE_URL' in env_vars:
-                    del env_vars['DATABASE_URL']
-                    logger.info(f"ℹ️ Skipping DATABASE_URL (already set)")
-                
-                secrets_result = self.set_fly_secrets(app_name, env_vars)
-                if not secrets_result['success']:
-                    logger.warning(f"⚠️ Failed to set some secrets: {secrets_result.get('error')}")
-            
-            # Post-deployment: Set third-party integration secrets
-            if third_party_secrets:
-                logger.info(f"🔐 Setting {len(third_party_secrets)} third-party integration secrets...")
-                tp_secrets_result = self.set_fly_secrets(app_name, third_party_secrets)
-                if tp_secrets_result['success']:
-                    logger.info(f"✅ Third-party secrets set successfully")
-                else:
-                    logger.warning(f"⚠️ Failed to set third-party secrets: {tp_secrets_result.get('error')}")
-            
-            # Post-deployment: Run alembic upgrade
-            logger.info(f"🔄 Running database migrations...")
-            alembic_result = self.run_alembic_upgrade(app_name)
-            if not alembic_result['success']:
-                logger.warning(f"⚠️ Alembic upgrade failed: {alembic_result.get('error')}")
             
             # Get app info
             app_url = f"https://{app_name}.fly.dev"
