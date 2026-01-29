@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 from app.services.v1.git_service import git_service
 from app.core.security import verify_token
@@ -153,6 +153,7 @@ async def preview_website(
 @router.post("/generate/stream")
 async def generate_website_stream(
     request: GenerateRequest,
+    fastapi_request: Request,  # Add FastAPI Request to access middleware context
     last_event_id: str = None,  # For resume support
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token)
@@ -304,6 +305,7 @@ async def generate_website_stream(
                 "dev_mode": project.dev_mode if hasattr(project, 'dev_mode') else False,
                 # Add other necessary fields
             }
+            logger.info(f"Project dict for worker: {project_dict}")
             
             # CRITICAL: Create session FIRST with QUEUED status (BEFORE enqueuing job)
             # This prevents race condition where user refreshes immediately after request
@@ -324,6 +326,10 @@ async def generate_website_stream(
             logger.info(f"✅ {action} session for {project_uid} with status QUEUED (visible to status API)")
             
             try:
+                # Get request_id and session_id from FastAPI request state (set by middleware)
+                request_id = getattr(fastapi_request.state, 'request_id', None)
+                api_session_id = getattr(fastapi_request.state, 'session_id', None)
+                
                 job = await arq_pool.enqueue_job(
                     'generate_website_task',
                     project_uid=project_uid,
@@ -335,7 +341,9 @@ async def generate_website_stream(
                     is_chat=isChat,
                     selected_element=request.selected_element,
                     files=files,
-                    errors=request.errors
+                    errors=request.errors,
+                    request_id=request_id,  # Pass request ID for correlation
+                    api_session_id=api_session_id  # Pass session ID for tracking
                 )
                 logger.info(f"✅ Enqueued job {job.job_id} for project {project_uid}")
                 

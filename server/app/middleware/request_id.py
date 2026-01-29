@@ -3,14 +3,10 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 import uuid
 import logging
-import contextvars
 import time
 import hashlib
 from datetime import datetime
-
-# Context variables for tracking
-correlation_id_var = contextvars.ContextVar("correlation_id", default=None)
-session_id_var = contextvars.ContextVar("session_id", default=None)
+from app.core.logging_config import correlation_id_var, session_id_var, project_uid_var
 
 # Get logger once at module level
 api_logger = logging.getLogger("api")
@@ -92,6 +88,28 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
         session_id = get_or_create_session_id(request)
         request.state.session_id = session_id
         session_id_var.set(session_id)
+        
+        # 3. Extract project_uid from URL path or query params
+        project_uid = None
+        
+        # Try to extract from path (e.g., /api/v1/vibe/generate/{project_uid})
+        path_parts = request.url.path.split("/")
+        for i, part in enumerate(path_parts):
+            if part in ["generate", "sessions", "projects", "gencontext"] and i + 1 < len(path_parts):
+                potential_uid = path_parts[i + 1]
+                # project_uid is typically 6 characters
+                if potential_uid and len(potential_uid) == 6 and potential_uid.isalnum():
+                    project_uid = potential_uid
+                    break
+        
+        # Try to extract from query params if not found in path
+        if not project_uid:
+            project_uid = request.query_params.get("project_uid")
+        
+        # Set project_uid in context if found
+        if project_uid:
+            request.state.project_uid = project_uid
+            project_uid_var.set(project_uid)
 
         # Start timer
         start_time = time.time()
@@ -142,12 +160,3 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
             )
 
         return response
-
-
-class LoggingContextFilter(logging.Filter):
-    """Filter to add correlation ID and session ID to log records"""
-
-    def filter(self, record):
-        record.correlation_id = correlation_id_var.get()
-        record.session_id = session_id_var.get()
-        return True

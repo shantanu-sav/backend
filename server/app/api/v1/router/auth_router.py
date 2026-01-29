@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException, status, Depends
 from datetime import timedelta
+import logging
 from app.schemas.v1.auth import CreateTokenRequest, LoginResponse, RefreshTokenRequest
 from app.core.security import (
     verify_credentials,
@@ -33,7 +34,7 @@ async def create_token(credentials: CreateTokenRequest):
     access_token = create_access_token(
         data=dict_to_create_token, expires_delta=access_token_expires
     )
-
+    logging.info(f"Created access token for user!!!: {credentials.username}")
     return {
         "access_token": access_token,
         "token_type": "bearer",
