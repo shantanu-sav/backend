@@ -20,7 +20,7 @@ from app.models.job import JobType
 from arq.connections import RedisSettings
 from app.core.config import settings
 from app.core.redis_client import parse_redis_url
-from app.core.logging_config import setup_logging, correlation_id_var, session_id_var, project_uid_var
+from app.core.logging_config import setup_logging
 
 logger = logging.getLogger(__name__)
 # Initialize logging for worker process (before logger = logging.getLogger)
@@ -45,9 +45,7 @@ async def generate_website_task(
     selected_element: dict = None,
     files: list = None,
     errors: dict = None,
-    db=None,  # Database session will be recreated in worker
-    request_id: str = None,  # Request ID from API (for correlation)
-    api_session_id: str = None  # Session ID from API (for tracking)
+    db=None  # Database session will be recreated in worker
 ):
     """
     ARQ background task for website generation with crash recovery.
@@ -125,23 +123,7 @@ async def generate_website_task(
         files: Uploaded files list
         errors: Error context
         db: Database session
-        request_id: Request ID from API call (for correlation)
-        api_session_id: Session ID from API call (for tracking)
     """
-    # ============================================================================
-    # SET CONTEXT VARIABLES FOR LOGGING
-    # ============================================================================
-    # These context variables allow logs in this worker to include request_id,
-    # session_id, and project_uid making it possible to correlate worker logs with API logs
-    if request_id:
-        correlation_id_var.set(request_id)
-    
-    if api_session_id:
-        session_id_var.set(api_session_id)
-    
-    # Set project_uid for all logs in this worker
-    project_uid_var.set(project_uid)
-    
     # Ensure Redis connection is healthy before starting work
     if not await redis_client.ensure_connection():
         logger.error(f"❌ Redis unavailable for worker session {project_uid}")
