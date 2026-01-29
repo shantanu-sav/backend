@@ -349,10 +349,10 @@ class StreamingService:
         model_manager = ModelManager()
         
         # GENERIC MESSAGE DETECTION - Override is_chat if generic message detected
-        # is_generic = generic_message_detector.is_generic_message(prompt, model_manager)
-        # if is_generic:
-        #     logger.info(f"🔍 Generic message detected - forcing is_chat=True")
-        #     ischat = True  # Force chat mode for generic messages
+        is_generic = generic_message_detector.is_generic_message(prompt, model_manager)
+        if is_generic:
+            logger.info(f"🔍 Generic message detected - forcing is_chat=True")
+            ischat = True  # Force chat mode for generic messages
                 
         # Track session and do simple cleanup
         if project_uid:
@@ -495,7 +495,7 @@ class StreamingService:
                         logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
                         # Neither WEB nor CHAT exists - get all phases using new method
-                        context = memory_service.get_all_context_phases(project_uid, workspace_id=workspace_id, user_id=user_id)
+                        context = memory_service.get_all_phases_memory_new(project_uid, workspace_id=workspace_id, user_id=user_id)
                         logger.info(f"🔄 Using all context phases for {project_uid} - context {context}")
 
                 except Exception as e:
@@ -884,9 +884,10 @@ class StreamingService:
                                     "event": "generic_completion",
                                     "data": {
                                         "message": "Generic response completed",
+                                        "response": chat_mode_content,  # ✅ Include actual AI response text
                                         "ischat": False,
                                         "is_generic": True,
-                                        "is_done": True,
+                                        "is_done": True,  # ✅ Correct - final event
                                         "project_uid": project_uid,
                                         "files_saved": 0
                                     }
@@ -1143,7 +1144,7 @@ class StreamingService:
                     # memory_service.clear_conversation(project_uid=project_uid)
                     logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
                 except Exception as e:
-                    logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}", exc_info=True)
+                    logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
                 # Send final done event for chat mode
                 final_done_event = {
                     "event": "done",
@@ -1170,26 +1171,16 @@ class StreamingService:
                 # Show preview event before deployment starts
                 yield f"data: {json.dumps(parser.get_preview_event(project_uid, files_saved))}\n\n"
 
-                # 🆕 STEP 1: ALLOCATE SUPABASE & DEPLOY BACKEND FIRST (if dev_mode enabled)
+                # 🆕 STEP 1: ALLOCATE SUPABASE & DEPLOY BACKEND FIRST (if backend folder exists)
                 backend_app_url = None  # Initialize backend URL
                 
-                # Refresh project from database to ensure we have latest dev_mode value
-                if not project and project_uid and db:
-                    try:
-                        project = db.query(Project).filter(Project.project_uid == project_uid).first()
-                        logger.info(f"🔄 Refreshed project from database for {project_uid}")
-                    except Exception as refresh_err:
-                        logger.warning(f"⚠️ Could not refresh project from database: {refresh_err}")
+                # Check if backend folder exists in the project path
+                backend_folder_path = Path(project_path) / "backend"
+                backend_exists = backend_folder_path.exists() and backend_folder_path.is_dir()
                 
-                # Check if backend deployment is needed (dev_mode enabled)
-                logger.info(f"🔍 Checking backend deployment eligibility for {project_uid}")
-                logger.info(f"   project exists: {project is not None}")
-                if project:
-                    logger.info(f"   project.dev_mode: {getattr(project, 'dev_mode', 'ATTRIBUTE_NOT_FOUND')}")
-                    logger.info(f"   project.id: {project.id if hasattr(project, 'id') else 'NO_ID'}")
-                
-                # Only deploy backend if dev_mode is enabled
-                if project and hasattr(project, 'dev_mode') and project.dev_mode:
+                # Only deploy backend if backend folder exists in project
+                if backend_exists:
+                    logger.info(f"✅ Backend folder detected at: {backend_folder_path}")
                     try:
                         logger.info(f"🗄️ Starting backend deployment workflow for {project_uid}...")
                         
@@ -1322,7 +1313,7 @@ class StreamingService:
                     except Exception as allocation_err:
                         logger.error(f"❌ Backend deployment workflow error: {allocation_err}", exc_info=True)
                 else:
-                    logger.info(f"ℹ️ Skipping backend deployment - dev_mode not enabled for project {project_uid}")
+                    logger.info(f"ℹ️ Skipping backend deployment - no backend folder found for project {project_uid}")
                 
                 # 🆕 STEP 2: DEPLOY FRONTEND TO VERCEL (with backend URL if available)
                 logger.info(f"🚀 Deploying frontend to Vercel for {project_uid}")
@@ -1352,19 +1343,17 @@ class StreamingService:
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
                     logger.info(f"✅ Frontend Preview URL for {project_uid}: {app_url}")
                     
-                    # Session status is updated to COMPLETED in generation_worker.py when "done" event is received
-                    # Deployment checkpoint is handled in vercel_deployment_operation()
-
                     # Clear LangChain memory after successful deployment
                     try:
                         logger.info(f"🧹 Clearing LangChain memory after successful deployment for {project_uid}")
                         memory_service.clear_conversation(project_uid=project_uid)
                         logger.info(f"✅ LangChain memory cleared successfully for {project_uid}")
                     except Exception as e:
-                        logger.error(f"❌ Failed to clear Redis memory for {project_uid}: {e}", exc_info=True)
+                        logger.error(f"❌ Failed to clear LangChain memory for {project_uid}: {e}")
 
                     # Take screenshot silently in background (non-blocking)
                     try:
+                        # app_url = copy.deepcopy(result['urls']['app_url'])
                         asyncio.create_task(StreamingService._take_screenshot_async(screenshot_service, app_url, project_uid))
                     except Exception as e:
                         logger.error(f"Failed to start background screenshot task for {project_uid}: {e}", exc_info=True)
@@ -1512,7 +1501,7 @@ class StreamingService:
             
             return {"success": True, "message": "LangChain session memory cleared successfully"}
         except Exception as e:
-            logger.error(f"Failed to clear Redis session memory: {e}", exc_info=True)
+            logger.error(f"Failed to clear LangChain session memory: {e}")
             return {"error": str(e)}
     
     @staticmethod
@@ -1533,20 +1522,18 @@ class StreamingService:
                 return ""
             
             files_context = "EXISTING PROJECT FILES (for reference and updates):\n\n"
-            
+            files_folder = "files"
+    
             # Get all files recursively
             for file_path in project_path.rglob("*"):
-                if file_path.is_file():
+                if file_path.is_file() and not file_path.name.startswith('.'):
                     relative_path = file_path.relative_to(project_path)
                     
-                    # Skip hidden files and files in excluded directories
-                    if file_path.name.startswith('.'):
+                    # Skip all files in the 'files' directory completely
+                    if relative_path.parts[0] == files_folder:
                         continue
-                    
-                    # Check if file is in any excluded directory
-                    if any(excluded_dir in relative_path.parts for excluded_dir in EXCLUDED_DIRECTORIES):
-                        continue
-                    
+                        
+                    logger.info(f"Processing file: {relative_path}")
                     try:
                         # Read text files only (excluding binaries and large files)
                         if file_path.suffix in ALLOWED_FILE_EXTENSIONS:
@@ -1558,14 +1545,15 @@ class StreamingService:
                             with open(file_path, 'r', encoding='utf-8') as f:
                                 content = f.read()
                             files_context += f"--- {relative_path} ---\n{content}\n\n"
-                        # Skip binary files entirely - don't add them to context
+                        else:
+                            files_context += f"--- {relative_path} ---\n[Binary file]\n\n"
                             
                     except Exception as e:
-                        logger.debug(f"Skipped file {relative_path}: {e}")
+                        logger.warning(f"Could not read file {file_path}: {e}")
             
             logger.info(f"Loaded existing files context for project {project_uid}")
             return files_context
             
         except Exception as e:
-            logger.error(f"Error getting existing files for project {project_uid}: {e}", exc_info=True)
+            logger.error(f"Error getting existing files for project {project_uid}: {e}")
             return ""

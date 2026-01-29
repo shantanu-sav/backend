@@ -263,7 +263,8 @@ async def context_generation_task(
             user_id=user_id,
             workspace_id=workspace_id,
             isqa=isqa,
-            questions=questions
+            questions=questions,
+            db=db  # Pass database session for AI call logging
         ):
             event_count += 1  # Track how many events we've processed
             
