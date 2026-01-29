@@ -83,6 +83,9 @@ backend/                # FastAPI server - Generated when dev_mode=true AND requ
 │   ├── versions/       # Auto-generated migration files
 │   ├── env.py          # Alembic environment config
 │   └── script.py.mako  # Migration template
+├── tests/              # API tests - Generated when test coverage requested
+│   ├── __init__.py
+│   └── test_api.py     # pytest test cases for API endpoints
 ├── alembic.ini         # Alembic configuration
 ├── requirements.txt    # Python dependencies
 ├── Dockerfile         # Docker configuration
@@ -366,6 +369,10 @@ app.include_router(auth.router, prefix="/auth")
 @app.get("/")
 def root():
     return {"message": "API running"}
+
+@app.get("/health")
+def health_check():
+    return {"status": "healthy", "service": "backend-api"}
   </savAction>
 
   <savAction type="file" filePath="backend/app/config.py">
@@ -524,6 +531,12 @@ FRONTEND INTEGRATION (when backend is present):
           assert result == 1
       finally:
           db.close()
+  
+  def test_health_endpoint():
+      \"\"\"Test health check endpoint returns healthy status\"\"\"
+      response = client.get("/health")
+      assert response.status_code == 200
+      assert response.json()["status"] == "healthy"
   ```
   
   EXECUTION: pytest backend/tests/ -v
