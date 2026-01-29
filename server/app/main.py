@@ -32,14 +32,14 @@ from .api.v1.router.fly_deploy_router import router as fly_deploy_router
 from .api.v1.router.third_party_secrets_router import router as third_party_secrets_router
 from .api.v1.router.supabase_data_router import router as supabase_data_router
 from .core.config import settings, get_docs_config
-from .core.logging_config import setup_logging, LoggingContextFilter
+from .core.logging_config import setup_logging
 from .core.exceptions import (
     AppException,
     app_exception_handler,
     global_exception_handler,
 )
 from .core.constants import PRODUCTION_ENV
-from .middleware.request_id import RequestIDMiddleware
+from .middleware.request_id import RequestIDMiddleware, LoggingContextFilter
 from .middleware.idempotency import IdempotencyMiddleware
 from .core.redis_client import RedisClient
 import logging

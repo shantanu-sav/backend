@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from app.core.security import verify_token
 from app.utils.model_manager import ModelManager
@@ -86,7 +86,6 @@ async def get_context_status(
 @router.post("/gencontext")
 async def generate_website_context(
     request: ContextGenerationRequest,
-    fastapi_request: Request,  # Add FastAPI Request to access middleware context
     last_event_id: str = Query(None),
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token),
@@ -177,10 +176,6 @@ async def generate_website_context(
             
             # THEN enqueue background job to context queue with error handling
             try:
-                # Get request_id and session_id from FastAPI request state (set by middleware)
-                request_id = getattr(fastapi_request.state, 'request_id', None)
-                api_session_id = getattr(fastapi_request.state, 'session_id', None)
-                
                 arq_pool = await get_arq_pool()
                 job = await arq_pool.enqueue_job(
                     'context_generation_task',
@@ -191,8 +186,6 @@ async def generate_website_context(
                     workspace_id=workspace_id,
                     isqa=isqa,
                     questions=questions,
-                    request_id=request_id,  # Pass request ID for correlation
-                    api_session_id=api_session_id,  # Pass session ID for tracking
                     _queue_name="arq:context"  # Route to context worker queue
                 )
                 logger.info(f"✅ Enqueued context job {job.job_id} for {project_uid}")
