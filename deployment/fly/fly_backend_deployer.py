@@ -553,11 +553,11 @@ CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --
             logger.info(f"📦 Deploying to Fly.io (this may take a few minutes)...")
             
             deploy_result = self._run_command(
-                ['flyctl', 'deploy', '--remote-only', '--yes'],
+                ['flyctl', 'deploy', '--app', app_name, '--remote-only', '--ha=false', '--verbose', '--yes'],
                 cwd=backend_path,
                 timeout=600  # 10 minutes timeout
             )
-            
+            logger.info(f"Deployment result: {deploy_result}")
             if not deploy_result['success']:
                 raise FlyDeployError(
                     f"Deployment failed: {deploy_result['stderr']}", 
