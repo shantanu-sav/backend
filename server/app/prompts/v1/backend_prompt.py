@@ -83,6 +83,10 @@ backend/                # FastAPI server - Generated when dev_mode=true AND requ
 │   ├── versions/       # Auto-generated migration files
 │   ├── env.py          # Alembic environment config
 │   └── script.py.mako  # Migration template
+├── tests/              # API tests - Generated when test coverage requested
+│   ├── __init__.py
+│   ├── conftest.py     # pytest configuration for imports
+│   └── test_api.py     # pytest test cases for API endpoints
 ├── alembic.ini         # Alembic configuration
 ├── requirements.txt    # Python dependencies
 ├── Dockerfile         # Docker configuration
@@ -170,10 +174,11 @@ Backend Libraries (when dev_mode=true AND backend requested):
 1. Pydantic Schema:
    ```python
 from pydantic import BaseModel, ConfigDict
+from uuid import UUID
 
 class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-    id: str
+    id: UUID  # Use UUID type for PostgreSQL UUID columns, not str
     email: str
    ```
 
@@ -247,6 +252,9 @@ passlib[argon2]==1.7.4
 psycopg2-binary==2.9.9
 email-validator==2.1.0
 argon2-cffi==23.1.0
+pytest==7.4.3
+pytest-json-report==1.5.0
+httpx==0.24.1
   </savAction>
 
   <savAction type="file" filePath="backend/Dockerfile">
@@ -365,6 +373,10 @@ app.include_router(auth.router, prefix="/auth")
 @app.get("/")
 def root():
     return {"message": "API running"}
+
+@app.get("/health")
+def health_check():
+    return {"status": "healthy", "service": "backend-api"}
   </savAction>
 
   <savAction type="file" filePath="backend/app/config.py">
@@ -460,6 +472,100 @@ FRONTEND INTEGRATION (when backend is present):
   - CRITICAL: Use environment variable for API base URL (VITE_API_URL)
   - Create .env.example in client/ with VITE_API_URL=http://localhost:8000
 </backend_frontend_integration>
+
+<backend_testing>
+⚠️ CRITICAL: API TEST COVERAGE (MANDATORY when backend is implemented)
+  
+  RULE: When implementing backend OR adding new API endpoints, ALWAYS generate corresponding test cases.
+  
+  TEST FILE STRUCTURE:
+  backend/tests/__init__.py        # Empty file (makes tests a package)
+  backend/tests/conftest.py        # Pytest configuration
+  backend/tests/test_api.py        # API test cases
+  
+  REQUIRED TESTS (for each endpoint):
+  1. Happy Path: Test endpoint with valid data returns success (200/201)
+  2. Validation: Test with missing/invalid data returns 400
+  3. Auth: Test without token returns 401, invalid token returns 401
+  4. Not Found: Test with non-existent resource returns 404
+  5. DB Connection: Test database connection is active
+  
+  TEST SETUP (conftest.py):
+  ```python
+  import sys
+  from pathlib import Path
+  
+  # Add parent directory to Python path for imports
+  sys.path.insert(0, str(Path(__file__).parent.parent))
+  ```
+  
+  TEST TEMPLATE:
+  ```python
+  import pytest
+  import sys
+  from pathlib import Path
+  
+  # Ensure app module is importable
+  sys.path.insert(0, str(Path(__file__).parent.parent))
+  
+  from fastapi.testclient import TestClient
+  from app.main import app
+  
+  @pytest.fixture
+  def client():
+      return TestClient(app)
+  
+  @pytest.fixture
+  def valid_token(client):
+      \"\"\"Generate a valid JWT token for testing protected endpoints\"\"\"
+      # Create test user and generate real token
+      response = client.post("/auth/register", json={{"email": "test@example.com", "password": "testpass123"}})
+      login_response = client.post("/auth/login", json={{"email": "test@example.com", "password": "testpass123"}})
+      return login_response.json()["access_token"]
+  
+  def test_endpoint_name_success(client, valid_token):
+      \"\"\"Test endpoint with valid data and authentication\"\"\"
+      response = client.post("/endpoint", json={{"key": "value"}}, headers={{"Authorization": f"Bearer {{valid_token}}"}})
+      assert response.status_code == 200
+      assert "expected_key" in response.json()
+  
+  def test_endpoint_name_validation_error(client, valid_token):
+      \"\"\"Test endpoint with invalid data but valid auth (isolate validation testing)\"\"\"
+      response = client.post("/endpoint", json={{}}, headers={{"Authorization": f"Bearer {{valid_token}}"}})
+      assert response.status_code == 400
+      assert "detail" in response.json()
+  
+  def test_endpoint_name_unauthorized(client):
+      \"\"\"Test endpoint without authentication token\"\"\"
+      response = client.post("/endpoint", json={{"key": "value"}})
+      assert response.status_code == 401
+  
+  def test_endpoint_name_invalid_token(client):
+      \"\"\"Test endpoint with invalid/expired token\"\"\"
+      response = client.post("/endpoint", json={{"key": "value"}}, headers={{"Authorization": "Bearer invalid_token_12345"}})
+      assert response.status_code == 401
+  
+  def test_database_connection():
+      \"\"\"Test database connection is active\"\"\"
+      from app.database import SessionLocal
+      db = SessionLocal()
+      try:
+          result = db.execute("SELECT 1").scalar()
+          assert result == 1
+      finally:
+          db.close()
+  
+  def test_health_endpoint(client):
+      \"\"\"Test health check endpoint returns healthy status\"\"\"
+      response = client.get("/health")
+      assert response.status_code == 200
+      assert response.json()["status"] == "healthy"
+  ```
+  
+  EXECUTION: pytest backend/tests/ -v
+  
+  ⚠️ DO NOT skip test generation - tests ensure application stability and prevent regressions.
+</backend_testing>
 
 ═════════════════════════════════════════════════════════════════════════════
 END OF BACKEND CONTEXT SUPPLEMENT
