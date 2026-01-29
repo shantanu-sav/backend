@@ -24,7 +24,7 @@ from app.services.v1.job_service import JobService
 from app.models.job import JobType
 from app.core.config import settings
 from app.core.redis_client import parse_redis_url
-from app.core.logging_config import setup_logging
+from app.core.logging_config import setup_logging, correlation_id_var, session_id_var, project_uid_var
 
 logger = logging.getLogger(__name__)
 # Initialize logging for worker process (before logger = logging.getLogger)
@@ -48,7 +48,9 @@ async def context_generation_task(
     project_id: int,
     workspace_id: int,
     isqa: bool = False,
-    questions: str = None
+    questions: str = None,
+    request_id: str = None,  # Request ID from API (for correlation)
+    api_session_id: str = None  # Session ID from API (for tracking)
 ) -> Dict[str, Any]:
     """
     ARQ background task for context generation.
@@ -121,6 +123,20 @@ async def context_generation_task(
     Returns:
         Dict with success status, metrics, and optional error
     """
+    # ============================================================================
+    # SET CONTEXT VARIABLES FOR LOGGING
+    # ============================================================================
+    # These context variables allow logs in this worker to include request_id,
+    # session_id, and project_uid making it possible to correlate worker logs with API logs
+    if request_id:
+        correlation_id_var.set(request_id)
+    
+    if api_session_id:
+        session_id_var.set(api_session_id)
+    
+    # Set project_uid for all logs in this worker
+    project_uid_var.set(project_uid)
+    
     # ============================================================================
     # STEP 1: Initialize variables and tracking
     # ============================================================================

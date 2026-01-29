@@ -6,6 +6,12 @@ from pathlib import Path
 from datetime import datetime
 from typing import Any, Dict
 import threading
+import contextvars
+
+# Context variables for tracking (imported by middleware and workers)
+correlation_id_var = contextvars.ContextVar("correlation_id", default=None)
+session_id_var = contextvars.ContextVar("session_id", default=None)
+project_uid_var = contextvars.ContextVar("project_uid", default=None)
 
 # Thread-safe singleton implementation
 _logging_configured = False
@@ -30,6 +36,10 @@ class CompactJSONFormatter(logging.Formatter):
         # Add session ID if present
         if hasattr(record, "session_id") and record.session_id:
             log_obj["session_id"] = record.session_id
+        
+        # Add project UID if present
+        if hasattr(record, "project_uid") and record.project_uid:
+            log_obj["project_uid"] = record.project_uid
 
         # Add important context fields
         if hasattr(record, "path"):
@@ -66,6 +76,9 @@ class HumanReadableFormatter(logging.Formatter):
         
         if hasattr(record, "session_id") and record.session_id:
             parts.append(f"[sess:{record.session_id}]")
+        
+        if hasattr(record, "project_uid") and record.project_uid:
+            parts.append(f"[proj:{record.project_uid}]")
 
         parts.append(record.getMessage())
 
@@ -89,6 +102,16 @@ class HumanReadableFormatter(logging.Formatter):
             )
 
         return " ".join(parts)
+
+
+class LoggingContextFilter(logging.Filter):
+    """Filter to add correlation ID, session ID, and project UID to log records"""
+
+    def filter(self, record):
+        record.correlation_id = correlation_id_var.get()
+        record.session_id = session_id_var.get()
+        record.project_uid = project_uid_var.get()
+        return True
 
 
 def setup_logging(
@@ -164,6 +187,11 @@ def setup_logging(
         error_handler.setFormatter(CompactJSONFormatter())
         error_handler.set_name("error_handler")
         root_logger.addHandler(error_handler)
+
+        # Add LoggingContextFilter to all handlers to inject correlation_id and session_id
+        context_filter = LoggingContextFilter()
+        for handler in root_logger.handlers:
+            handler.addFilter(context_filter)
 
         # Suppress noisy loggers
         logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
