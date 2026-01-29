@@ -269,7 +269,7 @@ COPY . .
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
+CMD ["sh", "-c", "alembic upgrade head && pytest tests/ -v --json-report --json-report-file=/tmp/test-report.json && cat /tmp/test-report.json && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
   </savAction>
 
   <savAction type="file" filePath="backend/alembic.ini">
