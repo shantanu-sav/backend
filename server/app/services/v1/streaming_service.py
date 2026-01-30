@@ -1295,6 +1295,72 @@ class StreamingService:
                                     logger.info(f"✅ Backend deployed successfully to Fly.io")
                                     logger.info(f"   Fly App URL: {backend_app_url}")
                                     
+                                    # Run tests after successful deployment
+                                    logger.info(f"🧪 Running tests on deployed backend...")
+                                    test_result = fly_result.get('test_results')
+                                    
+                                    if test_result:
+                                        if test_result.get('success'):
+                                            logger.info(f"✅ All tests passed on deployed backend")
+                                            if 'summary' in test_result:
+                                                summary = test_result['summary']
+                                                logger.info(f"   Test Summary: {summary.get('passed', 0)}/{summary.get('total', 0)} passed")
+                                                
+                                                # Send test success event to UI
+                                                test_success_event = {
+                                                    "event": "backend_tests_passed",
+                                                    "data": {
+                                                        "message": f"All tests passed ({summary.get('passed', 0)}/{summary.get('total', 0)})",
+                                                        "summary": summary,
+                                                        "project_uid": project_uid
+                                                    }
+                                                }
+                                                yield f"data: {json.dumps(test_success_event)}\n\n"
+                                        else:
+                                            logger.error(f"❌ Tests failed on deployed backend")
+                                            logger.error(f"   Test result details: {json.dumps(test_result, indent=2)}")
+                                            
+                                            # Extract clean error information using LLM via streaming_operations
+                                            cleaned_error_data = await streaming_operations.extract_test_errors_operation(
+                                                test_result=test_result,
+                                                project_uid=project_uid,
+                                                db=db,
+                                                user_id=user_id
+                                            )
+                                            
+                                            # Build error_logs from cleaned data or raw output
+                                            if cleaned_error_data:
+                                                # Use LLM-cleaned error for better readability
+                                                error_logs = f"{cleaned_error_data.get('error_summary', 'Unknown error')}\n\n"
+                                                error_logs += f"File: {cleaned_error_data.get('failing_file', 'unknown')}\n"
+                                                error_logs += f"Line: {cleaned_error_data.get('failing_line', 'unknown')}\n\n"
+                                                error_logs += f"Error: {cleaned_error_data.get('error_message', 'No message')}\n\n"
+                                                error_logs += f"Root Cause:\n{cleaned_error_data.get('root_cause', 'Unknown cause')}"
+                                            else:
+                                                # Fallback to raw stdout if LLM extraction failed
+                                                error_logs = test_result.get('stdout', '') or test_result.get('stderr', '') or 'Backend tests failed'
+                                            
+                                            # Send simplified failure event matching frontend format
+                                            test_failure_event = {
+                                                "event": "deployment_failed",
+                                                "data": {
+                                                    "error_logs": error_logs,
+                                                    "is_done": True,  # Signal frontend to clear stream lock
+                                                    "project_uid": project_uid
+                                                }
+                                            }
+                                            
+                                            logger.info(f"📡 Sending backend_tests_failed event to UI")
+                                            logger.error(f"   Error logs: {error_logs[:200]}...")
+                                            if cleaned_error_data:
+                                                logger.error(f"   Cleaned error: {cleaned_error_data.get('error_summary', 'N/A')}")
+                                            
+                                            yield f"data: {json.dumps(test_failure_event)}\n\n"
+                                            
+                                            logger.info(f"✅ Test failure event sent to UI")
+                                    else:
+                                        logger.warning(f"⚠️ No test results available from deployment")
+                                    
                                     # Update deployment record with backend preview URL
                                     deployment_record.backend_preview_url = backend_app_url
                                     
