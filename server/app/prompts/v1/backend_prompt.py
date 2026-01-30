@@ -269,7 +269,7 @@ COPY . .
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "alembic upgrade head && pytest tests/ -v --json-report --json-report-file=/tmp/test-report.json && cat /tmp/test-report.json && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
   </savAction>
 
   <savAction type="file" filePath="backend/alembic.ini">
@@ -550,11 +550,16 @@ FRONTEND INTEGRATION (when backend is present):
       return TestClient(app)
   
   @pytest.fixture
-  def valid_token(client):
+  def test_user_data():
+      return {{"email": "test@example.com", "password": "testpass123", "full_name": "Test User"}}
+  
+  @pytest.fixture
+  def valid_token(client, test_user_data):
       \"\"\"Generate a valid JWT token for testing protected endpoints\"\"\"
-      # Create test user and generate real token
-      response = client.post("/auth/register", json={{"email": "test@example.com", "password": "testpass123"}})
-      login_response = client.post("/auth/login", json={{"email": "test@example.com", "password": "testpass123"}})
+      # Register user first
+      client.post("/auth/register", json=test_user_data)
+      # Login to get token
+      login_response = client.post("/auth/login", json={{"email": test_user_data["email"], "password": test_user_data["password"]}})
       return login_response.json()["access_token"]
   
   def test_endpoint_name_success(client, valid_token):
@@ -581,10 +586,11 @@ FRONTEND INTEGRATION (when backend is present):
   
   def test_database_connection():
       \"\"\"Test database connection is active\"\"\"
+      from sqlalchemy import text
       from app.database import SessionLocal
       db = SessionLocal()
       try:
-          result = db.execute("SELECT 1").scalar()
+          result = db.execute(text("SELECT 1")).scalar()
           assert result == 1
       finally:
           db.close()

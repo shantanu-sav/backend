@@ -279,6 +279,136 @@ class FlyBackendDeployer:
             logger.error(f"❌ Failed to run alembic upgrade: {e}")
             return {'success': False, 'error': str(e)}
 
+    def execute_command_with_report(self, app_name: str, command: str, description: str = "Command") -> Dict[str, any]:
+        """
+        Execute a command on Fly.io app and return detailed report with errors.
+        
+        Args:
+            app_name: Fly.io app name
+            command: Shell command to execute (will be wrapped in sh -c)
+            description: Description of the command (for logging)
+            
+        Returns:
+            Dict with success, stdout, stderr, exit_code, and parsed errors
+        """
+        try:
+            logger.info(f"⚡ Executing {description} on {app_name}...")
+            
+            # Wrap command in sh -c to allow shell operations like cd, &&, etc.
+            result = self._run_command([
+                'flyctl', 'ssh', 'console',
+                '--app', app_name,
+                '--command', f'sh -c "{command}"'
+            ], timeout=300)
+            
+            report = {
+                'success': result['success'],
+                'exit_code': result['exit_code'],
+                'stdout': result['stdout'],
+                'stderr': result['stderr'],
+                'description': description
+            }
+            
+            # Parse errors if command failed
+            if not result['success']:
+                report['errors'] = self._parse_command_errors(result['stdout'], result['stderr'])
+                logger.error(f"❌ {description} failed with exit code {result['exit_code']}")
+            else:
+                logger.info(f"✅ {description} completed successfully")
+            
+            return report
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to execute {description}: {e}")
+            return {
+                'success': False,
+                'error': str(e),
+                'description': description
+            }
+    
+    def _parse_command_errors(self, stdout: str, stderr: str) -> Dict[str, any]:
+        """Parse errors from command output including assertions and application errors."""
+        import re
+        
+        errors = {
+            'assertion_errors': [],
+            'application_errors': [],
+            'import_errors': [],
+            'collection_errors': [],
+            'traceback': None,
+            'failed_tests': [],
+            'summary': None
+        }
+        
+        output = f"{stdout}\n{stderr}"
+        
+        # Extract failed test assertions with details
+        assertion_pattern = r'FAILED (.*?) - (AssertionError|assert .*)'
+        for match in re.finditer(assertion_pattern, output):
+            errors['assertion_errors'].append({
+                'test': match.group(1).strip(),
+                'message': match.group(2).strip()
+            })
+        
+        # Extract application errors (exceptions during test execution)
+        app_error_patterns = [
+            r'(.*?Error): (.*)',
+            r'(.*?Exception): (.*)',
+            r'FAILED .* - (.*?): (.*)'
+        ]
+        
+        for pattern in app_error_patterns:
+            for match in re.finditer(pattern, output):
+                if 'AssertionError' not in match.group(0):
+                    errors['application_errors'].append({
+                        'type': match.group(1).strip(),
+                        'message': match.group(2).strip()
+                    })
+        
+        # Extract import/collection errors
+        import_pattern = r'ERROR collecting .* - (ImportError|ModuleNotFoundError): (.*)'
+        for match in re.finditer(import_pattern, output):
+            errors['import_errors'].append({
+                'type': match.group(1).strip(),
+                'message': match.group(2).strip()
+            })
+        
+        # Extract collection errors
+        collection_pattern = r'ERROR collecting (.*?)\n(.*?)(?=ERROR|FAILED|====|$)'
+        for match in re.finditer(collection_pattern, output, re.DOTALL):
+            errors['collection_errors'].append({
+                'file': match.group(1).strip(),
+                'error': match.group(2).strip()[:200]  # Limit to 200 chars
+            })
+        
+        # Extract all failed tests
+        failed_pattern = r'FAILED (.*?) - (.*?)(?=\n|$)'
+        for match in re.finditer(failed_pattern, output):
+            errors['failed_tests'].append({
+                'test': match.group(1).strip(),
+                'reason': match.group(2).strip()
+            })
+        
+        # Extract full traceback
+        traceback_match = re.search(r'Traceback \(most recent call last\):(.*?)(?=\n=+|\nFAILED|\Z)', output, re.DOTALL)
+        if traceback_match:
+            errors['traceback'] = traceback_match.group(0).strip()
+        
+        # Extract test summary
+        summary_patterns = [
+            r'=+ (.*?(?:failed|passed|error).*?) in [\d.]+s =+',
+            r'=+ (.*?(?:failed|passed|error).*?) =+',
+            r'!!!+ (.*?) !!!+'
+        ]
+        
+        for pattern in summary_patterns:
+            summary_match = re.search(pattern, output)
+            if summary_match:
+                errors['summary'] = summary_match.group(1).strip()
+                break
+        
+        return errors
+
     def clone_repository(
         self, 
         github_url: str, 
@@ -624,13 +754,22 @@ CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --
             # Get app info
             app_url = f"https://{app_name}.fly.dev"
             
+            # Automatically run tests after successful deployment
+            logger.info(f"🧪 Running tests after deployment...")
+            test_result = self.execute_command_with_report(
+                app_name=app_name,
+                command='cd /app && pytest tests/ -v --json-report --json-report-file=/tmp/test-report.json && cat /tmp/test-report.json',
+                description="Post-deployment tests"
+            )
+            
             return {
                 'success': True,
                 'app_name': app_name,
                 'app_url': app_url,
                 'environment': environment,
                 'message': 'Deployment successful',
-                'deployment_output': deploy_result['stdout']
+                'deployment_output': deploy_result['stdout'],
+                'test_results': test_result
             }
             
         except Exception as e:
