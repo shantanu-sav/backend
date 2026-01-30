@@ -1353,20 +1353,26 @@ class StreamingService:
                                     }
                                     yield f"data: {json.dumps(health_check_event)}\n\n"
                                     
-                                    # Run tests after successful deployment
-                                    logger.info(f"🧪 Running tests on deployed backend...")
-                                    
-                                    # Send running tests event
-                                    running_tests_event = {
-                                        "event": "deployment_progress",
-                                        "data": {
-                                            "step": "running_tests",
-                                            "message": "Verifying application functionality...",
-                                            "status": "processing",
-                                            "project_uid": project_uid
+                                    # Check if tests folder exists before running tests
+                                    tests_folder_path = backend_folder_path / "tests"
+                                    if not tests_folder_path.exists() or not tests_folder_path.is_dir():
+                                        logger.info(f"ℹ️ No tests folder found at {tests_folder_path} - skipping test execution")
+                                    else:
+                                        # Run tests after successful deployment
+                                        logger.info(f"🧪 Running tests on deployed backend...")
+                                        
+                                        # Send running tests event
+                                        running_tests_event = {
+                                            "event": "deployment_progress",
+                                            "data": {
+                                                "step": "running_tests",
+                                                "message": "Verifying application functionality...",
+                                                "status": "processing",
+                                                "project_uid": project_uid
+                                            }
                                         }
-                                    }
-                                    yield f"data: {json.dumps(running_tests_event)}\n\n"
+                                        yield f"data: {json.dumps(running_tests_event)}\n\n"
+                                    
                                     test_result = fly_result.get('test_results')
                                     
                                     if test_result:
@@ -1415,7 +1421,7 @@ class StreamingService:
                                                 "event": "deployment_failed",
                                                 "data": {
                                                     "error_logs": error_logs,
-                                                    "is_done": True,  # Signal frontend to clear stream lock
+                                                    "is_done": False, 
                                                     "project_uid": project_uid
                                                 }
                                             }
