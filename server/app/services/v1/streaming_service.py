@@ -1171,6 +1171,18 @@ class StreamingService:
                 # Show preview event before deployment starts
                 yield f"data: {json.dumps(parser.get_preview_event(project_uid, files_saved))}\n\n"
 
+                # Send deployment started event
+                deployment_started_event = {
+                    "event": "deployment_progress",
+                    "data": {
+                        "step": "deployment_started",
+                        "message": "Preparing your application for deployment...",
+                        "status": "processing",
+                        "project_uid": project_uid
+                    }
+                }
+                yield f"data: {json.dumps(deployment_started_event)}\n\n"
+
                 # 🆕 STEP 1: ALLOCATE SUPABASE & DEPLOY BACKEND FIRST (if backend folder exists)
                 backend_app_url = None  # Initialize backend URL
                 
@@ -1181,6 +1193,19 @@ class StreamingService:
                 # Only deploy backend if backend folder exists in project
                 if backend_exists:
                     logger.info(f"✅ Backend folder detected at: {backend_folder_path}")
+                    
+                    # Send backend deployment started event
+                    backend_deployment_event = {
+                        "event": "deployment_progress",
+                        "data": {
+                            "step": "backend_deployment_started",
+                            "message": "Setting up backend server components for you...",
+                            "status": "processing",
+                            "project_uid": project_uid
+                        }
+                    }
+                    yield f"data: {json.dumps(backend_deployment_event)}\n\n"
+                    
                     try:
                         logger.info(f"🗄️ Starting backend deployment workflow for {project_uid}...")
                         
@@ -1295,6 +1320,117 @@ class StreamingService:
                                     logger.info(f"✅ Backend deployed successfully to Fly.io")
                                     logger.info(f"   Fly App URL: {backend_app_url}")
                                     
+                                    # Perform health check
+                                    health_check_status = "warning"
+                                    health_check_message = "Server deployed but health verification incomplete"
+                                    
+                                    try:
+                                        import httpx
+                                        async with httpx.AsyncClient(timeout=30.0) as client:
+                                            response = await client.get(f"{backend_app_url}/health")
+                                            if response.status_code == 200:
+                                                logger.info(f"✅ Health check passed - Backend responding with 200")
+                                                health_check_status = "success"
+                                                health_check_message = "Health check passed - Server is ready"
+                                            else:
+                                                logger.warning(f"⚠️ Health check returned {response.status_code}")
+                                                health_check_status = "warning"
+                                                health_check_message = "Health check failed - Server may not be ready"
+                                    except Exception as e:
+                                        logger.warning(f"⚠️ Health check failed: {e}")
+                                        health_check_status = "warning"
+                                        health_check_message = "Health check failed - Unable to verify server status"
+                                    
+                                    # Send health check event
+                                    health_check_event = {
+                                        "event": "deployment_progress",
+                                        "data": {
+                                            "step": "backend_health_check",
+                                            "message": health_check_message,
+                                            "status": health_check_status,
+                                            "project_uid": project_uid
+                                        }
+                                    }
+                                    yield f"data: {json.dumps(health_check_event)}\n\n"
+                                    
+                                    # Run tests after successful deployment
+                                    logger.info(f"🧪 Running tests on deployed backend...")
+                                    
+                                    # Send running tests event
+                                    running_tests_event = {
+                                        "event": "deployment_progress",
+                                        "data": {
+                                            "step": "running_tests",
+                                            "message": "Verifying application functionality...",
+                                            "status": "processing",
+                                            "project_uid": project_uid
+                                        }
+                                    }
+                                    yield f"data: {json.dumps(running_tests_event)}\n\n"
+                                    test_result = fly_result.get('test_results')
+                                    
+                                    if test_result:
+                                        if test_result.get('success'):
+                                            logger.info(f"✅ All tests passed on deployed backend")
+                                            if 'summary' in test_result:
+                                                summary = test_result['summary']
+                                                logger.info(f"   Test Summary: {summary.get('passed', 0)}/{summary.get('total', 0)} passed")
+                                                
+                                                # Send test success event to UI
+                                                test_success_event = {
+                                                    "event": "backend_tests_passed",
+                                                    "data": {
+                                                        "message": f"All tests passed ({summary.get('passed', 0)}/{summary.get('total', 0)})",
+                                                        "summary": summary,
+                                                        "project_uid": project_uid
+                                                    }
+                                                }
+                                                yield f"data: {json.dumps(test_success_event)}\n\n"
+                                        else:
+                                            logger.error(f"❌ Tests failed on deployed backend")
+                                            logger.error(f"   Test result details: {json.dumps(test_result, indent=2)}")
+                                            
+                                            # Extract clean error information using LLM via streaming_operations
+                                            cleaned_error_data = await streaming_operations.extract_test_errors_operation(
+                                                test_result=test_result,
+                                                project_uid=project_uid,
+                                                db=db,
+                                                user_id=user_id
+                                            )
+                                            
+                                            # Build error_logs from cleaned data or raw output
+                                            if cleaned_error_data:
+                                                # Use LLM-cleaned error for better readability
+                                                error_logs = f"{cleaned_error_data.get('error_summary', 'Unknown error')}\n\n"
+                                                error_logs += f"File: {cleaned_error_data.get('failing_file', 'unknown')}\n"
+                                                error_logs += f"Line: {cleaned_error_data.get('failing_line', 'unknown')}\n\n"
+                                                error_logs += f"Error: {cleaned_error_data.get('error_message', 'No message')}\n\n"
+                                                error_logs += f"Root Cause:\n{cleaned_error_data.get('root_cause', 'Unknown cause')}"
+                                            else:
+                                                # Fallback to raw stdout if LLM extraction failed
+                                                error_logs = test_result.get('stdout', '') or test_result.get('stderr', '') or 'Backend tests failed'
+                                            
+                                            # Send simplified failure event matching frontend format
+                                            test_failure_event = {
+                                                "event": "deployment_failed",
+                                                "data": {
+                                                    "error_logs": error_logs,
+                                                    "is_done": True,  # Signal frontend to clear stream lock
+                                                    "project_uid": project_uid
+                                                }
+                                            }
+                                            
+                                            logger.info(f"📡 Sending backend_tests_failed event to UI")
+                                            logger.error(f"   Error logs: {error_logs[:200]}...")
+                                            if cleaned_error_data:
+                                                logger.error(f"   Cleaned error: {cleaned_error_data.get('error_summary', 'N/A')}")
+                                            
+                                            yield f"data: {json.dumps(test_failure_event)}\n\n"
+                                            
+                                            logger.info(f"✅ Test failure event sent to UI")
+                                    else:
+                                        logger.warning(f"⚠️ No test results available from deployment")
+                                    
                                     # Update deployment record with backend preview URL
                                     deployment_record.backend_preview_url = backend_app_url
                                     
@@ -1371,6 +1507,18 @@ class StreamingService:
                 
                 # 🆕 STEP 2: DEPLOY FRONTEND TO VERCEL (with backend URL if available)
                 logger.info(f"🚀 Deploying frontend to Vercel for {project_uid}")
+                
+                # Send frontend deployment started event
+                frontend_deployment_event = {
+                    "event": "deployment_progress",
+                    "data": {
+                        "step": "frontend_deployment_started",
+                        "message": "Final touches on the frontend - your application is almost ready...",
+                        "status": "processing",
+                        "project_uid": project_uid
+                    }
+                }
+                yield f"data: {json.dumps(frontend_deployment_event)}\n\n"
                 
                 # Prepare environment variables for frontend
                 frontend_env_vars = {}
