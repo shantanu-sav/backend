@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import AsyncGenerator, List
 import time
 import copy
-
+import httpx
 from app.core.constants import GITHUB_REPO_PREFIX
 from app.core.redis_client import redis_client
 from app.core.redis_handlers import StreamHandler, HeartbeatHandler
@@ -44,7 +44,7 @@ from app.schemas.v1.third_party import ThirdPartyDetectionResult
 from .generic_message_detector import generic_message_detector
 from .supabase_db_service import SupabaseDBService
 from .supabase_project_pool_service import SupabaseProjectPoolService
-
+from app.services.v1.github_service import github_service
 #import models
 from app.models.project import Project
 from app.models.files_upload import FileUpload
@@ -1186,22 +1186,48 @@ class StreamingService:
                 # 🆕 STEP 1: ALLOCATE SUPABASE & DEPLOY BACKEND FIRST (if backend folder exists)
                 backend_app_url = None  # Initialize backend URL
                 
-                # Check if backend folder exists in the project path
-                # CRITICAL: project_path can be None in cases like:
-                # 1. File save failed (exception at line 924)
-                # 2. Chat mode (no files generated)
-                # 3. Generic responses (early return)
-                # 4. No project_uid provided
+                # Use Git-based folder detection (consistent & reliable approach)
+                # Benefits:
+                # 1. Works even if project_path is None
+                # 2. Checks actual committed files in Git repository
+                # 3. Consistent with deployment which pulls from Git
+                # 4. Avoids filesystem path issues and race conditions
                 backend_exists = False
-                if project_path:
-                    backend_folder_path = Path(project_path) / "backend"
-                    backend_exists = backend_folder_path.exists() and backend_folder_path.is_dir()
-                else:
-                    logger.info(f"⚠️ Skipping backend check - project_path is None for {project_uid}")
+                tests_folder_exists = False
                 
-                # Only deploy backend if backend folder exists in project
+                try:
+
+                    
+                    logger.info(f"🔍 Checking for backend/tests folders via Git for {project_uid}")
+                    
+                    # Fetch repository tree from Git (development branch)
+                    tree_result = github_service.get_repository_tree(project_uid, branch="development")
+                    
+                    if tree_result.get("success") and tree_result.get("files"):
+                        files = tree_result.get("files", {})
+                        
+                        # Check if any file starts with 'backend/'
+                        backend_files = [f for f in files.keys() if f.startswith('backend/')]
+                        backend_exists = len(backend_files) > 0
+                        
+                        # Check if any file starts with 'backend/tests/'
+                        test_files = [f for f in files.keys() if f.startswith('backend/tests/')]
+                        tests_folder_exists = len(test_files) > 0
+                        
+                        if backend_exists:
+                            logger.info(f"✅ Backend folder detected in Git ({len(backend_files)} files found)")
+                        if tests_folder_exists:
+                            logger.info(f"✅ Tests folder detected in Git ({len(test_files)} test files found)")
+                    else:
+                        logger.warning(f"⚠️ Failed to fetch Git tree for {project_uid}: {tree_result.get('error')}")
+                        
+                except Exception as git_check_err:
+                    logger.error(f"❌ Git-based folder check failed for {project_uid}: {git_check_err}")
+                    # Fallback: backend_exists and tests_folder_exists remain False
+                
+                # Only deploy backend if backend folder exists in Git repository
                 if backend_exists:
-                    logger.info(f"✅ Backend folder detected at: {backend_folder_path}")
+                    logger.info(f"✅ Backend folder verified in Git - proceeding with deployment")
                     
                     # Send backend deployment started event
                     backend_deployment_event = {
@@ -1264,7 +1290,6 @@ class StreamingService:
                         
                         # Add database connection strings to GitHub repository secrets
                         try:
-                            from app.services.v1.github_service import github_service
                             
                             logger.info(f"🔐 Adding database connection strings to GitHub repository secrets...")
                             
@@ -1334,7 +1359,7 @@ class StreamingService:
                                     health_check_message = "Server deployed but health verification incomplete"
                                     
                                     try:
-                                        import httpx
+
                                         async with httpx.AsyncClient(timeout=30.0) as client:
                                             response = await client.get(f"{backend_app_url}/health")
                                             if response.status_code == 200:
@@ -1362,13 +1387,12 @@ class StreamingService:
                                     }
                                     yield f"data: {json.dumps(health_check_event)}\n\n"
                                     
-                                    # Check if tests folder exists before running tests
-                                    tests_folder_path = backend_folder_path / "tests"
-                                    if not tests_folder_path.exists() or not tests_folder_path.is_dir():
-                                        logger.info(f"ℹ️ No tests folder found at {tests_folder_path} - skipping test execution")
+                                    # Check if tests folder exists in Git (already fetched above)
+                                    if not tests_folder_exists:
+                                        logger.info(f"ℹ️ No tests folder found in Git repository - skipping test execution")
                                     else:
                                         # Run tests after successful deployment
-                                        logger.info(f"🧪 Running tests on deployed backend...")
+                                        logger.info(f"🧪 Running tests on deployed backend (tests folder verified in Git)...")
                                         
                                         # Send running tests event
                                         running_tests_event = {
@@ -1427,7 +1451,7 @@ class StreamingService:
                                                 
                                                 # Send simplified failure event matching frontend format
                                                 test_failure_event = {
-                                                    "event": "deployment_failed",
+                                                    "event": "tests_failed",
                                                     "data": {
                                                         "error_logs": error_logs,
                                                         "is_done": False, 
