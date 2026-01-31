@@ -5,6 +5,8 @@ Separates retryable operations from main streaming logic for better maintainabil
 
 import logging
 import json
+import asyncio
+import subprocess
 from pathlib import Path
 from typing import Dict, List, Tuple, Optional, AsyncGenerator
 from datetime import datetime
@@ -602,6 +604,46 @@ class StreamingOperations:
                 "exists": False,
                 "message": f"Validation error: {str(e)}"
             }
+    
+    @staticmethod
+    async def get_fly_deployment_logs(
+        fly_app_name: str,
+        project_uid: str
+    ) -> Dict[str, str]:
+        """
+        Fetch Fly.io logs in format compatible with extract_test_errors_operation.
+        
+        Args:
+            fly_app_name: Fly.io app name
+            project_uid: Project UID
+            
+        Returns:
+            Dict with 'stdout' and 'stderr' keys
+        """
+        try:
+            logger.info(f"🔍 Fetching Fly.io logs for {fly_app_name}")
+            
+            cmd = ["fly", "logs", "--app", fly_app_name, "--no-tail"]
+            env = {**subprocess.os.environ, "FLY_API_TOKEN": settings.fly_api_token}
+            
+            process = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env
+            )
+            
+            stdout, stderr = await process.communicate()
+            stdout_text = stdout.decode('utf-8', errors='ignore')
+            stderr_text = stderr.decode('utf-8', errors='ignore')
+            
+            # Get last 100 lines
+            lines = stdout_text.strip().split('\n')
+            recent = '\n'.join(lines[-100:]) if len(lines) > 100 else stdout_text
+            
+            logger.info(f"✅ Retrieved Fly logs ({len(recent)} chars)")
+            return {"stdout": recent, "stderr": stderr_text}
+                
+        except Exception as e:
+            logger.error(f"❌ Failed to fetch Fly logs: {e}", exc_info=True)
+            return {"stdout": "", "stderr": f"Error: {str(e)}"}
     
     @staticmethod
     async def extract_test_errors_operation(
