@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import AsyncGenerator, List
 import time
 import copy
-
+import httpx
 from app.core.constants import GITHUB_REPO_PREFIX
 from app.core.redis_client import redis_client
 from app.core.redis_handlers import StreamHandler, HeartbeatHandler
@@ -44,7 +44,7 @@ from app.schemas.v1.third_party import ThirdPartyDetectionResult
 from .generic_message_detector import generic_message_detector
 from .supabase_db_service import SupabaseDBService
 from .supabase_project_pool_service import SupabaseProjectPoolService
-
+from app.services.v1.github_service import github_service
 #import models
 from app.models.project import Project
 from app.models.files_upload import FileUpload
@@ -1171,16 +1171,79 @@ class StreamingService:
                 # Show preview event before deployment starts
                 yield f"data: {json.dumps(parser.get_preview_event(project_uid, files_saved))}\n\n"
 
+                # Send deployment started event
+                deployment_started_event = {
+                    "event": "deployment_progress",
+                    "data": {
+                        "step": "deployment_started",
+                        "message": "Preparing your application for deployment...",
+                        "status": "processing",
+                        "project_uid": project_uid
+                    }
+                }
+                yield f"data: {json.dumps(deployment_started_event)}\n\n"
+
                 # 🆕 STEP 1: ALLOCATE SUPABASE & DEPLOY BACKEND FIRST (if backend folder exists)
                 backend_app_url = None  # Initialize backend URL
                 
-                # Check if backend folder exists in the project path
-                backend_folder_path = Path(project_path) / "backend"
-                backend_exists = backend_folder_path.exists() and backend_folder_path.is_dir()
+                # Use Git-based folder detection (consistent & reliable approach)
+                # Benefits:
+                # 1. Works even if project_path is None
+                # 2. Checks actual committed files in Git repository
+                # 3. Consistent with deployment which pulls from Git
+                # 4. Avoids filesystem path issues and race conditions
+                backend_exists = False
+                tests_folder_exists = False
                 
-                # Only deploy backend if backend folder exists in project
+                try:
+
+                    
+                    logger.info(f"🔍 Checking for backend/tests folders via Git for {project_uid}")
+                    
+                    # Fetch repository tree from Git (development branch)
+                    tree_result = github_service.get_repository_tree(project_uid, branch="development")
+                    
+                    if tree_result.get("success") and tree_result.get("files"):
+                        files = tree_result.get("files", {})
+                        
+                        # Check if any file starts with 'backend/'
+                        backend_files = [f for f in files.keys() if f.startswith('backend/')]
+                        backend_exists = len(backend_files) > 0
+                        
+                        # Check if any file starts with 'backend/tests/'
+                        test_files = [f for f in files.keys() if f.startswith('backend/tests/')]
+                        tests_folder_exists = len(test_files) > 0
+                        
+                        if backend_exists:
+                            logger.info(f"✅ Backend folder detected in Git ({len(backend_files)} files found)")
+                        if tests_folder_exists:
+                            logger.info(f"✅ Tests folder detected in Git ({len(test_files)} test files found)")
+                    else:
+                        logger.warning(f"⚠️ Failed to fetch Git tree for {project_uid}: {tree_result.get('error')}")
+                        
+                except Exception as git_check_err:
+                    logger.error(f"❌ Git-based folder check failed for {project_uid}: {git_check_err}")
+                    # Fallback: backend_exists and tests_folder_exists remain False
+                
+                # Initialize frontend task to None (will be set if backend deploys)
+                frontend_task = None
+                
+                # Only deploy backend if backend folder exists in Git repository
                 if backend_exists:
-                    logger.info(f"✅ Backend folder detected at: {backend_folder_path}")
+                    logger.info(f"✅ Backend folder verified in Git - proceeding with deployment")
+                    
+                    # Send backend deployment started event
+                    backend_deployment_event = {
+                        "event": "deployment_progress",
+                        "data": {
+                            "step": "backend_deployment_started",
+                            "message": "Setting up backend server components for you...",
+                            "status": "processing",
+                            "project_uid": project_uid
+                        }
+                    }
+                    yield f"data: {json.dumps(backend_deployment_event)}\n\n"
+                    
                     try:
                         logger.info(f"🗄️ Starting backend deployment workflow for {project_uid}...")
                         
@@ -1230,7 +1293,6 @@ class StreamingService:
                         
                         # Add database connection strings to GitHub repository secrets
                         try:
-                            from app.services.v1.github_service import github_service
                             
                             logger.info(f"🔐 Adding database connection strings to GitHub repository secrets...")
                             
@@ -1295,45 +1357,290 @@ class StreamingService:
                                     logger.info(f"✅ Backend deployed successfully to Fly.io")
                                     logger.info(f"   Fly App URL: {backend_app_url}")
                                     
+                                    # Perform health check
+                                    health_check_status = "warning"
+                                    health_check_message = "Server deployed but health verification incomplete"
+                                    
+                                    try:
+
+                                        async with httpx.AsyncClient(timeout=30.0) as client:
+                                            response = await client.get(f"{backend_app_url}/health")
+                                            if response.status_code == 200:
+                                                logger.info(f"✅ Health check passed - Backend responding with 200")
+                                                health_check_status = "success"
+                                                health_check_message = "Health check passed - Server is ready"
+                                            else:
+                                                logger.warning(f"⚠️ Health check returned {response.status_code}")
+                                                health_check_status = "warning"
+                                                health_check_message = "Health check failed - Server may not be ready"
+                                    except Exception as e:
+                                        logger.warning(f"⚠️ Health check failed: {e}")
+                                        health_check_status = "warning"
+                                        health_check_message = "Health check failed - Unable to verify server status"
+                                    
+                                    # Send health check event
+                                    health_check_event = {
+                                        "event": "deployment_progress",
+                                        "data": {
+                                            "step": "backend_health_check",
+                                            "message": health_check_message,
+                                            "status": health_check_status,
+                                            "project_uid": project_uid
+                                        }
+                                    }
+                                    yield f"data: {json.dumps(health_check_event)}\n\n"
+                                    
+                                    # Start frontend deployment in parallel (non-blocking)
+                                    logger.info(f"🚀 Starting frontend deployment in parallel with backend warmup...")
+                                    
+                                    # Send frontend deployment started event
+                                    frontend_deployment_event = {
+                                        "event": "deployment_progress",
+                                        "data": {
+                                            "step": "frontend_deployment_started",
+                                            "message": "Building and deploying frontend in parallel...",
+                                            "status": "processing",
+                                            "project_uid": project_uid
+                                        }
+                                    }
+                                    yield f"data: {json.dumps(frontend_deployment_event)}\n\n"
+                                    
+                                    async def deploy_frontend_parallel():
+                                        """Deploy frontend while backend warms up"""
+                                        try:
+                                            # Prepare environment variables for frontend
+                                            frontend_env_vars = {}
+                                            if backend_app_url:
+                                                frontend_env_vars['VITE_API_URL'] = backend_app_url
+                                                logger.info(f"🔗 Setting VITE_API_URL={backend_app_url} for frontend")
+                                            
+                                            vercel_result = await streaming_operations.vercel_deployment_operation(
+                                                project_uid=project_uid,
+                                                project_path=project_path,
+                                                env_vars=frontend_env_vars if frontend_env_vars else None
+                                            )
+                                            return vercel_result
+                                        except Exception as deploy_err:
+                                            logger.error(f"❌ Frontend deployment failed: {deploy_err}", exc_info=True)
+                                            return None
+                                    
+                                    # Create frontend deployment task (runs in background)
+                                    frontend_task = asyncio.create_task(deploy_frontend_parallel())
+                                    
+                                    # VM warmup period - give container time to fully start
+                                    logger.info(f"⏳ Waiting 15 seconds for VM warmup before running tests...")
+                                    warmup_event = {
+                                        "event": "deployment_progress",
+                                        "data": {
+                                            "step": "vm_warmup",
+                                            "message": "Waiting for VM to fully start (15 seconds) - meanwhile deploying frontend...",
+                                            "status": "processing",
+                                            "project_uid": project_uid
+                                        }
+                                    }
+                                    yield f"data: {json.dumps(warmup_event)}\n\n"
+                                    await asyncio.sleep(15) # Wait 15 seconds for warmup (non-blocking)
+                                    
+                                    # Check if tests folder exists in Git (already fetched above)
+                                    if not tests_folder_exists:
+                                        logger.info(f"ℹ️ No tests folder found in Git repository - skipping test execution")
+                                    else:
+                                        # Run tests after successful deployment
+                                        logger.info(f"🧪 Running tests on deployed backend (tests folder verified in Git)...")
+                                        
+                                        # Send running tests event
+                                        running_tests_event = {
+                                            "event": "deployment_progress",
+                                            "data": {
+                                                "step": "running_tests",
+                                                "message": "Verifying application functionality...",
+                                                "status": "processing",
+                                                "project_uid": project_uid
+                                            }
+                                        }
+                                        yield f"data: {json.dumps(running_tests_event)}\n\n"
+                                        
+                                        test_result = fly_result.get('test_results')
+                                        
+                                        if test_result:
+                                            if test_result.get('success'):
+                                                logger.info(f"✅ All tests passed on deployed backend")
+                                                if 'summary' in test_result:
+                                                    summary = test_result['summary']
+                                                    logger.info(f"   Test Summary: {summary.get('passed', 0)}/{summary.get('total', 0)} passed")
+                                                    
+                                                    # Send test success event to UI
+                                                    test_success_event = {
+                                                        "event": "backend_tests_passed",
+                                                        "data": {
+                                                            "message": f"All tests passed ({summary.get('passed', 0)}/{summary.get('total', 0)})",
+                                                            "summary": summary,
+                                                            "project_uid": project_uid
+                                                        }
+                                                    }
+                                                    yield f"data: {json.dumps(test_success_event)}\n\n"
+                                            else:
+                                                logger.error(f"❌ Tests failed on deployed backend")
+                                                logger.error(f"   Test result details: {json.dumps(test_result, indent=2)}")
+                                                
+                                                # Extract clean error information using LLM via streaming_operations
+                                                cleaned_error_data = await streaming_operations.extract_test_errors_operation(
+                                                    test_result=test_result,
+                                                    project_uid=project_uid,
+                                                    db=db,
+                                                    user_id=user_id
+                                                )
+                                                
+                                                # Build error_logs from cleaned data or raw output
+                                                if cleaned_error_data:
+                                                    # Use LLM-cleaned error for better readability
+                                                    error_logs = f"{cleaned_error_data.get('error_summary', 'Unknown error')}\n\n"
+                                                    error_logs += f"File: {cleaned_error_data.get('failing_file', 'unknown')}\n"
+                                                    error_logs += f"Line: {cleaned_error_data.get('failing_line', 'unknown')}\n\n"
+                                                    error_logs += f"Error: {cleaned_error_data.get('error_message', 'No message')}\n\n"
+                                                    error_logs += f"Root Cause:\n{cleaned_error_data.get('root_cause', 'Unknown cause')}"
+                                                else:
+                                                    # Fallback to raw stdout if LLM extraction failed
+                                                    error_logs = test_result.get('stdout', '') or test_result.get('stderr', '') or 'Backend tests failed'
+                                                
+                                                # Send simplified failure event matching frontend format
+                                                test_failure_event = {
+                                                    "event": "tests_failed",
+                                                    "data": {
+                                                        "error_logs": error_logs,
+                                                        "is_done": False, 
+                                                        "project_uid": project_uid
+                                                    }
+                                                }
+                                                
+                                                logger.info(f"📡 Sending backend_tests_failed event to UI")
+                                                logger.error(f"   Error logs: {error_logs[:200]}...")
+                                                if cleaned_error_data:
+                                                    logger.error(f"   Cleaned error: {cleaned_error_data.get('error_summary', 'N/A')}")
+                                                
+                                                yield f"data: {json.dumps(test_failure_event)}\n\n"
+                                                
+                                                logger.info(f"✅ Test failure event sent to UI")
+                                        else:
+                                            logger.warning(f"⚠️ No test results available from deployment")
+                                    
                                     # Update deployment record with backend preview URL
                                     deployment_record.backend_preview_url = backend_app_url
                                     
-                                    # Update project table with backend preview URL
-                                    project.backend_preview_url = backend_app_url
-                                    
-                                    db.commit()
-                                    logger.info(f"✅ Updated deployment and project with backend preview URL")
+                                    # Fetch project from database to ensure it's tracked by session
+                                    try:
+                                        project_service = ProjectService(db)
+                                        db_project = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
+                                        if db_project:
+                                            # Update project table with backend preview URL
+                                            db_project.backend_preview_url = backend_app_url
+                                            db.commit()
+                                            logger.info(f"✅ Updated deployment and project with backend preview URL: {backend_app_url}")
+                                        else:
+                                            logger.error(f"❌ Project {project_uid} not found for user {user_id}")
+                                            # Still commit deployment record update
+                                            db.commit()
+                                    except Exception as project_update_err:
+                                        logger.error(f"❌ Failed to update project with backend URL: {project_update_err}", exc_info=True)
+                                        try:
+                                            db.rollback()
+                                        except:
+                                            pass
                                     
                                 else:
                                     logger.error(f"❌ Fly.io deployment failed: {fly_result.get('error')}")
                                     
+                                    # Send deployment failure event to frontend
+                                    backend_failure_event = {
+                                        "event": "deployment_failed",
+                                        "data": {
+                                            "error_logs": f"Backend deployment failed: {fly_result.get('error', 'Unknown error')}",
+                                            "deployment_type": "backend",
+                                            "app_name": fly_app_name,
+                                            "is_done": False,
+                                            "error": True,
+                                            "project_uid": project_uid
+                                        }
+                                    }
+                                    yield f"data: {json.dumps(backend_failure_event)}\n\n"
+                                    
                         except Exception as fly_err:
                             logger.error(f"❌ Fly.io deployment error: {fly_err}", exc_info=True)
+                            
+                            # Send deployment failure event to frontend
+                            fly_exception_event = {
+                                "event": "deployment_failed",
+                                "data": {
+                                    "error_logs": f"Fly.io deployment exception: {str(fly_err)}",
+                                    "deployment_type": "backend",
+                                    "is_done": False,
+                                    "error": True,
+                                    "project_uid": project_uid
+                                }
+                            }
+                            yield f"data: {json.dumps(fly_exception_event)}\n\n"
                         
                     except Exception as allocation_err:
                         logger.error(f"❌ Backend deployment workflow error: {allocation_err}", exc_info=True)
+                        
+                        # Send deployment failure event to frontend
+                        allocation_failure_event = {
+                            "event": "deployment_failed",
+                            "data": {
+                                "error_logs": f"Backend deployment workflow failed: {str(allocation_err)}",
+                                "deployment_type": "backend",
+                                "is_done": False,
+                                "error": True,
+                                "project_uid": project_uid
+                            }
+                        }
+                        yield f"data: {json.dumps(allocation_failure_event)}\n\n"
                 else:
                     logger.info(f"ℹ️ Skipping backend deployment - no backend folder found for project {project_uid}")
                 
                 # 🆕 STEP 2: DEPLOY FRONTEND TO VERCEL (with backend URL if available)
-                logger.info(f"🚀 Deploying frontend to Vercel for {project_uid}")
-                
-                # Prepare environment variables for frontend
-                frontend_env_vars = {}
-                if backend_app_url:
-                    frontend_env_vars['VITE_API_URL'] = backend_app_url
-                    logger.info(f"🔗 Setting VITE_API_URL={backend_app_url} for frontend")
-                
-                try:
-                    vercel_result = await streaming_operations.vercel_deployment_operation(
-                        project_uid=project_uid,
-                        project_path=project_path,
-                        env_vars=frontend_env_vars if frontend_env_vars else None
-                    )
-                    logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
-                except Exception as deploy_err:
-                    logger.error(f"❌ Frontend deployment failed for {project_uid}: {deploy_err}", exc_info=True)
-                    vercel_result = None
+                # If backend was deployed, frontend_task is already running in parallel
+                # Otherwise, deploy frontend now
+                if frontend_task is not None:
+                    logger.info(f"⏳ Waiting for parallel frontend deployment to complete...")
+                    try:
+                        vercel_result = await frontend_task
+                        logger.info(f"✅ Parallel frontend deployment completed for {project_uid}: {vercel_result}")
+                    except Exception as task_err:
+                        logger.error(f"❌ Parallel frontend deployment task failed: {task_err}", exc_info=True)
+                        vercel_result = None
+                else:
+                    # No backend deployment, so frontend wasn't started in parallel - deploy now
+                    logger.info(f"🚀 Deploying frontend to Vercel for {project_uid} (no backend)")
+                    
+                    # Send frontend deployment started event
+                    frontend_deployment_event = {
+                        "event": "deployment_progress",
+                        "data": {
+                            "step": "frontend_deployment_started",
+                            "message": "Final touches on the frontend - your application is almost ready...",
+                            "status": "processing",
+                            "project_uid": project_uid
+                        }
+                    }
+                    yield f"data: {json.dumps(frontend_deployment_event)}\n\n"
+                    
+                    # Prepare environment variables for frontend
+                    frontend_env_vars = {}
+                    if backend_app_url:
+                        frontend_env_vars['VITE_API_URL'] = backend_app_url
+                        logger.info(f"🔗 Setting VITE_API_URL={backend_app_url} for frontend")
+                    
+                    try:
+                        vercel_result = await streaming_operations.vercel_deployment_operation(
+                            project_uid=project_uid,
+                            project_path=project_path,
+                            env_vars=frontend_env_vars if frontend_env_vars else None
+                        )
+                        logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
+                    except Exception as deploy_err:
+                        logger.error(f"❌ Frontend deployment failed for {project_uid}: {deploy_err}", exc_info=True)
+                        vercel_result = None
 
                 logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
                 if vercel_result and vercel_result['status'] == 'READY':
