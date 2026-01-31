@@ -1225,6 +1225,9 @@ class StreamingService:
                     logger.error(f"❌ Git-based folder check failed for {project_uid}: {git_check_err}")
                     # Fallback: backend_exists and tests_folder_exists remain False
                 
+                # Initialize frontend task to None (will be set if backend deploys)
+                frontend_task = None
+                
                 # Only deploy backend if backend folder exists in Git repository
                 if backend_exists:
                     logger.info(f"✅ Backend folder verified in Git - proceeding with deployment")
@@ -1387,6 +1390,57 @@ class StreamingService:
                                     }
                                     yield f"data: {json.dumps(health_check_event)}\n\n"
                                     
+                                    # Start frontend deployment in parallel (non-blocking)
+                                    logger.info(f"🚀 Starting frontend deployment in parallel with backend warmup...")
+                                    
+                                    # Send frontend deployment started event
+                                    frontend_deployment_event = {
+                                        "event": "deployment_progress",
+                                        "data": {
+                                            "step": "frontend_deployment_started",
+                                            "message": "Building and deploying frontend in parallel...",
+                                            "status": "processing",
+                                            "project_uid": project_uid
+                                        }
+                                    }
+                                    yield f"data: {json.dumps(frontend_deployment_event)}\n\n"
+                                    
+                                    async def deploy_frontend_parallel():
+                                        """Deploy frontend while backend warms up"""
+                                        try:
+                                            # Prepare environment variables for frontend
+                                            frontend_env_vars = {}
+                                            if backend_app_url:
+                                                frontend_env_vars['VITE_API_URL'] = backend_app_url
+                                                logger.info(f"🔗 Setting VITE_API_URL={backend_app_url} for frontend")
+                                            
+                                            vercel_result = await streaming_operations.vercel_deployment_operation(
+                                                project_uid=project_uid,
+                                                project_path=project_path,
+                                                env_vars=frontend_env_vars if frontend_env_vars else None
+                                            )
+                                            return vercel_result
+                                        except Exception as deploy_err:
+                                            logger.error(f"❌ Frontend deployment failed: {deploy_err}", exc_info=True)
+                                            return None
+                                    
+                                    # Create frontend deployment task (runs in background)
+                                    frontend_task = asyncio.create_task(deploy_frontend_parallel())
+                                    
+                                    # VM warmup period - give container time to fully start
+                                    logger.info(f"⏳ Waiting 15 seconds for VM warmup before running tests...")
+                                    warmup_event = {
+                                        "event": "deployment_progress",
+                                        "data": {
+                                            "step": "vm_warmup",
+                                            "message": "Waiting for VM to fully start (15 seconds) - meanwhile deploying frontend...",
+                                            "status": "processing",
+                                            "project_uid": project_uid
+                                        }
+                                    }
+                                    yield f"data: {json.dumps(warmup_event)}\n\n"
+                                    await asyncio.sleep(15) # Wait 15 seconds for warmup (non-blocking)
+                                    
                                     # Check if tests folder exists in Git (already fetched above)
                                     if not tests_folder_exists:
                                         logger.info(f"ℹ️ No tests folder found in Git repository - skipping test execution")
@@ -1491,36 +1545,48 @@ class StreamingService:
                     logger.info(f"ℹ️ Skipping backend deployment - no backend folder found for project {project_uid}")
                 
                 # 🆕 STEP 2: DEPLOY FRONTEND TO VERCEL (with backend URL if available)
-                logger.info(f"🚀 Deploying frontend to Vercel for {project_uid}")
-                
-                # Send frontend deployment started event
-                frontend_deployment_event = {
-                    "event": "deployment_progress",
-                    "data": {
-                        "step": "frontend_deployment_started",
-                        "message": "Final touches on the frontend - your application is almost ready...",
-                        "status": "processing",
-                        "project_uid": project_uid
+                # If backend was deployed, frontend_task is already running in parallel
+                # Otherwise, deploy frontend now
+                if frontend_task is not None:
+                    logger.info(f"⏳ Waiting for parallel frontend deployment to complete...")
+                    try:
+                        vercel_result = await frontend_task
+                        logger.info(f"✅ Parallel frontend deployment completed for {project_uid}: {vercel_result}")
+                    except Exception as task_err:
+                        logger.error(f"❌ Parallel frontend deployment task failed: {task_err}", exc_info=True)
+                        vercel_result = None
+                else:
+                    # No backend deployment, so frontend wasn't started in parallel - deploy now
+                    logger.info(f"🚀 Deploying frontend to Vercel for {project_uid} (no backend)")
+                    
+                    # Send frontend deployment started event
+                    frontend_deployment_event = {
+                        "event": "deployment_progress",
+                        "data": {
+                            "step": "frontend_deployment_started",
+                            "message": "Final touches on the frontend - your application is almost ready...",
+                            "status": "processing",
+                            "project_uid": project_uid
+                        }
                     }
-                }
-                yield f"data: {json.dumps(frontend_deployment_event)}\n\n"
-                
-                # Prepare environment variables for frontend
-                frontend_env_vars = {}
-                if backend_app_url:
-                    frontend_env_vars['VITE_API_URL'] = backend_app_url
-                    logger.info(f"🔗 Setting VITE_API_URL={backend_app_url} for frontend")
-                
-                try:
-                    vercel_result = await streaming_operations.vercel_deployment_operation(
-                        project_uid=project_uid,
-                        project_path=project_path,
-                        env_vars=frontend_env_vars if frontend_env_vars else None
-                    )
-                    logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
-                except Exception as deploy_err:
-                    logger.error(f"❌ Frontend deployment failed for {project_uid}: {deploy_err}", exc_info=True)
-                    vercel_result = None
+                    yield f"data: {json.dumps(frontend_deployment_event)}\n\n"
+                    
+                    # Prepare environment variables for frontend
+                    frontend_env_vars = {}
+                    if backend_app_url:
+                        frontend_env_vars['VITE_API_URL'] = backend_app_url
+                        logger.info(f"🔗 Setting VITE_API_URL={backend_app_url} for frontend")
+                    
+                    try:
+                        vercel_result = await streaming_operations.vercel_deployment_operation(
+                            project_uid=project_uid,
+                            project_path=project_path,
+                            env_vars=frontend_env_vars if frontend_env_vars else None
+                        )
+                        logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
+                    except Exception as deploy_err:
+                        logger.error(f"❌ Frontend deployment failed for {project_uid}: {deploy_err}", exc_info=True)
+                        vercel_result = None
 
                 logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
                 if vercel_result and vercel_result['status'] == 'READY':
