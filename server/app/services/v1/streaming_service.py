@@ -1274,19 +1274,27 @@ class StreamingService:
                         
                         # Update deployment record with database connection strings
                         try:
+                            # Configure session to prevent expiration during long async operations
+                            db_session = db if db else next(get_db())
+                            db_session.expire_on_commit = False  # Prevent objects from expiring after commit
+                            
+                            # Store IDs for later queries (more robust than holding objects)
+                            project_id = project.id
+                            
                             # Get or create deployment record for this project
-                            deployment_record = db.query(Deployment).filter(Deployment.project_id == project.id).first()
+                            deployment_record = db_session.query(Deployment).filter(Deployment.project_id == project_id).first()
+                            deployment_record_id = deployment_record.id if deployment_record else None
                             
                             if deployment_record:
                                 deployment_record.db_conn_dev_string = allocated_project.connection_config.get('development')
                                 deployment_record.db_conn_prod_string = allocated_project.connection_config.get('main')
-                                db.commit()
+                                db_session.commit()
                                 logger.info(f"✅ Updated deployment record with database connection strings")
                             else:
                                 logger.warning(f"⚠️ No deployment record found for project {project_uid}")
                         except Exception as update_err:
                             logger.error(f"❌ Failed to update deployment with connection strings: {update_err}")
-                            db.rollback()
+                            db_session.rollback()
                         
                         # Add database connection strings to GitHub repository secrets
                         try:
@@ -1318,7 +1326,16 @@ class StreamingService:
                         try:
                             logger.info(f"🚀 Starting Fly.io backend deployment for project {project_uid}")
                             
+                            # Re-query deployment record by ID (most robust after async operations)
+                            deployment_record = None
+                            if deployment_record_id:
+                                deployment_record = db_session.query(Deployment).filter(Deployment.id == deployment_record_id).first()
+                            
                             # Get GitHub URL from deployment record
+                            if not deployment_record:
+                                logger.error(f"❌ No deployment record found for project {project_uid}")
+                                raise ValueError(f"Deployment record not found for project {project_uid}")
+                            
                             github_repo_url = deployment_record.github_repo_url
                             if not github_repo_url:
                                 logger.error(f"❌ No GitHub repo URL found for deployment {deployment_record.id}")
@@ -1433,25 +1450,37 @@ class StreamingService:
                                         # Note: Tests will run after frontend deployment completes
                                     
                                     # Update deployment record with backend preview URL (only if health check passed)
-                                    deployment_record.backend_preview_url = backend_app_url
-                                    
-                                    # Fetch project from database to ensure it's tracked by session
                                     try:
-                                        project_service = ProjectService(db)
-                                        db_project = project_service.get_project_by_uuid_and_user_id(project_uid, user_id)
-                                        if db_project:
-                                            # Update project table with backend preview URL
-                                            db_project.backend_preview_url = backend_app_url
-                                            db.commit()
-                                            logger.info(f"✅ Updated deployment and project with backend preview URL: {backend_app_url}")
+                                        # Re-query objects by ID after long async operation (most robust approach)
+                                        if deployment_record_id:
+                                            fresh_deployment = db_session.query(Deployment).filter(Deployment.id == deployment_record_id).first()
+                                            if fresh_deployment:
+                                                fresh_deployment.backend_preview_url = backend_app_url
+                                                logger.info(f"✅ Updated deployment record with backend preview URL")
+                                            else:
+                                                logger.warning(f"⚠️ Deployment record not found after re-query")
                                         else:
-                                            logger.error(f"❌ Project {project_uid} not found for user {user_id}")
-                                            # Still commit deployment record update
-                                            db.commit()
+                                            logger.warning(f"⚠️ No deployment record ID available")
+                                        
+                                        # Re-query project by ID to ensure fresh instance
+                                        if project_id:
+                                            fresh_project = db_session.query(Project).filter(Project.id == project_id).first()
+                                            if fresh_project:
+                                                fresh_project.backend_preview_url = backend_app_url
+                                                logger.info(f"✅ Updated project with backend preview URL: {backend_app_url}")
+                                            else:
+                                                logger.warning(f"⚠️ Project not found after re-query for {project_uid}")
+                                        else:
+                                            logger.warning(f"⚠️ Project ID not available")
+                                        
+                                        # Commit all updates together
+                                        db_session.commit()
+                                        logger.info(f"✅ Backend URL updates committed successfully")
+                                        
                                     except Exception as project_update_err:
-                                        logger.error(f"❌ Failed to update project with backend URL: {project_update_err}", exc_info=True)
+                                        logger.error(f"❌ Failed to update project/deployment with backend URL: {project_update_err}", exc_info=True)
                                         try:
-                                            db.rollback()
+                                            db_session.rollback()
                                         except:
                                             pass
                                     
@@ -1685,17 +1714,28 @@ class StreamingService:
             # Update the project table with preview URL if deployment successful
             if project_uid and project_path and app_url:
                 try:
-                    logger.info(f"Updating project {project_uid} with preview URL with {user_id}")
+                    logger.info(f"Updating project {project_uid} with preview URL")
+                                        
+                    # Configure session to prevent expiration issues
+                    db.expire_on_commit = False
                     
-                    project_service = ProjectService(db)
-                    project = project_service.get_project_by_uuid_and_user_id(project_uid,user_id)
-                    if project is None:
-                        raise ValueError(f"Project with UID {project_uid} not found for user {user_id}")
+                    # Get project ID (should be available from earlier in the flow)
+                    if not project:
+                        logger.error(f"❌ Project object not available for {project_uid}")
+                        raise ValueError(f"Project object not available for {project_uid}")
+                    
+                    proj_id = project.id
+                    
+                    # Re-query project by ID to get fresh instance after long async operations
+                    fresh_project = db.query(Project).filter(Project.id == proj_id).first()
+                    if not fresh_project:
+                        logger.error(f"❌ Project not found when re-querying by ID {proj_id}")
+                        raise ValueError(f"Project not found for ID {proj_id}")
                     
                     # Update preview URL and deployment status
-                    deployment = db.query(Deployment).filter(Deployment.project_id == project.id).first()
+                    deployment = db.query(Deployment).filter(Deployment.project_id == proj_id).first()
                     if vercel_result and vercel_result['status'] == 'READY':
-                        project.preview_url = app_url
+                        fresh_project.preview_url = app_url
                         if deployment:
                             deployment.status = DeploymentStatus.DEPLOYED
                             deployment.deployed_url = app_url
@@ -1704,8 +1744,8 @@ class StreamingService:
                         if deployment:
                             deployment.status = DeploymentStatus.FAILED
                             
-                    logger.info(f"✅ Updated project {project_uid} with preview URL: {app_url}")
                     db.commit()
+                    logger.info(f"✅ Project update committed successfully")
 
                 except Exception as e:
                     logger.error(f"Failed to update project for preview URL update: {e}", exc_info=True)
