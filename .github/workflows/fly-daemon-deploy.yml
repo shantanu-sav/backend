@@ -132,9 +132,7 @@ jobs:
             SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME }}" \
             SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD }}" \
             SUPABASE_API_KEY="${{ secrets.SUPABASE_API_KEY }}" \
-            SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID }}" \
-            SUPABASE_DEFAULT_USER_EMAIL="${{ secrets.SUPABASE_DEFAULT_USER_EMAIL }}" \
-            SUPABASE_DEFAULT_USER_PASSWORD="${{ secrets.SUPABASE_DEFAULT_USER_PASSWORD }}"
+            SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID }}"
         elif [ "$ENV_PREFIX" == "STAGING" ]; then
           flyctl secrets set --app "$APP_NAME" \
             SECRET_KEY="${{ secrets.STAGING_SECRET_KEY || secrets.SECRET_KEY }}" \
@@ -147,7 +145,7 @@ jobs:
             DATABASE_URL="$DATABASE_URL" \
             HASHICORP_ROLE_ID="${{ secrets.DEV_HASHICORP_ROLE_ID }}" \
             HASHICORP_SECRET_ID="${{ secrets.DEV_HASHICORP_SECRET_ID }}" \
-            ENVIRONMENT="DEV" \
+            ENVIRONMENT="STAGING" \
             CLOUDINARY_CLOUD_NAME="${{ secrets.DEV_CLOUDINARY_CLOUD_NAME }}" \
             CLOUDINARY_API_KEY="${{ secrets.DEV_CLOUDINARY_API_KEY }}" \
             CLOUDINARY_API_SECRET="${{ secrets.DEV_CLOUDINARY_API_SECRET }}" \
@@ -160,9 +158,7 @@ jobs:
             SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME }}" \
             SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD }}" \
             SUPABASE_API_KEY="${{ secrets.SUPABASE_API_KEY }}" \
-            SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID }}" \
-            SUPABASE_DEFAULT_USER_EMAIL="${{ secrets.SUPABASE_DEFAULT_USER_EMAIL }}" \
-            SUPABASE_DEFAULT_USER_PASSWORD="${{ secrets.SUPABASE_DEFAULT_USER_PASSWORD }}"
+            SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID }}"
         else  # DEV
           flyctl secrets set --app "$APP_NAME" \
             SECRET_KEY="${{ secrets.SECRET_KEY }}" \
@@ -188,9 +184,7 @@ jobs:
             SUPERVISOR_USERNAME="${{ secrets.SUPERVISOR_USERNAME }}" \
             SUPERVISOR_PASSWORD="${{ secrets.SUPERVISOR_PASSWORD }}" \
             SUPABASE_API_KEY="${{ secrets.SUPABASE_API_KEY }}" \
-            SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID }}" \
-            SUPABASE_DEFAULT_USER_EMAIL="${{ secrets.SUPABASE_DEFAULT_USER_EMAIL }}" \
-            SUPABASE_DEFAULT_USER_PASSWORD="${{ secrets.SUPABASE_DEFAULT_USER_PASSWORD }}"
+            SUPABASE_ORG_ID="${{ secrets.SUPABASE_ORG_ID }}"
         fi
         
         echo "✅ Daemon secrets configured"

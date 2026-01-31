@@ -227,38 +227,9 @@ async def publish_to_production(
                     logger.info(f"✅ Backend deployed to Fly.io: {backend_url}")
                     
                     # Update project with production backend URL
-                    if hasattr(project, 'backend_prod_url'):
-                        project.backend_prod_url = backend_url
-                    
-                    # Get or create production deployment record and update backend URL
-                    try:
-                        prod_deployment = db.query(Deployment).filter(
-                            Deployment.project_id == project.id,
-                            Deployment.deployment_type == DeploymentType.PRODUCTION
-                        ).first()
-                        
-                        if prod_deployment:
-                            logger.info(f"Updating existing production deployment record with backend URL")
-                            # Update existing production deployment with backend URL
-                            if hasattr(prod_deployment, 'backend_prod_url'):
-                                prod_deployment.backend_prod_url = backend_url
-                        else:
-                            logger.info(f"Creating new production deployment record with backend URL")
-                            # Create new production deployment record
-                            prod_deployment = Deployment(
-                                project_id=project.id,
-                                deployment_type=DeploymentType.PRODUCTION,
-                                status=DeploymentStatus.DEPLOYED
-                            )
-                            if hasattr(prod_deployment, 'backend_prod_url'):
-                                prod_deployment.backend_prod_url = backend_url
-                            db.add(prod_deployment)
-                        
+                    if hasattr(project, 'backend_production_url'):
+                        project.backend_production_url = backend_url
                         db.commit()
-                        logger.info(f"✅ Production deployment record updated with backend URL")
-                    except Exception as deploy_update_error:
-                        logger.error(f"❌ Failed to update deployment record: {str(deploy_update_error)}")
-                        db.rollback()
                 else:
                     logger.error(f"❌ Fly.io deployment failed: {fly_result.get('error')}")
                     # Don't fail the whole publish, continue with frontend
