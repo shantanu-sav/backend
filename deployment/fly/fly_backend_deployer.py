@@ -279,136 +279,6 @@ class FlyBackendDeployer:
             logger.error(f"❌ Failed to run alembic upgrade: {e}")
             return {'success': False, 'error': str(e)}
 
-    def execute_command_with_report(self, app_name: str, command: str, description: str = "Command") -> Dict[str, any]:
-        """
-        Execute a command on Fly.io app and return detailed report with errors.
-        
-        Args:
-            app_name: Fly.io app name
-            command: Shell command to execute (will be wrapped in sh -c)
-            description: Description of the command (for logging)
-            
-        Returns:
-            Dict with success, stdout, stderr, exit_code, and parsed errors
-        """
-        try:
-            logger.info(f"⚡ Executing {description} on {app_name}...")
-            
-            # Wrap command in sh -c to allow shell operations like cd, &&, etc.
-            result = self._run_command([
-                'flyctl', 'ssh', 'console',
-                '--app', app_name,
-                '--command', f'sh -c "{command}"'
-            ], timeout=300)
-            
-            report = {
-                'success': result['success'],
-                'exit_code': result['exit_code'],
-                'stdout': result['stdout'],
-                'stderr': result['stderr'],
-                'description': description
-            }
-            
-            # Parse errors if command failed
-            if not result['success']:
-                report['errors'] = self._parse_command_errors(result['stdout'], result['stderr'])
-                logger.error(f"❌ {description} failed with exit code {result['exit_code']}")
-            else:
-                logger.info(f"✅ {description} completed successfully")
-            
-            return report
-            
-        except Exception as e:
-            logger.error(f"❌ Failed to execute {description}: {e}")
-            return {
-                'success': False,
-                'error': str(e),
-                'description': description
-            }
-    
-    def _parse_command_errors(self, stdout: str, stderr: str) -> Dict[str, any]:
-        """Parse errors from command output including assertions and application errors."""
-        import re
-        
-        errors = {
-            'assertion_errors': [],
-            'application_errors': [],
-            'import_errors': [],
-            'collection_errors': [],
-            'traceback': None,
-            'failed_tests': [],
-            'summary': None
-        }
-        
-        output = f"{stdout}\n{stderr}"
-        
-        # Extract failed test assertions with details
-        assertion_pattern = r'FAILED (.*?) - (AssertionError|assert .*)'
-        for match in re.finditer(assertion_pattern, output):
-            errors['assertion_errors'].append({
-                'test': match.group(1).strip(),
-                'message': match.group(2).strip()
-            })
-        
-        # Extract application errors (exceptions during test execution)
-        app_error_patterns = [
-            r'(.*?Error): (.*)',
-            r'(.*?Exception): (.*)',
-            r'FAILED .* - (.*?): (.*)'
-        ]
-        
-        for pattern in app_error_patterns:
-            for match in re.finditer(pattern, output):
-                if 'AssertionError' not in match.group(0):
-                    errors['application_errors'].append({
-                        'type': match.group(1).strip(),
-                        'message': match.group(2).strip()
-                    })
-        
-        # Extract import/collection errors
-        import_pattern = r'ERROR collecting .* - (ImportError|ModuleNotFoundError): (.*)'
-        for match in re.finditer(import_pattern, output):
-            errors['import_errors'].append({
-                'type': match.group(1).strip(),
-                'message': match.group(2).strip()
-            })
-        
-        # Extract collection errors
-        collection_pattern = r'ERROR collecting (.*?)\n(.*?)(?=ERROR|FAILED|====|$)'
-        for match in re.finditer(collection_pattern, output, re.DOTALL):
-            errors['collection_errors'].append({
-                'file': match.group(1).strip(),
-                'error': match.group(2).strip()[:200]  # Limit to 200 chars
-            })
-        
-        # Extract all failed tests
-        failed_pattern = r'FAILED (.*?) - (.*?)(?=\n|$)'
-        for match in re.finditer(failed_pattern, output):
-            errors['failed_tests'].append({
-                'test': match.group(1).strip(),
-                'reason': match.group(2).strip()
-            })
-        
-        # Extract full traceback
-        traceback_match = re.search(r'Traceback \(most recent call last\):(.*?)(?=\n=+|\nFAILED|\Z)', output, re.DOTALL)
-        if traceback_match:
-            errors['traceback'] = traceback_match.group(0).strip()
-        
-        # Extract test summary
-        summary_patterns = [
-            r'=+ (.*?(?:failed|passed|error).*?) in [\d.]+s =+',
-            r'=+ (.*?(?:failed|passed|error).*?) =+',
-            r'!!!+ (.*?) !!!+'
-        ]
-        
-        for pattern in summary_patterns:
-            summary_match = re.search(pattern, output)
-            if summary_match:
-                errors['summary'] = summary_match.group(1).strip()
-                break
-        
-        return errors
-
     def clone_repository(
         self, 
         github_url: str, 
@@ -501,22 +371,28 @@ class FlyBackendDeployer:
         
         config = config_map.get(environment, config_map["production"])
         
-        # Read template from file
-        template_path = Path(__file__).parent.parent / 'templates' / 'fly.toml.template'
-        
-        if not template_path.exists():
-            raise FlyDeployError(f"Template file not found: {template_path}")
-        
-        with open(template_path, 'r') as f:
-            template_content = f.read()
-        
-        # Replace placeholders in template
-        fly_toml_content = template_content.format(
-            app_name=app_name,
-            port=port,
-            environment=environment,
-            min_machines=config['min_machines']
-        )
+        fly_toml_content = f"""# Fly.io configuration for {app_name}
+app = "{app_name}"
+primary_region = "iad"
+
+[build]
+
+[http_service]
+  internal_port = {port}
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = {config['min_machines']}
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = {config['cpus']}
+  memory_mb = {config['memory_mb']}
+
+[env]
+  PORT = "{port}"
+  ENVIRONMENT = "{environment}"
+"""
         
         fly_toml_path = os.path.join(backend_path, 'fly.toml')
         with open(fly_toml_path, 'w') as f:
@@ -556,8 +432,8 @@ COPY . .
 # Expose port
 EXPOSE 8000
 
-# Run migrations and start the application
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# Run the application
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 """
         
         with open(dockerfile_path, 'w') as f:
@@ -601,38 +477,6 @@ CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --
                 'error': create_result['stderr']
             }
 
-    def _is_retryable_error(self, deploy_result: Dict[str, any]) -> tuple[bool, str]:
-        """
-        Determine if a deployment error is retryable.
-        
-        Args:
-            deploy_result: Result dict from _run_command
-            
-        Returns:
-            Tuple of (is_retryable: bool, error_message: str)
-        """
-        stderr = deploy_result.get('stderr', '')
-        
-        # Check for VM launch failures (Fly.io infrastructure issues)
-        if 'failed to launch VM' in stderr or 'request returned non-2xx status: 500' in stderr:
-            return True, "Fly.io VM launch failure (infrastructure issue)"
-        
-        # Check for other transient errors that might be retryable
-        transient_errors = [
-            'connection refused',
-            'connection timeout',
-            'temporary failure',
-            'service unavailable'
-        ]
-        
-        stderr_lower = stderr.lower()
-        for error_pattern in transient_errors:
-            if error_pattern in stderr_lower:
-                return True, f"Transient error: {error_pattern}"
-        
-        # Non-retryable error
-        return False, deploy_result.get('stderr', 'Unknown error')
-
     def deploy_to_fly(
         self, 
         app_name: str, 
@@ -666,101 +510,68 @@ CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --
             if not app_result['success']:
                 raise FlyDeployError(f"Failed to create/verify app: {app_result.get('error')}")
             
-            # Read .env.example for environment variables BEFORE deployment
+            # Set DATABASE_URL secret BEFORE deployment if provided
+            if database_url:
+                logger.info(f"🔐 Setting DATABASE_URL secret for {app_name}")
+                secret_result = self._run_command([
+                    'flyctl', 'secrets', 'set',
+                    f'DATABASE_URL={database_url}',
+                    '--app', app_name
+                ])
+                
+                if secret_result['success']:
+                    logger.info(f"✅ DATABASE_URL secret set successfully")
+                else:
+                    logger.warning(f"⚠️ Failed to set DATABASE_URL secret: {secret_result['stderr']}")
+            
+            # Deploy with flyctl
+            logger.info(f"📦 Deploying to Fly.io (this may take a few minutes)...")
+            
+            deploy_result = self._run_command(
+                ['flyctl', 'deploy', '--remote-only', '--yes'],
+                cwd=backend_path,
+                timeout=600  # 10 minutes timeout
+            )
+            
+            if not deploy_result['success']:
+                raise FlyDeployError(
+                    f"Deployment failed: {deploy_result['stderr']}", 
+                    deploy_result['exit_code']
+                )
+            
+            logger.info(f"✅ Deployment successful!")
+            
+            # Post-deployment: Set secrets from .env.example
             logger.info(f"📋 Reading .env.example for environment variables...")
             env_vars = self.read_env_example(backend_path)
             
-            # Prepare all secrets to set before deployment
-            secrets_to_set = {}
-            
-            # Add DATABASE_URL if provided (this takes priority over .env.example)
-            if database_url:
-                secrets_to_set['DATABASE_URL'] = database_url
-                logger.info(f"🔐 Preparing DATABASE_URL secret for {app_name}")
-            
-            # Add env vars from .env.example (excluding DATABASE_URL)
             if env_vars:
-                # Skip DATABASE_URL from .env.example - use only the passed database_url parameter
-                filtered_env_vars = {k: v for k, v in env_vars.items() if k != 'DATABASE_URL'}
-                secrets_to_set.update(filtered_env_vars)
+                # Filter out DATABASE_URL if already set
+                if database_url and 'DATABASE_URL' in env_vars:
+                    del env_vars['DATABASE_URL']
+                    logger.info(f"ℹ️ Skipping DATABASE_URL (already set)")
                 
-                if 'DATABASE_URL' in env_vars:
-                    logger.info(f"ℹ️ Skipping DATABASE_URL from .env.example (using provided database_url)")
-                
-                logger.info(f"📝 Preparing {len(filtered_env_vars)} environment variables from .env.example")
-            
-            # Add third-party integration secrets if provided
-            if third_party_secrets:
-                for key, value in third_party_secrets.items():
-                    if key not in secrets_to_set:
-                        secrets_to_set[key] = value
-                logger.info(f"🔐 Preparing {len(third_party_secrets)} third-party integration secrets")
-            
-            # Set all secrets BEFORE deployment (so they're available during container startup)
-            if secrets_to_set:
-                logger.info(f"🔐 Setting {len(secrets_to_set)} secrets before deployment...")
-                secrets_result = self.set_fly_secrets(app_name, secrets_to_set)
+                secrets_result = self.set_fly_secrets(app_name, env_vars)
                 if not secrets_result['success']:
-                    logger.warning(f"⚠️ Failed to set secrets: {secrets_result.get('error')}")
+                    logger.warning(f"⚠️ Failed to set some secrets: {secrets_result.get('error')}")
+            
+            # Post-deployment: Set third-party integration secrets
+            if third_party_secrets:
+                logger.info(f"🔐 Setting {len(third_party_secrets)} third-party integration secrets...")
+                tp_secrets_result = self.set_fly_secrets(app_name, third_party_secrets)
+                if tp_secrets_result['success']:
+                    logger.info(f"✅ Third-party secrets set successfully")
                 else:
-                    logger.info(f"✅ All secrets set successfully")
+                    logger.warning(f"⚠️ Failed to set third-party secrets: {tp_secrets_result.get('error')}")
             
-            # Deploy with flyctl with retry logic for VM launch failures
-            logger.info(f"📦 Deploying to Fly.io (this may take a few minutes)...")
-            
-            max_retries = 3
-            deploy_result = None
-            last_error = None
-            
-            for attempt in range(1, max_retries + 1):
-                logger.info(f"🔄 Deployment attempt {attempt}/{max_retries}...")
-                
-                deploy_result = self._run_command(
-                    ['flyctl', 'deploy', '--app', app_name, '--remote-only', '--ha=false', '--verbose', '--yes'],
-                    cwd=backend_path,
-                    timeout=600  # 10 minutes timeout
-                )
-                
-                logger.info(f"Deployment attempt {attempt} result: success={deploy_result['success']}")
-                
-                if deploy_result['success']:
-                    logger.info(f"✅ Deployment output: {deploy_result}")
-                    logger.info(f"✅ Deployment successful on attempt {attempt}!")
-                    break
-                
-                # Check if error is retryable using helper function
-                is_retryable, error_msg = self._is_retryable_error(deploy_result)
-                last_error = error_msg
-                
-                if is_retryable:
-                    logger.warning(f"⚠️ Attempt {attempt}: {error_msg}")
-                    
-                    if attempt < max_retries:
-                        wait_time = 5  # Exponential backoff: 5s, 10s, 15s
-                        logger.info(f"⏳ Waiting {wait_time}s before retry...")
-                        time.sleep(wait_time)
-                        continue
-                else:
-                    # Non-retryable error, stop immediately
-                    logger.error(f"❌ Deployment failed with non-retryable error: {error_msg}")
-                    break
-            
-            # Check final result
-            if not deploy_result or not deploy_result['success']:
-                error_msg = last_error or deploy_result.get('stderr', 'Unknown error')
-                raise FlyDeployError(f"Deployment failed after {max_retries} attempts: {error_msg}", 
-                                    deploy_result.get('exit_code') if deploy_result else None)
+            # Post-deployment: Run alembic upgrade
+            logger.info(f"🔄 Running database migrations...")
+            alembic_result = self.run_alembic_upgrade(app_name)
+            if not alembic_result['success']:
+                logger.warning(f"⚠️ Alembic upgrade failed: {alembic_result.get('error')}")
             
             # Get app info
             app_url = f"https://{app_name}.fly.dev"
-            
-            # Automatically run tests after successful deployment
-            logger.info(f"🧪 Running tests after deployment...")
-            test_result = self.execute_command_with_report(
-                app_name=app_name,
-                command='cd /app && pytest tests/ -v --json-report --json-report-file=/tmp/test-report.json && cat /tmp/test-report.json',
-                description="Post-deployment tests"
-            )
             
             return {
                 'success': True,
@@ -768,8 +579,7 @@ CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --
                 'app_url': app_url,
                 'environment': environment,
                 'message': 'Deployment successful',
-                'deployment_output': deploy_result['stdout'],
-                'test_results': test_result
+                'deployment_output': deploy_result['stdout']
             }
             
         except Exception as e:
