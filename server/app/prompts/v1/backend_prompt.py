@@ -27,6 +27,13 @@ BACKEND_SUPPLEMENT = """
     - Password Hashing: Argon2 - MANDATORY
     - Authentication: JWT with python-jose - MANDATORY
 
+  🚨 CRITICAL: ALWAYS GENERATE TEST COVERAGE 🚨
+    - When implementing ANY backend or adding new API endpoints, ALWAYS generate test files
+    - Test generation is NOT OPTIONAL - it's a MANDATORY part of backend implementation
+    - Required test files: backend/tests/__init__.py, conftest.py, test_api.py
+    - Include tests for: success cases, validation errors, auth (401), not found (404), DB connection
+    - Tests ensure application stability and prevent regressions
+
 BACKEND (FastAPI + Docker + PostgreSQL)
   - FastAPI framework with async/await patterns
   - CRITICAL: Endpoint naming WITHOUT trailing slashes (e.g., /users NOT /users/) to avoid routing errors
@@ -557,10 +564,27 @@ FRONTEND INTEGRATION (when backend is present):
   def valid_token(client, test_user_data):
       \"\"\"Generate a valid JWT token for testing protected endpoints\"\"\"
       # Register user first
-      client.post("/auth/register", json=test_user_data)
+      register_response = client.post("/auth/register", json=test_user_data)
+      user_id = register_response.json().get("id")
+      
       # Login to get token
       login_response = client.post("/auth/login", json={{"email": test_user_data["email"], "password": test_user_data["password"]}})
-      return login_response.json()["access_token"]
+      token = login_response.json()["access_token"]
+      
+      yield token
+      
+      # Cleanup: Remove the test user after test completion
+      if user_id:
+          from app.database import SessionLocal
+          from app.models.user import User
+          db = SessionLocal()
+          try:
+              test_user = db.query(User).filter(User.id == user_id).first()
+              if test_user:
+                  db.delete(test_user)
+                  db.commit()
+          finally:
+              db.close()
   
   def test_endpoint_name_success(client, valid_token):
       \"\"\"Test endpoint with valid data and authentication\"\"\"
