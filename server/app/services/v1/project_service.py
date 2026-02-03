@@ -212,16 +212,6 @@ class ProjectService:
             )
         )
         
-        # Create subquery to check for deployed projects (avoids duplicates from multiple deployments)
-        # deployed_projects_subquery = self.db.query(Deployment.project_id).filter(
-        #     Deployment.status == DeploymentStatus.DEPLOYED
-        # ).subquery()
-        
-        # # Filter to show only projects that have at least one deployed deployment
-        # query = query.filter(Project.id.in_(
-        #     self.db.query(deployed_projects_subquery.c.project_id)
-        # ))
-        
         # Apply filters
         if filters:
             # Search filter
@@ -369,6 +359,40 @@ class ProjectService:
         
         return project
     
+    def update_dev_mode(self, project_uid: str, dev_mode: bool, user_info: dict) -> Optional[Project]:
+        """Enable or disable dev mode for a project"""
+        
+        try:
+            # Get user ID
+            user_id = UserService(self.db).get_user_from_user_info(user_info=user_info).id
+        except Exception as e:
+            logging.error(f"Failed to get user info: {e}")
+            raise HTTPException(status_code=401, detail="Authentication required")
+        
+        # Get project by UID and verify user access
+        project = self.get_project_by_uuid_and_user_id(project_uid, user_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        
+        # Update dev mode status
+        project.dev_mode = dev_mode
+        
+        try:
+            self.db.commit()
+            self.db.refresh(project)
+            
+            action = "enabled" if dev_mode else "disabled"
+            logging.info(f"Successfully {action} dev_mode for project {project_uid}")
+            return project
+            
+        except Exception as e:
+            self.db.rollback()
+            logging.error(f"Failed to update dev_mode for project {project_uid}: {e}")
+            raise HTTPException(
+                status_code=500, 
+                detail=f"Failed to update dev mode: {str(e)}"
+            )
+        
     def unpublish_project(self, project_id: int, user_id: int) -> Optional[Project]:
         """Unpublish a project"""
         project = self.get_project(project_id, user_id)

@@ -58,6 +58,8 @@ class Project(Base):
 
     # URLs and deployment
     preview_url = Column(String(500), nullable=True)
+    backend_preview_url = Column(String(500), nullable=True)  # Fly.io backend preview URL
+    backend_prod_url = Column(String(500), nullable=True)  # Fly.io backend production URL
     # production_url = Column(String(500), nullable=True)
     
     # Default deployment reference
@@ -100,6 +102,9 @@ class Project(Base):
     
     # Idempotency key for request deduplication (added for stateless operations)
     idempotency_key = Column(String(255), nullable=True, index=True)
+    
+    # Development mode flag
+    dev_mode = Column(Boolean, default=False, nullable=True)  # Enable backend/database features
     
     # Relationships
     workspace = relationship("Workspace", back_populates="projects")

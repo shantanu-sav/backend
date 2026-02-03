@@ -6,6 +6,8 @@ import os
 from dotenv import load_dotenv
 from app.utils.hashicorp_utils import get_hashicorp_oauth_token, get_hashicorp_variables
 from app.core.constants import GITHUB_USERNAME, GITHUB_REPO_PREFIX, GITHUB_EMAIL, GIT_USER_NAME, GIT_USER_EMAIL, VERCEL_TEAM_ID, PRODUCTION_ENV
+from app.core.logging_config import setup_logging
+
 
 
 logger = logging.getLogger(__name__)
@@ -54,6 +56,8 @@ def initialize_vault_secrets(environment):
 
 # Load environment variables from .env file
 load_dotenv(override=True)
+
+
 # Only initialize HashiCorp Vault secrets in non-local environments
 environment = os.environ.get("ENVIRONMENT", "local").lower()
 
@@ -79,8 +83,8 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = Field(7, env="REFRESH_TOKEN_EXPIRE_DAYS")
 
     # Legacy Admin Credentials (for backward compatibility)
-    admin_username: str = Field(..., env="ADMIN_USERNAME")
-    admin_password: str = Field(..., env="ADMIN_PASSWORD")
+    admin_username: str = Field("admin", env="ADMIN_USERNAME")
+    admin_password: str = Field("password123", env="ADMIN_PASSWORD")
 
     # Federated Authentication (Optional for backward compatibility)
     parent_website_url: Optional[str] = Field(None, env="PARENT_WEBSITE_URL")
@@ -118,6 +122,7 @@ class Settings(BaseSettings):
 
     # Logging
     log_level: str = Field("INFO", env="LOG_LEVEL")
+    log_path: str = Field("app/logs", env="LOG_PATH")
 
     # AI Model API Keys
     openai_api_key: Optional[str] = Field(None, env="OPENAI_API_KEY")
@@ -144,6 +149,13 @@ class Settings(BaseSettings):
     neon_api_key: str = Field(..., env="NEON_API_KEY")
     neon_org_id: str = Field(..., env="NEON_ORG_ID")
 
+    # Supabase Database Configuration
+    supabase_api_key: str = Field(..., env="SUPABASE_API_KEY")
+    supabase_org_id: str = Field(..., env="SUPABASE_ORG_ID")
+    
+    # Supabase Default Auth User Configuration
+    supabase_default_user_email: str = Field(..., env="SUPABASE_DEFAULT_USER_EMAIL")
+    supabase_default_user_password: str = Field(..., env="SUPABASE_DEFAULT_USER_PASSWORD")
 
     # Git/GitHub Configuration
     github_username: str = Field(GITHUB_USERNAME, env="GITHUB_USERNAME")
@@ -159,6 +171,9 @@ class Settings(BaseSettings):
     vercel_token: str = Field(..., env="VERCEL_TOKEN")
     vercel_team_id: str = Field(VERCEL_TEAM_ID, env="VERCEL_TEAM_ID")
 
+    # Fly.io Configuration
+    fly_api_token: Optional[str] = Field(None, env="FLY_API_TOKEN")
+
     # Redis Configuration
     redis_host: str = Field(..., env="REDIS_HOST")
     redis_url: str = Field(..., env="REDIS_URL")
@@ -166,7 +181,8 @@ class Settings(BaseSettings):
     # Supervisor Configuration
     supervisor_username: str = Field(..., env="SUPERVISOR_USERNAME")
     supervisor_password: str = Field(..., env="SUPERVISOR_PASSWORD")
-
+    supabase_pool_size: int = Field(10, env="SUPABASE_POOL_SIZE")
+    
     # Environment and docs access control  
     environment: str = environment
 
@@ -189,7 +205,13 @@ def get_docs_config():
             "redoc_url": "/redoc",
             "openapi_url": "/openapi.json"
         }
-
+    
+# First thing in the app
+setup_logging(
+    log_level=settings.log_level,
+    log_dir=settings.log_path,
+    dev_mode=os.getenv("ENVIRONMENT") == "development"
+)
 
 print("=" * 100)
 print("ALL SETTINGS:")

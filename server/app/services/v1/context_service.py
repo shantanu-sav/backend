@@ -82,6 +82,8 @@ class ContextService:
                     workspace_id=workspace_id,
                     phase=MemoryPhase.QA
                 )
+                
+                logger.info(f"✅ QA context save completed for project {project_uid}")
 
                 result = {
                     "success": True,
@@ -198,7 +200,7 @@ class ContextService:
                 prompt=formatted_prompt,
                 model_type="openai"
             )
-            logger.info(f"Prompt: {formatted_prompt}")
+            # logger.info(f"Prompt: {formatted_prompt}")
             logger.info(f"Generated Content: {generated_content}")
             
             # Log the AI API call
@@ -343,6 +345,8 @@ class ContextService:
                 workspace_id=workspace_id,
                 phase=MemoryPhase.BUSINESS
             )
+            
+            logger.info(f"✅ BUSINESS context save completed for project {project_uid}")
 
             
             formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)

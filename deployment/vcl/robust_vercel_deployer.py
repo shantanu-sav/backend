@@ -1489,7 +1489,7 @@ class VercelDeployer:
             
             result = {
                 "success": True,
-                "id": latest.get("id"),
+                "id": latest.get("uid"),
                 "url": latest.get("url"),
                 "state": latest.get("state"),
                 "readyState": latest.get("readyState"),
@@ -1511,6 +1511,155 @@ class VercelDeployer:
                 "error": str(e)
             }
 
+    def redeploy_deployment(
+        self,
+        deployment_id: str,
+        project_name: str,
+        target: str = "production"
+    ) -> Dict:
+        """
+        Trigger a redeployment of an existing deployment.
+        
+        This is useful when you've updated environment variables or settings
+        and need to rebuild the deployment with the new configuration.
+        
+        Args:
+            deployment_id: ID of the deployment to redeploy
+            project_name: Name of the Vercel project
+            target: Deployment target (production, preview, etc.)
+            
+        Returns:
+            Dictionary with redeployment data including:
+            - id: New deployment ID
+            - url: New deployment URL
+            - readyState: Current state of the deployment
+            
+        Raises:
+            VercelAPIError: If redeployment fails
+        """
+        try:
+            logger.info(f"🔄 Triggering redeployment for deployment {deployment_id} on project {project_name}")
+            
+            # Use v13 deployments endpoint with forceNew=1 (matching Vercel's actual API)
+            response = self._make_request(
+                "POST",
+                f"/v13/deployments?forceNew=1",
+                data={
+                    "deploymentId": deployment_id,
+                    "meta": {"action": "redeploy"},
+                    "name": project_name,
+                    "target": target
+                }
+            )
+            
+            new_deployment_id = response.get("id")
+            new_deployment_url = response.get("url")
+            ready_state = response.get("readyState")
+            
+            logger.info(f"✅ Redeployment triggered: {new_deployment_id} - {ready_state}")
+            
+            return {
+                "success": True,
+                "id": new_deployment_id,
+                "url": new_deployment_url,
+                "readyState": ready_state,
+                "original_deployment_id": deployment_id
+            }
+            
+        except Exception as e:
+            logger.error(f"Failed to redeploy deployment {deployment_id}: {e}")
+            raise VercelAPIError(f"Redeployment failed: {e}")
+
+    def upsert_environment_variable(
+        self,
+        project_name: str,
+        key: str,
+        value: str,
+        target: List[str] = None,
+        env_type: str = "encrypted"
+    ) -> Dict:
+        """
+        Create or update an environment variable for a Vercel project.
+        
+        Args:
+            project_name: Name of the Vercel project
+            key: Environment variable key (e.g., 'VITE_API_URL')
+            value: Environment variable value
+            target: List of targets where env var applies (preview, production, development)
+                   Default: ["preview", "production", "development"]
+            env_type: Type of environment variable ("encrypted", "plain", "secret")
+                     Default: "encrypted"
+        
+        Returns:
+            Dictionary with environment variable data
+            
+        Raises:
+            VercelAPIError: If operation fails
+        """
+        try:
+            if target is None:
+                target = ["preview", "production", "development"]
+            
+            # Get project ID first
+            project = self.get_project(project_name)
+            project_id = project.get("id")
+            
+            if not project_id:
+                raise VercelAPIError(f"Could not find project ID for {project_name}")
+            
+            logger.info(f"🔧 Setting environment variable {key} for project {project_name}")
+            logger.info(f"   Targets: {', '.join(target)}")
+            
+            # First, get existing environment variables to check if key already exists
+            try:
+                existing_vars = self._make_request("GET", f"/v9/projects/{project_id}/env")
+                env_vars_list = existing_vars.get("envs", [])
+                
+                # Check if variable exists for any of the specified targets
+                for env_var in env_vars_list:
+                    if env_var.get("key") == key:
+                        # Check if targets overlap
+                        existing_targets = set(env_var.get("target", []))
+                        requested_targets = set(target)
+                        overlapping_targets = existing_targets.intersection(requested_targets)
+                        
+                        if overlapping_targets:
+                            logger.info(f"ℹ️ Environment variable {key} already exists for targets: {', '.join(overlapping_targets)}")
+                            logger.info(f"✅ Skipping creation - environment variable already set")
+                            return {
+                                "skipped": True,
+                                "key": key,
+                                "existing_targets": list(existing_targets),
+                                "message": f"Environment variable {key} already exists"
+                            }
+                        
+            except Exception as get_error:
+                # If we can't get existing vars, log warning but continue to try creating
+                logger.warning(f"⚠️ Could not check existing variables: {get_error}")
+                logger.info(f"ℹ️ Will attempt to create environment variable anyway")
+            
+            # Prepare payload
+            payload = {
+                "key": key,
+                "value": value,
+                "type": env_type,
+                "target": target
+            }
+            
+            # Use POST to create environment variable
+            response = self._make_request(
+                "POST",
+                f"/v10/projects/{project_id}/env",
+                data=payload
+            )
+            
+            logger.info(f"✅ Environment variable {key} set successfully")
+            return response
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to set environment variable {key}: {e}")
+            raise
+    
     def create_custom_environment(
         self,
         project_name: str,
