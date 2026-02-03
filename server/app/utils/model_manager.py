@@ -202,8 +202,9 @@ class ClaudeProvider(BaseProvider):
                     anthropic_api_key=api_key,
                     temperature=settings.claude_temperature,
                     max_tokens=settings.claude_max_tokens,
+                    cache=False,
                 )
-                logger.info("Claude provider initialized successfully")
+                logger.info("Claude provider initialized successfully with cache disabled")
             except Exception as e:
                 logger.error(f"Failed to initialize Claude: {e}")
 
