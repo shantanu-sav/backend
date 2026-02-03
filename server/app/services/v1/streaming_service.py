@@ -1591,7 +1591,6 @@ class StreamingService:
                     }
                     yield f"data: {json.dumps(deployment_complete_event)}\n\n"
                     
-                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
                     logger.info(f"✅ Frontend Preview URL for {project_uid}: {app_url}")
                     
                     # Run backend tests if backend exists and tests folder exists
@@ -1641,6 +1640,10 @@ class StreamingService:
                                         }
                                     }
                                     yield f"data: {json.dumps(tests_complete_event)}\n\n"
+                                    
+                                    # Send preview_success event after tests pass
+                                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
+                                    logger.info(f"✅ Preview success event sent after tests passed")
                             else:
                                 logger.error(f"❌ Tests failed on deployed backend")
                                 logger.error(f"   Test result details: {json.dumps(test_result, indent=2)}")
@@ -1670,7 +1673,7 @@ class StreamingService:
                                     "event": "tests_failed",
                                     "data": {
                                         "error_logs": error_logs,
-                                        "is_done": False, 
+                                        "is_done": True, 
                                         "project_uid": project_uid
                                     }
                                 }
@@ -1710,6 +1713,10 @@ class StreamingService:
                                 
                         else:
                             logger.warning(f"⚠️ No test results available from deployment")
+                    else:
+                        # No tests to run - send preview_success immediately
+                        yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
+                        logger.info(f"✅ Preview success event sent (no tests to run)")
                     
                     # Clear LangChain memory after successful deployment
                     try:
