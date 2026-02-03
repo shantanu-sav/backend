@@ -1352,6 +1352,18 @@ class StreamingService:
                                     logger.info(f"✅ Backend deployed successfully to Fly.io")
                                     logger.info(f"   Fly App URL: {backend_app_url}")
                                     
+                                    # Send backend deployment complete event
+                                    backend_complete_event = {
+                                        "event": "deployment_progress",
+                                        "data": {
+                                            "step": "backend_deployment_complete",
+                                            "message": "Backend server is up and running!",
+                                            "status": "completed",
+                                            "project_uid": project_uid
+                                        }
+                                    }
+                                    yield f"data: {json.dumps(backend_complete_event)}\n\n"
+                                    
                                     # Perform health check
                                     health_check_status = "warning"
                                     health_check_message = "Server deployed but health verification incomplete"
@@ -1410,6 +1422,19 @@ class StreamingService:
                                         
                                         logger.info(f"📡 Sending backend_deployment_failed event")
                                         yield f"data: {json.dumps(deployment_failed_event)}\n\n"
+                                        
+                                        # Send final done event to close stream
+                                        final_done_event = {
+                                            "event": "done",
+                                            "data": {
+                                                "message": "Stream completed",
+                                                "is_done": True,
+                                                "ischat": ischat,
+                                                "project_uid": project_uid
+                                            }
+                                        }
+                                        logger.info("🔚 Final done event sent")
+                                        yield f"data: {json.dumps(final_done_event)}\n\n"
                                         return  # Stop deployment flow - do NOT run tests
                                     
                                     else:
@@ -1553,6 +1578,19 @@ class StreamingService:
                     logger.info(f"✅ Frontend deployment successful for {project_uid}")
                     app_url = copy.deepcopy(vercel_result['final_url'])
                     domains = vercel_result.get('domains', [])
+                    
+                    # Send deployment complete event
+                    deployment_complete_event = {
+                        "event": "deployment_progress",
+                        "data": {
+                            "step": "deployment_complete",
+                            "message": "Your application is live and ready to use!",
+                            "status": "completed",
+                            "project_uid": project_uid
+                        }
+                    }
+                    yield f"data: {json.dumps(deployment_complete_event)}\n\n"
+                    
                     yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
                     logger.info(f"✅ Frontend Preview URL for {project_uid}: {app_url}")
                     
@@ -1591,6 +1629,18 @@ class StreamingService:
                                         }
                                     }
                                     yield f"data: {json.dumps(test_success_event)}\n\n"
+                                    
+                                    # Send tests complete event
+                                    tests_complete_event = {
+                                        "event": "deployment_progress",
+                                        "data": {
+                                            "step": "tests_complete",
+                                            "message": "All verification tests passed successfully!",
+                                            "status": "completed",
+                                            "project_uid": project_uid
+                                        }
+                                    }
+                                    yield f"data: {json.dumps(tests_complete_event)}\n\n"
                             else:
                                 logger.error(f"❌ Tests failed on deployed backend")
                                 logger.error(f"   Test result details: {json.dumps(test_result, indent=2)}")
@@ -1632,7 +1682,32 @@ class StreamingService:
                                 
                                 yield f"data: {json.dumps(test_failure_event)}\n\n"
                                 
-                                logger.info(f"✅ Test failure event sent to UI")
+                                # Send tests complete event even on failure
+                                tests_complete_event = {
+                                    "event": "deployment_progress",
+                                    "data": {
+                                        "step": "tests_complete",
+                                        "message": "Verification tests completed with errors",
+                                        "status": "error",
+                                        "project_uid": project_uid
+                                    }
+                                }
+                                yield f"data: {json.dumps(tests_complete_event)}\n\n"
+                                
+                                # Send final done event to close stream
+                                final_done_event = {
+                                    "event": "done",
+                                    "data": {
+                                        "message": "Stream completed",
+                                        "is_done": True,
+                                        "ischat": ischat,
+                                        "project_uid": project_uid
+                                    }
+                                }
+                                logger.info("🔚 Final done event sent after test failure")
+                                yield f"data: {json.dumps(final_done_event)}\n\n"
+                                return  # Stop deployment flow after test failure
+                                
                         else:
                             logger.warning(f"⚠️ No test results available from deployment")
                     
