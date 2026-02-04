@@ -125,13 +125,6 @@ Example:
 Note: only If backend features are implemented (when dev mode is enabled), include one backend-related suggestion (e.g., "Add user authentication" or "Set up payment processing with Stripe").
 </savsuggestions>
 
-<savdevmode>
-(ONLY if dev mode is disabled AND user requests backend features)
-Provide a friendly, helpful message explaining that backend features require Dev Mode to be enabled.
-Example: "💡 Hi! I noticed you're looking to add backend features. Your project is currently set to frontend-only mode, which is perfect for static websites. To unlock backend capabilities like databases, API integrations (Stripe, Google Analytics, authentication), or server-side functionality, simply enable Dev Mode in your project settings. This will give you access to full-stack features whenever you need them!"
-This tag should NOT be included if dev mode is already enabled.
-</savdevmode>
-
 </response_format_instructions>
 
 <system_constraints>
@@ -666,7 +659,7 @@ DEV MODE: ENABLED - Full-stack capabilities active (FastAPI, PostgreSQL, APIs al
 DEV MODE: DISABLED - Frontend-only mode
 
 🚫 FORBIDDEN: backend folders, FastAPI/Express code, database files, API routes, docker-compose.yml
-✅ REQUIRED: React frontend only, localStorage for data, include <savdevmode> tag if backend requested
+✅ REQUIRED: React frontend only, localStorage for data
 
 Example: "calculator with backend" → React + localStorage (NO FastAPI)
 """

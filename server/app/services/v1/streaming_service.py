@@ -561,6 +561,30 @@ class StreamingService:
                 
                 logger.info(detection_reason)
                 
+                # Dev mode detection: Analyze if backend is needed when dev_mode is disabled
+                if dev_mode_enabled is False:
+                    try:
+                        logger.info(f"🔍 Running dev mode detection for project {project_uid}")
+                        requires_backend = await streaming_operations.check_backend_required(
+                            user_prompt=prompt,
+                            preferred_model=(model or "openai").lower(),
+                            db=db,
+                            user_id=user_id,
+                            project_uid=project_uid
+                        )
+                        
+                        if requires_backend:
+                            logger.info(f"✅ Backend detected as required - emitting savdevmode event")
+                            # Emit dev mode event
+                            dev_mode_event = streaming_operations.get_dev_mode_event(project_uid)
+                            yield f"data: {json.dumps(dev_mode_event)}\n\n"
+                            logger.info(f"📡 Emitted savdevmode event for project {project_uid}")
+                        else:
+                            logger.info(f"✅ Backend not required - proceeding with frontend-only generation")
+                    except Exception as detection_error:
+                        logger.error(f"❌ Dev mode detection failed: {detection_error}", exc_info=True)
+                        requires_backend = True
+                
                 # Third-party integration detection (only when validator approves)
                 detected_services = None
                 if should_detect:
@@ -1329,9 +1353,10 @@ class StreamingService:
                                     github_token=settings.repo_token
                                 )
                                 
-                                # Generate Fly app name (use project_uid for uniqueness)
-                                fly_app_name = f"backend-{project_uid}-development"
+                                # Generate Fly app name with environment prefix (consistent with GitHub/Vercel naming)
+                                fly_app_name = f"{GITHUB_REPO_PREFIX}backend-{project_uid}-development"
                                 logger.info(f"🏷️ Fly app name: {fly_app_name}")
+                                logger.info(f"🌍 Environment prefix: {GITHUB_REPO_PREFIX}")
                                 
                                 # Use development connection string for development environment
                                 database_url = allocated_project.connection_config.get('development')

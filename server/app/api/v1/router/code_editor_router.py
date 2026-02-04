@@ -243,7 +243,7 @@ async def update_project_files(
             if has_backend_changes and github_repo_url:
                 try:
                     logger.info(f"🚀 Deploying backend for {project_uid} from GitHub")
-                    backend_app_name = f"backend-{project_uid}-development"
+                    backend_app_name = f"{GITHUB_REPO_PREFIX}backend-{project_uid}-development"
                     
                     fly_deployer = FlyBackendDeployer(
                         fly_api_token=settings.fly_api_token,
