@@ -1012,10 +1012,10 @@ class VercelDeployer:
     def _get_error_lines(self, lines: List[str]) -> List[str]:
         """Extract error lines from build logs using the provided pattern matching."""
         # Patterns to detect end of error section (check both raw and clean versions)
+         # Note: We INCLUDE stack trace lines (starting with "at ") in the error output
         end_patterns = [
-            re.compile(r'^\s*at '),  # Stack trace lines starting with "at"
-            re.compile(r'^npm error'),  # npm error lines
-            re.compile(r'^Error: Command'),  # Command error lines
+            re.compile(r'^npm error'),  # npm error lines mark the end
+            re.compile(r'^Error: Command'),  # Command error lines mark the end
         ]
         
         def clean_ansi(text):
