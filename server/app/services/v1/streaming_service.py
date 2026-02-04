@@ -1669,8 +1669,11 @@ class StreamingService:
                                     # Fallback to raw stdout if LLM extraction failed
                                     error_logs = test_result.get('stdout', '') or test_result.get('stderr', '') or 'Backend tests failed'
                                 
-                                # Send simplified failure event matching frontend format
+                                # Send preview_success event FIRST before any is_done flags
+                                yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url }})}\n\n"
+                                logger.info(f"✅ Preview success event sent before test failure notification")
                                 
+                                # Send simplified failure event matching frontend format
                                 test_failure_event = {
                                     "event": "tests_failed",
                                     "data": {
@@ -1699,10 +1702,6 @@ class StreamingService:
                                 }
                                 yield f"data: {json.dumps(tests_complete_event)}\n\n"
 
-                                # Always send preview_success event after tests (even on failure)
-                                yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url }})}\n\n"
-                                logger.info(f"✅ Preview success event sent after tests (failure case)")
-
                                 # Send final done event to close stream
                                 final_done_event = {
                                     "event": "done",
@@ -1718,6 +1717,9 @@ class StreamingService:
                                 return  # Stop deployment flow after test failure
                         else:
                             logger.warning(f"⚠️ No test results available from deployment")
+                            # Send preview_success even when test results are unavailable
+                            yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url }})}\n\n"
+                            logger.info(f"✅ Preview success event sent (no test results)")
                     else:
                         # No tests to run - send preview_success immediately
                         yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
