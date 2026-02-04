@@ -50,8 +50,6 @@ class Deployment(Base):
     # Deployment URLs
     prod_url = Column(String(500), nullable=True)
     preview_url = Column(String(500), nullable=True)
-    backend_preview_url = Column(String(500), nullable=True)  # Fly.io backend preview URL
-    backend_prod_url = Column(String(500), nullable=True)  # Fly.io backend production URL
     
     # Database connection strings (additional columns from migration)
     db_conn_dev_string = Column(String(500), nullable=True)

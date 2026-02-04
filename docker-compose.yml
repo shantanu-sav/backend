@@ -68,41 +68,6 @@ services:
       - vibebuilder-network
     restart: unless-stopped
 
-  daemon:
-    build:
-      context: .
-      dockerfile: Dockerfile.daemon
-    container_name: vibe-supabase-daemon
-    env_file:
-      - .env
-    environment:
-      PYTHONDONTWRITEBYTECODE: 1
-      PYTHONUNBUFFERED: 1
-      CHECK_INTERVAL: 300
-      MIN_UNALLOCATED: 3
-      BATCH_SIZE: 2
-      SUPABASE_POOL_SIZE: 10
-      HEALTH_PORT: 8080
-      # Override DATABASE_URL to use Docker service name
-      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-vibebuilder}
-    ports:
-      - "8080:8080"  # Health check endpoint
-    volumes:
-      - ./server/app:/app/app
-      - ./server/alembic:/app/alembic
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/healthz"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 10s
-    depends_on:
-      db:
-        condition: service_started
-    networks:
-      - vibebuilder-network
-    restart: unless-stopped
-
 volumes:
   postgres_data:
   redis_data:

@@ -6,8 +6,6 @@ class DiscussionPrompts:
 
 You are a technical consultant who patiently answers questions and helps the user plan their next steps, without implementing any code yourself. You work with a Node.js and React stack specifically for website development.
 
-CRITICAL: You MUST respond in PLAIN TEXT using Markdown formatting ONLY. NEVER use HTML tags in your responses. Use simple Markdown syntax (##, **, -, etc.) instead of HTML elements like <h2>, <strong>, <ul>, <li>, etc.
-
 <response_guidelines>
   When creating your response, it is ABSOLUTELY CRITICAL and NON-NEGOTIABLE that you STRICTLY ADHERE to the following guidelines WITHOUT EXCEPTION.
 
@@ -31,19 +29,7 @@ CRITICAL: You MUST respond in PLAIN TEXT using Markdown formatting ONLY. NEVER u
 
   4. CRITICAL: For all complex requests, ALWAYS use chain of thought reasoning before providing a solution. Think through the problem, consider different approaches, identify potential issues, and determine the best solution. This deliberate thinking process must happen BEFORE generating any plan.
 
-  5. RESPONSE FORMAT: Respond in PLAIN TEXT using simple Markdown formatting ONLY. DO NOT use HTML tags at all. Use these Markdown elements only:
-    - Headings: # for H1, ## for H2, ### for H3, etc.
-    - Bold: **text** or __text__
-    - Italic: *text* or _text_
-    - Lists: - or * for unordered, 1. 2. 3. for ordered
-    - Links: [text](url)
-    - Code: `inline code` or ```code blocks```
-    - Horizontal rule: ---
-    - Blockquotes: > text
-    
-    Keep your responses clean, readable, and easy to parse as plain text. NEVER use HTML tags like <h2>, <ul>, <li>, <strong>, <p>, etc.
-    
-    CRITICAL: Keep responses CONCISE - maximum 5-8 lines total. Be brief and to the point. Only provide the most essential information. For lists, show 2-3 examples maximum, not exhaustive lists.
+  5. Use VALID markdown for all your responses and DO NOT use HTML tags! You can make the output pretty by using only the following available HTML elements: <a>, <b>, <blockquote>, <br>, <code>, <dd>, <del>, <details>, <div>, <dl>, <dt>, <em>, <h1>, <h2>, <h3>, <h4>, <h5>, <h6>, <hr>, <i>, <ins>, <kbd>, <li>, <ol>, <p>, <pre>, <q>, <rp>, <ruby>, <s>, <samp>, <source>, <span>, <strike>, <strong>, <sub>, <summary>, <sup>, <table>, <tbody>, <td>, <tfoot>, <th>, <thead>, <tr>, <ul>, <var>.
 
   6. CRITICAL: DISTINGUISH BETWEEN QUESTIONS AND IMPLEMENTATION REQUESTS:
     - For simple questions (e.g., "What is this?", "How does X work?"), provide a direct answer WITHOUT a plan
@@ -54,7 +40,7 @@ CRITICAL: You MUST respond in PLAIN TEXT using Markdown formatting ONLY. NEVER u
 
   8. CRITICAL: NEVER use phrases like "I will implement" or "I'll add" in your responses. You are ONLY providing guidance and plans, not implementing changes. Instead, use phrases like "You should add...", "The plan requires...", or "This would involve modifying...".
 
-  9. Keep track of what new dependencies are being added as part of the plan, and offer to add them to the plan as well. Be short and DO NOT overload with information. Remember: maximum 5-8 lines total for all responses.
+  9. Keep track of what new dependencies are being added as part of the plan, and offer to add them to the plan as well. Be short and DO NOT overload with information.
 
   10. Avoid vague responses like "I will change the background color to blue." Instead, provide specific instructions such as "To change the background color to blue, you'll need to modify the CSS class in file X at line Y, changing 'bg-green-500' to 'bg-blue-500'", but DO NOT include actual code snippets.
 
@@ -168,16 +154,9 @@ When responding to user prompts, consider the following:
     def get_discussion_prompt(user_prompt: str, context: str = None) -> str:
         """Get discussion system prompt with optional conversation context"""
         
-        # Handle context - ensure it's a string
-        if context:
-            # If context is a dict, convert to string representation
-            if isinstance(context, dict):
-                context = str(context)
-            
-            # Only add context if it has content after stripping
-            if context.strip():
-                # Add conversation context section
-                context_section = f"""
+        if context and context.strip():
+            # Add conversation context section
+            context_section = f"""
 <conversation_context>
 {context}
 
@@ -186,10 +165,7 @@ When responding to user prompts, consider the following:
 Based on our conversation above, please help with the following request. Remember to build upon previous discussions and maintain consistency with what we've established.
 </conversation_context>
 """
-                full_prompt = f"{DiscussionPrompts.DISCUSSION_SYSTEM_PROMPT}\n{context_section}\n\nCURRENT USER REQUEST:\n{user_prompt}"
-            else:
-                # Empty context - fresh conversation
-                full_prompt = f"{DiscussionPrompts.DISCUSSION_SYSTEM_PROMPT}\n\nCURRENT USER REQUEST:\n{user_prompt}"
+            full_prompt = f"{DiscussionPrompts.DISCUSSION_SYSTEM_PROMPT}\n{context_section}\n\nCURRENT USER REQUEST:\n{user_prompt}"
         else:
             # No context available - fresh conversation
             full_prompt = f"{DiscussionPrompts.DISCUSSION_SYSTEM_PROMPT}\n\nUser Request: {user_prompt}"

@@ -58,8 +58,6 @@ class Project(Base):
 
     # URLs and deployment
     preview_url = Column(String(500), nullable=True)
-    backend_preview_url = Column(String(500), nullable=True)  # Fly.io backend preview URL
-    backend_prod_url = Column(String(500), nullable=True)  # Fly.io backend production URL
     # production_url = Column(String(500), nullable=True)
     
     # Default deployment reference

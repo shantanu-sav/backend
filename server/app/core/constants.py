@@ -18,7 +18,6 @@ except Exception:
 # File processing constants
 MAX_FILE_SIZE_BYTES = 50000  # 50KB limit for file content loading
 ALLOWED_FILE_EXTENSIONS = ['.html', '.css', '.js', '.jsx', '.ts', '.tsx', '.json', '.md', '.txt', '.py']
-EXCLUDED_DIRECTORIES = {'.git', 'node_modules', '__pycache__', '.next', 'dist', 'build', 'files'}  # Directories to exclude from file scanning
 
 # Request validation constants
 MAX_UPLOADED_FILE_SIZE_BYTES = 1024 * 1024  # 1MB limit for uploaded files
@@ -30,18 +29,7 @@ FILE_CONTENT_SIZE_LIMIT = 1048576  # 1MB limit for file content fetching
 # Git/GitHub Configuration Constants
 GITHUB_API_BASE_URL = "https://api.github.com"
 GITHUB_USERNAME = "vibesav"
-
-# Dynamic repo prefix based on environment (aligned with config.py)
-_environment = os.getenv("ENVIRONMENT", "local").lower()
-if _environment == "prod":
-    GITHUB_REPO_PREFIX = "vibeprod-"
-elif _environment == "stag" or _environment == "staging":
-    GITHUB_REPO_PREFIX = "vibestag-"
-elif _environment == "dev" or _environment == "development":
-    GITHUB_REPO_PREFIX = "vibedev-"
-elif _environment == "local":
-    GITHUB_REPO_PREFIX = "vibelocal-"  # Local development prefix
-
+GITHUB_REPO_PREFIX = "vibeprod-"
 GITHUB_EMAIL = "vibe@sav.com"
 GIT_USER_NAME = "vibesav"
 GIT_USER_EMAIL = "vibe@sav.com"
@@ -78,19 +66,3 @@ DEPLOYMENT_TYPE_CASE = "case"
 
 # Environment Constants
 PRODUCTION_ENV = "prod"
-
-# Supabase API Configuration
-SUPABASE_BASE_URL = "https://api.supabase.com/v1"
-
-
-if _environment == "prod":
-    SUPABASE_BASE_NAME = "vibeprod-"
-elif _environment == "stag" or _environment == "staging":
-    SUPABASE_BASE_NAME = "vibestag-"
-elif _environment == "dev" or _environment == "development":
-    SUPABASE_BASE_NAME = "vibedev-"
-elif _environment == "local":
-    SUPABASE_BASE_NAME = "vibelocal-"  # Local development prefix
-
-
-
