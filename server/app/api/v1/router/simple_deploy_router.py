@@ -134,7 +134,11 @@ async def publish_to_production(
                 
                 github_repo_url = dev_deployment.github_repo_url
                 logger.info(f"Using GitHub repository URL from deployment: {github_repo_url}")
-                fly_app_name = f"backend-{project_uid}-production"
+                
+                # Generate Fly app name with environment prefix (consistent with GitHub/Vercel naming)
+                fly_app_name = f"{GITHUB_REPO_PREFIX}backend-{project_uid}-production"
+                logger.info(f"🏷️ Production Fly app name: {fly_app_name}")
+                logger.info(f"🌍 Environment prefix: {GITHUB_REPO_PREFIX}")
                 
                 # Get main branch database URL from Supabase pool
                 supabase_project = db.query(SupabaseProjectPool).filter(

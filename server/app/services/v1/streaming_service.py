@@ -1353,9 +1353,10 @@ class StreamingService:
                                     github_token=settings.repo_token
                                 )
                                 
-                                # Generate Fly app name (use project_uid for uniqueness)
-                                fly_app_name = f"backend-{project_uid}-development"
+                                # Generate Fly app name with environment prefix (consistent with GitHub/Vercel naming)
+                                fly_app_name = f"{GITHUB_REPO_PREFIX}backend-{project_uid}-development"
                                 logger.info(f"🏷️ Fly app name: {fly_app_name}")
+                                logger.info(f"🌍 Environment prefix: {GITHUB_REPO_PREFIX}")
                                 
                                 # Use development connection string for development environment
                                 database_url = allocated_project.connection_config.get('development')
