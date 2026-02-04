@@ -1696,7 +1696,11 @@ class StreamingService:
                                     }
                                 }
                                 yield f"data: {json.dumps(tests_complete_event)}\n\n"
-                                
+
+                                # Always send preview_success event after tests (even on failure)
+                                yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url }})}\n\n"
+                                logger.info(f"✅ Preview success event sent after tests (failure case)")
+
                                 # Send final done event to close stream
                                 final_done_event = {
                                     "event": "done",
@@ -1710,7 +1714,6 @@ class StreamingService:
                                 logger.info("🔚 Final done event sent after test failure")
                                 yield f"data: {json.dumps(final_done_event)}\n\n"
                                 return  # Stop deployment flow after test failure
-                                
                         else:
                             logger.warning(f"⚠️ No test results available from deployment")
                     else:
