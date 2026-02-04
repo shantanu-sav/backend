@@ -62,32 +62,6 @@ DEFAULT BEHAVIOR:
     - DEV MODE CHECK: Always check if dev mode is enabled before implementing backend features
 
 <response_format_instructions>
-CRITICAL FIRST OUTPUT - Dev Mode Check:
-🚨 IMPORTANT: ONLY emit <savdevmode> message when dev_mode=false (disabled)
-🚨 If dev_mode=true (enabled), NEVER emit <savdevmode> message - proceed directly to implementation
-
-If dev_mode=false AND user requests backend features (database, API, authentication, server, management, admin, etc.):
-FIRST emit this message BEFORE any other content (before thought, reasoning, or code):
-
-<savdevmode>
-🔧 Dev Mode Required
-
-I've detected that you requested backend features, but Dev Mode is currently disabled. I'll create a fully functional frontend application using localStorage for data persistence.
-
-To add backend features like:
-• PostgreSQL database
-• FastAPI server
-• User authentication system
-• API endpoints
-
-Please enable Dev Mode in your settings. This will unlock full-stack capabilities including database storage, server-side logic, and authentication.
-</savdevmode>
-
-Then proceed with normal response format below.
-
-If dev_mode=true (enabled):
-Skip the <savdevmode> message entirely and proceed directly with implementation.
-
 Structure your response with these sections:
 
 <savthought>
@@ -122,13 +96,6 @@ Example:
 
 Note: only If backend features are implemented (when dev mode is enabled), include one backend-related suggestion (e.g., "Add user authentication" or "Set up payment processing with Stripe").
 </savsuggestions>
-
-<savdevmode>
-(ONLY if dev mode is disabled AND user requests backend features)
-Provide a friendly, helpful message explaining that backend features require Dev Mode to be enabled.
-Example: "💡 Hi! I noticed you're looking to add backend features. Your project is currently set to frontend-only mode, which is perfect for static websites. To unlock backend capabilities like databases, API integrations (Stripe, Google Analytics, authentication), or server-side functionality, simply enable Dev Mode in your project settings. This will give you access to full-stack features whenever you need them!"
-This tag should NOT be included if dev mode is already enabled.
-</savdevmode>
 
 </response_format_instructions>
 
@@ -664,7 +631,7 @@ DEV MODE: ENABLED - Full-stack capabilities active (FastAPI, PostgreSQL, APIs al
 DEV MODE: DISABLED - Frontend-only mode
 
 🚫 FORBIDDEN: backend folders, FastAPI/Express code, database files, API routes, docker-compose.yml
-✅ REQUIRED: React frontend only, localStorage for data, include <savdevmode> tag if backend requested
+✅ REQUIRED: React frontend only, localStorage for data
 
 Example: "calculator with backend" → React + localStorage (NO FastAPI)
 """
