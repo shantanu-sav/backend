@@ -79,7 +79,7 @@ class StreamingOperations:
                         user_id=user_id,
                         ai_provider=metadata.get("provider", preferred_model),
                         model=metadata.get("model_name", "gpt-4"),
-                        prompt_type="dev_mode_detection",
+                        prompt_type="website_generation",
                         execution_seconds=metadata.get("execution_time", 0.0),
                         input_tokens=metadata.get("input_tokens"),
                         output_tokens=metadata.get("output_tokens"),
