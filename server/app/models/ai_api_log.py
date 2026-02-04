@@ -21,6 +21,10 @@ class PromptType(str, Enum):
     BUSINESS_CONTEXT_GENERATION = "business_context_generation"
     QUESTION_GENERATION = "question_generation"
     WEBSITE_GENERATION = "website_generation"
+    CHAT_GENERATION = "chat_generation"
+    PROJECT_SUMMARY_GENERATION = "project_summary_generation"
+    TEST_ERROR_EXTRACTION = "test_error_extraction"
+    DEV_MODE_DETECTION = "dev_mode_detection"
     CUSTOM_MODIFICATION = "custom_modification"
     GENERAL_QUERY = "general_query"
 

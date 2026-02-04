@@ -561,6 +561,30 @@ class StreamingService:
                 
                 logger.info(detection_reason)
                 
+                # Dev mode detection: Analyze if backend is needed when dev_mode is disabled
+                if dev_mode_enabled is False:
+                    try:
+                        logger.info(f"🔍 Running dev mode detection for project {project_uid}")
+                        requires_backend = await streaming_operations.check_backend_required(
+                            user_prompt=prompt,
+                            preferred_model=(model or "openai").lower(),
+                            db=db,
+                            user_id=user_id,
+                            project_uid=project_uid
+                        )
+                        
+                        if requires_backend:
+                            logger.info(f"✅ Backend detected as required - emitting savdevmode event")
+                            # Emit dev mode event
+                            dev_mode_event = streaming_operations.get_dev_mode_event(project_uid)
+                            yield f"data: {json.dumps(dev_mode_event)}\n\n"
+                            logger.info(f"📡 Emitted savdevmode event for project {project_uid}")
+                        else:
+                            logger.info(f"✅ Backend not required - proceeding with frontend-only generation")
+                    except Exception as detection_error:
+                        logger.error(f"❌ Dev mode detection failed: {detection_error}", exc_info=True)
+                        requires_backend = True
+                
                 # Third-party integration detection (only when validator approves)
                 detected_services = None
                 if should_detect:

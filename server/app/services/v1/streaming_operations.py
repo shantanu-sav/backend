@@ -19,6 +19,7 @@ from app.services.v1.git_service import git_service
 from app.services.v1.ai_log_service import log_ai_api_call
 from app.utils.model_manager import ModelManager
 from app.prompts.v1.test_error_extractor_prompt import get_test_error_extraction_prompt
+from app.prompts.v1.dev_mode_detection import SYSTEM_PROMPT
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,88 @@ class StreamingOperations:
     - Checkpoint status tracking
     - Error recovery
     """
+    
+    @staticmethod
+    async def check_backend_required(
+        user_prompt: str, 
+        preferred_model: str = "openai",
+        db = None,
+        user_id: int = None,
+        project_uid: str = None
+    ) -> bool:
+        """Check if user prompt requires backend features."""
+        try:
+            logger.info(f"🔍 Analyzing prompt for backend requirements...")
+            full_prompt = f"{SYSTEM_PROMPT}\n\nUser Prompt:\n{user_prompt}\n\nAnalyze and return ONLY 'true' or 'false'."
+            
+            model_manager = ModelManager()
+            response, metadata = model_manager.query_model_question(prompt=full_prompt, model_type=preferred_model)
+            
+            # Clean response and parse boolean (expect exact 'true' or 'false')
+            cleaned_response = response.strip().lower()
+            
+            # Parse response - expecting exact 'true' or 'false'
+            if cleaned_response == 'true':
+                requires_backend = True
+            elif cleaned_response == 'false':
+                requires_backend = False
+            else:
+                # Fallback: try to extract true/false if model didn't follow format exactly
+                if 'true' in cleaned_response:
+                    requires_backend = True
+                    logger.warning(f"⚠️ Non-standard response detected: '{cleaned_response}', extracted True")
+                elif 'false' in cleaned_response:
+                    requires_backend = False
+                    logger.warning(f"⚠️ Non-standard response detected: '{cleaned_response}', extracted False")
+                else:
+                    logger.error(f"❌ Invalid response: '{cleaned_response}', defaulting to False (frontend-only)")
+                    requires_backend = True
+            
+            # Log the AI call for dev mode detection
+            if db and user_id:
+                try:
+                    log_ai_api_call(
+                        db=db,
+                        user_id=user_id,
+                        ai_provider=metadata.get("provider", preferred_model),
+                        model=metadata.get("model_name", "gpt-4"),
+                        prompt_type="website_generation",
+                        execution_seconds=metadata.get("execution_time", 0.0),
+                        input_tokens=metadata.get("input_tokens"),
+                        output_tokens=metadata.get("output_tokens"),
+                        project_uid=project_uid
+                    )
+                except Exception as log_error:
+                    logger.warning(f"⚠️ Failed to log AI call for dev mode detection: {log_error}")
+            
+            logger.info(f"✅ Detection complete: requires_backend={requires_backend} (response: '{cleaned_response}')")
+            return requires_backend
+        except Exception as e:
+            logger.error(f"❌ Dev mode detection failed: {e}", exc_info=True)
+            return False
+
+    @staticmethod
+    def get_dev_mode_event(project_uid: str) -> dict:
+        """Generate SSE event for dev mode notification."""
+        return {
+            "event": "devmode",
+            "data": {
+                "message": (
+                    "🔧 Dev Mode Required\n\n"
+                    "I've detected that you requested backend features, but Dev Mode is currently disabled. "
+                    "I'll create a fully functional frontend application using localStorage for data persistence.\n\n"
+                    "To add backend features like:\n"
+                    "• PostgreSQL database\n"
+                    "• FastAPI server\n"
+                    "• User authentication system\n"
+                    "• API endpoints\n\n"
+                    "Please enable Dev Mode in your settings. This will unlock full-stack capabilities including "
+                    "database storage, server-side logic, and authentication."
+                ),
+                "project_uid": project_uid,
+                "requires_dev_mode": True
+            }
+        }
     
     @staticmethod
     async def file_save_operation(files_dict: Dict[str, str], project_uid: str) -> Tuple[Path, List[str]]:
