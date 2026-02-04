@@ -1594,11 +1594,12 @@ class StreamingService:
                     )
                     logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
                 except Exception as deploy_err:
-                    logger.error(f"❌ Frontend deployment failed for {project_uid}: {deploy_err}", exc_info=True)
-                    vercel_result = None
+                    logger.info(f"🚨 Vercel deployment exception: {deploy_err}")
+                    logger.error(f"❌ Frontend deployment exception for {project_uid}: {deploy_err}", exc_info=True)
+                    vercel_result = {"status": "EXCEPTION", "error": str(deploy_err)}
 
-                logger.info(f"Deployment result React FE for {project_uid}: {vercel_result}")
-                if vercel_result and vercel_result['status'] == 'READY':
+                logger.info(f"vercel deployer result : {vercel_result}")
+                if vercel_result and vercel_result.get('status') == 'READY':
                     logger.info(f"✅ Frontend deployment successful for {project_uid}")
                     app_url = copy.deepcopy(vercel_result['final_url'])
                     domains = vercel_result.get('domains', [])
@@ -1693,6 +1694,7 @@ class StreamingService:
                                     error_logs = test_result.get('stdout', '') or test_result.get('stderr', '') or 'Backend tests failed'
                                 
                                 # Send simplified failure event matching frontend format
+                                
                                 test_failure_event = {
                                     "event": "tests_failed",
                                     "data": {
@@ -1766,13 +1768,30 @@ class StreamingService:
                     # Note: Session status will be updated to FAILED by generation_worker.py
                     # when it receives the deployment_failed event. This avoids race conditions.
                     
-                    # Use build errors that are already included in vercel_result by wait_for_deployment
-                    error_logs = vercel_result.get("build_errors") if vercel_result else None
-                    
-                    # If no build errors in vercel_result, create a basic error message
-                    if not error_logs:
-                        status = vercel_result.get('status', 'UNKNOWN') if vercel_result else 'NO_RESULT'
-                        error_logs = f"Final deployment status: {status}"
+                     # Extract build errors from vercel_result
+                    error_logs = None
+                    if vercel_result:
+                        # First try to get build_errors field
+                        error_logs = vercel_result.get("build_errors")
+                        
+                        # If no build_errors, check error field (from exceptions)
+                        if not error_logs and vercel_result.get("error"):
+                            error_message = vercel_result.get('error')
+                            # Extract just the Build Errors section if it exists
+                            if "Build Errors:" in error_message:
+                                # Split and get everything after "Build Errors:"
+                                error_logs = error_message.split("Build Errors:", 1)[1].strip()
+                            else:
+                                error_logs = f"Deployment failed: {error_message}"
+                        
+                        # If still no error logs, create status message
+                        if not error_logs:
+                            status = vercel_result.get('status', 'UNKNOWN')
+                            error_logs = f"Deployment failed with status: {status}"
+                    else:
+                        error_logs = "Deployment failed: No result returned"
+
+                    logger.error(f"   Error logs ({len(error_logs)} chars): {error_logs[:500]}...")
                     
                     # Send detailed failure event with actual build errors
                     failure_event = {
