@@ -322,8 +322,7 @@ class StreamingOperations:
     @staticmethod
     async def vercel_deployment_operation(
         project_uid: str, 
-        project_path: Path,
-        env_vars: Dict[str, str] = None
+        project_path: Path
     ) -> Dict:
         """
         Deploy to Vercel hosting platform with checkpoint tracking.
@@ -331,7 +330,6 @@ class StreamingOperations:
         Args:
             project_uid: Project unique identifier
             project_path: Path to project directory
-            env_vars: Optional environment variables to set before deployment (e.g., {'VITE_API_URL': 'https://...'})
             
         Returns:
             Dict with Vercel deployment result
@@ -356,24 +354,6 @@ class StreamingOperations:
                 token=settings.vercel_token, 
                 team_id=settings.vercel_team_id
             )
-            
-            # Set environment variables if provided (only for development branch)
-            if env_vars:
-                logger.info(f"🔧 Setting {len(env_vars)} environment variable(s) for {project_uid} (development branch only)")
-                project_name = f"{GITHUB_REPO_PREFIX}{project_uid}"
-                
-                for key, value in env_vars.items():
-                    try:
-                        vercel_deployer.upsert_environment_variable(
-                            project_name=project_name,
-                            key=key,
-                            value=value,
-                            target=["preview"]  # Only set for preview (development) deployments
-                        )
-                        logger.info(f"✅ Set environment variable: {key} (development branch)")
-                    except Exception as env_err:
-                        logger.error(f"❌ Failed to set environment variable {key}: {env_err}")
-                        # Don't fail deployment if env var setting fails - log and continue
             
             # Deploy to Vercel
             vercel_result = vercel_deployer.deploy(

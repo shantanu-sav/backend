@@ -24,15 +24,9 @@ from app.services.v1.job_service import JobService
 from app.models.job import JobType
 from app.core.config import settings
 from app.core.redis_client import parse_redis_url
-from app.core.logging_config import setup_logging
 
 logger = logging.getLogger(__name__)
-# Initialize logging for worker process (before logger = logging.getLogger)
-setup_logging(
-    log_level=settings.log_level,
-    log_dir=settings.log_path,
-    dev_mode=(settings.environment.lower() == "development")
-)
+
 # Production configuration
 REDIS_OPERATION_TIMEOUT = 5.0  # Timeout for Redis operations in seconds
 # Stop check configuration (optional - requires frontend stop button)
@@ -247,8 +241,7 @@ async def context_generation_task(
             user_id=user_id,
             workspace_id=workspace_id,
             isqa=isqa,
-            questions=questions,
-            db=db  # Pass database session for AI call logging
+            questions=questions
         ):
             event_count += 1  # Track how many events we've processed
             

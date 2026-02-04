@@ -92,7 +92,7 @@ async def generate_website(
 
     if not response.success:
         logger.error(
-            f"Generation failed for user {user_info}: {response.message}", exc_info=True
+            f"Generation failed for user {user_info}: {response.message}"
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=response.message
@@ -540,7 +540,7 @@ async def get_project_status(
                 else:
                     # ERROR: current_phase should ALWAYS be set when session is created
                     # If it's missing, something is broken with session creation
-                    logger.error(f"❌ CRITICAL: Session {session_id} missing current_phase field!", exc_info=True)
+                    logger.error(f"❌ CRITICAL: Session {session_id} missing current_phase field!")
                     raise AppException(500, "Session data incomplete - missing phase information", "SESSION_DATA_ERROR")
             
             return {
@@ -743,7 +743,7 @@ async def get_project_status(
     except AppException:
         raise
     except Exception as e:
-        logger.error(f"Status check error: {e}", exc_info=True)
+        logger.error(f"Status check error: {e}")
         raise AppException(500, "Failed to fetch status", "INTERNAL_ERROR")
     
 
@@ -788,7 +788,7 @@ async def get_generated_content(
             
             if not sync_result.get("success"):
                 error_msg = sync_result.get('error', 'Unknown error')
-                logger.error(f"❌ GitHub sync failed for {project_uid}: {error_msg}", exc_info=True)
+                logger.error(f"❌ GitHub sync failed for {project_uid}: {error_msg}")
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Chat history not found"
@@ -797,7 +797,7 @@ async def get_generated_content(
             logger.info(f"✅ Auto-synced {sync_result.get('files_updated', 0)} files for project {project_uid}")
                 
         except AsyncTimeoutError:
-            logger.error(f"⏱️ GitHub sync timeout for project {project_uid}", exc_info=True)
+            logger.error(f"⏱️ GitHub sync timeout for project {project_uid}")
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Chat history not found"
@@ -806,7 +806,7 @@ async def get_generated_content(
             # Re-raise HTTP exceptions
             raise
         except Exception as sync_error:
-            logger.error(f"❌ GitHub sync error for {project_uid}: {sync_error}", exc_info=True)
+            logger.error(f"❌ GitHub sync error for {project_uid}: {sync_error}")
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Chat history not found"
@@ -847,7 +847,7 @@ async def get_generated_content(
         # Re-raise HTTP exceptions as-is
         raise
     except Exception as e:
-        logger.error(f"Error Processing project {project_uid}: {e} type: {type(e)}", exc_info=True)
+        logger.error(f"Error Processing project {project_uid}: {e} type: {type(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Internal server error: {str(e)}"
