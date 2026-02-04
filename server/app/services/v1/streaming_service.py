@@ -1669,6 +1669,7 @@ class StreamingService:
                                     error_logs = test_result.get('stdout', '') or test_result.get('stderr', '') or 'Backend tests failed'
                                 
                                 # Send simplified failure event matching frontend format
+                                
                                 test_failure_event = {
                                     "event": "tests_failed",
                                     "data": {
