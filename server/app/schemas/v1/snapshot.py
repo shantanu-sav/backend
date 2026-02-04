@@ -12,7 +12,7 @@ class CreateSnapshotRequest(BaseModel):
     """Request model for creating snapshots"""
     project_uid: str = Field(..., description="Project unique identifier")
     snapshot_name: str = Field(..., min_length=3, max_length=255, description="Human-readable name for the snapshot")
-    trigger: Optional[SnapshotTrigger] = Field(
+    trigger: SnapshotTrigger = Field(
         default=SnapshotTrigger.USER_ACTION,
         description="What triggered this snapshot (USER_ACTION, SYSTEM_AUTO, DEPLOYMENT)"
     )
@@ -54,15 +54,20 @@ class DeleteSnapshotResponse(BaseModel):
     success: bool = Field(..., description="Whether the snapshot was deleted successfully")
     message: str = Field(..., description="Human-readable result message")
     snapshot_uid: str = Field(..., description="Unique identifier of the deleted snapshot")
+    trigger: SnapshotTrigger = Field(default=SnapshotTrigger.USER_ACTION, description="What triggered this deletion")
     git_branch_deleted: bool = Field(..., description="Whether the Git branch was deleted")
     database_record_deleted: bool = Field(..., description="Whether the database record was deleted")
 
     class Config:
+        json_encoders = {
+            SnapshotTrigger: lambda v: v.value
+        }
         schema_extra = {
             "example": {
                 "success": True,
                 "message": "Snapshot 'dev_backup_2' deleted successfully",
                 "snapshot_uid": "a1b2c3d4",
+                "trigger": "user_action",
                 "git_branch_deleted": True,
                 "database_record_deleted": True
             }
@@ -149,12 +154,20 @@ class RestoreSnapshotRequest(BaseModel):
     """Request model for restoring snapshots"""
     project_uid: str = Field(..., description="Project unique identifier")
     snapshot_uid: str = Field(..., description="Snapshot unique identifier to restore")
+    trigger: SnapshotTrigger = Field(
+        default=SnapshotTrigger.USER_ACTION,
+        description="What triggered this restore operation (USER_ACTION, SYSTEM_AUTO, DEPLOYMENT)"
+    )
 
     class Config:
+        json_encoders = {
+            SnapshotTrigger: lambda v: v.value
+        }
         schema_extra = {
             "example": {
                 "project_uid": "abc123",
-                "snapshot_uid": "a1b2c3d4"
+                "snapshot_uid": "a1b2c3d4",
+                "trigger": "user_action"
             }
         }
 
@@ -166,6 +179,7 @@ class RestoreSnapshotResponse(BaseModel):
     project_uid: str = Field(..., description="Project unique identifier")
     snapshot_uid: str = Field(..., description="Snapshot unique identifier that was restored")
     snapshot_name: Optional[str] = Field(None, description="Name of the restored snapshot")
+    trigger: Optional[SnapshotTrigger] = Field(None, description="What triggered this restore operation")
     chat_messages_restored: Optional[int] = Field(None, description="Number of chat messages restored")
     context_restored: bool = Field(False, description="Whether context was restored")
     git_branch_merged: bool = Field(False, description="Whether backup Git branch was merged to development")
@@ -181,6 +195,7 @@ class RestoreSnapshotResponse(BaseModel):
                 "project_uid": "abc123",
                 "snapshot_uid": "a1b2c3d4",
                 "snapshot_name": "Before major refactor",
+                "trigger": "user_action",
                 "chat_messages_restored": 25,
                 "context_restored": True,
                 "git_branch_merged": True,
