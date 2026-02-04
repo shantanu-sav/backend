@@ -91,6 +91,3 @@ elif _environment == "dev" or _environment == "development":
     SUPABASE_BASE_NAME = "vibedev-"
 elif _environment == "local":
     SUPABASE_BASE_NAME = "vibelocal-"  # Local development prefix
-
-
-

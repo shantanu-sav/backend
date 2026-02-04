@@ -392,9 +392,11 @@ class StreamingOperations:
             
             if not vercel_result or vercel_result.get('status') != 'READY':
                 status = vercel_result.get('status', 'UNKNOWN') if vercel_result else 'NO_RESULT'
-                error_logs = vercel_result.get('build_errors') if vercel_result else 'No error logs'
-                error_msg = f"Vercel deployment failed with status: {status}"
-                logger.error(f"❌ {error_msg}\nLogs: {error_logs}")
+                error_logs = vercel_result.get('build_errors') if vercel_result else 'No error logs available'
+                
+                # Include build errors in exception so frontend receives them
+                error_msg = f"Vercel deployment failed with status: {status}\n\nBuild Errors:\n{error_logs}"
+                logger.error(f"❌ {error_msg}")
                 
                 # Mark deployment as FAILED
                 await SessionService.update_checkpoint(

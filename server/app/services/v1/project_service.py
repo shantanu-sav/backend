@@ -392,7 +392,7 @@ class ProjectService:
                 status_code=500, 
                 detail=f"Failed to update dev mode: {str(e)}"
             )
-    
+        
     def unpublish_project(self, project_id: int, user_id: int) -> Optional[Project]:
         """Unpublish a project"""
         project = self.get_project(project_id, user_id)

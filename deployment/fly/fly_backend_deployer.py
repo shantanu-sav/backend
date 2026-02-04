@@ -294,10 +294,11 @@ class FlyBackendDeployer:
         try:
             logger.info(f"⚡ Executing {description} on {app_name}...")
             
-            # Wrap command in sh -c to allow shell operations like cd, &&, etc.
+            # Using --pty flag to properly allocate pseudo-terminal and handle machine states
             result = self._run_command([
                 'flyctl', 'ssh', 'console',
                 '--app', app_name,
+                '--pty',
                 '--command', f'sh -c "{command}"'
             ], timeout=300)
             
@@ -754,13 +755,27 @@ CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --
             # Get app info
             app_url = f"https://{app_name}.fly.dev"
             
+            # Wake up the machine before running tests
+            logger.info(f"🔄 Waking up machine by hitting app URL: {app_url}")
+            try:
+                import requests
+                wake_response = requests.get(f"{app_url}", timeout=30)
+                logger.info(f"✅ Machine wake-up request completed: {wake_response.status_code}")
+            except Exception as e:
+                logger.warning(f"⚠️ Failed to wake up machine via URL: {e}")
+            
+            # Wait a few seconds for machine to be fully ready
+            logger.info("⏳ Waiting 10 seconds for machine to be fully ready...")
+            time.sleep(10)
+            
             # Automatically run tests after successful deployment
             logger.info(f"🧪 Running tests after deployment...")
             test_result = self.execute_command_with_report(
                 app_name=app_name,
                 command='cd /app && pytest tests/ -v --json-report --json-report-file=/tmp/test-report.json && cat /tmp/test-report.json',
                 description="Post-deployment tests"
-            )
+            ) 
+            logger.info(f"✅ Test results: {test_result}")
             
             return {
                 'success': True,

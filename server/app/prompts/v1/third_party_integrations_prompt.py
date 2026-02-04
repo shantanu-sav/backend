@@ -1,4 +1,4 @@
-﻿"""
+"""
 Third-Party Integrations Prompt - Injected when third_party_services detected
 This module contains third-party service integration instructions that are dynamically added
 to the main prompt when external services (Stripe, PayPal, SendGrid, etc.) are required.

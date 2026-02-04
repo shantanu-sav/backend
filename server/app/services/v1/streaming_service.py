@@ -26,7 +26,6 @@ from app.prompts.v1.website_generation import SystemPrompts
 from app.prompts.v1.inspector_prompt import InspectorPrompt
 from app.prompts.v1.fullstack_website_generation import StaticPromptHandler
 from app.prompts.v1.project_summary import get_project_summary_prompt
-from app.prompts.v1.generic_chat_prompt import GenericChatPrompts
 from app.models.database import get_db
 
 # import service
@@ -41,7 +40,6 @@ from .streaming_operations import streaming_operations
 from app.utils.retry_helper import execute_checkpoint_with_retry
 from .third_party_detection_service import third_party_detection_service
 from app.schemas.v1.third_party import ThirdPartyDetectionResult
-from .generic_message_detector import generic_message_detector
 from .supabase_db_service import SupabaseDBService
 from .supabase_project_pool_service import SupabaseProjectPoolService
 from app.services.v1.github_service import github_service
@@ -344,15 +342,6 @@ class StreamingService:
         errors = None  # dict: {"message": str, "retry_count": int}
     ) -> AsyncGenerator[str, None]:
         """Generic streaming with LangChain memory integration and file context"""
-        
-        # Initialize model manager early for generic detection
-        model_manager = ModelManager()
-        
-        # GENERIC MESSAGE DETECTION - Override is_chat if generic message detected
-        is_generic = generic_message_detector.is_generic_message(prompt, model_manager)
-        if is_generic:
-            logger.info(f"🔍 Generic message detected - forcing is_chat=True")
-            ischat = True  # Force chat mode for generic messages
                 
         # Track session and do simple cleanup
         if project_uid:
@@ -446,9 +435,6 @@ class StreamingService:
                 logger.info(f"📄 Loaded {len(file_records)} uploaded files for project {project_uid}")
                 # add files context to memory as FILES phase
                 logger.info(f"prompt from the user: {prompt}   | files_context: {files_context}")
-                logger.info(f"🚀 STREAMING SERVICE: About to call add_conversation_turn for {project_uid}:{MemoryPhase.FILES}")
-                # Using database memory_service singleton
-                logger.info(f"🚀 STREAMING SERVICE: Got memory instance, calling add_conversation_turn...")
                 memory_service.add_conversation_turn(
                                             user_message=prompt,
                                             ai_response=files_context,
@@ -494,9 +480,9 @@ class StreamingService:
                         context = "\n\n".join(context_parts)
                         logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
-                        # Neither WEB nor CHAT exists - get all phases using new method
-                        context = memory_service.get_all_phases_memory_new(project_uid, workspace_id=workspace_id, user_id=user_id)
-                        logger.info(f"🔄 Using all context phases for {project_uid} - context {context}")
+                        # Neither WEB nor CHAT exists - get all phases at once
+                        context = memory_service.get_all_phases_memory_new(project_uid,workspace_id=workspace_id, user_id=user_id)
+                        logger.info(f"🔄 Using all phases for {project_uid}")
 
                 except Exception as e:
                     # Fast fail - no elaborate fallbacks
@@ -794,12 +780,8 @@ class StreamingService:
                         
                         if project_uid and ai_response_content.strip():
                             try:
-                                logger.info(f"🚀 STREAMING SERVICE: About to save conversation to Redis for {project_uid}, ischat={ischat}")
                                 if ischat:
                                     # Save chat mode conversation to CHAT phase (accumulate)
-                                    logger.info(f"🚀 STREAMING SERVICE: Using memory service for CHAT phase...")
-                                    # Using database memory_service singleton
-                                    logger.info(f"🚀 STREAMING SERVICE: Calling add_conversation_turn for CHAT phase...")
                                     memory_service.add_conversation_turn(
                                         user_message=prompt,
                                         ai_response=ai_response_content,
@@ -884,10 +866,9 @@ class StreamingService:
                                     "event": "generic_completion",
                                     "data": {
                                         "message": "Generic response completed",
-                                        "response": chat_mode_content,  # ✅ Include actual AI response text
+                                        "response": ai_response_content,
                                         "ischat": False,
                                         "is_generic": True,
-                                        "is_done": True,  # ✅ Correct - final event
                                         "project_uid": project_uid,
                                         "files_saved": 0
                                     }
@@ -1371,6 +1352,18 @@ class StreamingService:
                                     logger.info(f"✅ Backend deployed successfully to Fly.io")
                                     logger.info(f"   Fly App URL: {backend_app_url}")
                                     
+                                    # Send backend deployment complete event
+                                    backend_complete_event = {
+                                        "event": "deployment_progress",
+                                        "data": {
+                                            "step": "backend_deployment_complete",
+                                            "message": "Backend server is up and running!",
+                                            "status": "completed",
+                                            "project_uid": project_uid
+                                        }
+                                    }
+                                    yield f"data: {json.dumps(backend_complete_event)}\n\n"
+                                    
                                     # Perform health check
                                     health_check_status = "warning"
                                     health_check_message = "Server deployed but health verification incomplete"
@@ -1429,6 +1422,19 @@ class StreamingService:
                                         
                                         logger.info(f"📡 Sending backend_deployment_failed event")
                                         yield f"data: {json.dumps(deployment_failed_event)}\n\n"
+                                        
+                                        # Send final done event to close stream
+                                        final_done_event = {
+                                            "event": "done",
+                                            "data": {
+                                                "message": "Stream completed",
+                                                "is_done": True,
+                                                "ischat": ischat,
+                                                "project_uid": project_uid
+                                            }
+                                        }
+                                        logger.info("🔚 Final done event sent")
+                                        yield f"data: {json.dumps(final_done_event)}\n\n"
                                         return  # Stop deployment flow - do NOT run tests
                                     
                                     else:
@@ -1572,8 +1578,149 @@ class StreamingService:
                     logger.info(f"✅ Frontend deployment successful for {project_uid}")
                     app_url = copy.deepcopy(vercel_result['final_url'])
                     domains = vercel_result.get('domains', [])
-                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
+                    
+                    # Send deployment complete event
+                    deployment_complete_event = {
+                        "event": "deployment_progress",
+                        "data": {
+                            "step": "deployment_complete",
+                            "message": "Your application is live and ready to use!",
+                            "status": "completed",
+                            "project_uid": project_uid
+                        }
+                    }
+                    yield f"data: {json.dumps(deployment_complete_event)}\n\n"
+                    
                     logger.info(f"✅ Frontend Preview URL for {project_uid}: {app_url}")
+                    
+                    # Run backend tests if backend exists and tests folder exists
+                    if backend_exists and tests_folder_exists and backend_app_url:
+                        logger.info(f"🧪 Running backend tests after successful frontend deployment...")
+                        
+                        # Send running tests event
+                        running_tests_event = {
+                            "event": "deployment_progress",
+                            "data": {
+                                "step": "running_tests",
+                                "message": "Verifying application functionality...",
+                                "status": "processing",
+                                "project_uid": project_uid
+                            }
+                        }
+                        yield f"data: {json.dumps(running_tests_event)}\n\n"
+                        
+                        test_result = fly_result.get('test_results')
+                        
+                        if test_result:
+                            if test_result.get('success'):
+                                logger.info(f"✅ All tests passed on deployed backend")
+                                if 'summary' in test_result:
+                                    summary = test_result['summary']
+                                    logger.info(f"   Test Summary: {summary.get('passed', 0)}/{summary.get('total', 0)} passed")
+                                    
+                                    # Send test success event to UI
+                                    test_success_event = {
+                                        "event": "backend_tests_passed",
+                                        "data": {
+                                            "message": f"All tests passed ({summary.get('passed', 0)}/{summary.get('total', 0)})",
+                                            "summary": summary,
+                                            "project_uid": project_uid
+                                        }
+                                    }
+                                    yield f"data: {json.dumps(test_success_event)}\n\n"
+                                    
+                                    # Send tests complete event
+                                    tests_complete_event = {
+                                        "event": "deployment_progress",
+                                        "data": {
+                                            "step": "tests_complete",
+                                            "message": "All verification tests passed successfully!",
+                                            "status": "completed",
+                                            "project_uid": project_uid
+                                        }
+                                    }
+                                    yield f"data: {json.dumps(tests_complete_event)}\n\n"
+                                    
+                                    # Send preview_success event after tests pass
+                                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
+                                    logger.info(f"✅ Preview success event sent after tests passed")
+                            else:
+                                logger.error(f"❌ Tests failed on deployed backend")
+                                logger.error(f"   Test result details: {json.dumps(test_result, indent=2)}")
+                                
+                                # Extract clean error information using LLM via streaming_operations
+                                cleaned_error_data = await streaming_operations.extract_test_errors_operation(
+                                    test_result=test_result,
+                                    project_uid=project_uid,
+                                    db=db,
+                                    user_id=user_id
+                                )
+                                
+                                # Build error_logs from cleaned data or raw output
+                                if cleaned_error_data:
+                                    # Use LLM-cleaned error for better readability
+                                    error_logs = f"{cleaned_error_data.get('error_summary', 'Unknown error')}\n\n"
+                                    error_logs += f"File: {cleaned_error_data.get('failing_file', 'unknown')}\n"
+                                    error_logs += f"Line: {cleaned_error_data.get('failing_line', 'unknown')}\n\n"
+                                    error_logs += f"Error: {cleaned_error_data.get('error_message', 'No message')}\n\n"
+                                    error_logs += f"Root Cause:\n{cleaned_error_data.get('root_cause', 'Unknown cause')}"
+                                else:
+                                    # Fallback to raw stdout if LLM extraction failed
+                                    error_logs = test_result.get('stdout', '') or test_result.get('stderr', '') or 'Backend tests failed'
+                                
+                                # Send simplified failure event matching frontend format
+                                
+                                test_failure_event = {
+                                    "event": "tests_failed",
+                                    "data": {
+                                        "error_logs": error_logs,
+                                        "is_done": True, 
+                                        "project_uid": project_uid
+                                    }
+                                }
+                                
+                                logger.info(f"📡 Sending backend_tests_failed event to UI")
+                                logger.error(f"   Error logs: {error_logs[:200]}...")
+                                if cleaned_error_data:
+                                    logger.error(f"   Cleaned error: {cleaned_error_data.get('error_summary', 'N/A')}")
+                                
+                                yield f"data: {json.dumps(test_failure_event)}\n\n"
+                                
+                                # Send tests complete event even on failure
+                                tests_complete_event = {
+                                    "event": "deployment_progress",
+                                    "data": {
+                                        "step": "tests_complete",
+                                        "message": "Verification tests completed with errors",
+                                        "status": "error",
+                                        "project_uid": project_uid
+                                    }
+                                }
+                                yield f"data: {json.dumps(tests_complete_event)}\n\n"
+
+                                # Always send preview_success event after tests (even on failure)
+                                yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url }})}\n\n"
+                                logger.info(f"✅ Preview success event sent after tests (failure case)")
+
+                                # Send final done event to close stream
+                                final_done_event = {
+                                    "event": "done",
+                                    "data": {
+                                        "message": "Stream completed",
+                                        "is_done": True,
+                                        "ischat": ischat,
+                                        "project_uid": project_uid
+                                    }
+                                }
+                                logger.info("🔚 Final done event sent after test failure")
+                                yield f"data: {json.dumps(final_done_event)}\n\n"
+                                return  # Stop deployment flow after test failure
+                        else:
+                            logger.warning(f"⚠️ No test results available from deployment")
+                    else:
+                        # No tests to run - send preview_success immediately
+                        yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
+                        logger.info(f"✅ Preview success event sent (no tests to run)")
                     
                     # Run backend tests if backend exists and tests folder exists
                     if backend_exists and tests_folder_exists and backend_app_url:

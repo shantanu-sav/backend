@@ -282,4 +282,3 @@ async def supabase_auth_login(
                 "message": f"An unexpected error occurred during authentication: {str(e)}"
             }
         )
-

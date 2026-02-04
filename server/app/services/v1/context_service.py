@@ -59,7 +59,7 @@ class ContextService:
         project_uid: str = None,
         project_id: int = None, 
         user_id: int = None,  # Changed to int for DB compatibility
-        workspace_id: int = None,  # Fixed: should be int, not str
+        workspace_id: str = None,
         isqa: bool = False,
         questions: str = None,
         db: Optional[Session] = None  # Add db session parameter
@@ -70,21 +70,9 @@ class ContextService:
         Yields:
             SSE events at each processing step
         """
-        try:
-            # Validate required parameters for context history saves
-            if project_id is None:
-                logger.error(f"❌ Missing project_id for context save - project_uid: {project_uid}")
-            if user_id is None:
-                logger.error(f"❌ Missing user_id for context save - project_uid: {project_uid}")
-            if workspace_id is None:
-                logger.error(f"❌ Missing workspace_id for context save - project_uid: {project_uid}")
-            
-            if isqa:                
-                logger.info(f"💾 Saving QA context - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}")
-                logger.info(f"📊 QA Data Length: {len(questions) if questions else 0} characters")
-                logger.info(f"📝 QA Data Preview: {questions[:200] if questions else 'None'}...")
-                
-                # Using database memory_service singleton
+        try:           
+            if isqa:
+                # Store QA answers in memory service
                 memory_service.add_conversation_turn(
                     user_message="QA Session Answers",
                     ai_response=questions,
@@ -348,17 +336,9 @@ class ContextService:
             #     logger.info("ℹ️  No Cloudinary URLs available for replacement")
 
             # Store business context in BUSINESS phase (context history is handled automatically)
-            business_prompt = user_prompt or "Business context request"
-            business_context = scraped_context_generated_context or "No context generated"
-            
-            logger.info(f"💾 Saving BUSINESS context - project_uid: {project_uid}, project_id: {project_id}, user_id: {user_id}, workspace_id: {workspace_id}")
-            logger.info(f"📊 BUSINESS Data Length: {len(business_context) if business_context else 0} characters")
-            logger.info(f"📝 BUSINESS Data Preview: {business_context[:200] if business_context else 'None'}...")
-            
-            # Store business context in BUSINESS phase (context history is handled automatically)
             memory_service.add_conversation_turn(
-                user_message=f"Business Context: {business_prompt}",
-                ai_response=business_context,
+                user_message=f"Business Context: {user_prompt}",
+                ai_response=scraped_context_generated_context,
                 project_uid=project_uid,
                 project_id=project_id,
                 user_id=user_id,
