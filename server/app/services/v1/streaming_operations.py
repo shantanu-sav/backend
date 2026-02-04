@@ -36,7 +36,13 @@ class StreamingOperations:
     """
     
     @staticmethod
-    async def check_backend_required(user_prompt: str, preferred_model: str = "openai") -> bool:
+    async def check_backend_required(
+        user_prompt: str, 
+        preferred_model: str = "openai",
+        db = None,
+        user_id: int = None,
+        project_uid: str = None
+    ) -> bool:
         """Check if user prompt requires backend features."""
         try:
             logger.info(f"🔍 Analyzing prompt for backend requirements...")
@@ -64,6 +70,23 @@ class StreamingOperations:
                 else:
                     logger.error(f"❌ Invalid response: '{cleaned_response}', defaulting to False (frontend-only)")
                     requires_backend = True
+            
+            # Log the AI call for dev mode detection
+            if db and user_id:
+                try:
+                    log_ai_api_call(
+                        db=db,
+                        user_id=user_id,
+                        ai_provider=metadata.get("provider", preferred_model),
+                        model=metadata.get("model_name", "gpt-4"),
+                        prompt_type="dev_mode_detection",
+                        execution_seconds=metadata.get("execution_time", 0.0),
+                        input_tokens=metadata.get("input_tokens"),
+                        output_tokens=metadata.get("output_tokens"),
+                        project_uid=project_uid
+                    )
+                except Exception as log_error:
+                    logger.warning(f"⚠️ Failed to log AI call for dev mode detection: {log_error}")
             
             logger.info(f"✅ Detection complete: requires_backend={requires_backend} (response: '{cleaned_response}')")
             return requires_backend

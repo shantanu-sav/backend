@@ -564,29 +564,26 @@ class StreamingService:
                 # Dev mode detection: Analyze if backend is needed when dev_mode is disabled
                 if dev_mode_enabled is False:
                     try:
-                        logger.info(f"🔍 Running dev mode requirement detection for project {project_uid}")
-                        
-                        # Analyze user prompt to detect backend requirements
+                        logger.info(f"🔍 Running dev mode detection for project {project_uid}")
                         requires_backend = await streaming_operations.check_backend_required(
                             user_prompt=prompt,
-                            preferred_model=(model or "openai").lower()
+                            preferred_model=(model or "openai").lower(),
+                            db=db,
+                            user_id=user_id,
+                            project_uid=project_uid
                         )
                         
-                        # If backend is required but dev_mode is disabled, emit event
                         if requires_backend:
-                            logger.info(f"✅ Backend features detected - emitting dev_mode_required event")
-                            
-                            # Emit dev_mode_required event
+                            logger.info(f"✅ Backend detected as required - emitting savdevmode event")
+                            # Emit dev mode event
                             dev_mode_event = streaming_operations.get_dev_mode_event(project_uid)
                             yield f"data: {json.dumps(dev_mode_event)}\n\n"
-                            
-                            logger.info(f"📡 Emitted dev_mode_required event for project {project_uid}")
+                            logger.info(f"📡 Emitted savdevmode event for project {project_uid}")
                         else:
-                            logger.info(f"ℹ️ No backend features detected - proceeding with frontend-only")
-                            
-                    except Exception as dev_detect_err:
-                        logger.error(f"❌ Dev mode detection failed: {dev_detect_err}", exc_info=True)
-                        # Continue with generation even if detection fails
+                            logger.info(f"✅ Backend not required - proceeding with frontend-only generation")
+                    except Exception as detection_error:
+                        logger.error(f"❌ Dev mode detection failed: {detection_error}", exc_info=True)
+                        requires_backend = True
                 
                 # Third-party integration detection (only when validator approves)
                 detected_services = None
