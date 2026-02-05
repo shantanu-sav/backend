@@ -26,6 +26,10 @@ class CompactJSONFormatter(logging.Formatter):
         # Add correlation ID if present
         if hasattr(record, "correlation_id") and record.correlation_id:
             log_obj["request_id"] = record.correlation_id
+        
+        # Add session ID if present
+        if hasattr(record, "session_id") and record.session_id:
+            log_obj["session_id"] = record.session_id
 
         # Add important context fields
         if hasattr(record, "path"):
@@ -40,7 +44,7 @@ class CompactJSONFormatter(logging.Formatter):
             log_obj["user_id"] = record.user_id
 
         # Add error info if present
-        if record.exc_info:
+        if record.exc_info and record.exc_info[0] is not None:
             log_obj["error"] = str(record.exc_info[1])
             log_obj["error_type"] = record.exc_info[0].__name__
 
@@ -59,6 +63,9 @@ class HumanReadableFormatter(logging.Formatter):
 
         if hasattr(record, "correlation_id") and record.correlation_id:
             parts.append(f"[{record.correlation_id}]")
+        
+        if hasattr(record, "session_id") and record.session_id:
+            parts.append(f"[sess:{record.session_id}]")
 
         parts.append(record.getMessage())
 
@@ -102,7 +109,7 @@ def setup_logging(
 
         # Create logs directory
         log_path = Path(log_dir)
-        log_path.mkdir(exist_ok=True)
+        log_path.mkdir(exist_ok=True, parents=True)
 
         # Get root logger
         root_logger = logging.getLogger()
@@ -137,26 +144,26 @@ def setup_logging(
         root_logger.addHandler(console_handler)
 
         # File handler - only for production
-        if not dev_mode:
-            file_handler = logging.handlers.RotatingFileHandler(
-                filename=log_path / f"{app_name}.log",
-                maxBytes=10 * 1024 * 1024,  # 10MB
-                backupCount=3,
-            )
-            file_handler.setFormatter(CompactJSONFormatter())
-            file_handler.set_name("file_handler")
-            root_logger.addHandler(file_handler)
+        # if not dev_mode:
+        file_handler = logging.handlers.RotatingFileHandler(
+            filename=log_path / f"{app_name}.log",
+            maxBytes=15 * 1024 * 1024,  # 10MB
+            backupCount=3,
+        )
+        file_handler.setFormatter(CompactJSONFormatter())
+        file_handler.set_name("file_handler")
+        root_logger.addHandler(file_handler)
 
-            # Error-only file
-            error_handler = logging.handlers.RotatingFileHandler(
-                filename=log_path / f"{app_name}_error.log",
-                maxBytes=5 * 1024 * 1024,  # 5MB
-                backupCount=2,
-            )
-            error_handler.setLevel(logging.ERROR)
-            error_handler.setFormatter(CompactJSONFormatter())
-            error_handler.set_name("error_handler")
-            root_logger.addHandler(error_handler)
+        # Error-only file
+        error_handler = logging.handlers.RotatingFileHandler(
+            filename=log_path / f"{app_name}_error.log",
+            maxBytes=15 * 1024 * 1024,  # 5MB
+            backupCount=3,
+        )
+        error_handler.setLevel(logging.ERROR)
+        error_handler.setFormatter(CompactJSONFormatter())
+        error_handler.set_name("error_handler")
+        root_logger.addHandler(error_handler)
 
         # Suppress noisy loggers
         logging.getLogger("uvicorn.access").setLevel(logging.WARNING)

@@ -20,7 +20,7 @@ from app.models.deployment import Deployment, DeploymentStatus
 
 #import services
 from app.services.v1.github_service import github_service
-from app.services.v1.memory_service import memory_service
+from app.services.v1.memory_service import memory_service, MemoryPhase
 from app.services.v1.context_history_service import context_history_service
 
 from app.core.constants import STATIC_FILES_PATH
@@ -659,12 +659,7 @@ class ProjectSnapshotService:
             logger.info(f"💬 CHECKPOINT 2: Restoring chat history from snapshot")
             
             chat_messages_restored = 0
-            
-            # Direct restore: move snapshot chat_history to chat_history table
-            logger.info(f"snapshot.chat_history: {snapshot.chat_history}")
             if snapshot.chat_history:
-                logger.info(f"📥 Found chat history in snapshot, attempting to restore")
-                
                 chat_record = self.db.query(ChatHistory).filter(
                     ChatHistory.project_id == project_id,
                     ChatHistory.user_id == user_id,
@@ -673,11 +668,11 @@ class ProjectSnapshotService:
                 
                 if chat_record:
                     chat_record.chat_history = snapshot.chat_history
-                    logger.info(f"✅ CHECKPOINT 2 SUCCESS: Chat history successfully updated from snapshot")
+                    logger.info(f"✅ CHECKPOINT 2 SUCCESS: Chat history restored")
                 else:
-                    logger.info(f"ℹ️ CHECKPOINT 2 SKIPPED: No existing chat history record to update")
+                    logger.info(f"ℹ️ CHECKPOINT 2 SKIPPED: No existing chat record to update")
             else:
-                logger.info(f"ℹ️ CHECKPOINT 2 SKIPPED: No chat history found in snapshot")
+                logger.info(f"ℹ️ CHECKPOINT 2 SKIPPED: No chat history in snapshot")
             
             # ===========================
             # CHECKPOINT 3: CONTEXT
