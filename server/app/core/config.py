@@ -83,9 +83,9 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = Field(7, env="REFRESH_TOKEN_EXPIRE_DAYS")
 
     # Legacy Admin Credentials (for backward compatibility)
-    admin_username: str = Field("admin", env="ADMIN_USERNAME")
-    admin_password: str = Field("password123", env="ADMIN_PASSWORD")
-
+    admin_username: str = Field(..., env="ADMIN_USERNAME")
+    admin_password: str = Field(..., env="ADMIN_PASSWORD")
+    
     # Federated Authentication (Optional for backward compatibility)
     parent_website_url: Optional[str] = Field(None, env="PARENT_WEBSITE_URL")
     parent_api_url: Optional[str] = Field(None, env="PARENT_API_URL")
