@@ -332,13 +332,7 @@ class ModelManager:
         try:
             logger.info(f"Starting generation with {model_type} model")
 
-            formatted_prompt = self.website_prompt_template.format_messages(
-                user_prompt=prompt
-            )
-
-            full_prompt = "\n".join([msg.content for msg in formatted_prompt])
-
-            result = provider.generate(full_prompt)
+            result = provider.generate(prompt)
             logger.info(f"Successfully generated content with {model_type}")
             
             metadata = {
@@ -349,7 +343,7 @@ class ModelManager:
                 "provider": model_type
             }
             
-            return self._clean_response(result.content), metadata
+            return result.content, metadata
         except Exception as e:
             logger.error(f"Error generating content with {model_type}: {str(e)}")
             raise Exception(f"Error generating content with {model_type}: {str(e)}")
@@ -378,10 +372,8 @@ class ModelManager:
         return provider
 
     def _apply_website_template(self, prompt: str) -> str:
-        formatted_prompt = self.website_prompt_template.format_messages(
-            user_prompt=prompt
-        )
-        return "\n".join([msg.content for msg in formatted_prompt])
+        """Return prompt as-is (template removed for simplicity)."""
+        return prompt
 
     def stream_content(self, prompt: str, model_type: str = "openai", *, apply_template: bool = True) -> Iterator[str]:
         """Stream content chunks using the specified model without fallback."""
