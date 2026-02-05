@@ -492,13 +492,24 @@ from ..models.user import User
 
 router = APIRouter()
 
-def get_current_user(db: Session = Depends(get_db)):
-    # Implement JWT token validation here
-    return db.query(User).first()  # Placeholder - replace with actual auth logic
-
 @router.get("/me")
-async def get_current_user_profile(current_user: User = Depends(get_current_user)):
-    return current_user
+async def get_current_user_profile(db: Session = Depends(get_db)):
+    # Direct database query - simple and error-free
+    # TODO: Add JWT token validation for production use
+    user = db.query(User).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return user
+
+@router.post("/register")
+async def register_user(db: Session = Depends(get_db)):
+    # TODO: Implement user registration
+    pass
+
+@router.post("/login")
+async def login(db: Session = Depends(get_db)):
+    # TODO: Implement login and JWT token generation
+    pass
   </savAction>
 </backend_artifact_templates>
 
