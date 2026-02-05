@@ -1640,39 +1640,34 @@ class StreamingService:
                         if test_result:
                             if test_result.get('success'):
                                 logger.info(f"✅ All tests passed on deployed backend")
+                                
+                                # Send test success event to UI with is_done=false
+                                test_success_event = {
+                                    "event": "tests_success",
+                                    "data": {
+                                        "is_done": False,
+                                        "project_uid": project_uid
+                                    }
+                                }
+                                
                                 if 'summary' in test_result:
                                     summary = test_result['summary']
                                     logger.info(f"   Test Summary: {summary.get('passed', 0)}/{summary.get('total', 0)} passed")
-                                    
-                                    # Send test success event to UI
-                                    test_success_event = {
-                                        "event": "backend_tests_passed",
-                                        "data": {
-                                            "message": f"All tests passed ({summary.get('passed', 0)}/{summary.get('total', 0)})",
-                                            "summary": summary,
-                                            "project_uid": project_uid
-                                        }
-                                    }
-                                    yield f"data: {json.dumps(test_success_event)}\n\n"
-                                    
-                                    # Send tests complete event
-                                    tests_complete_event = {
-                                        "event": "deployment_progress",
-                                        "data": {
-                                            "step": "tests_complete",
-                                            "message": "All verification tests passed successfully!",
-                                            "status": "completed",
-                                            "project_uid": project_uid
-                                        }
-                                    }
-                                    yield f"data: {json.dumps(tests_complete_event)}\n\n"
-                                    
-                                    # Send preview_success event after tests pass
-                                    yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
-                                    logger.info(f"✅ Preview success event sent after tests passed")
+                                    test_success_event["data"]["message"] = f"All tests passed ({summary.get('passed', 0)}/{summary.get('total', 0)})"
+                                    test_success_event["data"]["summary"] = summary
+                                else:
+                                    test_success_event["data"]["message"] = "All tests passed"
+                                
+                                yield f"data: {json.dumps(test_success_event)}\n\n"
+                                logger.info(f"✅ Tests success event sent with is_done=false")
+                                
+                                # Send preview_success event after tests pass
+                                yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url}})}\n\n"
+                                logger.info(f"✅ Preview success event sent after tests passed")
                             else:
                                 logger.error(f"❌ Tests failed on deployed backend")
-                                logger.error(f"   Test result details: {json.dumps(test_result, indent=2)}")
+                                # Use str() instead of json.dumps() to avoid datetime serialization issues
+                                logger.error(f"   Test result details: {str(test_result)}")
                                 
                                 # Extract clean error information using LLM via streaming_operations
                                 cleaned_error_data = await streaming_operations.extract_test_errors_operation(
@@ -1694,60 +1689,34 @@ class StreamingService:
                                     # Fallback to raw stdout if LLM extraction failed
                                     error_logs = test_result.get('stdout', '') or test_result.get('stderr', '') or 'Backend tests failed'
                                 
-                                # Send preview_success event FIRST before any is_done flags
-                                yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url }})}\n\n"
-                                logger.info(f"✅ Preview success event sent before test failure notification")
-                                
-                                # Send simplified failure event matching frontend format
+                                # Send test failure event with is_done=true
                                 test_failure_event = {
                                     "event": "tests_failed",
                                     "data": {
                                         "error_logs": error_logs,
-                                        "is_done": True, 
+                                        "is_done": True,
                                         "project_uid": project_uid
                                     }
                                 }
                                 
-                                logger.info(f"📡 Sending backend_tests_failed event to UI")
+                                logger.info(f"📡 Sending tests_failed event with is_done=true")
                                 logger.error(f"   Error logs: {error_logs[:200]}...")
                                 if cleaned_error_data:
                                     logger.error(f"   Cleaned error: {cleaned_error_data.get('error_summary', 'N/A')}")
                                 
                                 yield f"data: {json.dumps(test_failure_event)}\n\n"
                                 
-                                # Send tests complete event even on failure
-                                tests_complete_event = {
-                                    "event": "deployment_progress",
-                                    "data": {
-                                        "step": "tests_complete",
-                                        "message": "Verification tests completed with errors",
-                                        "status": "error",
-                                        "project_uid": project_uid
-                                    }
-                                }
-                                yield f"data: {json.dumps(tests_complete_event)}\n\n"
-
-                                # Send final done event to close stream
-                                final_done_event = {
-                                    "event": "done",
-                                    "data": {
-                                        "message": "Stream completed",
-                                        "is_done": True,
-                                        "ischat": ischat,
-                                        "project_uid": project_uid
-                                    }
-                                }
-                                logger.info("🔚 Final done event sent after test failure")
-                                yield f"data: {json.dumps(final_done_event)}\n\n"
-                                return  # Stop deployment flow after test failure
+                                # Send preview_success event after test failure
+                                yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url}})}\n\n"
+                                logger.info(f"✅ Preview success event sent after test failure")
                         else:
                             logger.warning(f"⚠️ No test results available from deployment")
                             # Send preview_success even when test results are unavailable
-                            yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url }})}\n\n"
+                            yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url}})}\n\n"
                             logger.info(f"✅ Preview success event sent (no test results)")
                     else:
                         # No tests to run - send preview_success immediately
-                        yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content':app_url }})}\n\n"
+                        yield f"data: {json.dumps({'event': 'preview_success', 'data': {'project_uid': project_uid, 'content': app_url}})}\n\n"
                         logger.info(f"✅ Preview success event sent (no tests to run)")
                     
                     # Clear LangChain memory after successful deployment
@@ -1894,6 +1863,17 @@ class StreamingService:
             }
             logger.info("🔚 Final done event sent")
             yield f"data: {json.dumps(final_done_event)}\n\n"
+            
+            # Send complete event as absolute final event
+            complete_event = {
+                "event": "complete",
+                "data": {
+                    "message": "Generation flow complete",
+                    "project_uid": project_uid
+                }
+            }
+            logger.info("✅ Complete event sent (final)")
+            yield f"data: {json.dumps(complete_event)}\n\n"
     
     @staticmethod
     async def _take_screenshot_async(screenshot_service: ScreenshotService, app_url: str, project_uid: str = None):
