@@ -1234,335 +1234,409 @@ class StreamingService:
                 if backend_exists:
                     logger.info(f"✅ Backend folder verified in Git - proceeding with deployment")
                     
-                    # Send backend deployment started event
-                    backend_deployment_event = {
-                        "event": "deployment_progress",
-                        "data": {
-                            "step": "backend_deployment_started",
-                            "message": "Setting up backend server components for you...",
-                            "status": "processing",
-                            "project_uid": project_uid
-                        }
-                    }
-                    yield f"data: {json.dumps(backend_deployment_event)}\n\n"
-                    
+                    # Check if backend files changed in the last commit on development branch
                     try:
-                        logger.info(f"🗄️ Starting backend deployment workflow for {project_uid}...")
+                        logger.info(f"🔍 Checking last commit on development branch for backend changes...")
                         
-                        # Initialize Supabase pool service
-                        supabase_service = SupabaseDBService()
-                        pool_service = SupabaseProjectPoolService(supabase_service)
+                        # Get the last commit on development branch
+                        commits_result = await github_service.get_commits_async(
+                            project_uid=project_uid,
+                            branch="development",
+                            per_page=1
+                        )
                         
-                        # Check if project already has a Supabase project allocated
-                        existing_allocation = pool_service.get_project_by_backend_uid(db, project_uid)
+                        backend_files_changed = False
                         
-                        if existing_allocation:
-                            logger.info(f"✅ Supabase project already allocated: {existing_allocation.supabase_project_id}")
-                            logger.info(f"   Project Name: {existing_allocation.supabase_project_name}")
-                            logger.info(f"   Allocated At: {existing_allocation.allocated_at}")
-                            allocated_project = existing_allocation
-                        else:
-                            # Allocate a new Supabase project from pool
-                            try:
-                                allocated_project = pool_service.allocate_project_to_backend(db, project_uid)
-                                
-                                logger.info(f"✅ Supabase project allocated successfully")
-                                logger.info(f"   Supabase Project ID: {allocated_project.supabase_project_id}")
-                                logger.info(f"   Supabase Project Name: {allocated_project.supabase_project_name}")
-                                logger.info(f"   Backend Project UID: {project_uid}")
-                                
-                            except ValueError as ve:
-                                # No unallocated projects available
-                                logger.error(f"❌ Supabase allocation failed - no available projects in pool: {ve}")
-                                logger.warning(f"⚠️ Admin action required: Create more Supabase projects in the pool")
-                                raise
-                        
-                        # Update deployment record with database connection strings
-                        try:
-                            # Configure session to prevent expiration during long async operations
-                            db_session = db if db else next(get_db())
-                            db_session.expire_on_commit = False  # Prevent objects from expiring after commit
+                        if commits_result.get('success') and commits_result.get('commits'):
+                            last_commit = commits_result['commits'][0]
+                            commit_sha = last_commit.get('sha')
+                            commit_message = last_commit.get('message', 'N/A')
                             
-                            # Store IDs for later queries (more robust than holding objects)
-                            project_id = project.id
+                            logger.info(f"📌 Last commit: {commit_sha[:8]} - {commit_message}")
                             
-                            # Get or create deployment record for this project
-                            deployment_record = db_session.query(Deployment).filter(Deployment.project_id == project_id).first()
-                            deployment_record_id = deployment_record.id if deployment_record else None
-                            
-                            if deployment_record:
-                                deployment_record.db_conn_dev_string = allocated_project.connection_config.get('development')
-                                deployment_record.db_conn_prod_string = allocated_project.connection_config.get('main')
-                                db_session.commit()
-                                logger.info(f"✅ Updated deployment record with database connection strings")
-                            else:
-                                logger.warning(f"⚠️ No deployment record found for project {project_uid}")
-                        except Exception as update_err:
-                            logger.error(f"❌ Failed to update deployment with connection strings: {update_err}")
-                            db_session.rollback()
-                        
-                        # Add database connection strings to GitHub repository secrets
-                        try:
-                            
-                            logger.info(f"🔐 Adding database connection strings to GitHub repository secrets...")
-                            
-                            # Prepare secrets dictionary
-                            github_secrets = {
-                                'DATABASE_URL_DEV': allocated_project.connection_config.get('development'),
-                                'DATABASE_URL_PROD': allocated_project.connection_config.get('main')
-                            }
-                            
-                            # Add secrets to GitHub repository (async)
-                            secrets_result = await github_service.create_repository_secrets_async(
+                            # Get files changed in this commit
+                            commit_details = await github_service.get_commit_details_async(
                                 project_uid=project_uid,
-                                secrets=github_secrets
+                                commit_sha=commit_sha
                             )
                             
-                            if secrets_result.get('success'):
-                                logger.info(f"✅ Database connection strings added to GitHub secrets")
-                                logger.info(f"   Secrets created: DATABASE_URL_DEV, DATABASE_URL_PROD")
+                            if commit_details.get('success') and commit_details.get('files'):
+                                changed_files = commit_details['files']
+                                
+                                # Check if any file in backend/ folder was changed
+                                backend_changed_files = [f for f in changed_files if f.startswith('backend/')]
+                                
+                                if backend_changed_files:
+                                    backend_files_changed = True
+                                    logger.info(f"✅ Backend files changed in last commit ({len(backend_changed_files)} files)")
+                                    for file in backend_changed_files[:5]:  # Log first 5 files
+                                        logger.info(f"   - {file}")
+                                else:
+                                    logger.info(f"⏭️ No backend files changed in last commit")
                             else:
-                                logger.error(f"❌ Failed to add GitHub secrets: {secrets_result.get('error')}")
+                                logger.warning(f"⚠️ Failed to get commit details: {commit_details.get('error')}")
+                                # Default to true if we can't determine (fail-safe)
+                                backend_files_changed = True
+                        else:
+                            logger.warning(f"⚠️ Failed to get commits: {commits_result.get('error')}")
+                            # Default to true if we can't determine (fail-safe)
+                            backend_files_changed = True
                         
-                        except Exception as secrets_err:
-                            logger.error(f"❌ GitHub secrets creation error: {secrets_err}", exc_info=True)
+                    except Exception as commit_check_err:
+                        logger.error(f"❌ Failed to check commit changes: {commit_check_err}")
+                        # Default to true if check fails (fail-safe)
+                        backend_files_changed = True
+                    
+                    # Only proceed with Fly deployment if backend files changed
+                    if not backend_files_changed:
+                        logger.info(f"⏭️ Skipping Fly deployment - no backend changes detected")
                         
-                        # 🚀 Deploy Backend to Fly.io
+                        # Send skip event to frontend
+                        backend_skip_event = {
+                            "event": "deployment_progress",
+                            "data": {
+                                "step": "backend_deployment_skipped",
+                                "message": "No backend changes detected - skipping backend deployment",
+                                "status": "skipped",
+                                "project_uid": project_uid
+                            }
+                        }
+                        yield f"data: {json.dumps(backend_skip_event)}\n\n"
+                        
+                        # Skip the rest of Fly deployment logic
+                        # Continue to frontend deployment (backend_app_url will remain None)
+                    else:
+                        logger.info(f"✅ Backend changes detected - proceeding with Fly deployment")
+                        
+                        # Send backend deployment started event
+                        backend_deployment_event = {
+                            "event": "deployment_progress",
+                            "data": {
+                                "step": "backend_deployment_started",
+                                "message": "Setting up backend server components for you...",
+                                "status": "processing",
+                                "project_uid": project_uid
+                            }
+                        }
+                        yield f"data: {json.dumps(backend_deployment_event)}\n\n"
+                        
                         try:
-                            logger.info(f"🚀 Starting Fly.io backend deployment for project {project_uid}")
+                            logger.info(f"🗄️ Starting backend deployment workflow for {project_uid}...")
                             
-                            # Re-query deployment record by ID (most robust after async operations)
-                            deployment_record = None
-                            if deployment_record_id:
-                                deployment_record = db_session.query(Deployment).filter(Deployment.id == deployment_record_id).first()
+                            # Initialize Supabase pool service
+                            supabase_service = SupabaseDBService()
+                            pool_service = SupabaseProjectPoolService(supabase_service)
                             
-                            # Get GitHub URL from deployment record
-                            if not deployment_record:
-                                logger.error(f"❌ No deployment record found for project {project_uid}")
-                                raise ValueError(f"Deployment record not found for project {project_uid}")
-                            
-                            github_repo_url = deployment_record.github_repo_url
-                            if not github_repo_url:
-                                logger.error(f"❌ No GitHub repo URL found for deployment {deployment_record.id}")
+                            # Check if project already has a Supabase project allocated
+                            existing_allocation = pool_service.get_project_by_backend_uid(db, project_uid)
+                        
+                            if existing_allocation:
+                                logger.info(f"✅ Supabase project already allocated: {existing_allocation.supabase_project_id}")
+                                logger.info(f"   Project Name: {existing_allocation.supabase_project_name}")
+                                logger.info(f"   Allocated At: {existing_allocation.allocated_at}")
+                                allocated_project = existing_allocation
                             else:
-                                logger.info(f"📦 GitHub repo URL: {github_repo_url}")
+                                # Allocate a new Supabase project from pool
+                                try:
+                                    allocated_project = pool_service.allocate_project_to_backend(db, project_uid)
+                                    
+                                    logger.info(f"✅ Supabase project allocated successfully")
+                                    logger.info(f"   Supabase Project ID: {allocated_project.supabase_project_id}")
+                                    logger.info(f"   Supabase Project Name: {allocated_project.supabase_project_name}")
+                                    logger.info(f"   Backend Project UID: {project_uid}")
+                                    
+                                except ValueError as ve:
+                                    # No unallocated projects available
+                                    logger.error(f"❌ Supabase allocation failed - no available projects in pool: {ve}")
+                                    logger.warning(f"⚠️ Admin action required: Create more Supabase projects in the pool")
+                                    raise
+                            
+                            # Update deployment record with database connection strings
+                            try:
+                                # Configure session to prevent expiration during long async operations
+                                db_session = db if db else next(get_db())
+                                db_session.expire_on_commit = False  # Prevent objects from expiring after commit
                                 
-                                # Initialize Fly deployer with GitHub token
-                                fly_deployer = FlyBackendDeployer(
-                                    fly_api_token=settings.fly_api_token,
-                                    github_token=settings.repo_token
+                                # Store IDs for later queries (more robust than holding objects)
+                                project_id = project.id
+                                
+                                # Get or create deployment record for this project
+                                deployment_record = db_session.query(Deployment).filter(Deployment.project_id == project_id).first()
+                                deployment_record_id = deployment_record.id if deployment_record else None
+                                
+                                if deployment_record:
+                                    deployment_record.db_conn_dev_string = allocated_project.connection_config.get('development')
+                                    deployment_record.db_conn_prod_string = allocated_project.connection_config.get('main')
+                                    db_session.commit()
+                                    logger.info(f"✅ Updated deployment record with database connection strings")
+                                else:
+                                    logger.warning(f"⚠️ No deployment record found for project {project_uid}")
+                            except Exception as update_err:
+                                logger.error(f"❌ Failed to update deployment with connection strings: {update_err}")
+                                db_session.rollback()
+                        
+                            # Add database connection strings to GitHub repository secrets
+                            try:
+                                
+                                logger.info(f"🔐 Adding database connection strings to GitHub repository secrets...")
+                                
+                                # Prepare secrets dictionary
+                                github_secrets = {
+                                    'DATABASE_URL_DEV': allocated_project.connection_config.get('development'),
+                                    'DATABASE_URL_PROD': allocated_project.connection_config.get('main')
+                                }
+                                
+                                # Add secrets to GitHub repository (async)
+                                secrets_result = await github_service.create_repository_secrets_async(
+                                    project_uid=project_uid,
+                                    secrets=github_secrets
                                 )
                                 
-                                # Generate Fly app name with environment prefix (consistent with GitHub/Vercel naming)
-                                fly_app_name = f"{GITHUB_REPO_PREFIX}backend-{project_uid}-development"
-                                logger.info(f"🏷️ Fly app name: {fly_app_name}")
-                                logger.info(f"🌍 Environment prefix: {GITHUB_REPO_PREFIX}")
+                                if secrets_result.get('success'):
+                                    logger.info(f"✅ Database connection strings added to GitHub secrets")
+                                    logger.info(f"   Secrets created: DATABASE_URL_DEV, DATABASE_URL_PROD")
+                                else:
+                                    logger.error(f"❌ Failed to add GitHub secrets: {secrets_result.get('error')}")
+                            
+                            except Exception as secrets_err:
+                                logger.error(f"❌ GitHub secrets creation error: {secrets_err}", exc_info=True)
+                            
+                            # 🚀 Deploy Backend to Fly.io
+                            try:
+                                logger.info(f"🚀 Starting Fly.io backend deployment for project {project_uid}")
                                 
-                                # Use development connection string for development environment
-                                database_url = allocated_project.connection_config.get('development')
+                                # Re-query deployment record by ID (most robust after async operations)
+                                deployment_record = None
+                                if deployment_record_id:
+                                    deployment_record = db_session.query(Deployment).filter(Deployment.id == deployment_record_id).first()
                                 
-                                # Deploy backend to Fly.io (handles app creation, secrets, deployment internally)
-                                logger.info(f"🚀 Deploying backend to Fly.io with database URL...")
-                                fly_result = fly_deployer.deploy_from_github(
-                                    github_url=github_repo_url,
-                                    app_name=fly_app_name,
-                                    branch="development",
-                                    backend_folder="backend",
-                                    environment="development",
-                                    database_url=database_url
-                                )
+                                # Get GitHub URL from deployment record
+                                if not deployment_record:
+                                    logger.error(f"❌ No deployment record found for project {project_uid}")
+                                    raise ValueError(f"Deployment record not found for project {project_uid}")
                                 
-                                if fly_result.get('success'):
-                                    backend_app_url = fly_result.get('app_url')
-                                    logger.info(f"✅ Backend deployed successfully to Fly.io")
-                                    logger.info(f"   Fly App URL: {backend_app_url}")
+                                github_repo_url = deployment_record.github_repo_url
+                                if not github_repo_url:
+                                    logger.error(f"❌ No GitHub repo URL found for deployment {deployment_record.id}")
+                                else:
+                                    logger.info(f"📦 GitHub repo URL: {github_repo_url}")
                                     
-                                    # Send backend deployment complete event
-                                    backend_complete_event = {
-                                        "event": "deployment_progress",
-                                        "data": {
-                                            "step": "backend_deployment_complete",
-                                            "message": "Backend server is up and running!",
-                                            "status": "completed",
-                                            "project_uid": project_uid
-                                        }
-                                    }
-                                    yield f"data: {json.dumps(backend_complete_event)}\n\n"
+                                    # Initialize Fly deployer with GitHub token
+                                    fly_deployer = FlyBackendDeployer(
+                                        fly_api_token=settings.fly_api_token,
+                                        github_token=settings.repo_token
+                                    )
                                     
-                                    # Perform health check
-                                    health_check_status = "warning"
-                                    health_check_message = "Server deployed but health verification incomplete"
-                                    health_check_failed = False
+                                    # Generate Fly app name with environment prefix (consistent with GitHub/Vercel naming)
+                                    fly_app_name = f"{GITHUB_REPO_PREFIX}backend-{project_uid}-development"
+                                    logger.info(f"🏷️ Fly app name: {fly_app_name}")
+                                    logger.info(f"🌍 Environment prefix: {GITHUB_REPO_PREFIX}")
                                     
-                                    try:
-                                        async with httpx.AsyncClient(timeout=30.0) as client:
-                                            response = await client.get(f"{backend_app_url}/health")
-                                            if response.status_code == 200:
-                                                logger.info(f"✅ Health check passed - Backend responding with 200")
-                                                health_check_status = "success"
-                                                health_check_message = "Health check passed - Server is ready"
-                                            else:
-                                                logger.warning(f"⚠️ Health check returned {response.status_code}")
-                                                health_check_status = "error"
-                                                health_check_message = f"Health check failed - Server returned status {response.status_code}"
-                                                health_check_failed = True
-                                    except Exception as e:
-                                        logger.error(f"❌ Health check failed: {e}")
-                                        health_check_status = "error"
-                                        health_check_message = f"Health check failed: {str(e)}"
-                                        health_check_failed = True
+                                    # Use development connection string for development environment
+                                    database_url = allocated_project.connection_config.get('development')
                                     
-                                    # If health check failed, fetch logs and extract errors
-                                    if health_check_failed:
-                                        logger.error(f"❌ Health check failed - fetching logs and extracting errors...")
-                                        
-                                        # Fetch Fly logs
-                                        fly_logs = await streaming_operations.get_fly_deployment_logs(fly_app_name, project_uid)
-                                        
-                                        # Extract clean errors using existing LLM flow
-                                        extracted_errors = await streaming_operations.extract_test_errors_operation(
-                                            test_result=fly_logs,
-                                            project_uid=project_uid,
-                                            db=db,
-                                            user_id=user_id
-                                        )
-                                        
-                                        # Format error logs
-                                        if extracted_errors:
-                                            error_summary = extracted_errors.get('error_summary', 'Unknown error')
-                                            error_logs = f"{health_check_message}\n\nError: {error_summary}"
-                                        else:
-                                            # Fallback to raw logs if extraction fails
-                                            error_logs = f"{health_check_message}\n\nLogs:\n{fly_logs.get('stdout', '')[:800]}"
-                                        
-                                        # Send backend deployment failed event
-                                        deployment_failed_event = {
-                                            "event": "backend_deployment_failed",
-                                            "data": {
-                                                "error_logs": error_logs,
-                                                "is_done": True,
-                                                "project_uid": project_uid
-                                            }
-                                        }
-                                        
-                                        logger.info(f"📡 Sending backend_deployment_failed event")
-                                        yield f"data: {json.dumps(deployment_failed_event)}\n\n"
-                                        
-                                        # Send final done event to close stream
-                                        final_done_event = {
-                                            "event": "done",
-                                            "data": {
-                                                "message": "Stream completed",
-                                                "is_done": True,
-                                                "ischat": ischat,
-                                                "project_uid": project_uid
-                                            }
-                                        }
-                                        logger.info("🔚 Final done event sent")
-                                        yield f"data: {json.dumps(final_done_event)}\n\n"
-                                        return  # Stop deployment flow - do NOT run tests
+                                    # Deploy backend to Fly.io (handles app creation, secrets, deployment internally)
+                                    logger.info(f"🚀 Deploying backend to Fly.io with database URL...")
+                                    fly_result = fly_deployer.deploy_from_github(
+                                        github_url=github_repo_url,
+                                        app_name=fly_app_name,
+                                        branch="development",
+                                        backend_folder="backend",
+                                        environment="development",
+                                        database_url=database_url
+                                    )
                                     
-                                    else:
-                                        # Health check succeeded - backend is ready
-                                        logger.info(f"✅ Health check passed - backend is ready")
+                                    if fly_result.get('success'):
+                                        backend_app_url = fly_result.get('app_url')
+                                        logger.info(f"✅ Backend deployed successfully to Fly.io")
+                                        logger.info(f"   Fly App URL: {backend_app_url}")
                                         
-                                        # Send health check success event
-                                        health_check_event = {
+                                        # Send backend deployment complete event
+                                        backend_complete_event = {
                                             "event": "deployment_progress",
                                             "data": {
-                                                "step": "backend_health_check",
-                                                "message": health_check_message,
-                                                "status": health_check_status,
+                                                "step": "backend_deployment_complete",
+                                                "message": "Backend server is up and running!",
+                                                "status": "completed",
                                                 "project_uid": project_uid
                                             }
                                         }
-                                        yield f"data: {json.dumps(health_check_event)}\n\n"
+                                        yield f"data: {json.dumps(backend_complete_event)}\n\n"
                                         
-                                        # Note: Tests will run after frontend deployment completes
-                                    
-                                    # Update deployment record with backend preview URL (only if health check passed)
-                                    try:
-                                        # Re-query objects by ID after long async operation (most robust approach)
-                                        if deployment_record_id:
-                                            fresh_deployment = db_session.query(Deployment).filter(Deployment.id == deployment_record_id).first()
-                                            if fresh_deployment:
-                                                fresh_deployment.backend_preview_url = backend_app_url
-                                                logger.info(f"✅ Updated deployment record with backend preview URL")
-                                            else:
-                                                logger.warning(f"⚠️ Deployment record not found after re-query")
-                                        else:
-                                            logger.warning(f"⚠️ No deployment record ID available")
+                                        # Perform health check
+                                        health_check_status = "warning"
+                                        health_check_message = "Server deployed but health verification incomplete"
+                                        health_check_failed = False
                                         
-                                        # Re-query project by ID to ensure fresh instance
-                                        if project_id:
-                                            fresh_project = db_session.query(Project).filter(Project.id == project_id).first()
-                                            if fresh_project:
-                                                fresh_project.backend_preview_url = backend_app_url
-                                                logger.info(f"✅ Updated project with backend preview URL: {backend_app_url}")
-                                            else:
-                                                logger.warning(f"⚠️ Project not found after re-query for {project_uid}")
-                                        else:
-                                            logger.warning(f"⚠️ Project ID not available")
-                                        
-                                        # Commit all updates together
-                                        db_session.commit()
-                                        logger.info(f"✅ Backend URL updates committed successfully")
-                                        
-                                    except Exception as project_update_err:
-                                        logger.error(f"❌ Failed to update project/deployment with backend URL: {project_update_err}", exc_info=True)
                                         try:
-                                            db_session.rollback()
-                                        except:
-                                            pass
-                                    
-                                else:
-                                    logger.error(f"❌ Fly.io deployment failed: {fly_result.get('error')}")
-                                    
-                                    # Send deployment failure event to frontend
-                                    backend_failure_event = {
-                                        "event": "deployment_failed",
-                                        "data": {
-                                            "error_logs": f"Backend deployment failed: {fly_result.get('error', 'Unknown error')}",
-                                            "deployment_type": "backend",
-                                            "app_name": fly_app_name,
-                                            "is_done": False,
-                                            "error": True,
-                                            "project_uid": project_uid
+                                            async with httpx.AsyncClient(timeout=30.0) as client:
+                                                response = await client.get(f"{backend_app_url}/health")
+                                                if response.status_code == 200:
+                                                    logger.info(f"✅ Health check passed - Backend responding with 200")
+                                                    health_check_status = "success"
+                                                    health_check_message = "Health check passed - Server is ready"
+                                                else:
+                                                    logger.warning(f"⚠️ Health check returned {response.status_code}")
+                                                    health_check_status = "error"
+                                                    health_check_message = f"Health check failed - Server returned status {response.status_code}"
+                                                    health_check_failed = True
+                                        except Exception as e:
+                                            logger.error(f"❌ Health check failed: {e}")
+                                            health_check_status = "error"
+                                            health_check_message = f"Health check failed: {str(e)}"
+                                            health_check_failed = True
+                                        
+                                        # If health check failed, fetch logs and extract errors
+                                        if health_check_failed:
+                                            logger.error(f"❌ Health check failed - fetching logs and extracting errors...")
+                                            
+                                            # Fetch Fly logs
+                                            fly_logs = await streaming_operations.get_fly_deployment_logs(fly_app_name, project_uid)
+                                            
+                                            # Extract clean errors using existing LLM flow
+                                            extracted_errors = await streaming_operations.extract_test_errors_operation(
+                                                test_result=fly_logs,
+                                                project_uid=project_uid,
+                                                db=db,
+                                                user_id=user_id
+                                            )
+                                            
+                                            # Format error logs
+                                            if extracted_errors:
+                                                error_summary = extracted_errors.get('error_summary', 'Unknown error')
+                                                error_logs = f"{health_check_message}\n\nError: {error_summary}"
+                                            else:
+                                                # Fallback to raw logs if extraction fails
+                                                error_logs = f"{health_check_message}\n\nLogs:\n{fly_logs.get('stdout', '')[:800]}"
+                                            
+                                            # Send backend deployment failed event
+                                            deployment_failed_event = {
+                                                "event": "backend_deployment_failed",
+                                                "data": {
+                                                    "error_logs": error_logs,
+                                                    "is_done": True,
+                                                    "project_uid": project_uid
+                                                }
+                                            }
+                                            
+                                            logger.info(f"📡 Sending backend_deployment_failed event")
+                                            yield f"data: {json.dumps(deployment_failed_event)}\n\n"
+                                            
+                                            # Send final done event to close stream
+                                            final_done_event = {
+                                                "event": "done",
+                                                "data": {
+                                                    "message": "Stream completed",
+                                                    "is_done": True,
+                                                    "ischat": ischat,
+                                                    "project_uid": project_uid
+                                                }
+                                            }
+                                            logger.info("🔚 Final done event sent")
+                                            yield f"data: {json.dumps(final_done_event)}\n\n"
+                                            return  # Stop deployment flow - do NOT run tests
+                                        
+                                        else:
+                                            # Health check succeeded - backend is ready
+                                            logger.info(f"✅ Health check passed - backend is ready")
+                                            
+                                            # Send health check success event
+                                            health_check_event = {
+                                                "event": "deployment_progress",
+                                                "data": {
+                                                    "step": "backend_health_check",
+                                                    "message": health_check_message,
+                                                    "status": health_check_status,
+                                                    "project_uid": project_uid
+                                                }
+                                            }
+                                            yield f"data: {json.dumps(health_check_event)}\n\n"
+                                            
+                                            # Note: Tests will run after frontend deployment completes
+                                        
+                                        # Update deployment record with backend preview URL (only if health check passed)
+                                        try:
+                                            # Re-query objects by ID after long async operation (most robust approach)
+                                            if deployment_record_id:
+                                                fresh_deployment = db_session.query(Deployment).filter(Deployment.id == deployment_record_id).first()
+                                                if fresh_deployment:
+                                                    fresh_deployment.backend_preview_url = backend_app_url
+                                                    logger.info(f"✅ Updated deployment record with backend preview URL")
+                                                else:
+                                                    logger.warning(f"⚠️ Deployment record not found after re-query")
+                                            else:
+                                                logger.warning(f"⚠️ No deployment record ID available")
+                                            
+                                            # Re-query project by ID to ensure fresh instance
+                                            if project_id:
+                                                fresh_project = db_session.query(Project).filter(Project.id == project_id).first()
+                                                if fresh_project:
+                                                    fresh_project.backend_preview_url = backend_app_url
+                                                    logger.info(f"✅ Updated project with backend preview URL: {backend_app_url}")
+                                                else:
+                                                    logger.warning(f"⚠️ Project not found after re-query for {project_uid}")
+                                            else:
+                                                logger.warning(f"⚠️ Project ID not available")
+                                            
+                                            # Commit all updates together
+                                            db_session.commit()
+                                            logger.info(f"✅ Backend URL updates committed successfully")
+                                            
+                                        except Exception as project_update_err:
+                                            logger.error(f"❌ Failed to update project/deployment with backend URL: {project_update_err}", exc_info=True)
+                                            try:
+                                                db_session.rollback()
+                                            except:
+                                                pass
+                                        
+                                    else:
+                                        logger.error(f"❌ Fly.io deployment failed: {fly_result.get('error')}")
+                                        
+                                        # Send deployment failure event to frontend
+                                        backend_failure_event = {
+                                            "event": "deployment_failed",
+                                            "data": {
+                                                "error_logs": f"Backend deployment failed: {fly_result.get('error', 'Unknown error')}",
+                                                "deployment_type": "backend",
+                                                "app_name": fly_app_name,
+                                                "is_done": False,
+                                                "error": True,
+                                                "project_uid": project_uid
+                                            }
                                         }
+                                        yield f"data: {json.dumps(backend_failure_event)}\n\n"
+                                        
+                            except Exception as fly_err:
+                                logger.error(f"❌ Fly.io deployment error: {fly_err}", exc_info=True)
+                                
+                                # Send deployment failure event to frontend
+                                fly_exception_event = {
+                                    "event": "deployment_failed",
+                                    "data": {
+                                        "error_logs": f"Fly.io deployment exception: {str(fly_err)}",
+                                        "deployment_type": "backend",
+                                        "is_done": False,
+                                        "error": True,
+                                        "project_uid": project_uid
                                     }
-                                    yield f"data: {json.dumps(backend_failure_event)}\n\n"
-                                    
-                        except Exception as fly_err:
-                            logger.error(f"❌ Fly.io deployment error: {fly_err}", exc_info=True)
+                                }
+                                yield f"data: {json.dumps(fly_exception_event)}\n\n"
+                            
+                        except Exception as allocation_err:
+                            logger.error(f"❌ Backend deployment workflow error: {allocation_err}", exc_info=True)
                             
                             # Send deployment failure event to frontend
-                            fly_exception_event = {
+                            allocation_failure_event = {
                                 "event": "deployment_failed",
                                 "data": {
-                                    "error_logs": f"Fly.io deployment exception: {str(fly_err)}",
+                                    "error_logs": f"Backend deployment workflow failed: {str(allocation_err)}",
                                     "deployment_type": "backend",
                                     "is_done": False,
                                     "error": True,
                                     "project_uid": project_uid
                                 }
                             }
-                            yield f"data: {json.dumps(fly_exception_event)}\n\n"
-                        
-                    except Exception as allocation_err:
-                        logger.error(f"❌ Backend deployment workflow error: {allocation_err}", exc_info=True)
-                        
-                        # Send deployment failure event to frontend
-                        allocation_failure_event = {
-                            "event": "deployment_failed",
-                            "data": {
-                                "error_logs": f"Backend deployment workflow failed: {str(allocation_err)}",
-                                "deployment_type": "backend",
-                                "is_done": False,
-                                "error": True,
-                                "project_uid": project_uid
-                            }
-                        }
-                        yield f"data: {json.dumps(allocation_failure_event)}\n\n"
+                            yield f"data: {json.dumps(allocation_failure_event)}\n\n"
                 else:
                     logger.info(f"ℹ️ Skipping backend deployment - no backend folder found for project {project_uid}")
                 
