@@ -241,7 +241,7 @@ async def register_user(user: UserCreate, db: Session = Depends(get_db)):
         db.add(new_user)
         db.flush()  # Flush to get the ID and trigger constraint checks
         db.refresh(new_user)  # Refresh to get server defaults (timestamps, UUID)
-    except IntegrityError as e:
+    except IntegrityError:
         # Database constraint violation (duplicate email, foreign key, etc.)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -534,7 +534,7 @@ def get_db():
         yield db
         db.commit()
     except Exception as e:
-        logger.error(f"Database session error: {e}")
+        logger.error(f"Database session error: {e}", exc_info=True)
         db.rollback()
         raise
     finally:
@@ -618,6 +618,7 @@ FRONTEND INTEGRATION (when backend is present):
   sys.path.insert(0, str(Path(__file__).parent.parent))
   
   from fastapi.testclient import TestClient
+  from uuid import UUID
   from app.main import app
   from app.database import SessionLocal
   from app.models.user import User
@@ -646,12 +647,15 @@ FRONTEND INTEGRATION (when backend is present):
       # Cleanup: Delete test user and related records
       if user_id:
           with SessionLocal() as db:
+              # Convert user_id from string to UUID for comparison
+              user_uuid = UUID(user_id) if isinstance(user_id, str) else user_id
+              
               # Delete related records first (e.g., tickets, posts, etc.)
               # Add deletions for tables with foreign keys to users
-              # Example: db.query(Ticket).filter(Ticket.user_id == user_id).delete()
+              # Example: db.query(Ticket).filter(Ticket.user_id == user_uuid).delete()
               
               # Then delete the user
-              user = db.query(User).filter(User.id == user_id).first()
+              user = db.query(User).filter(User.id == user_uuid).first()
               if user:
                   db.delete(user)
                   db.commit()
