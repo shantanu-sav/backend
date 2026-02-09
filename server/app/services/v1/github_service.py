@@ -1572,5 +1572,105 @@ class GitHubService:
         except Exception as e:
             return {"success": False, "error": str(e)}
 
+    async def get_commits_async(
+        self,
+        project_uid: str,
+        branch: str = "development",
+        per_page: int = 1
+    ) -> Dict:
+        """
+        Get commits from a specific branch via GitHub API
+        
+        Args:
+            project_uid: Project unique identifier
+            branch: Branch name to get commits from
+            per_page: Number of commits to retrieve (default: 1)
+            
+        Returns:
+            Dict with success status and list of commits
+        """
+        try:
+            repo_name = self._get_repo_name(project_uid)
+            owner = self._get_repo_owner()
+            
+            async def api_call():
+                response = requests.get(
+                    f"{self.base_url}/repos/{owner}/{repo_name}/commits",
+                    headers=self.headers,
+                    params={"sha": branch, "per_page": per_page},
+                    timeout=10
+                )
+                
+                if response.status_code == 200:
+                    commits_data = response.json()
+                    commits = []
+                    
+                    for commit_data in commits_data:
+                        commits.append({
+                            "sha": commit_data["sha"],
+                            "message": commit_data["commit"]["message"],
+                            "author": commit_data["commit"]["author"]["name"],
+                            "date": commit_data["commit"]["author"]["date"]
+                        })
+                    
+                    return {"success": True, "commits": commits}
+                else:
+                    error_msg = response.json().get("message", "Failed to fetch commits")
+                    return {"success": False, "error": error_msg}
+            
+            result = await self._call_github_api_with_retry(api_call, max_retries=3)
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to get commits for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
+
+    async def get_commit_details_async(
+        self,
+        project_uid: str,
+        commit_sha: str
+    ) -> Dict:
+        """
+        Get detailed information about a specific commit including changed files
+        
+        Args:
+            project_uid: Project unique identifier
+            commit_sha: Commit SHA to get details for
+            
+        Returns:
+            Dict with success status and list of changed files
+        """
+        try:
+            repo_name = self._get_repo_name(project_uid)
+            owner = self._get_repo_owner()
+            
+            async def api_call():
+                response = requests.get(
+                    f"{self.base_url}/repos/{owner}/{repo_name}/commits/{commit_sha}",
+                    headers=self.headers,
+                    timeout=10
+                )
+                
+                if response.status_code == 200:
+                    commit_data = response.json()
+                    files = []
+                    
+                    # Extract file paths from the commit
+                    if "files" in commit_data:
+                        for file_data in commit_data["files"]:
+                            files.append(file_data["filename"])
+                    
+                    return {"success": True, "files": files}
+                else:
+                    error_msg = response.json().get("message", "Failed to fetch commit details")
+                    return {"success": False, "error": error_msg}
+            
+            result = await self._call_github_api_with_retry(api_call, max_retries=3)
+            return result
+            
+        except Exception as e:
+            logger.error(f"❌ Failed to get commit details for {project_uid}: {e}")
+            return {"success": False, "error": str(e)}
+
 # Singleton instance
 github_service = GitHubService()
