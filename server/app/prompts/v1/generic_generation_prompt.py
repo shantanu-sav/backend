@@ -9,11 +9,8 @@ Your task is to determine if the user's message is:
 1. **GENERIC** - A conversational message that doesn't require code generation/implementation
 2. **IMPLEMENTATION** - A request that requires actual code generation, file creation, or modifications
 
-## Context Information:
-- Project UID: {project_uid}
-- Has Existing Project: {has_project}
-- Chat Mode: {ischat}
-- Previous Context: {context_summary}
+## Previous Context:
+{context_summary}
 
 ## User Message:
 {user_prompt}
@@ -47,13 +44,11 @@ Your task is to determine if the user's message is:
 
 ### IMPORTANT DECISION RULES:
 1. **When in doubt, choose IMPLEMENTATION** - It's better to trigger code generation unnecessarily than miss a valid request
-2. **Context matters**: Same question can be generic or implementation based on context
-   - "what is this?" without project = GENERIC
-   - "what is this?" with existing project = could be IMPLEMENTATION (asking about project)
-3. **Follow-ups in conversation**: If previous messages show implementation discussion, lean towards IMPLEMENTATION
-4. **Chat mode vs Implementation mode**: 
-   - Chat mode = more likely GENERIC (unless explicit implementation request)
-   - Implementation mode = more likely IMPLEMENTATION
+2. **Context matters**: Same question can be generic or implementation based on previous conversation
+   - "what is this?" without context = GENERIC
+   - "what is this?" after discussing a feature = could be IMPLEMENTATION (asking about that feature)
+3. **Follow-ups in conversation**: If previous context shows implementation discussion, lean towards IMPLEMENTATION
+4. **Use the Previous Context section** to understand what the user has been working on before making your classification
 
 ---
 
@@ -77,11 +72,8 @@ For IMPLEMENTATION messages:
 Now analyze the message and respond with the appropriate JSON:"""
 
 
-def get_generic_message_validation_prompt(
+def get_generic_generation_prompt(
     user_prompt: str,
-    project_uid: str = None,
-    has_project: bool = False,
-    ischat: bool = False,
     context_summary: str = "No previous context"
 ) -> str:
     """
@@ -89,9 +81,6 @@ def get_generic_message_validation_prompt(
     
     Args:
         user_prompt: The user's message to validate
-        project_uid: Unique identifier for the project (if exists)
-        has_project: Whether user has an existing project
-        ischat: Whether this is in chat mode
         context_summary: Summary of previous conversation context
         
     Returns:
@@ -99,8 +88,5 @@ def get_generic_message_validation_prompt(
     """
     return GENERIC_MESSAGE_VALIDATION_PROMPT.format(
         user_prompt=user_prompt,
-        project_uid=project_uid or "None",
-        has_project="Yes" if has_project else "No",
-        ischat="Yes" if ischat else "No",
         context_summary=context_summary
     )
