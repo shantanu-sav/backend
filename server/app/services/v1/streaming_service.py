@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import threading
+import uuid
 from pathlib import Path
 from typing import AsyncGenerator, List
 import time
@@ -24,6 +25,7 @@ from deployment.fly.fly_backend_deployer import FlyBackendDeployer
 from app.prompts.v1.discussion_prompt import DiscussionPrompts
 from app.prompts.v1.website_generation import SystemPrompts
 from app.prompts.v1.inspector_prompt import InspectorPrompt
+from app.prompts.v1.generic_generation_prompt import get_generic_generation_prompt
 from app.prompts.v1.fullstack_website_generation import StaticPromptHandler
 from app.prompts.v1.project_summary import get_project_summary_prompt
 from app.models.database import get_db
@@ -328,6 +330,173 @@ class StreamingService:
             yield f"data: {json.dumps(error_event)}\n\n"
     
     @staticmethod
+    async def handle_generic_message_validation(
+        prompt: str,
+        context: str,
+        user_id: int,
+        project_uid: str,
+        project: Project,
+        db,
+        model_manager: ModelManager,
+        parser: StreamingContentParser
+    ) -> tuple[bool, AsyncGenerator[str, None]]:
+        """
+        Validate if message is generic (conversational) and handle complete response flow.
+        
+        Args:
+            prompt: User's message
+            context: Conversation context
+            user_id: User ID
+            project_uid: Project UID
+            project: Project object
+            db: Database session
+            model_manager: Reusable ModelManager instance
+            parser: StreamingContentParser instance
+            
+        Returns:
+            Tuple of (is_generic: bool, generator: AsyncGenerator or None)
+            - If generic: (True, generator that yields SSE events)
+            - If implementation: (False, None)
+        """
+        logger.info("🔍 Running generic message validation...")
+        try:
+            # Prepare context summary for validation
+            context_summary = "No previous context"
+            if context:
+                # Truncate context to reasonable length for validation
+                context_summary = context[:500] + "..." if len(context) > 500 else context
+            
+            # Get validation prompt
+            validation_prompt = get_generic_generation_prompt(
+                user_prompt=prompt,
+                context_summary=context_summary
+            )
+            
+            # Call LLM for validation (non-streaming, reusing model_manager)
+            validation_response, validation_metadata = model_manager.query_model_question(
+                prompt=validation_prompt,
+                model_type="openai"
+            )
+            
+            logger.info(f"✅ Validation response received: {validation_response[:200]}...")
+            
+            # Parse JSON response
+            try:
+                validation_result = json.loads(validation_response.strip())
+                classification = validation_result.get("classification", "IMPLEMENTATION")
+                
+                logger.info(f"📊 Classification: {classification} (confidence: {validation_result.get('confidence', 'N/A')})")
+                
+                # If GENERIC, return response immediately without code generation
+                if classification == "GENERIC":
+                    generic_response = validation_result.get("response", "Hello! I'm here to help you build websites. What would you like to create today?")
+                    logger.info(f"💬 Generic message detected - returning conversational response")
+                    
+                    # Log the validation AI call
+                    try:
+                        db_session = db if db else next(get_db())
+                        log_ai_api_call(
+                            db=db_session,
+                            user_id=user_id,
+                            ai_provider=validation_metadata.get("provider", "openai"),
+                            model=validation_metadata.get("model_name", "gpt-4o-mini"),
+                            prompt_type="generic_message_validation",
+                            execution_seconds=validation_metadata.get("execution_time", 0.0),
+                            input_tokens=validation_metadata.get("input_tokens"),
+                            output_tokens=validation_metadata.get("output_tokens"),
+                            project_uid=project_uid
+                        )
+                    except Exception as log_error:
+                        logger.warning(f"⚠️ Failed to log validation AI call: {log_error}")
+                    
+                    # Mark ai_generation checkpoint as COMPLETED for generic messages
+                    if project_uid:
+                        logger.info(f"📍 Checkpoint: ai_generation -> COMPLETED (generic message)")
+                        try:
+                            await SessionService.update_checkpoint(
+                                project_uid=project_uid,
+                                checkpoint_name="ai_generation",
+                                status=CheckpointStatus.COMPLETED,
+                                job_type="generation"
+                            )
+                        except Exception as checkpoint_err:
+                            logger.error(f"❌ Failed to update ai_generation checkpoint: {checkpoint_err}", exc_info=True)
+                    
+                    # Mark session as completed for generic messages
+                    if project_uid:
+                        try:
+                            await SessionService.update_status(
+                                project_uid=project_uid,
+                                status=SessionStatus.COMPLETED
+                            )
+                            logger.info(f"✅ Session {project_uid} marked as COMPLETED (generic message)")
+                        except Exception as status_err:
+                            logger.error(f"❌ Failed to update session status: {status_err}")
+                    
+                    # Create async generator for generic response
+                    async def generate_generic_response():
+                        """Generate SSE events for generic response"""
+                        # Stream the generic response
+                        message_id = f"msg_{str(uuid.uuid4()).replace('-', '')[:20]}"
+                        
+                        # Send completion event
+                        completion_event = {
+                            "event": "generic_completion",
+                            "data": {
+                                "message_id": message_id,
+                                "message": "Generic response completed",
+                                "response": generic_response,
+                                "ischat": False,
+                                "is_generic": True,
+                                "project_uid": project_uid,
+                                "files_saved": 0
+                            }
+                        }
+                        yield f"data: {json.dumps(completion_event)}\n\n"
+                        
+                        # Add to chat history using parser method
+                        if project_uid and project:
+                            try:
+                                # Use parser's finalize_chat_history to save in structured format
+                                parser.user_prompt = prompt
+                                parser.chat_mode_content = generic_response
+                                parser.finalize_chat_history()
+                                logger.info(f"💾 Generic conversation saved to chat history")
+                            except Exception as mem_err:
+                                logger.error(f"❌ Failed to save generic conversation: {mem_err}")
+                        
+                        # Send final done event to close the stream
+                        done_event = {
+                            "event": "done",
+                            "data": {
+                                "message": "Generic response completed",
+                                "is_done": True,
+                                "ischat": False,
+                                "is_generic": True,
+                                "project_uid": project_uid
+                            }
+                        }
+                        yield f"data: {json.dumps(done_event)}\n\n"
+                        
+                        logger.info(f"✅ Generic message handling completed - stream closed for {project_uid}")
+                    
+                    return (True, generate_generic_response())
+                
+                else:
+                    # IMPLEMENTATION - continue with normal processing
+                    reason = validation_result.get("reason", "Requires code generation")
+                    logger.info(f"🔨 Implementation required: {reason}")
+                    return (False, None)
+                    
+            except json.JSONDecodeError as je:
+                logger.warning(f"⚠️ Failed to parse validation JSON response: {je} - Continuing with implementation mode")
+                return (False, None)
+                
+        except Exception as validation_error:
+            logger.error(f"❌ Generic message validation failed: {validation_error} - Continuing with implementation mode", exc_info=True)
+            return (False, None)
+    
+    @staticmethod
     async def generate_sse_events(
         prompt: str, 
         user_id: int, 
@@ -355,6 +524,9 @@ class StreamingService:
         screenshot_service = ScreenshotService()  # Initialize screenshot service
         files_context = ""  # Load files context
         is_generation_error = False  # Track if generation completed successfully
+        final_result = None  # Initialize to avoid UnboundLocalError in finally block
+        project_path = None  # Initialize to avoid UnboundLocalError in finally block
+        files_saved = 0  # Initialize files_saved counter
         
         # Track AI call metadata for logging
         streaming_start_time = time.time()
@@ -505,6 +677,33 @@ class StreamingService:
                     logger.info(f"📂 Retrieved existing project files for {project_uid}")
                 else:
                     logger.info(f"📂 No existing files found for project {project_uid} (new project)")
+            
+            # Initialize model manager once for reuse throughout generation
+            model_manager = ModelManager()
+            
+            # ═══════════════════════════════════════════════════════════════════════════
+            # GENERIC MESSAGE VALIDATION - Check if prompt is conversational or requires implementation
+            # ═══════════════════════════════════════════════════════════════════════════
+            is_generic, generic_generator = await StreamingService.handle_generic_message_validation(
+                prompt=prompt,
+                context=context,
+                user_id=user_id,
+                project_uid=project_uid,
+                project=project,
+                db=db,
+                model_manager=model_manager,
+                parser=parser
+            )
+            
+            # If generic message, yield all events and exit early
+            if is_generic:
+                async for event in generic_generator:
+                    yield event
+                return  # Exit early - no code generation needed
+            
+            # ═══════════════════════════════════════════════════════════════════════════
+            # CONTINUE WITH NORMAL PROCESSING (if not generic)
+            # ═══════════════════════════════════════════════════════════════════════════
             
             # Choose prompt based on chat mode with context
             if ischat:
@@ -869,67 +1068,36 @@ class StreamingService:
                             logger.info("✅ Generation complete - parsing final result")
                             final_result = parser.get_final_result()
                             
-                            # Check if artifacts were generated (more efficient than string search)
-                            if not final_result.get('artifact'):
-                                logger.info("✅ Generic response complete - no artifacts generated")
-                                # Add generic response to chat_mode_content for chat history
-                                chat_mode_content = ai_response_content.strip()
+                            # Artifacts found - save files
+                            logger.info(f"✅ Final result parsed - found {len(final_result['artifact'])} files")
+                            
+                            # Save artifact files to project folder with retry logic
+                            files_saved = 0
+                            if project_uid:
+                                logger.info(f"💾 Saving Artifacts for {project_uid}: {len(final_result['artifact'])} files")
                                 
-                                # Mark session as completed since no files/deployment needed
-                                if project_uid:
-                                    try:
-                                        await SessionService.update_status(
-                                            project_uid=project_uid,
-                                            status=SessionStatus.COMPLETED
+                                # Wrap file save with checkpoint retry logic
+                                try:
+                                    project_path, saved_files = await execute_checkpoint_with_retry(
+                                        checkpoint_name="file_saved",
+                                        project_uid=project_uid,
+                                        job_type="generation",
+                                        operation_func=lambda: streaming_operations.file_save_operation(
+                                            final_result['artifact'], 
+                                            project_uid
                                         )
-                                        logger.info(f"✅ Session {project_uid} marked as COMPLETED (generic response)")
-                                    except Exception as status_err:
-                                        logger.error(f"❌ Failed to update session status: {status_err}", exc_info=True)
-                                
-                                final_completion_event = {
-                                    "event": "generic_completion",
-                                    "data": {
-                                        "message": "Generic response completed",
-                                        "response": ai_response_content,
-                                        "ischat": False,
-                                        "is_generic": True,
-                                        "project_uid": project_uid,
-                                        "files_saved": 0
-                                    }
-                                }
-                                yield f"data: {json.dumps(final_completion_event)}\n\n"
-                                return  # Exit early for generic responses
-                            else:
-                                # Artifacts found - save files
-                                logger.info(f"✅ Final result parsed - found {len(final_result['artifact'])} files")
-                                
-                                # Save artifact files to project folder with retry logic
-                                files_saved = 0
-                                if project_uid:
-                                    logger.info(f"💾 Saving Artifacts for {project_uid}: {len(final_result['artifact'])} files")
+                                    )
                                     
-                                    # Wrap file save with checkpoint retry logic
-                                    try:
-                                        project_path, saved_files = await execute_checkpoint_with_retry(
-                                            checkpoint_name="file_saved",
-                                            project_uid=project_uid,
-                                            job_type="generation",
-                                            operation_func=lambda: streaming_operations.file_save_operation(
-                                                final_result['artifact'], 
-                                                project_uid
-                                            )
-                                        )
-                                        
-                                        logger.info(f"💾 Saved {len(saved_files)} files to {project_path}")
-                                        files_saved = len(final_result['artifact'])
-                                        
-                                    except Exception as save_err:
-                                        logger.error(f"❌ File save failed after retries: {save_err}", exc_info=True)
-                                        # Checkpoint status already updated by retry helper
-                                        project_path = None
-                                        saved_files = []
-                                else:
-                                    logger.error(f"No project_uid provided for saving artifacts", exc_info=True)
+                                    logger.info(f"💾 Saved {len(saved_files)} files to {project_path}")
+                                    files_saved = len(final_result['artifact'])
+                                    
+                                except Exception as save_err:
+                                    logger.error(f"❌ File save failed after retries: {save_err}", exc_info=True)
+                                    # Checkpoint status already updated by retry helper
+                                    project_path = None
+                                    saved_files = []
+                            else:
+                                logger.error(f"No project_uid provided for saving artifacts", exc_info=True)
                                 
                             
                         # Trigger Git operations BEFORE sending completion event
