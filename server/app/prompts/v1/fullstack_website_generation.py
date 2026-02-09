@@ -18,9 +18,6 @@ DEFAULT BEHAVIOR:
     - SAVE TOKENS: Minimize file generation by focusing on static client-side implementation initially
     - DEV MODE CHECK: Always check if dev mode is enabled before implementing backend features
 
-CRITICAL: First analyze if this is a generic message that doesn't require website generation:
-
-
 🚨 CRITICAL FIRST ACTION - MANDATORY DEV MODE CHECK:
 =============================================================================
 BEFORE DOING ANYTHING ELSE, YOU MUST:
