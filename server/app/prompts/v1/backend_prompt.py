@@ -161,6 +161,28 @@ PYTHON CODE QUALITY (CRITICAL when generating backend):
   - TYPE HINTS: Include for all function parameters and returns
   - ERROR HANDLING: Specific try/except blocks with proper HTTP status codes
   - Pydantic schemas: Always add model_config = ConfigDict(from_attributes=True)
+  
+  🚨 CRITICAL DATABASE TRANSACTION RULES 🚨
+  - ALWAYS use db.add() to add new objects to the session
+  - ALWAYS use db.flush() after db.add() to get generated IDs before commit
+  - ALWAYS use db.refresh(object) after flush to load server defaults (timestamps, UUIDs)
+  - The get_db() dependency AUTOMATICALLY commits on success via yield db; db.commit()
+  - The get_db() dependency AUTOMATICALLY rolls back on exception via except: db.rollback()
+  - NEVER manually call db.commit() in route handlers - it's handled by get_db()
+  - NEVER manually call db.rollback() in route handlers - it's handled by get_db()
+  - Pattern: db.add(obj) → db.flush() → db.refresh(obj) → return obj (auto-commit by get_db)
+  - Status codes: Use status.HTTP_201_CREATED (not 201), status.HTTP_400_BAD_REQUEST (not 400)
+  - ALWAYS return the created/updated object so the response includes all fields
+  
+  🚨 CRITICAL DATABASE ERROR HANDLING 🚨
+  - ALWAYS import: from sqlalchemy.exc import IntegrityError
+  - ALWAYS wrap db.flush() in try-except IntegrityError block
+  - IntegrityError = constraint violation (duplicate, foreign key, unique) → return 400
+  - ALWAYS import model classes: from ..models.user import User (don't forget!)
+  - ALWAYS import utility functions: from ..utils.security import hash_password
+  - Pattern: try: db.flush() / except IntegrityError: raise HTTPException(400)
+  - NEVER let database exceptions bubble up unhandled (causes 500 errors)
+  - ALWAYS use model_config = ConfigDict(from_attributes=True) in response schemas
 </python_backend_standards>
 
 <backend_libraries>
@@ -182,26 +204,53 @@ Backend Libraries (when dev_mode=true AND backend requested):
    ```python
 from pydantic import BaseModel, ConfigDict
 from uuid import UUID
+from datetime import datetime
 
 class UserResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True)  # REQUIRED for SQLAlchemy models
     id: UUID  # Use UUID type for PostgreSQL UUID columns, not str
     email: str
+    full_name: str
+    created_at: datetime
+    updated_at: datetime
    ```
 
 2. FastAPI Route:
    ```python
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from ..database import get_db
+from ..models.user import User  # CRITICAL: Import model
 from ..schemas.user import UserCreate, UserResponse
+from ..utils.security import hash_password  # Import hashing function
 
 router = APIRouter()
 
-@router.post("/register", response_model=UserResponse)
+@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def register_user(user: UserCreate, db: Session = Depends(get_db)):
-    # Implementation starts at column 4 (4 spaces)
-    return user_response
+    # Create new user
+    new_user = User(
+        email=user.email,
+        password_hash=hash_password(user.password),
+        full_name=user.full_name
+    )
+    
+    # CRITICAL: Wrap database operations in try-except for IntegrityError
+    try:
+        db.add(new_user)
+        db.flush()  # Flush to get the ID and trigger constraint checks
+        db.refresh(new_user)  # Refresh to get server defaults (timestamps, UUID)
+    except IntegrityError:
+        # Database constraint violation (duplicate email, foreign key, etc.)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email already registered or constraint violation"
+        )
+    
+    # get_db() dependency automatically commits on success
+    # or rolls back on exception - no manual commit needed
+    return new_user
    ```
 
 3. Authentication Hook (when backend present):
@@ -471,15 +520,23 @@ from sqlalchemy import create_engine
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from .config import settings
+import logging
+
+logger = logging.getLogger(__name__)
 
 engine = create_engine(settings.database_url)
-SessionLocal = sessionmaker(bind=engine)
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
 def get_db():
     db = SessionLocal()
     try:
         yield db
+        db.commit()
+    except Exception as e:
+        logger.error(f"Database session error: {e}", exc_info=True)
+        db.rollback()
+        raise
     finally:
         db.close()
   </savAction>
@@ -561,7 +618,10 @@ FRONTEND INTEGRATION (when backend is present):
   sys.path.insert(0, str(Path(__file__).parent.parent))
   
   from fastapi.testclient import TestClient
+  from uuid import UUID
   from app.main import app
+  from app.database import SessionLocal
+  from app.models.user import User
   
   @pytest.fixture
   def client():
@@ -574,7 +634,7 @@ FRONTEND INTEGRATION (when backend is present):
   @pytest.fixture
   def valid_token(client, test_user_data):
       \"\"\"Generate a valid JWT token for testing protected endpoints\"\"\"
-      # Register user first
+      # Register user
       register_response = client.post("/auth/register", json=test_user_data)
       user_id = register_response.json().get("id")
       
@@ -584,18 +644,21 @@ FRONTEND INTEGRATION (when backend is present):
       
       yield token
       
-      # Cleanup: Remove the test user after test completion
+      # Cleanup: Delete test user and related records
       if user_id:
-          from app.database import SessionLocal
-          from app.models.user import User
-          db = SessionLocal()
-          try:
-              test_user = db.query(User).filter(User.id == user_id).first()
-              if test_user:
-                  db.delete(test_user)
+          with SessionLocal() as db:
+              # Convert user_id from string to UUID for comparison
+              user_uuid = UUID(user_id) if isinstance(user_id, str) else user_id
+              
+              # Delete related records first (e.g., tickets, posts, etc.)
+              # Add deletions for tables with foreign keys to users
+              # Example: db.query(Ticket).filter(Ticket.user_id == user_uuid).delete()
+              
+              # Then delete the user
+              user = db.query(User).filter(User.id == user_uuid).first()
+              if user:
+                  db.delete(user)
                   db.commit()
-          finally:
-              db.close()
   
   def test_endpoint_name_success(client, valid_token):
       \"\"\"Test endpoint with valid data and authentication\"\"\"

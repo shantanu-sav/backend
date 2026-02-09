@@ -24,6 +24,15 @@ DETECTION RULES:
 - Return ONE entry with deployment_target="frontend" and VITE_ prefixed token
 - DO NOT split into client/server unless user explicitly says "server-side analytics"
 
+🔒 CRITICAL - ENVIRONMENT VARIABLES RULES:
+- Include ALL keys needed for the service (both secret AND public/publishable keys)
+- Backend services: Include secret keys only (e.g., STRIPE_SECRET_KEY)
+- Frontend services: Include public keys with VITE_ prefix (e.g., VITE_STRIPE_PUBLISHABLE_KEY)
+- Full-stack services (Stripe with frontend checkout): SPLIT into TWO entries:
+  * Frontend entry: deployment_target="frontend" with VITE_STRIPE_PUBLISHABLE_KEY
+  * Backend entry: deployment_target="backend" with STRIPE_SECRET_KEY
+- Both entries go to .env - deployment_target determines which platform uses them
+
 Return JSON array with: service_name, npm_package, env_variables[], credential_message (URL <200 chars), setup_code_summary, deployment_target.
 
 deployment_target values:
@@ -49,13 +58,17 @@ Frontend:
 - Monitoring: Sentry (@sentry/react), LogRocket (logrocket)
 
 Examples:
-"Add Stripe payment" → [{{"service_name":"Stripe","npm_package":"stripe","env_variables":["STRIPE_SECRET_KEY"],"credential_message":"Get keys: https://dashboard.stripe.com/apikeys","setup_code_summary":"Initialize Stripe with secret key","deployment_target":"backend"}}]
+"Add Stripe payment" → [
+  {{"service_name":"Stripe (Frontend)","npm_package":"@stripe/stripe-js","env_variables":["VITE_STRIPE_PUBLISHABLE_KEY"],"credential_message":"Get publishable key: https://dashboard.stripe.com/apikeys","setup_code_summary":"Initialize Stripe.js for frontend checkout","deployment_target":"frontend"}},
+  {{"service_name":"Stripe (Backend)","npm_package":"stripe","env_variables":["STRIPE_SECRET_KEY"],"credential_message":"Get secret key: https://dashboard.stripe.com/apikeys","setup_code_summary":"Initialize Stripe SDK for payment processing","deployment_target":"backend"}}
+]
 
 "Track user events with Mixpanel" → [{{"service_name":"Mixpanel","npm_package":"mixpanel-browser","env_variables":["VITE_MIXPANEL_TOKEN"],"credential_message":"Get token: https://mixpanel.com/settings/project","setup_code_summary":"Initialize Mixpanel client tracking","deployment_target":"frontend"}}]
 
 "Add analytics and payment" → [
   {{"service_name":"Mixpanel","npm_package":"mixpanel-browser","env_variables":["VITE_MIXPANEL_TOKEN"],"credential_message":"Get token: https://mixpanel.com/settings/project","setup_code_summary":"Initialize Mixpanel tracking","deployment_target":"frontend"}},
-  {{"service_name":"Stripe","npm_package":"stripe","env_variables":["STRIPE_SECRET_KEY"],"credential_message":"Get keys: https://dashboard.stripe.com/apikeys","setup_code_summary":"Initialize Stripe payments","deployment_target":"backend"}}
+  {{"service_name":"Stripe (Frontend)","npm_package":"@stripe/stripe-js","env_variables":["VITE_STRIPE_PUBLISHABLE_KEY"],"credential_message":"Get publishable key: https://dashboard.stripe.com/apikeys","setup_code_summary":"Initialize Stripe checkout UI","deployment_target":"frontend"}},
+  {{"service_name":"Stripe (Backend)","npm_package":"stripe","env_variables":["STRIPE_SECRET_KEY"],"credential_message":"Get secret key: https://dashboard.stripe.com/apikeys","setup_code_summary":"Process payments server-side","deployment_target":"backend"}}
 ]
 
 "Firebase full-stack app" → [
