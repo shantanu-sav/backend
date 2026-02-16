@@ -153,6 +153,24 @@ class ProjectSummary(BaseModel):
         from_attributes = True
 
         
+# Published Projects Schema
+class PublishedProjectInfo(BaseModel):
+    """Schema for published project information"""
+    project_uid: str
+    is_published: bool
+    published_url: Optional[str]
+    published_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class PublishedProjectsList(BaseModel):
+    """Schema for list of published projects"""
+    projects: List[PublishedProjectInfo]
+    total: int
+
+
 # Dev Mode Schemas
 class DevModeUpdate(BaseModel):
     """Schema for updating dev mode status"""
