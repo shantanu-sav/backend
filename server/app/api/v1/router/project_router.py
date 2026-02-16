@@ -114,7 +114,7 @@ async def get_published_projects(
     
     # Validate user authentication
     if not user_info or not isinstance(user_info, dict) or not user_info.get('sub'):
-        logging.error(f"Authentication required - invalid user_info: {user_info}")
+        logging.error("Authentication required - invalid or missing user_info")
         raise HTTPException(status_code=401, detail="Authentication required")
     
     user_service = UserService(db)
@@ -123,7 +123,6 @@ async def get_published_projects(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
-    # Query published projects that belong to workspaces the user has access to
     published_projects = (
         db.query(Project)
         .filter(
