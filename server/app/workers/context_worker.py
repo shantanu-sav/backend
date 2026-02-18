@@ -572,15 +572,17 @@ async def context_generation_task(
         }
     
     # ============================================================================
-    # STEP 11: Cleanup - Always close Redis connection
-    # This prevents connection leaks that could exhaust Redis connection pool
+    # STEP 11: Cleanup
+    # NOTE: Do NOT close redis here - it's a shared singleton pool (RedisClient).
+    # Closing it would kill all other concurrent jobs in this worker process.
+    # The pool manages its own connection lifecycle.
     # ============================================================================
     finally:
-        if redis:
+        if db:
             try:
-                await redis.close()
+                db.close()
             except Exception as e:
-                logger.warning(f"⚠️ Failed to close Redis connection: {e}")
+                logger.warning(f"⚠️ Failed to close DB session: {e}")
 
 
 # ARQ worker configuration

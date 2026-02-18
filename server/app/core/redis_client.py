@@ -20,7 +20,7 @@ from redis.exceptions import (
     BusyLoadingError
 )
 from urllib.parse import urlparse
-from app.core.constants import REDIS_PORT, REDIS_DB
+from app.core.constants import REDIS_PORT, REDIS_DB, REDIS_MAX_CONNECTIONS
 from app.core.config import settings
 from arq import create_pool
 from arq.connections import RedisSettings
@@ -45,14 +45,14 @@ class CircuitBreaker:
     
     def __init__(
         self,
-        failure_threshold: int = 5,
-        recovery_timeout: float = 30.0,
+        failure_threshold: int = 15,
+        recovery_timeout: float = 15.0,
         success_threshold: int = 2
     ):
         """
         Args:
-            failure_threshold: Consecutive failures before opening circuit
-            recovery_timeout: Seconds to wait before testing recovery
+            failure_threshold: Consecutive failures before opening circuit (raised to 15 for concurrency)
+            recovery_timeout: Seconds to wait before testing recovery (reduced to 15 for faster recovery)
             success_threshold: Successes needed in half-open to close circuit
         """
         self.failure_threshold = failure_threshold
@@ -207,7 +207,7 @@ class RedisClient:
             redis_url,
             encoding="utf-8",
             decode_responses=True,
-            max_connections=50,  # Connection pool size
+            max_connections=REDIS_MAX_CONNECTIONS,  # Use constant (100) - needed for concurrent SSE pub/sub connections
             socket_keepalive=True,
             socket_connect_timeout=5,
             retry_on_timeout=True,
