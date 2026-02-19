@@ -49,7 +49,8 @@ class StreamingOperations:
             full_prompt = f"{SYSTEM_PROMPT}\n\nUser Prompt:\n{user_prompt}\n\nAnalyze and return ONLY 'true' or 'false'."
             
             model_manager = ModelManager()
-            response, metadata = model_manager.query_model_question(prompt=full_prompt, model_type=preferred_model)
+            # Run in thread to avoid blocking the async event loop (sync HTTP call)
+            response, metadata = await asyncio.to_thread(model_manager.query_model_question, prompt=full_prompt, model_type=preferred_model)
             
             # Clean response and parse boolean (expect exact 'true' or 'false')
             cleaned_response = response.strip().lower()

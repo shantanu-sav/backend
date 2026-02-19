@@ -373,7 +373,9 @@ class StreamingService:
             )
             
             # Call LLM for validation (non-streaming, reusing model_manager)
-            validation_response, validation_metadata = model_manager.query_model_question(
+            # Run in thread to avoid blocking the async event loop (sync HTTP call)
+            validation_response, validation_metadata = await asyncio.to_thread(
+                model_manager.query_model_question,
                 prompt=validation_prompt,
                 model_type="openai"
             )
@@ -607,7 +609,9 @@ class StreamingService:
                 logger.info(f"📄 Loaded {len(file_records)} uploaded files for project {project_uid}")
                 # add files context to memory as FILES phase
                 logger.info(f"prompt from the user: {prompt}   | files_context: {files_context}")
-                memory_service.add_conversation_turn(
+                # Run in thread to avoid blocking the async event loop (sync DB/file I/O)
+                await asyncio.to_thread(
+                                            memory_service.add_conversation_turn,
                                             user_message=prompt,
                                             ai_response=files_context,
                                             project_uid=project_uid,
@@ -638,8 +642,9 @@ class StreamingService:
                 try:                   
                     # Fast single check: WEB phase first
                     # Using database memory_service singleton
-                    web_context = memory_service.get_phase_memory(project_uid, MemoryPhase.WEB, workspace_id=workspace_id, user_id=user_id)
-                    chat_context = memory_service.get_phase_memory(project_uid, MemoryPhase.CHAT, workspace_id=workspace_id, user_id=user_id)
+                    # Run in thread to avoid blocking the async event loop (sync DB/file I/O)
+                    web_context = await asyncio.to_thread(memory_service.get_phase_memory, project_uid, MemoryPhase.WEB, workspace_id=workspace_id, user_id=user_id)
+                    chat_context = await asyncio.to_thread(memory_service.get_phase_memory, project_uid, MemoryPhase.CHAT, workspace_id=workspace_id, user_id=user_id)
 
                     if web_context.strip() or chat_context.strip():
                         # WEB or CHAT exists - combine them (fastest path)
@@ -653,7 +658,8 @@ class StreamingService:
                         logger.info(f"🌐 Using WEB and CHAT context for {project_uid}")
                     else:
                         # Neither WEB nor CHAT exists - get all phases at once
-                        context = memory_service.get_all_phases_memory_new(project_uid,workspace_id=workspace_id, user_id=user_id)
+                        # Run in thread to avoid blocking the async event loop (sync DB/file I/O)
+                        context = await asyncio.to_thread(memory_service.get_all_phases_memory_new, project_uid, workspace_id=workspace_id, user_id=user_id)
                         logger.info(f"🔄 Using all phases for {project_uid}")
 
                 except Exception as e:
@@ -1005,7 +1011,9 @@ class StreamingService:
                             try:
                                 if ischat:
                                     # Save chat mode conversation to CHAT phase (accumulate)
-                                    memory_service.add_conversation_turn(
+                                    # Run in thread to avoid blocking the async event loop
+                                    await asyncio.to_thread(
+                                        memory_service.add_conversation_turn,
                                         user_message=prompt,
                                         ai_response=ai_response_content,
                                         project_uid=project_uid,
@@ -1020,7 +1028,9 @@ class StreamingService:
                                     logger.info(f"🚀 STREAMING SERVICE: Calling replace_phase_memory for WEB phase...")
                                     if selected_element is not None:
                                         prompt = selected_element_prompt
-                                    memory_service.replace_phase_memory(
+                                    # Run in thread to avoid blocking the async event loop
+                                    await asyncio.to_thread(
+                                        memory_service.replace_phase_memory,
                                         project_id=project.id,
                                         project_uid=project_uid,
                                         user_id=user_id,
@@ -1253,7 +1263,9 @@ class StreamingService:
                     db_session = db if db else next(get_db())
                     
                     # Get existing project summary from memory
-                    existing_summary = memory_service.get_phase_memory(
+                    # Run in thread to avoid blocking the async event loop
+                    existing_summary = await asyncio.to_thread(
+                        memory_service.get_phase_memory,
                         project_uid, 
                         MemoryPhase.PROJECT_SUMMARY,
                         workspace_id=workspace_id,
@@ -1266,7 +1278,9 @@ class StreamingService:
                     # Generate or update project summary
                     summary_prompt = get_project_summary_prompt(prompt, existing_summary if existing_summary else None)
                     model_manager = ModelManager()
-                    project_summary, summary_metadata = model_manager.query_model_question(
+                    # Run in thread to avoid blocking the async event loop (sync HTTP call)
+                    project_summary, summary_metadata = await asyncio.to_thread(
+                        model_manager.query_model_question,
                         prompt=summary_prompt,
                         model_type="openai"
                     )
