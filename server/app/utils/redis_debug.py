@@ -4,6 +4,7 @@ Run: python redis_debug.py
 """
 import asyncio
 import pickle
+import re
 import redis.asyncio as redis
 import os
 from datetime import datetime, timezone
@@ -18,30 +19,148 @@ def safe_decode(value):
     return str(value)
 
 
-def try_unpickle(raw):
-    """Try to deserialize an ARQ job/result payload."""
+def try_deserialize(raw):
+    """Try every known method to deserialize ARQ job/result payload."""
+    # Method 1: pickle (ARQ default serializer)
     try:
         return pickle.loads(raw)
     except Exception:
-        return None
+        pass
+
+    # Method 2: msgpack
+    try:
+        import msgpack
+        return msgpack.unpackb(raw, raw=False)
+    except Exception:
+        pass
+
+    # Method 3: msgpack with strict_map_key=False
+    try:
+        import msgpack
+        return msgpack.unpackb(raw, raw=False, strict_map_key=False)
+    except Exception:
+        pass
+
+    return None
+
+
+def extract_strings_from_bytes(raw, min_len=4):
+    """Fallback: extract readable ASCII/UTF-8 strings from raw binary data."""
+    strings = []
+    try:
+        # Find sequences of printable characters
+        found = re.findall(rb'[\x20-\x7e]{%d,}' % min_len, raw)
+        strings = [s.decode('ascii', errors='ignore') for s in found]
+    except Exception:
+        pass
+    return strings
+
+
+def extract_job_details(data):
+    """Extract function, project_uid, prompt from deserialized data (any shape)."""
+    info = {}
+
+    if isinstance(data, dict):
+        # Direct dict: {function, args, kwargs, ...}
+        info["function"] = str(data.get("function") or data.get("f") or "?")
+        args = data.get("args") or data.get("a") or ()
+        kwargs = data.get("kwargs") or data.get("kw") or {}
+        if isinstance(args, (list, tuple)) and len(args) > 0:
+            info["project_uid"] = str(args[0])
+        if isinstance(kwargs, dict):
+            if kwargs.get("project_uid"):
+                info["project_uid"] = str(kwargs["project_uid"])
+            if kwargs.get("prompt"):
+                info["prompt"] = str(kwargs["prompt"])
+            if kwargs.get("user_id"):
+                info["user_id"] = str(kwargs["user_id"])
+        if isinstance(args, (list, tuple)) and len(args) > 1 and not info.get("prompt"):
+            info["prompt"] = str(args[1])
+
+        # For result dicts
+        if "success" in data:
+            info["success"] = data["success"]
+        if "duration_seconds" in data:
+            info["duration"] = data["duration_seconds"]
+        if "result" in data and isinstance(data["result"], dict):
+            info["success"] = data["result"].get("success", "?")
+            info["duration"] = data["result"].get("duration_seconds", "?")
+        if "error" in data and data["error"]:
+            info["error"] = str(data["error"])[:100]
+
+    elif isinstance(data, (list, tuple)):
+        # Tuple format: (function, args, kwargs, job_try, enqueue_time, ...)
+        if len(data) > 0:
+            info["function"] = str(data[0])
+        args = data[1] if len(data) > 1 and isinstance(data[1], (list, tuple)) else ()
+        kwargs = data[2] if len(data) > 2 and isinstance(data[2], dict) else {}
+        if args and len(args) > 0:
+            info["project_uid"] = str(args[0])
+        if kwargs.get("project_uid"):
+            info["project_uid"] = str(kwargs["project_uid"])
+        if kwargs.get("prompt"):
+            info["prompt"] = str(kwargs["prompt"])
+        elif len(args) > 1:
+            info["prompt"] = str(args[1])
+
+    # Truncate prompt
+    if info.get("prompt") and len(info["prompt"]) > 80:
+        info["prompt"] = info["prompt"][:80] + "..."
+
+    return info
+
+
+def extract_result_details(data):
+    """Extract result info — handles ARQ's wrapper format."""
+    info = {}
+    
+    if isinstance(data, dict):
+        # ARQ wraps results as: {t: timestamp, r: actual_result, s: success}
+        # or: {success: bool, duration_seconds: float, ...}
+        actual = data
+        if "r" in data:
+            actual = data.get("r", data)
+            if isinstance(actual, dict):
+                info["success"] = actual.get("success", "?")
+                info["duration"] = actual.get("duration_seconds", "?")
+                if actual.get("error"):
+                    info["error"] = str(actual["error"])[:100]
+                if actual.get("project_uid"):
+                    info["project_uid"] = str(actual["project_uid"])
+            info["arq_success"] = data.get("s", "?")
+        else:
+            info["success"] = actual.get("success", "?")
+            info["duration"] = actual.get("duration_seconds") or actual.get("duration", "?")
+            if actual.get("error"):
+                info["error"] = str(actual["error"])[:100]
+            if actual.get("project_uid"):
+                info["project_uid"] = str(actual["project_uid"])
+    
+    elif isinstance(data, (list, tuple)) and len(data) >= 2:
+        # Could be (timestamp, result_dict, success_bool)
+        for item in data:
+            if isinstance(item, dict):
+                info = extract_result_details(item)
+                break
+    
+    return info
 
 
 def fmt_ts(epoch_ms):
-    """Format epoch milliseconds to readable time."""
     try:
         dt = datetime.fromtimestamp(epoch_ms / 1000, tz=timezone.utc)
-        return dt.strftime("%Y-%m-%d %H:%M:%S UTC")
+        return dt.strftime("%H:%M:%S UTC")
     except Exception:
         return str(epoch_ms)
 
 
 def age_str(epoch_ms):
-    """How long ago in human terms."""
     try:
         now = datetime.now(tz=timezone.utc)
         dt = datetime.fromtimestamp(epoch_ms / 1000, tz=timezone.utc)
-        delta = now - dt
-        secs = int(delta.total_seconds())
+        secs = int((now - dt).total_seconds())
+        if secs < 0:
+            return "scheduled"
         if secs < 60:
             return f"{secs}s ago"
         elif secs < 3600:
@@ -59,54 +178,68 @@ async def inspect_redis():
     try:
         all_keys = [safe_decode(k) for k in await client.keys(b"arq:*") if safe_decode(k)]
 
-        # ── Collect job IDs from all sources ──
+        # ── Collect job IDs ──
         job_ids = set()
         for k in all_keys:
             for prefix in ("arq:job:", "arq:in-progress:", "arq:retry:", "arq:result:"):
                 if k.startswith(prefix):
                     job_ids.add(k[len(prefix):])
 
-        # Also collect from queue sorted sets
-        queue_names = [k for k in all_keys if k.startswith("arq:queue") and ":health-check" not in k]
-        queued_ids = {}  # job_id -> (queue_name, enqueue_time_ms)
+        # Collect from queue sorted sets
+        queue_names = [k for k in all_keys if k.startswith("arq:queue") and ":health-check" not in k
+                       and k.startswith("arq:queue")]
+        # Also check arq:context sorted set
+        context_sets = [k for k in all_keys if k == "arq:context"]
+        queue_names.extend(context_sets)
+        
+        queued_ids = {}
         for qname in queue_names:
-            items = await client.zrange(qname, 0, -1, withscores=True)
-            for member, score in items:
-                jid = safe_decode(member)
-                if jid:
-                    job_ids.add(jid)
-                    queued_ids[jid] = (qname, score)
+            try:
+                items = await client.zrange(qname, 0, -1, withscores=True)
+                for member, score in items:
+                    jid = safe_decode(member)
+                    if jid:
+                        job_ids.add(jid)
+                        queued_ids[jid] = (qname, score)
+            except Exception:
+                pass
 
         # ── Gather per-job info ──
         jobs = []
         for jid in sorted(job_ids):
             info = {"id": jid[:12], "full_id": jid}
 
-            # Job payload
+            # ── Job payload ──
             raw_job = await client.get(f"arq:job:{jid}".encode())
             if raw_job:
-                data = try_unpickle(raw_job)
-                if data and isinstance(data, dict):
-                    info["function"] = data.get("function", "?")
-                    info["enqueue_time"] = data.get("enqueue_time", None)
-                    # Try to extract project_uid from args/kwargs
-                    args = data.get("args", ())
-                    kwargs = data.get("kwargs", {})
-                    info["project_uid"] = kwargs.get("project_uid") or (args[0] if args else None)
-                    info["prompt"] = (kwargs.get("prompt") or (args[1] if len(args) > 1 else ""))
-                    if info["prompt"] and len(info["prompt"]) > 60:
-                        info["prompt"] = info["prompt"][:60] + "..."
-                elif data and isinstance(data, (list, tuple)):
-                    # ARQ stores as tuple: (function, args, kwargs, ...)
-                    info["function"] = data[0] if len(data) > 0 else "?"
-                    args = data[1] if len(data) > 1 else ()
-                    kwargs = data[2] if len(data) > 2 else {}
-                    info["project_uid"] = kwargs.get("project_uid") or (args[0] if args else None)
-                    info["prompt"] = (kwargs.get("prompt") or (args[1] if len(args) > 1 else ""))
-                    if info["prompt"] and len(str(info["prompt"])) > 60:
-                        info["prompt"] = str(info["prompt"])[:60] + "..."
+                data = try_deserialize(raw_job)
+                if data:
+                    details = extract_job_details(data)
+                    info.update(details)
+                
+                # Fallback: extract strings from raw bytes
+                if not info.get("function") or info.get("function") == "?":
+                    raw_strings = extract_strings_from_bytes(raw_job, min_len=8)
+                    for s in raw_strings:
+                        if "task" in s.lower() or "generate" in s.lower():
+                            info["function"] = s
+                            break
+                    # Try to find project_uid pattern (UUID-like)
+                    if not info.get("project_uid"):
+                        for s in raw_strings:
+                            if len(s) >= 20 and "-" in s:
+                                info["project_uid"] = s
+                                break
 
-            # Status
+            # ── Determine queue type ──
+            if jid in queued_ids:
+                qname = queued_ids[jid][0]
+                if "context" in qname:
+                    info.setdefault("queue", "context")
+                else:
+                    info.setdefault("queue", "generation")
+
+            # ── Status ──
             in_progress = await client.exists(f"arq:in-progress:{jid}".encode())
             retry_raw = await client.get(f"arq:retry:{jid}".encode())
             has_result = await client.exists(f"arq:result:{jid}".encode())
@@ -121,18 +254,29 @@ async def inspect_redis():
 
             if has_result and not in_progress:
                 info["status"] = "✅ COMPLETED"
-                # Try to read result
                 raw_result = await client.get(f"arq:result:{jid}".encode())
                 if raw_result:
-                    result_data = try_unpickle(raw_result)
-                    if result_data and isinstance(result_data, dict):
-                        info["success"] = result_data.get("success", "?")
-                        info["duration"] = result_data.get("duration_seconds") or result_data.get("duration", "?")
-                        err = result_data.get("error")
-                        if err:
-                            info["error"] = str(err)[:80]
+                    result_data = try_deserialize(raw_result)
+                    if result_data:
+                        result_info = extract_result_details(result_data)
+                        # Don't overwrite job-level project_uid with result
+                        proj = info.get("project_uid")
+                        info.update(result_info)
+                        if proj:
+                            info["project_uid"] = proj
+                    else:
+                        # Fallback: extract from raw bytes
+                        raw_strings = extract_strings_from_bytes(raw_result, min_len=8)
+                        for s in raw_strings:
+                            if "true" in s.lower():
+                                info["success"] = True
+                                break
+                            elif "false" in s.lower():
+                                info["success"] = False
+                                break
+
             elif in_progress and retry_count > 0:
-                info["status"] = f"🔴 STUCK (in-progress + retry={retry_count})"
+                info["status"] = f"🔴 STUCK (retry={retry_count})"
             elif in_progress:
                 info["status"] = "🟡 RUNNING"
             elif in_queue:
@@ -155,82 +299,101 @@ async def inspect_redis():
             if raw:
                 health_info[hk] = safe_decode(raw) or "<binary>"
 
-        # ── Print Dashboard ──
-        print("\n" + "=" * 70)
+        # ═══════════════════════════════════════════════════════════════════
+        #  PRINT DASHBOARD
+        # ═══════════════════════════════════════════════════════════════════
+        print("\n" + "=" * 74)
         print("  ARQ QUEUE DASHBOARD")
-        print("=" * 70)
+        print("=" * 74)
 
-        # Health summary
         if health_info:
             print("\n📊 WORKER HEALTH:")
             for hk, val in health_info.items():
-                queue_label = hk.replace("arq:", "").replace(":health-check", "") or "default"
-                print(f"   [{queue_label}] {val}")
+                label = hk.replace("arq:", "").replace(":health-check", "") or "default"
+                print(f"   [{label}] {val}")
 
-        # Categorize jobs
+        # Categorize
         stuck = [j for j in jobs if "STUCK" in j.get("status", "")]
         running = [j for j in jobs if "RUNNING" in j.get("status", "")]
         queued = [j for j in jobs if "QUEUED" in j.get("status", "")]
         completed = [j for j in jobs if "COMPLETED" in j.get("status", "")]
-        other = [j for j in jobs if j not in stuck + running + queued + completed]
 
-        # Summary counts
-        print(f"\n📈 SUMMARY: {len(jobs)} total jobs — "
+        print(f"\n📈 SUMMARY: {len(jobs)} jobs — "
               f"✅ {len(completed)} done | 🟡 {len(running)} running | "
               f"⏳ {len(queued)} queued | 🔴 {len(stuck)} stuck")
 
-        # ── Stuck jobs (most important) ──
+        # ── Stuck ──
         if stuck:
-            print(f"\n🔴 STUCK JOBS ({len(stuck)}) — These need attention!")
-            print("-" * 70)
+            print(f"\n{'='*74}")
+            print(f"  🔴 STUCK JOBS ({len(stuck)})")
+            print(f"{'='*74}")
             for j in stuck:
-                print(f"  Job:      {j['full_id']}")
-                print(f"  Status:   {j['status']}")
-                if "function" in j:
-                    print(f"  Function: {j['function']}")
-                if j.get("project_uid"):
-                    print(f"  Project:  {j['project_uid']}")
-                if j.get("prompt"):
-                    print(f"  Prompt:   {j['prompt']}")
-                print(f"  Fix:      redis-cli DEL arq:in-progress:{j['full_id']} arq:retry:{j['full_id']}")
-                print()
+                fn = j.get("function", "?")
+                proj = j.get("project_uid", "unknown")
+                q = j.get("queue", "?")
+                uid = j.get("user_id", "?")
+                prompt = j.get("prompt", "")
+                print(f"\n  Job ID:      {j['full_id']}")
+                print(f"  Status:      {j['status']}")
+                print(f"  Function:    {fn}")
+                print(f"  Queue:       {q}")
+                print(f"  Project UID: {proj}")
+                print(f"  User ID:     {uid}")
+                if prompt:
+                    print(f"  Prompt:      {prompt}")
+                print(f"  🔧 Fix: redis-cli DEL arq:in-progress:{j['full_id']} arq:retry:{j['full_id']}")
 
-        # ── Running jobs ──
+        # ── Running ──
         if running:
-            print(f"\n🟡 RUNNING ({len(running)}):")
-            print("-" * 70)
+            print(f"\n{'='*74}")
+            print(f"  🟡 RUNNING ({len(running)})")
+            print(f"{'='*74}")
             for j in running:
                 fn = j.get("function", "?")
                 proj = j.get("project_uid", "?")
-                print(f"  {j['id']}  {fn}  project={proj}")
+                print(f"  {j['id']}  fn={fn}  project={proj}")
 
-        # ── Queued jobs ──
+        # ── Queued ──
         if queued:
-            print(f"\n⏳ QUEUED ({len(queued)}):")
-            print("-" * 70)
+            print(f"\n{'='*74}")
+            print(f"  ⏳ QUEUED ({len(queued)})")
+            print(f"{'='*74}")
             for j in queued:
                 fn = j.get("function", "?")
+                proj = j.get("project_uid", "?")
                 wait = j.get("waiting", "?")
-                print(f"  {j['id']}  {fn}  waiting={wait}")
+                print(f"  {j['id']}  fn={fn}  project={proj}  waiting={wait}")
 
-        # ── Completed jobs ──
+        # ── Completed ──
         if completed:
-            print(f"\n✅ COMPLETED ({len(completed)}):")
-            print("-" * 70)
+            print(f"\n{'='*74}")
+            print(f"  ✅ COMPLETED ({len(completed)})")
+            print(f"{'='*74}")
             for j in completed:
                 fn = j.get("function", "?")
+                proj = j.get("project_uid", "unknown")
                 dur = j.get("duration", "?")
                 success = j.get("success", "?")
                 err = j.get("error", "")
-                line = f"  {j['id']}  {fn}  duration={dur}s  success={success}"
+                print(f"  {j['id']}  fn={fn}  project={proj}  duration={dur}s  success={success}", end="")
                 if err:
-                    line += f"  error={err}"
-                print(line)
+                    print(f"  error={err}", end="")
+                print()
 
         if not jobs:
-            print("\n  No jobs found in Redis. Queue is empty.")
+            print("\n  🟢 Queue is empty — no jobs in Redis.")
 
-        print("\n" + "=" * 70)
+        # ── Cleanup command ──
+        if stuck:
+            print(f"\n{'='*74}")
+            print("  🧹 CLEANUP: Run this to clear ALL stuck jobs:")
+            parts = []
+            for j in stuck:
+                parts.append(f"arq:in-progress:{j['full_id']}")
+                parts.append(f"arq:retry:{j['full_id']}")
+            print(f"  redis-cli DEL {' '.join(parts)}")
+
+        print("\n" + "=" * 74)
 
     finally:
         await client.aclose()
