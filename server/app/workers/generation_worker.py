@@ -7,6 +7,8 @@ but writes events to Redis Stream + Pub/Sub instead of yielding directly to clie
 
 import json
 import logging
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from arq import cron
 from app.core.redis_client import get_redis, redis_client
 from app.core.redis_handlers import StreamHandler, PubSubHandler
@@ -581,6 +583,22 @@ async def cleanup_old_sessions(ctx):
     logger.info("🧹 Running session cleanup cron job")
 
 
+async def startup(ctx):
+    """
+    ARQ worker startup hook.
+    
+    Expands the default ThreadPoolExecutor so asyncio.to_thread() calls
+    (LLM streaming ~80-160s each) don't starve the pool and block
+    Redis DNS resolution / other async internals.
+    
+    Default pool = min(32, cpu_count+4) → only ~5 on Fly.io shared-cpu.
+    With max_jobs=10, we need at least 10 threads for LLM + headroom.
+    """
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=40))
+    logger.info("✅ Thread pool expanded to 40 workers for generation worker")
+
+
 # ARQ worker class for settings
 class WorkerSettings:
     """ARQ worker configuration"""
@@ -591,9 +609,11 @@ class WorkerSettings:
         cron(cleanup_old_sessions, hour=2, minute=0)
     ]
     
+    on_startup = startup
+    
     queue_name = "arq:queue"  # Default queue for generation
     max_jobs = 10  # Maximum concurrent jobs per worker
-    job_timeout = 600  # 10 minutes timeout per job
+    job_timeout = 900  # 15 minutes timeout per job (AI gen ~120s + git push can be slow)
     keep_result = 3600  # Keep job results for 1 hour
     
     health_check_interval = 60
