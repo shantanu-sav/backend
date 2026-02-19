@@ -613,7 +613,7 @@ class WorkerSettings:
     
     queue_name = "arq:queue"  # Default queue for generation
     max_jobs = 10  # Maximum concurrent jobs per worker
-    job_timeout = 600  # 10 minutes timeout per job
+    job_timeout = 900  # 15 minutes timeout per job (AI gen ~120s + git push can be slow)
     keep_result = 3600  # Keep job results for 1 hour
     
     health_check_interval = 60
