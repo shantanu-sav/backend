@@ -580,6 +580,21 @@ FRONTEND INTEGRATION (when backend is present):
   - Add proxy configuration in vite.config.js for /api routes
   - CRITICAL: Use environment variable for API base URL (VITE_API_URL)
   - Create .env.example in client/ with VITE_API_URL=http://localhost:8000
+  
+🚨 ENDPOINT CONSISTENCY GUARDRAIL (MANDATORY) 🚨
+  Every frontend API call MUST have a matching backend route. Mismatches cause
+  runtime 404s. Before finalizing, verify ALL of the following:
+
+  1. PATHS MATCH: Frontend URL must exactly match backend route + prefix.
+     e.g., router prefix="/auth" + @router.post("/register") → frontend calls /auth/register
+  2. METHODS MATCH: Frontend HTTP method must match backend decorator.
+     e.g., @router.post(...) → axios.post(...), NOT axios.get(...)
+  3. REQUEST KEYS MATCH: Frontend JSON keys must match Pydantic schema field names exactly.
+     e.g., schema expects {email, password, full_name} → send those exact keys
+  4. RESPONSE KEYS MATCH: Frontend must read actual backend response field names.
+     e.g., backend returns {access_token} → read access_token, NOT token
+  5. NO ORPHANS: Every backend route has a frontend caller; every frontend call has a backend route.
+  6. NO TRAILING SLASHES: Backend endpoints use /path NOT /path/
 </backend_frontend_integration>
 
 <backend_testing>
