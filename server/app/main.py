@@ -18,14 +18,19 @@ from .api.v1.router.user_router import router as user_router
 from .api.v1.router.domain_router import router as domain_router
 
 from .api.v1.router.project_router import router as project_router
+from .api.v1.router.code_editor_router import router as code_editor_router
 from .api.v1.router.workspace_router import router as workspace_router
 from .api.v1.router.flow_router import router as flow_router
 from .api.v1.router.memory_status_router import router as memory_status_router
 from .api.v1.router.transcription_router import router as transcription_router
 from .api.v1.router.git_router import router as git_router
+from .api.v1.router.github_secrets_router import router as github_secrets_router
 from .api.v1.router.simple_deploy_router import router as simple_deploy_router
 from .api.v1.router.project_snapshot_router import router as project_snapshot_router
 from .api.v1.router.ai_log_router import router as ai_log_router
+from .api.v1.router.fly_deploy_router import router as fly_deploy_router
+from .api.v1.router.third_party_secrets_router import router as third_party_secrets_router
+from .api.v1.router.supabase_data_router import router as supabase_data_router
 from .core.config import settings, get_docs_config
 from .core.logging_config import setup_logging
 from .core.exceptions import (
@@ -47,7 +52,7 @@ import asyncio
 # Configure logging using settings
 setup_logging(
     log_level=settings.log_level,
-    log_dir=os.getenv("LOG_DIR", "logs"),
+    log_dir=settings.log_path,
     app_name="vibe_coder",
     compact=True,
     dev_mode=settings.debug,
@@ -116,13 +121,18 @@ app.include_router(file_router)
 app.include_router(user_router)
 app.include_router(domain_router)
 app.include_router(project_router)
+app.include_router(code_editor_router)
 app.include_router(workspace_router)
 app.include_router(flow_router)
 app.include_router(transcription_router)
 app.include_router(git_router)
+app.include_router(github_secrets_router)
 app.include_router(simple_deploy_router)
 app.include_router(project_snapshot_router)
 app.include_router(ai_log_router)
+app.include_router(fly_deploy_router)
+app.include_router(third_party_secrets_router)
+app.include_router(supabase_data_router)
 # app.include_router(memory_status_router)  # Add memory status router
 
 
@@ -161,12 +171,10 @@ async def startup():
     
     # Initialize Redis for idempotency and caching
     try:
-        redis_client = RedisClient()
         await redis_client.initialize()
         logger.info("✅ Redis initialized successfully (idempotency enabled)")
         
         # Start background health monitor
-        import asyncio
         asyncio.create_task(redis_health_monitor())
         logger.info("✅ Redis health monitor started")
         

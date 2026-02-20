@@ -14,8 +14,9 @@ from langchain_core.prompts import (
     HumanMessagePromptTemplate,
 )
 
+import httpx
+
 from app.core.config import settings
-import time
 
 logger = logging.getLogger(__name__)
 
@@ -270,12 +271,42 @@ class ClaudeProvider(BaseProvider):
         def _stream() -> Iterator[str]:
             start_time = time.time()
             aggregated_chunks: List[str] = []
-            for chunk in self.model.stream(messages):
-                chunk_text = getattr(chunk, "content", "") or ""
-                if not chunk_text:
-                    continue
-                aggregated_chunks.append(chunk_text)
-                yield chunk_text
+            try:
+                for chunk in self.model.stream(messages):
+                    chunk_text = getattr(chunk, "content", "") or ""
+                    if not chunk_text:
+                        continue
+                    aggregated_chunks.append(chunk_text)
+                    yield chunk_text
+            except httpx.StreamError as e:
+                # httpx.StreamError is the base for ResponseNotRead, StreamConsumed,
+                # and StreamClosed — all raised during transport cleanup after the
+                # stream has already delivered all content.  Treat as success when
+                # we got real data.  (httpx 0.27.0 / langchain-anthropic)
+                if aggregated_chunks:
+                    total_chars = sum(len(p) for p in aggregated_chunks)
+                    logger.warning(
+                        f"Claude stream cleanup error ({type(e).__name__}) after "
+                        f"{len(aggregated_chunks)} chunks ({total_chars} chars) "
+                        f"— treating as success: {e}"
+                    )
+                else:
+                    raise
+            except Exception as e:
+                error_msg = str(e)
+                # Fallback: guard against the Anthropic SDK wrapping the httpx
+                # error in a generic Exception (observed message: "Attempted to
+                # access streaming response content, without having called
+                # `read()`").  Only suppress when we already received data.
+                if "without having called" in error_msg and aggregated_chunks:
+                    total_chars = sum(len(p) for p in aggregated_chunks)
+                    logger.warning(
+                        f"Claude stream cleanup error (wrapped) after "
+                        f"{len(aggregated_chunks)} chunks ({total_chars} chars) "
+                        f"— treating as success: {e}"
+                    )
+                else:
+                    raise
             end_time = time.time()
             total_chars = sum(len(part) for part in aggregated_chunks)
             logger.info(
@@ -333,13 +364,7 @@ class ModelManager:
         try:
             logger.info(f"Starting generation with {model_type} model")
 
-            formatted_prompt = self.website_prompt_template.format_messages(
-                user_prompt=prompt
-            )
-
-            full_prompt = "\n".join([msg.content for msg in formatted_prompt])
-
-            result = provider.generate(full_prompt)
+            result = provider.generate(prompt)
             logger.info(f"Successfully generated content with {model_type}")
             
             metadata = {
@@ -350,7 +375,7 @@ class ModelManager:
                 "provider": model_type
             }
             
-            return self._clean_response(result.content), metadata
+            return result.content, metadata
         except Exception as e:
             logger.error(f"Error generating content with {model_type}: {str(e)}")
             raise Exception(f"Error generating content with {model_type}: {str(e)}")
@@ -379,10 +404,8 @@ class ModelManager:
         return provider
 
     def _apply_website_template(self, prompt: str) -> str:
-        formatted_prompt = self.website_prompt_template.format_messages(
-            user_prompt=prompt
-        )
-        return "\n".join([msg.content for msg in formatted_prompt])
+        """Return prompt as-is (template removed for simplicity)."""
+        return prompt
 
     def stream_content(self, prompt: str, model_type: str = "openai", *, apply_template: bool = True) -> Iterator[str]:
         """Stream content chunks using the specified model without fallback."""

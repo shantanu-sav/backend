@@ -17,7 +17,11 @@ from app.schemas.v1.project import (
     ProjectFilter,
     ProjectGenerationCreate,
     ProjectGenerationResponse,
-    ProjectGenerationList
+    ProjectGenerationList,
+    DevModeUpdate,
+    DevModeResponse,
+    PublishedProjectInfo,
+    PublishedProjectsList
 )
 from app.services.v1.project_service import ProjectService
 import logging
@@ -93,6 +97,57 @@ async def get_projects(
         page=page,
         size=size,
         pages=pages
+    )
+
+
+@router.get("/published", response_model=PublishedProjectsList)
+async def get_published_projects(
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Get all published projects with their UIDs, published status, and URLs.
+    Returns only projects that the authenticated user has access to.
+    """
+    from app.models.project import Project
+    from app.services.v1.user_service import UserService
+    
+    # Validate user authentication
+    if not user_info or not isinstance(user_info, dict) or not user_info.get('sub'):
+        logging.error("Authentication required - invalid or missing user_info")
+        raise HTTPException(status_code=401, detail="Authentication required")
+    
+    user_service = UserService(db)
+    user = user_service.get_user_from_user_info(user_info)
+    
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    published_projects = (
+        db.query(Project)
+        .filter(
+            Project.is_published == True,
+            Project.is_deleted == False,
+            Project.creator_id == user.id
+        )
+        .order_by(Project.published_at.desc())
+        .all()
+    )
+    
+    # Convert to response format
+    projects_info = [
+        PublishedProjectInfo(
+            project_uid=project.project_uid,
+            is_published=project.is_published,
+            published_url=project.published_url,
+            published_at=project.published_at
+        )
+        for project in published_projects
+    ]
+    
+    return PublishedProjectsList(
+        projects=projects_info,
+        total=len(projects_info)
     )
 
 
@@ -222,3 +277,27 @@ async def clone_project(
         raise HTTPException(status_code=404, detail="Project not found")
     
     return cloned_project
+
+
+@router.put("/{project_uid}/devmode", response_model=DevModeResponse)
+async def update_dev_mode(
+    project_uid: str,
+    dev_mode_data: DevModeUpdate,
+    db: Session = Depends(get_db),
+    user_info: dict = Depends(verify_token)
+):
+    """
+    Enable or disable dev mode for a project.
+    
+    Dev mode enables backend features (database, external APIs like Stripe, Google Analytics).
+    When disabled, only frontend-only apps are generated.
+    """
+    service = ProjectService(db)
+    project = service.update_dev_mode(project_uid, dev_mode_data.dev_mode, user_info)
+    
+    return DevModeResponse(
+        project_uid=project.project_uid,
+        dev_mode=project.dev_mode,
+        message=f"Dev mode {'enabled' if project.dev_mode else 'disabled'} successfully",
+        updated_at=project.updated_at
+    )

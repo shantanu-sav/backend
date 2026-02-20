@@ -5,6 +5,8 @@ Separates retryable operations from main streaming logic for better maintainabil
 
 import logging
 import json
+import asyncio
+import subprocess
 from pathlib import Path
 from typing import Dict, List, Tuple, Optional, AsyncGenerator
 from datetime import datetime
@@ -14,6 +16,10 @@ from app.core.config import settings
 from app.services.v1.session_service import SessionService
 from app.schemas.v1.session import CheckpointStatus
 from app.services.v1.git_service import git_service
+from app.services.v1.ai_log_service import log_ai_api_call
+from app.utils.model_manager import ModelManager
+from app.prompts.v1.test_error_extractor_prompt import get_test_error_extraction_prompt
+from app.prompts.v1.dev_mode_detection import SYSTEM_PROMPT
 from deployment.vcl.robust_vercel_deployer import VercelDeployer
 
 logger = logging.getLogger(__name__)
@@ -28,6 +34,89 @@ class StreamingOperations:
     - Checkpoint status tracking
     - Error recovery
     """
+    
+    @staticmethod
+    async def check_backend_required(
+        user_prompt: str, 
+        preferred_model: str = "openai",
+        db = None,
+        user_id: int = None,
+        project_uid: str = None
+    ) -> bool:
+        """Check if user prompt requires backend features."""
+        try:
+            logger.info(f"🔍 Analyzing prompt for backend requirements...")
+            full_prompt = f"{SYSTEM_PROMPT}\n\nUser Prompt:\n{user_prompt}\n\nAnalyze and return ONLY 'true' or 'false'."
+            
+            model_manager = ModelManager()
+            # Run in thread to avoid blocking the async event loop (sync HTTP call)
+            response, metadata = await asyncio.to_thread(model_manager.query_model_question, prompt=full_prompt, model_type=preferred_model)
+            
+            # Clean response and parse boolean (expect exact 'true' or 'false')
+            cleaned_response = response.strip().lower()
+            
+            # Parse response - expecting exact 'true' or 'false'
+            if cleaned_response == 'true':
+                requires_backend = True
+            elif cleaned_response == 'false':
+                requires_backend = False
+            else:
+                # Fallback: try to extract true/false if model didn't follow format exactly
+                if 'true' in cleaned_response:
+                    requires_backend = True
+                    logger.warning(f"⚠️ Non-standard response detected: '{cleaned_response}', extracted True")
+                elif 'false' in cleaned_response:
+                    requires_backend = False
+                    logger.warning(f"⚠️ Non-standard response detected: '{cleaned_response}', extracted False")
+                else:
+                    logger.error(f"❌ Invalid response: '{cleaned_response}', defaulting to False (frontend-only)")
+                    requires_backend = True
+            
+            # Log the AI call for dev mode detection
+            if db and user_id:
+                try:
+                    log_ai_api_call(
+                        db=db,
+                        user_id=user_id,
+                        ai_provider=metadata.get("provider", preferred_model),
+                        model=metadata.get("model_name", "gpt-4"),
+                        prompt_type="website_generation",
+                        execution_seconds=metadata.get("execution_time", 0.0),
+                        input_tokens=metadata.get("input_tokens"),
+                        output_tokens=metadata.get("output_tokens"),
+                        project_uid=project_uid
+                    )
+                except Exception as log_error:
+                    logger.warning(f"⚠️ Failed to log AI call for dev mode detection: {log_error}")
+            
+            logger.info(f"✅ Detection complete: requires_backend={requires_backend} (response: '{cleaned_response}')")
+            return requires_backend
+        except Exception as e:
+            logger.error(f"❌ Dev mode detection failed: {e}", exc_info=True)
+            return False
+
+    @staticmethod
+    def get_dev_mode_event(project_uid: str) -> dict:
+        """Generate SSE event for dev mode notification."""
+        return {
+            "event": "devmode",
+            "data": {
+                "message": (
+                    "🔧 Dev Mode Required\n\n"
+                    "I've detected that you requested backend features, but Dev Mode is currently disabled. "
+                    "I'll create a fully functional frontend application using localStorage for data persistence.\n\n"
+                    "To add backend features like:\n"
+                    "• PostgreSQL database\n"
+                    "• FastAPI server\n"
+                    "• User authentication system\n"
+                    "• API endpoints\n\n"
+                    "Please enable Dev Mode in your settings. This will unlock full-stack capabilities including "
+                    "database storage, server-side logic, and authentication."
+                ),
+                "project_uid": project_uid,
+                "requires_dev_mode": True
+            }
+        }
     
     @staticmethod
     async def file_save_operation(files_dict: Dict[str, str], project_uid: str) -> Tuple[Path, List[str]]:
@@ -322,7 +411,8 @@ class StreamingOperations:
     @staticmethod
     async def vercel_deployment_operation(
         project_uid: str, 
-        project_path: Path
+        project_path: Path,
+        env_vars: Dict[str, str] = None
     ) -> Dict:
         """
         Deploy to Vercel hosting platform with checkpoint tracking.
@@ -330,6 +420,7 @@ class StreamingOperations:
         Args:
             project_uid: Project unique identifier
             project_path: Path to project directory
+            env_vars: Optional environment variables to set before deployment (e.g., {'VITE_API_URL': 'https://...'})
             
         Returns:
             Dict with Vercel deployment result
@@ -355,6 +446,24 @@ class StreamingOperations:
                 team_id=settings.vercel_team_id
             )
             
+            # Set environment variables if provided (only for development branch)
+            if env_vars:
+                logger.info(f"🔧 Setting {len(env_vars)} environment variable(s) for {project_uid} (development branch only)")
+                project_name = f"{GITHUB_REPO_PREFIX}{project_uid}"
+                
+                for key, value in env_vars.items():
+                    try:
+                        vercel_deployer.upsert_environment_variable(
+                            project_name=project_name,
+                            key=key,
+                            value=value,
+                            target=["preview"]  # Only set for preview (development) deployments
+                        )
+                        logger.info(f"✅ Set environment variable: {key} (development branch)")
+                    except Exception as env_err:
+                        logger.error(f"❌ Failed to set environment variable {key}: {env_err}")
+                        # Don't fail deployment if env var setting fails - log and continue
+            
             # Deploy to Vercel
             vercel_result = vercel_deployer.deploy(
                 project_name=f"{GITHUB_REPO_PREFIX}{project_uid}",
@@ -367,9 +476,11 @@ class StreamingOperations:
             
             if not vercel_result or vercel_result.get('status') != 'READY':
                 status = vercel_result.get('status', 'UNKNOWN') if vercel_result else 'NO_RESULT'
-                error_logs = vercel_result.get('build_errors') if vercel_result else 'No error logs'
-                error_msg = f"Vercel deployment failed with status: {status}"
-                logger.error(f"❌ {error_msg}\nLogs: {error_logs}")
+                error_logs = vercel_result.get('build_errors') if vercel_result else 'No error logs available'
+                
+                # Include build errors in exception so frontend receives them
+                error_msg = f"Vercel deployment failed with status: {status}\n\nBuild Errors:\n{error_logs}"
+                logger.error(f"❌ {error_msg}")
                 
                 # Mark deployment as FAILED
                 await SessionService.update_checkpoint(
@@ -579,6 +690,111 @@ class StreamingOperations:
                 "exists": False,
                 "message": f"Validation error: {str(e)}"
             }
+    
+    @staticmethod
+    async def get_fly_deployment_logs(
+        fly_app_name: str,
+        project_uid: str
+    ) -> Dict[str, str]:
+        """
+        Fetch Fly.io logs in format compatible with extract_test_errors_operation.
+        
+        Args:
+            fly_app_name: Fly.io app name
+            project_uid: Project UID
+            
+        Returns:
+            Dict with 'stdout' and 'stderr' keys
+        """
+        try:
+            logger.info(f"🔍 Fetching Fly.io logs for {fly_app_name}")
+            
+            cmd = ["fly", "logs", "--app", fly_app_name, "--no-tail"]
+            env = {**subprocess.os.environ, "FLY_API_TOKEN": settings.fly_api_token}
+            
+            process = await asyncio.create_subprocess_exec(
+                *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env
+            )
+            
+            stdout, stderr = await process.communicate()
+            stdout_text = stdout.decode('utf-8', errors='ignore')
+            stderr_text = stderr.decode('utf-8', errors='ignore')
+            
+            # Get last 100 lines
+            lines = stdout_text.strip().split('\n')
+            recent = '\n'.join(lines[-100:]) if len(lines) > 100 else stdout_text
+            
+            logger.info(f"✅ Retrieved Fly logs ({len(recent)} chars)")
+            return {"stdout": recent, "stderr": stderr_text}
+                
+        except Exception as e:
+            logger.error(f"❌ Failed to fetch Fly logs: {e}", exc_info=True)
+            return {"stdout": "", "stderr": f"Error: {str(e)}"}
+    
+    @staticmethod
+    async def extract_test_errors_operation(
+        test_result: Dict,
+        project_uid: str,
+        db = None,
+        user_id: int = None
+    ) -> Optional[Dict]:
+        """
+        Extract clean, structured error information from raw test output using LLM.
+        
+        Args:
+            test_result: Test result dictionary with stdout/stderr
+            project_uid: Project unique identifier
+            db: Database session for logging
+            user_id: User ID for AI call logging
+            
+        Returns:
+            Dict with structured error data or None if extraction fails
+        """
+        try:
+            logger.info(f"🧠 Extracting clean error information using LLM...")
+            
+            stdout = test_result.get('stdout', '')
+            stderr = test_result.get('stderr', '')
+            
+            # Create extraction prompt
+            extraction_prompt = get_test_error_extraction_prompt(stdout, stderr)
+            
+            # Use OpenAI for fast, structured extraction
+            model_manager = ModelManager()
+            cleaned_error_json, extraction_metadata = model_manager.query_model_question(
+                prompt=extraction_prompt,
+                model_type="openai"
+            )
+            
+            # Parse JSON response
+            try:
+                cleaned_error_data = json.loads(cleaned_error_json)
+                logger.info(f"✅ Error extraction successful: {cleaned_error_data.get('error_summary', 'N/A')}")
+                
+                # Log the extraction AI call
+                if db and user_id:
+                    log_ai_api_call(
+                        db=db,
+                        user_id=user_id,
+                        ai_provider=extraction_metadata.get("provider", "openai"),
+                        model=extraction_metadata.get("model_name", "gpt-4"),
+                        prompt_type="test_error_extraction",
+                        execution_seconds=extraction_metadata.get("execution_time", 0.0),
+                        input_tokens=extraction_metadata.get("input_tokens"),
+                        output_tokens=extraction_metadata.get("output_tokens"),
+                        project_uid=project_uid
+                    )
+                
+                return cleaned_error_data
+                
+            except json.JSONDecodeError as parse_err:
+                logger.warning(f"⚠️ Failed to parse LLM JSON: {parse_err}")
+                logger.warning(f"   Raw response: {cleaned_error_json[:200]}...")
+                return None
+                
+        except Exception as extract_err:
+            logger.error(f"❌ Error extraction failed: {extract_err}", exc_info=True)
+            return None
 
 
 # Singleton instance for easy import

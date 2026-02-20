@@ -82,6 +82,8 @@ class ContextService:
                     workspace_id=workspace_id,
                     phase=MemoryPhase.QA
                 )
+                
+                logger.info(f"✅ QA context save completed for project {project_uid}")
 
                 result = {
                     "success": True,
@@ -102,7 +104,9 @@ class ContextService:
             # Step 0: Validate and get response (combined in one prompt)
             logger.info(f"Validating user prompt: '{user_prompt}'")
             validation_formatted_prompt = validation_prompt.format(user_prompt=user_prompt)
-            validation_result, validation_metadata = self.model_manager.query_model_question(
+            # Run in thread to avoid blocking the async event loop (sync HTTP call)
+            validation_result, validation_metadata = await asyncio.to_thread(
+                self.model_manager.query_model_question,
                 prompt=validation_formatted_prompt,
                 model_type="openai"
             )
@@ -194,11 +198,13 @@ class ContextService:
             # Step 1: Generate business context (only if validation passed)
             logger.info(f"Business request validated - proceeding with web search")
             formatted_prompt = web_search.format(user_prompt=user_prompt)
-            generated_content, metadata = self.model_manager.query_with_web_search(
+            # Run in thread to avoid blocking the async event loop (sync HTTP call)
+            generated_content, metadata = await asyncio.to_thread(
+                self.model_manager.query_with_web_search,
                 prompt=formatted_prompt,
                 model_type="openai"
             )
-            logger.info(f"Prompt: {formatted_prompt}")
+            # logger.info(f"Prompt: {formatted_prompt}")
             logger.info(f"Generated Content: {generated_content}")
             
             # Log the AI API call
@@ -227,7 +233,8 @@ class ContextService:
                 # Use OpenAI provider directly
                 openai_provider = self.model_manager.providers.get("openai")
                 if openai_provider and openai_provider.is_available():
-                    fallback_result = openai_provider.generate(formatted_fallback_prompt)
+                    # Run in thread to avoid blocking the async event loop (sync HTTP call)
+                    fallback_result = await asyncio.to_thread(openai_provider.generate, formatted_fallback_prompt)
                     generated_content = fallback_result.content
                     logger.info(f"Fallback Generated Content: {generated_content}")
                     
@@ -252,10 +259,11 @@ class ContextService:
             image_urls = extract_image_urls(generated_content)
             logger.info(f"Extracted Image URLs: {image_urls}")
 
-            fetch_official_site_result = fetch_official_site(generated_content)
+            # Run in thread to avoid blocking the async event loop (sync HTTP calls)
+            fetch_official_site_result = await asyncio.to_thread(fetch_official_site, generated_content)
             logger.info(f"Official Site: {fetch_official_site_result}")
             if fetch_official_site_result is not None:
-                logo_url = fetch_logo(fetch_official_site_result)
+                logo_url = await asyncio.to_thread(fetch_logo, fetch_official_site_result)
                 if logo_url:
                     logger.info(f"Logo URL: {logo_url}")
                     generated_content += f"\n- Logo URL: {logo_url}"
@@ -334,7 +342,9 @@ class ContextService:
             #     logger.info("ℹ️  No Cloudinary URLs available for replacement")
 
             # Store business context in BUSINESS phase (context history is handled automatically)
-            memory_service.add_conversation_turn(
+            # Run in thread to avoid blocking the async event loop (sync DB/file I/O)
+            await asyncio.to_thread(
+                memory_service.add_conversation_turn,
                 user_message=f"Business Context: {user_prompt}",
                 ai_response=scraped_context_generated_context,
                 project_uid=project_uid,
@@ -343,13 +353,17 @@ class ContextService:
                 workspace_id=workspace_id,
                 phase=MemoryPhase.BUSINESS
             )
+            
+            logger.info(f"✅ BUSINESS context save completed for project {project_uid}")
 
             
             formatted_question_prompt = question_prompt.format(business_info=scraped_context_generated_context)
             logger.info(f"Full Prompt.... {formatted_question_prompt}")
 
-            generated_questions, question_metadata = self.model_manager.query_model_question(
-            prompt=formatted_question_prompt,
+            # Run in thread to avoid blocking the async event loop (sync HTTP call)
+            generated_questions, question_metadata = await asyncio.to_thread(
+                self.model_manager.query_model_question,
+                prompt=formatted_question_prompt,
                 model_type="openai"
             )
             logger.info(f"Generated Questions (raw): {generated_questions}")

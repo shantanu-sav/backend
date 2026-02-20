@@ -10,6 +10,7 @@ import time
 import logging
 import os
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Any
 from arq import cron
 from arq.connections import RedisSettings
@@ -506,15 +507,15 @@ async def context_generation_task(
         # Try to update session status (best effort)
         try:
             await SessionService.update_status(session_id, SessionStatus.STOPPED)
-        except Exception:
-            pass  # Ignore errors during cleanup
+        except Exception as e:
+            logger.debug(f"Failed to update status during cleanup: {e}")
         
         # Cancel job
         if job_id and db:
             try:
                 JobService.cancel_job(db, job_id)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"Failed to cancel job during cleanup: {e}")
         
         return {
             "success": False,
@@ -545,8 +546,8 @@ async def context_generation_task(
         if job_id and db:
             try:
                 JobService.fail_job(db, job_id, str(e))
-            except Exception:
-                pass
+            except Exception as job_error:
+                logger.debug(f"Failed to mark job as failed during cleanup: {job_error}")
         
         # Try to publish error event so client knows what happened (best effort)
         try:
@@ -572,15 +573,33 @@ async def context_generation_task(
         }
     
     # ============================================================================
-    # STEP 11: Cleanup - Always close Redis connection
-    # This prevents connection leaks that could exhaust Redis connection pool
+    # STEP 11: Cleanup
+    # NOTE: Do NOT close redis here - it's a shared singleton pool (RedisClient).
+    # Closing it would kill all other concurrent jobs in this worker process.
+    # The pool manages its own connection lifecycle.
     # ============================================================================
     finally:
-        if redis:
+        if db:
             try:
-                await redis.close()
+                db.close()
             except Exception as e:
-                logger.warning(f"⚠️ Failed to close Redis connection: {e}")
+                logger.warning(f"⚠️ Failed to close DB session: {e}")
+
+
+async def startup(ctx):
+    """
+    ARQ worker startup hook.
+    
+    Expands the default ThreadPoolExecutor so asyncio.to_thread() calls
+    (LLM + web scraping ~30-120s each) don't starve the pool and block
+    Redis DNS resolution / other async internals.
+    
+    Default pool = min(32, cpu_count+4) → only ~5 on Fly.io shared-cpu.
+    With max_jobs=20, we need at least 20 threads for LLM + headroom.
+    """
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=50))
+    logger.info("✅ Thread pool expanded to 50 workers for context worker")
 
 
 # ARQ worker configuration
@@ -588,6 +607,8 @@ class WorkerSettings:
     """ARQ worker configuration for context generation"""
     
     functions = [context_generation_task]
+    
+    on_startup = startup
     
     queue_name = "arq:context"  # Separate queue for context generation
     max_jobs = 20  # Increased from 10 to allow more concurrent jobs

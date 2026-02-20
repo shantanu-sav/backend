@@ -7,6 +7,8 @@ but writes events to Redis Stream + Pub/Sub instead of yielding directly to clie
 
 import json
 import logging
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from arq import cron
 from app.core.redis_client import get_redis, redis_client
 from app.core.redis_handlers import StreamHandler, PubSubHandler
@@ -531,6 +533,50 @@ async def generate_website_task(
             "project_uid": project_uid,
             "error": str(e)
         }
+    
+    except asyncio.CancelledError as e:
+        # CancelledError is raised by ARQ when job_timeout is exceeded.
+        # It inherits from BaseException (not Exception) in Python 3.11+,
+        # so it won't be caught by the except Exception handler above.
+        # Without explicit handling, the session stays PROCESSING forever (stuck).
+        # Use STOPPED (not FAILED) — this is a system-initiated cancellation,
+        # not an application error. Consistent with context_worker.py.
+        error_msg = f"Job cancelled (likely ARQ timeout): {type(e).__name__}"
+        logger.warning(f"⚠️ {error_msg} for session {session_id}")
+        
+        if job_id and db_job:
+            try:
+                JobService.cancel_job(db_job, job_id)
+            except Exception as job_error:
+                logger.debug(f"Failed to cancel job during cleanup: {job_error}")
+        
+        try:
+            await SessionService.update_status(
+                project_uid,
+                SessionStatus.STOPPED,
+                error=error_msg
+            )
+            logger.info(f"✅ Session {project_uid} marked as STOPPED after cancellation")
+        except Exception as status_error:
+            logger.debug(f"Failed to update status during cleanup: {status_error}")
+        
+        try:
+            await pubsub_handler.publish_to_stream_and_pubsub(
+                session_id=session_id,
+                event_type="error",
+                event_data={"message": error_msg, "error": True},
+                stream_handler=stream_handler,
+                maxlen=5000
+            )
+        except Exception as publish_error:
+            logger.debug(f"Failed to publish error event during cleanup: {publish_error}")
+        
+        return {
+            "success": False,
+            "project_uid": project_uid,
+            "error": error_msg,
+            "cancelled": True
+        }
 
 
 def _parse_sse_event(sse_line: str) -> dict:
@@ -581,6 +627,22 @@ async def cleanup_old_sessions(ctx):
     logger.info("🧹 Running session cleanup cron job")
 
 
+async def startup(ctx):
+    """
+    ARQ worker startup hook.
+    
+    Expands the default ThreadPoolExecutor so asyncio.to_thread() calls
+    (LLM streaming ~80-160s each) don't starve the pool and block
+    Redis DNS resolution / other async internals.
+    
+    Default pool = min(32, cpu_count+4) → only ~5 on Fly.io shared-cpu.
+    With max_jobs=10, we need at least 10 threads for LLM + headroom.
+    """
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=40))
+    logger.info("✅ Thread pool expanded to 40 workers for generation worker")
+
+
 # ARQ worker class for settings
 class WorkerSettings:
     """ARQ worker configuration"""
@@ -591,9 +653,11 @@ class WorkerSettings:
         cron(cleanup_old_sessions, hour=2, minute=0)
     ]
     
+    on_startup = startup
+    
     queue_name = "arq:queue"  # Default queue for generation
     max_jobs = 10  # Maximum concurrent jobs per worker
-    job_timeout = 600  # 10 minutes timeout per job
+    job_timeout = 1200  # 20 minutes timeout per job (Claude streaming can take 250s+ and git push can be slow)
     keep_result = 3600  # Keep job results for 1 hour
     
     health_check_interval = 60

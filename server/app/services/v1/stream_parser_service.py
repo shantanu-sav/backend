@@ -7,8 +7,6 @@ from typing import Dict, Optional, List
 from dataclasses import dataclass, field
 from enum import Enum
 from app.services.v1.chat_history_service import ChatHistoryService
-from .memory_service import memory_service, MemoryPhase
-
 logger = logging.getLogger(__name__)
 
 class SectionType(Enum):
@@ -58,6 +56,7 @@ class StreamingContentParser:
             "reasoning": "",
             "suggestions": "",
             "files": [],
+            "third_party": [],
             "timestamp": time.time()
         }
         
@@ -167,6 +166,12 @@ class StreamingContentParser:
             self.artifact_complete = True
         
         return events
+    
+    def handle_third_party_event(self, services_data: List[Dict]):
+        """Handle third-party detected event and store in accumulated data"""
+        if services_data:
+            self.accumulated_chat_data["third_party"] = services_data
+            logger.info(f"📦 Stored {len(services_data)} third-party services in chat history")
     
     def _detect_new_files(self):
         """Zero-latency file detection with memory-only accumulation"""
@@ -370,6 +375,7 @@ class StreamingContentParser:
                                     "reasoning": self.accumulated_chat_data["reasoning"].strip(),
                                     "suggestions": self.accumulated_chat_data["suggestions"].strip(),
                                     "files": self.accumulated_chat_data["files"],
+                                    "third_party": self.accumulated_chat_data["third_party"],
                                     "chat": self.chat_mode_content.strip()
                                 },
                                 "time": current_timestamp
