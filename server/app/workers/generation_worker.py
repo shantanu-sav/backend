@@ -539,23 +539,24 @@ async def generate_website_task(
         # It inherits from BaseException (not Exception) in Python 3.11+,
         # so it won't be caught by the except Exception handler above.
         # Without explicit handling, the session stays PROCESSING forever (stuck).
-        # Return a result dict instead of re-raising, consistent with context_worker.py.
+        # Use STOPPED (not FAILED) — this is a system-initiated cancellation,
+        # not an application error. Consistent with context_worker.py.
         error_msg = f"Job cancelled (likely ARQ timeout): {type(e).__name__}"
-        logger.error(f"❌ {error_msg} for session {session_id}")
+        logger.warning(f"⚠️ {error_msg} for session {session_id}")
         
         if job_id and db_job:
             try:
-                JobService.fail_job(db_job, job_id, error_msg)
+                JobService.cancel_job(db_job, job_id)
             except Exception as job_error:
-                logger.debug(f"Failed to fail job during cleanup: {job_error}")
+                logger.debug(f"Failed to cancel job during cleanup: {job_error}")
         
         try:
             await SessionService.update_status(
                 project_uid,
-                SessionStatus.FAILED,
+                SessionStatus.STOPPED,
                 error=error_msg
             )
-            logger.info(f"✅ Session {project_uid} marked as FAILED after cancellation")
+            logger.info(f"✅ Session {project_uid} marked as STOPPED after cancellation")
         except Exception as status_error:
             logger.debug(f"Failed to update status during cleanup: {status_error}")
         
