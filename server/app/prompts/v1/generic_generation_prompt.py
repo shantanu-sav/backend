@@ -41,6 +41,8 @@ Your task is to determine if the user's message is:
 - Descriptive requests: "pizza delivery website", "portfolio site with gallery"
 - Feature discussions WITH context of existing project
 - Any request containing: nouns (businesses, products), features, functionality descriptions
+- **System/mode triggers**: Messages about enabling features, backend support, dev mode, or any system-level configuration requests (e.g., "The user requested backend support for this application", "enable backend", "add backend support", "switch to dev mode")
+- **Infrastructure/architecture requests**: Any mention of backend, server, API, database, authentication systems, or full-stack capabilities
 
 ### IMPORTANT DECISION RULES:
 1. **When in doubt, choose IMPLEMENTATION** - It's better to trigger code generation unnecessarily than miss a valid request
