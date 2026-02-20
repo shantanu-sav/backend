@@ -1351,6 +1351,21 @@ class StreamingService:
                 yield f"data: {json.dumps(final_done_event)}\n\n"
                 return  # Exit early, skip all deployment logic
             
+            # Skip deployment when generation itself failed — error event already sent
+            if is_generation_error:
+                logger.info(f"⚠️ Skipping deployment — generation error already reported for {project_uid}")
+                final_done_event = {
+                    "event": "done",
+                    "data": {
+                        "message": "Generation failed",
+                        "is_done": True,
+                        "ischat": ischat,
+                        "project_uid": project_uid
+                    }
+                }
+                yield f"data: {json.dumps(final_done_event)}\n\n"
+                return  # Exit early, skip all deployment logic
+            
             # Only proceed with preview/deployment if we have a valid project path (i.e., files were generated)
             if project_path:
                 logger.info(f"🚀 Preview process started for project {project_uid} {project_path}")
@@ -2100,19 +2115,7 @@ class StreamingService:
                 finally:
                     db.close()
             else:
-                logger.info(f"Skipping project update - no valid project_path ")
-                error_event = {
-                "event": "error2",
-                "data": {
-                    "message_id": getattr(parser, 'message_id', 'unknown'),
-                    "content": f"Generation failed:",
-                    "is_done": True,
-                    "error": True,
-                    "ischat": ischat,
-                    "project_uid": project_uid
-                            }
-                        }
-                yield f"data: {json.dumps(error_event)}\n\n"
+                logger.info(f"Skipping project update - no valid project_path")
                                         
             final_done_event = {
                 "event": "done",
@@ -2125,17 +2128,6 @@ class StreamingService:
             }
             logger.info("🔚 Final done event sent")
             yield f"data: {json.dumps(final_done_event)}\n\n"
-            
-            # Send complete event as absolute final event
-            complete_event = {
-                "event": "complete",
-                "data": {
-                    "message": "Generation flow complete",
-                    "project_uid": project_uid
-                }
-            }
-            logger.info("✅ Complete event sent (final)")
-            yield f"data: {json.dumps(complete_event)}\n\n"
     
     @staticmethod
     async def _take_screenshot_async(screenshot_service: ScreenshotService, app_url: str, project_uid: str = None):
