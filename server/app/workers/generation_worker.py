@@ -533,6 +533,49 @@ async def generate_website_task(
             "project_uid": project_uid,
             "error": str(e)
         }
+    
+    except asyncio.CancelledError as e:
+        # CancelledError is raised by ARQ when job_timeout is exceeded.
+        # It inherits from BaseException (not Exception) in Python 3.11+,
+        # so it won't be caught by the except Exception handler above.
+        # Without explicit handling, the session stays PROCESSING forever (stuck).
+        # Return a result dict instead of re-raising, consistent with context_worker.py.
+        error_msg = f"Job cancelled (likely ARQ timeout): {type(e).__name__}"
+        logger.error(f"❌ {error_msg} for session {session_id}")
+        
+        if job_id and db_job:
+            try:
+                JobService.fail_job(db_job, job_id, error_msg)
+            except Exception as job_error:
+                logger.debug(f"Failed to fail job during cleanup: {job_error}")
+        
+        try:
+            await SessionService.update_status(
+                project_uid,
+                SessionStatus.FAILED,
+                error=error_msg
+            )
+            logger.info(f"✅ Session {project_uid} marked as FAILED after cancellation")
+        except Exception as status_error:
+            logger.debug(f"Failed to update status during cleanup: {status_error}")
+        
+        try:
+            await pubsub_handler.publish_to_stream_and_pubsub(
+                session_id=session_id,
+                event_type="error",
+                event_data={"message": error_msg, "error": True},
+                stream_handler=stream_handler,
+                maxlen=5000
+            )
+        except Exception as publish_error:
+            logger.debug(f"Failed to publish error event during cleanup: {publish_error}")
+        
+        return {
+            "success": False,
+            "project_uid": project_uid,
+            "error": error_msg,
+            "cancelled": True
+        }
 
 
 def _parse_sse_event(sse_line: str) -> dict:
@@ -613,7 +656,7 @@ class WorkerSettings:
     
     queue_name = "arq:queue"  # Default queue for generation
     max_jobs = 10  # Maximum concurrent jobs per worker
-    job_timeout = 900  # 15 minutes timeout per job (AI gen ~120s + git push can be slow)
+    job_timeout = 1200  # 20 minutes timeout per job (Claude streaming can take 250s+ and git push can be slow)
     keep_result = 3600  # Keep job results for 1 hour
     
     health_check_interval = 60
