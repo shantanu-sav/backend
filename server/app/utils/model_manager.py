@@ -269,12 +269,26 @@ class ClaudeProvider(BaseProvider):
         def _stream() -> Iterator[str]:
             start_time = time.time()
             aggregated_chunks: List[str] = []
-            for chunk in self.model.stream(messages):
-                chunk_text = getattr(chunk, "content", "") or ""
-                if not chunk_text:
-                    continue
-                aggregated_chunks.append(chunk_text)
-                yield chunk_text
+            try:
+                for chunk in self.model.stream(messages):
+                    chunk_text = getattr(chunk, "content", "") or ""
+                    if not chunk_text:
+                        continue
+                    aggregated_chunks.append(chunk_text)
+                    yield chunk_text
+            except Exception as e:
+                error_msg = str(e)
+                # httpx raises "Attempted to access streaming response content, without
+                # having called `read()`" during cleanup after the stream has already
+                # delivered all content.  Treat as success when we got real data.
+                if "without having called" in error_msg and aggregated_chunks:
+                    total_chars = sum(len(p) for p in aggregated_chunks)
+                    logger.warning(
+                        f"Claude stream cleanup error after {len(aggregated_chunks)} chunks "
+                        f"({total_chars} chars) — treating as success: {e}"
+                    )
+                else:
+                    raise
             end_time = time.time()
             total_chars = sum(len(part) for part in aggregated_chunks)
             logger.info(
