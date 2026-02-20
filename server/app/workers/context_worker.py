@@ -507,15 +507,15 @@ async def context_generation_task(
         # Try to update session status (best effort)
         try:
             await SessionService.update_status(session_id, SessionStatus.STOPPED)
-        except Exception:
-            pass  # Ignore errors during cleanup
+        except Exception as e:
+            logger.debug(f"Failed to update status during cleanup: {e}")
         
         # Cancel job
         if job_id and db:
             try:
                 JobService.cancel_job(db, job_id)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.debug(f"Failed to cancel job during cleanup: {e}")
         
         return {
             "success": False,
@@ -546,8 +546,8 @@ async def context_generation_task(
         if job_id and db:
             try:
                 JobService.fail_job(db, job_id, str(e))
-            except Exception:
-                pass
+            except Exception as job_error:
+                logger.debug(f"Failed to mark job as failed during cleanup: {job_error}")
         
         # Try to publish error event so client knows what happened (best effort)
         try:
