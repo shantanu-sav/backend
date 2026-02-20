@@ -130,6 +130,7 @@ async def generate_website_task(
     job_id = None  # Track job ID for database
     db_job = None  # Database session for job tracking
     deployment_failed = False  # Track if deployment failed
+    worker_broke_early = False  # Track if loop broke early (error/stop)
     
     # Use prefixed session_id for stream (matches context pattern)
     session_id = f"generation_{project_uid}"
@@ -317,6 +318,7 @@ async def generate_website_task(
                         stream_handler=stream_handler,
                         maxlen=5000
                     )
+                    worker_broke_early = True
                     break
                 
                 # Parse SSE event
@@ -431,6 +433,7 @@ async def generate_website_task(
                             logger.warning(f"⚠️  Failed to update job status: {job_err}")
                     
                     # Break out of event loop on error
+                    worker_broke_early = True
                     break
                 
                 # No need to update checkpoints here - they're now updated in StreamingService
@@ -456,19 +459,24 @@ async def generate_website_task(
             # git_commit and deployment checkpoints are updated by StreamingService
             # during the actual Git and GitHub operations
             
-            # Publish completion event
-            await pubsub_handler.publish_to_stream_and_pubsub(
-                session_id=session_id,
-                event_type="complete",
-                event_data={
-                    "total_tokens": token_count,
-                    "total_events": event_count
-                },
-                stream_handler=stream_handler,
-                maxlen=5000
-            )
-            
-            logger.info(f"✅ Worker completed for session {session_id}: {token_count} tokens, {event_count} events")
+            # Only publish "complete" if the generator finished cleanly.
+            # If the loop broke early (error/stop), a terminal event was already
+            # published — publishing "complete" on top would mislead the frontend.
+            if not worker_broke_early:
+                await pubsub_handler.publish_to_stream_and_pubsub(
+                    session_id=session_id,
+                    event_type="complete",
+                    event_data={
+                        "message": "Generation flow complete",
+                        "total_tokens": token_count,
+                        "total_events": event_count
+                    },
+                    stream_handler=stream_handler,
+                    maxlen=5000
+                )
+                logger.info(f"✅ Worker completed for session {session_id}: {token_count} tokens, {event_count} events")
+            else:
+                logger.info(f"⚠️ Worker exited early for session {session_id} — skipping 'complete' event (error/stop already published)")
             
             # Mark job as complete
             if job_id and db_job:
