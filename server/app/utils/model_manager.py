@@ -14,8 +14,9 @@ from langchain_core.prompts import (
     HumanMessagePromptTemplate,
 )
 
+import httpx
+
 from app.core.config import settings
-import time
 
 logger = logging.getLogger(__name__)
 
@@ -276,16 +277,32 @@ class ClaudeProvider(BaseProvider):
                         continue
                     aggregated_chunks.append(chunk_text)
                     yield chunk_text
+            except httpx.StreamError as e:
+                # httpx.StreamError is the base for ResponseNotRead, StreamConsumed,
+                # and StreamClosed — all raised during transport cleanup after the
+                # stream has already delivered all content.  Treat as success when
+                # we got real data.  (httpx 0.27.0 / langchain-anthropic)
+                if aggregated_chunks:
+                    total_chars = sum(len(p) for p in aggregated_chunks)
+                    logger.warning(
+                        f"Claude stream cleanup error ({type(e).__name__}) after "
+                        f"{len(aggregated_chunks)} chunks ({total_chars} chars) "
+                        f"— treating as success: {e}"
+                    )
+                else:
+                    raise
             except Exception as e:
                 error_msg = str(e)
-                # httpx raises "Attempted to access streaming response content, without
-                # having called `read()`" during cleanup after the stream has already
-                # delivered all content.  Treat as success when we got real data.
+                # Fallback: guard against the Anthropic SDK wrapping the httpx
+                # error in a generic Exception (observed message: "Attempted to
+                # access streaming response content, without having called
+                # `read()`").  Only suppress when we already received data.
                 if "without having called" in error_msg and aggregated_chunks:
                     total_chars = sum(len(p) for p in aggregated_chunks)
                     logger.warning(
-                        f"Claude stream cleanup error after {len(aggregated_chunks)} chunks "
-                        f"({total_chars} chars) — treating as success: {e}"
+                        f"Claude stream cleanup error (wrapped) after "
+                        f"{len(aggregated_chunks)} chunks ({total_chars} chars) "
+                        f"— treating as success: {e}"
                     )
                 else:
                     raise
