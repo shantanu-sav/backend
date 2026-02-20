@@ -252,6 +252,26 @@ async def inspect_redis():
                 except Exception:
                     retry_count = 1
 
+            # Check how long the job has been in-progress using the key's TTL.
+            # ARQ sets TTL = job_timeout on arq:in-progress:{jid}. If the TTL
+            # is gone (key persisted without expiry) or very low relative to
+            # the original timeout, the job is likely stuck. We use a threshold
+            # of 1200s (max job_timeout across workers) to detect truly stuck jobs.
+            in_progress_ttl = -2  # default: key doesn't exist
+            if in_progress:
+                in_progress_ttl = await client.ttl(f"arq:in-progress:{jid}".encode())
+                # ttl returns -2 if key missing, -1 if no expiry set
+
+            # A job is stuck if: in-progress with no TTL (orphaned key) or
+            # in-progress with retries AND the TTL is very low (nearly expired,
+            # meaning it's been running for almost the full timeout).
+            STUCK_TTL_THRESHOLD = 60  # seconds remaining — nearly expired
+            is_stuck = (
+                in_progress
+                and retry_count > 0
+                and (in_progress_ttl == -1 or (0 < in_progress_ttl < STUCK_TTL_THRESHOLD))
+            )
+
             if has_result and not in_progress:
                 info["status"] = "✅ COMPLETED"
                 raw_result = await client.get(f"arq:result:{jid}".encode())
@@ -275,8 +295,10 @@ async def inspect_redis():
                                 info["success"] = False
                                 break
 
+            elif in_progress and is_stuck:
+                info["status"] = f"🔴 STUCK (retry={retry_count}, ttl={in_progress_ttl}s)"
             elif in_progress and retry_count > 0:
-                info["status"] = f"🔴 STUCK (retry={retry_count})"
+                info["status"] = f"🟡 RUNNING (retry={retry_count})"
             elif in_progress:
                 info["status"] = "🟡 RUNNING"
             elif in_queue:
