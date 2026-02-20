@@ -689,17 +689,23 @@ class StreamingService:
             
             # ═══════════════════════════════════════════════════════════════════════════
             # GENERIC MESSAGE VALIDATION - Check if prompt is conversational or requires implementation
+            # Skip validation for error-fix/retry requests — they are always IMPLEMENTATION
             # ═══════════════════════════════════════════════════════════════════════════
-            is_generic, generic_generator = await StreamingService.handle_generic_message_validation(
-                prompt=prompt,
-                context=context,
-                user_id=user_id,
-                project_uid=project_uid,
-                project=project,
-                db=db,
-                model_manager=model_manager,
-                parser=parser
-            )
+            if errors and isinstance(errors, dict) and errors.get("message", "").strip():
+                logger.info(f"⚡ Skipping generic validation — error-fix request (retry_count={errors.get('retry_count', 0)})")
+                is_generic = False
+                generic_generator = None
+            else:
+                is_generic, generic_generator = await StreamingService.handle_generic_message_validation(
+                    prompt=prompt,
+                    context=context,
+                    user_id=user_id,
+                    project_uid=project_uid,
+                    project=project,
+                    db=db,
+                    model_manager=model_manager,
+                    parser=parser
+                )
             
             # If generic message, yield all events and exit early
             if is_generic:
