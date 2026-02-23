@@ -162,6 +162,14 @@ async def startup():
     """Initialize application resources on startup"""
     logger.info("🚀 Vibe Coder API starting up")
     
+    # Register orchestrator agents
+    try:
+        from app.orchestrator.agents import register_all_agents
+        register_all_agents()
+        logger.info("✅ Orchestrator agents registered")
+    except Exception as e:
+        logger.warning(f"⚠️ Orchestrator agent registration failed: {e}")
+    
     # Log docs access config
     env = settings.environment.lower()
     if env == PRODUCTION_ENV:
