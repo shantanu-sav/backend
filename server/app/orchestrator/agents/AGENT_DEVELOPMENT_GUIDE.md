@@ -21,9 +21,10 @@
 12. [Timeout & Cancellation](#12-timeout--cancellation)
 13. [Testing Your Agent](#13-testing-your-agent)
 14. [Registration & Pipeline Config](#14-registration--pipeline-config)
-15. [Design Patterns & Best Practices](#15-design-patterns--best-practices)
-16. [Anti-Patterns (What NOT to Do)](#16-anti-patterns-what-not-to-do)
-17. [Complete Example](#17-complete-example)
+15. [Pipeline Routing System](#15-pipeline-routing-system)
+16. [Design Patterns & Best Practices](#16-design-patterns--best-practices)
+17. [Anti-Patterns (What NOT to Do)](#17-anti-patterns-what-not-to-do)
+18. [Complete Example](#18-complete-example)
 
 ---
 
@@ -92,6 +93,8 @@ server/app/orchestrator/
 │   ├── __init__.py
 │   ├── orchestrator.py              # Core execution engine (sequential + parallel)
 │   ├── state.py                     # State machine (agent + pipeline)
+│   ├── graph_state.py               # Enhanced PipelineState with routing fields
+│   ├── graph_builder.py             # Build LangGraph with routing support
 │   ├── timeout.py                   # Per-agent timeout enforcement
 │   ├── agent_factory.py             # Agent factory & registration
 │   └── session_manager.py           # Redis-backed session lifecycle
@@ -99,7 +102,7 @@ server/app/orchestrator/
 │   ├── __init__.py
 │   ├── emitter.py                   # SSE fan-out to connected clients
 │   └── models.py                    # AgentEvent, EventType definitions
-├── agents/                          # ← YOUR CODE GOES HERE
+├── agents/                          # ← YOUR AGENT CODE GOES HERE
 │   ├── __init__.py
 │   ├── base_agent.py                # Abstract base class (DO NOT MODIFY)
 │   ├── AGENT_DEVELOPMENT_GUIDE.md   # This file
@@ -107,6 +110,18 @@ server/app/orchestrator/
 │       ├── __init__.py
 │       ├── agent.py
 │       └── prompts.py
+├── pipelines/                       # ← PIPELINE SYSTEM
+│   ├── __init__.py                  # Exports PipelineRegistry, BasePipeline
+│   ├── base.py                      # BasePipeline abstract class
+│   ├── registry.py                  # PipelineRegistry singleton
+│   ├── definitions/                 # Pre-defined pipeline templates
+│   │   ├── __init__.py
+│   │   ├── website_full.py          # Complete website build pipeline
+│   │   ├── landing_page.py          # Simple landing page pipeline
+│   │   └── feature_add.py           # Feature addition pipeline
+│   └── routing/                     # Routing logic for dynamic execution
+│       ├── __init__.py
+│       └── conditions.py            # Routing functions (fan-out, conditional, sync)
 ├── schemas/
 │   ├── __init__.py
 │   └── orchestrator_schemas.py      # Pydantic models
@@ -657,14 +672,60 @@ You add your own fields to the state class. The graph's **final state dict** bec
 
 ## 8. Multi-Model Support
 
-The orchestrator uses the project's `ModelManager` which supports multiple LLM providers with automatic fallback.
+The orchestrator uses the project's `ModelManager` which supports multiple LLM providers with automatic fallback. Every agent **must** implement `preferred_llm` property and **optionally** implement `fallback_llms` property.
 
 ### Configuring your agent's model
 
+**Required:** Implement the `preferred_llm` property to specify which LLM your agent uses:
+
 ```python
-from ..base_agent import LLMConfig
+from typing import List
+from ..base_agent import BaseAgent, LLMConfig
 
 class MyAgent(BaseAgent):
+    @property
+    def preferred_llm(self) -> LLMConfig:
+        """Primary LLM for this agent."""
+        return {"llm_type": "openai", "model_name": "gpt-4o"}
+
+    @property
+    def fallback_llms(self) -> List[LLMConfig]:
+        """Optional fallback chain."""
+        return [
+            {"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"},
+            {"llm_type": "openai", "model_name": "gpt-4o-mini"}
+        ]
+```
+
+### Available providers
+
+| Provider | `llm_type` | Default Model | Common Models |
+|----------|-----------|---------------|---------------|
+| **OpenAI** | `"openai"` | `gpt-5.1` | `"gpt-4o"`, `"gpt-4o-mini"`, `"gpt-5.1"` |
+| **Anthropic Claude** | `"claude"` | `claude-sonnet-4-5-20250929` | `"claude-3-5-sonnet-20241022"`, `"claude-sonnet-4-5-20250929"` |
+
+**Adding new providers:** New providers are added in [app/utils/model_manager.py](../../../utils/model_manager.py). Create a new provider class inheriting from `BaseProvider` and register it in `ModelManager.__init__()`.
+
+### Real-world examples
+
+**Example 1: IntentAgent (multi-model fallback)**
+```python
+class IntentAgent(BaseAgent):
+    @property
+    def preferred_llm(self) -> LLMConfig:
+        return {"llm_type": "openai", "model_name": "gpt-4o"}
+
+    @property
+    def fallback_llms(self) -> List[LLMConfig]:
+        return [
+            {"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"},
+            {"llm_type": "openai", "model_name": "gpt-4o-mini"}
+        ]
+```
+
+**Example 2: FrontendAgent (Claude primary, OpenAI fallback)**
+```python
+class FrontendAgent(BaseAgent):
     @property
     def preferred_llm(self) -> LLMConfig:
         return {"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}
@@ -674,33 +735,64 @@ class MyAgent(BaseAgent):
         return [{"llm_type": "openai", "model_name": "gpt-4o"}]
 ```
 
-### Available providers
-
-| Provider | llm_type | Example model_name |
-|---|---|---|
-| OpenAI | `"openai"` | `"gpt-4o"`, `"gpt-4o-mini"` |
-| Anthropic | `"claude"` | `"claude-3-5-sonnet-20241022"` |
-
-> New providers are added in `app/utils/model_manager.py`. Your agent code doesn't change.
+**Example 3: Simple agent (no fallback)**
+```python
+class SEOAgent(BaseAgent):
+    @property
+    def preferred_llm(self) -> LLMConfig:
+        return {"llm_type": "openai", "model_name": "gpt-4o"}
+    
+    # fallback_llms is optional - defaults to empty list
+```
 
 ### Making LLM calls
 
+The `BaseAgent` provides three helper methods for making LLM calls. These methods automatically use your `preferred_llm` and fall back to `fallback_llms` if needed.
+
 ```python
-# Option 1: Async (recommended in execute())
+# Option 1: Async call (recommended in execute())
 content, model_used, metadata = await self.acall_llm(context, prompt)
 
-# Option 2: Sync (only if you're in a sync context)
+# Option 2: Sync call (only if you're in a sync context)
 content, model_used, metadata = self.call_llm(context, prompt)
 
-# Option 3: Streaming
+# Option 3: Streaming (sync)
 for chunk in self.stream_llm(context, prompt):
-    # process each chunk
-    pass
+    # Process each chunk as it arrives
+    emit_to_frontend(chunk)
 
-# Option 4: Override model for a specific call
+# Option 4: Override llm_type for a specific call
+# Note: This overrides llm_type but uses model_name from preferred_llm
 content, model_used, metadata = await self.acall_llm(
-    context, prompt, model="openai"
+    context, prompt, model="openai"  # Use OpenAI instead of preferred
 )
+```
+
+**Important:** The `model` parameter overrides the **llm_type** (provider), not the model_name. The model_name still comes from your `preferred_llm` configuration.
+
+**How automatic fallback works:**
+
+1. Tries `preferred_llm` first (e.g., `{"llm_type": "openai", "model_name": "gpt-4o"}`)
+2. If it fails, tries each model in `fallback_llms` in order
+3. If all fail, raises an exception
+4. Returns `(content, model_used, metadata)` where `model_used` is the provider that succeeded
+
+```python
+def build_graph(self, context: AgentContext) -> StateGraph:
+    async def process_node(state: Dict[str, Any]) -> Dict[str, Any]:
+        prompt = f"Analyze this: {state['prompt']}"
+        
+        # This will try:
+        # 1. OpenAI gpt-4o (preferred)
+        # 2. Claude claude-3-5-sonnet-20241022 (fallback 1)
+        # 3. OpenAI gpt-4o-mini (fallback 2)
+        content, provider, metadata = await self.acall_llm(context, prompt)
+        
+        logger.info(f"Used {provider} - took {metadata['execution_time']:.2f}s")
+        
+        return {"analysis": content}
+    
+    # Build graph...
 ```
 
 ### What `metadata` contains
@@ -1026,7 +1118,7 @@ python -m pytest app/orchestrator/agents/my_cool_agent/tests/ -v
 
 ## 14. Registration & Pipeline Config
 
-### Where to register
+### Agent Registration
 
 Register your agent class at application startup in `orchestrator/agents/__init__.py`:
 
@@ -1044,7 +1136,9 @@ def setup_agents():
     agent_factory.register("my_cool_agent", MyCoolAgent)  # ← add registration
 ```
 
-### Pipeline configuration
+### Pipeline Configuration (Legacy)
+
+**Note:** The system now uses the **Pipeline Routing System** (see Section 15) for dynamic pipeline execution. The basic configuration below is still supported for simple sequential pipelines.
 
 Pipelines define which agents run, in what order, and whether steps run in parallel:
 
@@ -1053,26 +1147,214 @@ from app.orchestrator.schemas import PipelineConfig, PipelineStep
 
 # Simple pipeline
 ANALYSIS_ONLY = PipelineConfig(
-    name="analysis_only",
-    steps=[PipelineStep(agents=["analysis_agent"])],
+    pipeline_id="analysis_only",
+    steps=[PipelineStep(agent_names=["analysis_agent"])],
 )
 
 # Full generation pipeline with a parallel step
 FULL_GENERATION = PipelineConfig(
-    name="full_generation",
+    pipeline_id="full_generation",
     steps=[
-        PipelineStep(agents=["analysis_agent"]),
-        PipelineStep(agents=["context_agent"]),
-        PipelineStep(agents=["code_gen_agent", "style_gen_agent"], parallel=True),
-        PipelineStep(agents=["deploy_agent"]),
+        PipelineStep(agent_names=["analysis_agent"]),
+        PipelineStep(agent_names=["context_agent"]),
+        PipelineStep(agent_names=["code_gen_agent", "style_gen_agent"], parallel=True),
+        PipelineStep(agent_names=["deploy_agent"]),
     ],
     stop_on_failure=True,  # abort if any agent fails
 )
 ```
 
+### Pipeline Routing System (Recommended)
+
+For advanced use cases with conditional routing, parallel execution, and auto-selection, use the Pipeline Routing System:
+
+```python
+from app.orchestrator.pipelines import PipelineRegistry
+
+# Auto-select pipeline based on intent (when IntentAgent is ready)
+intent = {"type": "full_website", "complexity": "high"}
+pipeline = PipelineRegistry.select_for_intent(intent)
+
+# Or manually select a specific pipeline
+pipeline = PipelineRegistry.get("website_full")
+pipeline = PipelineRegistry.get("landing_page")
+pipeline = PipelineRegistry.get("feature_add")
+
+# Build configuration and execute
+context = {"pipeline_id": "run_123", "intent": intent}
+config = pipeline.build_config(context)
+routing = pipeline.get_routing_functions()
+
+# GraphBuilder handles routing automatically
+from app.orchestrator.engine.graph_builder import GraphBuilder
+graph = builder.build_with_routing(config, routing)
+result = await graph.ainvoke(initial_state)
+```
+
+**See [PIPELINE_GUIDE.md](../../PIPELINE_GUIDE.md) and [PIPELINE_QUICK_REF.md](../../PIPELINE_QUICK_REF.md) for complete documentation.**
+
 ---
 
-## 15. Design Patterns & Best Practices
+## 15. Pipeline Routing System
+
+The orchestrator includes a **Pipeline Routing System** that enables:
+- **Conditional routing** - Dynamic decisions based on state
+- **Parallel execution** - Fan-out to multiple agents simultaneously
+- **Auto-selection** - Automatically pick the right pipeline for user's intent
+- **Sync barriers** - Wait for all parallel branches to complete
+
+### Available Pipelines
+
+| Pipeline | Description | Time | Cost |
+|----------|-------------|------|------|
+| `website_full` | Complete website build with all phases | 15-25 min | $0.35 |
+| `landing_page` | Simple frontend-only landing page | 5-10 min | $0.12 |
+| `feature_add` | Add features to existing project | 10-15 min | $0.22 |
+
+### Pipeline Selection
+
+```python
+from app.orchestrator.pipelines import PipelineRegistry
+
+# Method 1: Auto-selection (when IntentAgent is ready)
+intent = {"type": "landing_page", "complexity": "low"}
+pipeline = PipelineRegistry.select_for_intent(intent)
+# Returns: LandingPagePipeline
+
+# Method 2: Manual selection
+pipeline = PipelineRegistry.get("website_full")
+
+# Method 3: List all available
+all_pipelines = PipelineRegistry.list_all()
+metadata = PipelineRegistry.list_metadata()
+```
+
+### How Your Agent Fits In
+
+Agents are **building blocks** that pipelines orchestrate:
+
+```python
+# Pipeline defines the flow
+WebsiteFullPipeline:
+    Intent → Design/SEO/Content (parallel)
+          → Frontend/Backend (parallel)
+          → Review → Audit → Deploy
+
+# Your agent is one of these nodes
+YourAgent:
+    - Registered with AgentFactory
+    - Called by pipeline at the right time
+    - Receives outputs from previous agents
+    - Produces output for next agents
+```
+
+### Routing Context in PipelineState
+
+When your agent runs in a pipeline with routing, the state includes:
+
+```python
+class PipelineState(TypedDict):
+    # Required fields
+    session_id: str
+    project_uid: str
+    user_id: int
+    prompt: str
+    
+    # Agent outputs (your agent writes here)
+    agent_outputs: Dict[str, Any]
+    
+    # Routing context (read by routing functions)
+    intent: Dict[str, Any]              # Intent classification
+    complexity: str                      # simple/standard/complex
+    execution_plan: Dict[str, Any]       # Which phases to run
+    current_phase: str                   # Current phase name
+    phases_completed: List[str]          # Completed phases
+    phases_skipped: List[str]            # Skipped phases
+    
+    # Phase outputs (for routing decisions)
+    design_output: Dict[str, Any]        # From DesignAgent
+    integration_output: Dict[str, Any]   # From IntegrationAgent
+    testing_output: Dict[str, Any]       # From testing phase
+    audit_output: Dict[str, Any]         # From AuditAgent
+```
+
+### Reading Routing Context in Your Agent
+
+```python
+class MyAgent(BaseAgent):
+    def build_graph(self, context: AgentContext) -> StateGraph:
+        def my_node(state: Dict[str, Any]) -> Dict[str, Any]:
+            # Access routing context
+            intent = state.get("intent", {})
+            complexity = state.get("complexity", "standard")
+            execution_plan = state.get("execution_plan", {})
+            
+            # Read previous agent outputs
+            design_output = state.get("design_output", {})
+            tech_stack = design_output.get("tech_stack", {})
+            
+            # Your logic here
+            result = self.do_work(intent, tech_stack)
+            
+            # Write YOUR output to agent_outputs AND phase output field
+            return {
+                "agent_outputs": {self.name: result},
+                "my_agent_output": result  # For routing decisions
+            }
+        
+        # Build graph as usual
+        graph = StateGraph(MyCoolAgentState)
+        graph.add_node("process", my_node)
+        # ...
+        return graph.compile()
+```
+
+### Creating Custom Pipelines
+
+If you need a custom pipeline workflow:
+
+```python
+from app.orchestrator.pipelines.base import BasePipeline
+from app.orchestrator.schemas.pipeline.models import PipelineConfig, PipelineStep
+
+class MyCustomPipeline(BasePipeline):
+    def __init__(self):
+        super().__init__(
+            name="my_custom",
+            description="Custom workflow for specific use case",
+            estimated_time="10-15 min",
+            estimated_cost=0.20,
+            tags=["custom"]
+        )
+    
+    def can_handle(self, intent: dict) -> bool:
+        """TODO: Implement when IntentAgent is ready."""
+        pass
+        return False
+    
+    def build_config(self, context: dict) -> PipelineConfig:
+        return PipelineConfig(
+            pipeline_id=context["pipeline_id"],
+            steps=[
+                PipelineStep(agent_names=["intent"]),
+                PipelineStep(agent_names=["my_cool_agent"]),  # Your agent!
+                PipelineStep(agent_names=["deploy"])
+            ]
+        )
+
+# Register it
+from app.orchestrator.pipelines import PipelineRegistry
+PipelineRegistry.register(MyCustomPipeline())
+```
+
+**For complete pipeline documentation:**
+- **[PIPELINE_GUIDE.md](../../PIPELINE_GUIDE.md)** - Complete documentation (450+ lines)
+- **[PIPELINE_QUICK_REF.md](../../PIPELINE_QUICK_REF.md)** - Quick reference (320+ lines)
+- **[PIPELINE_IMPLEMENTATION_SUMMARY.md](../../PIPELINE_IMPLEMENTATION_SUMMARY.md)** - Implementation details
+
+---
+
+## 16. Design Patterns & Best Practices
 
 ### ✅ DO
 
@@ -1105,7 +1387,7 @@ FULL_GENERATION = PipelineConfig(
 
 ---
 
-## 16. Anti-Patterns (What NOT to Do)
+## 17. Anti-Patterns (What NOT to Do)
 
 ### ❌ Don't block the event loop
 
@@ -1173,7 +1455,7 @@ class MyAgent(BaseAgent):
 
 ---
 
-## 17. Complete Example
+## 18. Complete Example
 
 Here's a minimal complete agent showing best practices:
 
