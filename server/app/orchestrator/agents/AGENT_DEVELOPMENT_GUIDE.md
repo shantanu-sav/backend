@@ -235,12 +235,12 @@ class MyCoolAgent(BaseAgent):
 
     # ── Multi-model ─────────────────────────────────────────
     @property
-    def preferred_model(self) -> str:
-        return "claude"                       # or "openai"
+    def preferred_llm(self) -> LLMConfig:
+        return {"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}
 
     @property
-    def fallback_models(self) -> List[str]:
-        return ["openai"]                     # tried if claude fails
+    def fallback_llms(self) -> List[LLMConfig]:
+        return [{"llm_type": "openai", "model_name": "gpt-4o"}]
 
     # ── Graph state ─────────────────────────────────────────
     @property
@@ -380,8 +380,8 @@ legacy = PipelineConfig(
 | `timeout_seconds` | No | `60.0` | Max execution time in seconds (see [Timeout Configuration](#timeout-configuration)) |
 | `agent_config` | No | `{}` | Arbitrary config dict |
 | `agent_type` | No | `AgentType.SINGLE_PASS` | Execution strategy: `SINGLE_PASS`, `SHALLOW_REACT`, `TEMPLATE_BACKED`, `DETERMINISTIC`, `DEEPAGENT` |
-| `preferred_model` | No | `"openai"` | Primary LLM provider |
-| `fallback_models` | No | `[]` | Fallback LLM providers |
+| `preferred_llm` | **Yes** | — | Primary LLM config: `{"llm_type": "openai", "model_name": "gpt-4o"}` |
+| `fallback_llms` | No | `[]` | List of fallback LLM configs |
 | `graph_state_class` | No | `None` | TypedDict/Pydantic state class for your graph |
 | `build_graph(ctx)` | **Yes** | — | Return compiled LangGraph StateGraph |
 | `validate_input(ctx)` | No | no-op | Pre-flight check (raise `ValueError` to abort) |
@@ -662,22 +662,24 @@ The orchestrator uses the project's `ModelManager` which supports multiple LLM p
 ### Configuring your agent's model
 
 ```python
+from ..base_agent import LLMConfig
+
 class MyAgent(BaseAgent):
     @property
-    def preferred_model(self) -> str:
-        return "claude"          # Uses Claude by default
+    def preferred_llm(self) -> LLMConfig:
+        return {"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}
 
     @property
-    def fallback_models(self) -> List[str]:
-        return ["openai"]        # Falls back to OpenAI if Claude is down
+    def fallback_llms(self) -> List[LLMConfig]:
+        return [{"llm_type": "openai", "model_name": "gpt-4o"}]
 ```
 
 ### Available providers
 
-| Provider | Key | Model |
+| Provider | llm_type | Example model_name |
 |---|---|---|
-| OpenAI | `"openai"` | GPT-5.1 |
-| Anthropic | `"claude"` | Claude (latest) |
+| OpenAI | `"openai"` | `"gpt-4o"`, `"gpt-4o-mini"` |
+| Anthropic | `"claude"` | `"claude-3-5-sonnet-20241022"` |
 
 > New providers are added in `app/utils/model_manager.py`. Your agent code doesn't change.
 
@@ -978,7 +980,8 @@ def mock_context():
 def test_agent_properties(agent):
     assert agent.name == "my_cool_agent"
     assert agent.timeout_seconds > 0
-    assert agent.preferred_model in ("openai", "claude")
+    assert agent.preferred_llm["llm_type"] in ("openai", "claude")
+    assert "model_name" in agent.preferred_llm
     assert agent.graph_state_class is not None
 
 
@@ -1229,7 +1232,7 @@ class ExampleAgent(BaseAgent):
 
 - [ ] Agent has a unique `name` (snake_case)
 - [ ] `timeout_seconds` is set to a realistic value
-- [ ] `preferred_model` and `fallback_models` are configured
+- [ ] `preferred_llm` and `fallback_llms` are configured with proper LLMConfig dicts
 - [ ] `agent_type` property set to appropriate execution strategy
 - [ ] `graph_state_class` defined with required + custom fields
 - [ ] `build_graph(context)` implemented and returns compiled StateGraph

@@ -8,7 +8,7 @@ All agents are now **LangGraph-based** using StateGraph execution.
 
 Responsibilities of a concrete agent:
     1. Declare ``name``, ``description``, ``version``, ``timeout_seconds``.
-    2. Declare ``preferred_model`` and ``fallback_models`` for multi-model support.
+    2. Declare ``preferred_llm`` and ``fallback_llms`` for multi-model support.
     3. Implement ``build_graph(context)`` to return a compiled LangGraph StateGraph.
     4. Optionally declare ``graph_state_class`` for typed state.
     5. Optionally override ``validate_input`` / ``on_cancel``.
@@ -47,9 +47,25 @@ import abc
 import asyncio
 import logging
 from enum import StrEnum
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple, TypedDict
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# LLM Configuration Type
+# ---------------------------------------------------------------------------
+
+class LLMConfig(TypedDict):
+    """
+    Configuration for an LLM provider and model.
+    
+    Attributes:
+        llm_type: Provider type ('openai', 'anthropic', 'google', etc.)
+        model_name: Specific model identifier (e.g., 'gpt-4o', 'claude-3-5-sonnet-20241022')
+    """
+    llm_type: str
+    model_name: str
 
 
 # ---------------------------------------------------------------------------
@@ -472,25 +488,37 @@ class BaseAgent(abc.ABC):
     # ------------------------------------------------------------------
 
     @property
-    def preferred_model(self) -> str:
+    @abc.abstractmethod
+    def preferred_llm(self) -> LLMConfig:
         """
-        Primary LLM provider for this agent.
+        Primary LLM configuration for this agent.
 
-        Supported values (as of now): ``"openai"``, ``"claude"``.
+        Returns a dict with 'llm_type' and 'model_name'.
+        
+        Example::
+        
+            @property
+            def preferred_llm(self) -> LLMConfig:
+                return {"llm_type": "openai", "model_name": "gpt-4o"}
+        
+        Supported llm_type values: ``"openai"``, ``"anthropic"``, ``"google"``.
         New providers can be added in ``app.utils.model_manager``.
         """
-        return "openai"
+        pass
 
     @property
-    def fallback_models(self) -> List[str]:
+    def fallback_llms(self) -> List[LLMConfig]:
         """
-        Ordered fallback list if the preferred model is unavailable.
+        Ordered fallback list if the preferred LLM is unavailable.
 
         Example::
 
             @property
-            def fallback_models(self):
-                return ["claude"]
+            def fallback_llms(self) -> List[LLMConfig]:
+                return [
+                    {"llm_type": "anthropic", "model_name": "claude-3-5-sonnet-20241022"},
+                    {"llm_type": "openai", "model_name": "gpt-4o-mini"}
+                ]
         """
         return []
 
@@ -511,15 +539,17 @@ class BaseAgent(abc.ABC):
         Args:
             context: The agent context (provides model_manager).
             prompt:  The full prompt string to send.
-            model:   Override model for this call.  Defaults to
-                     ``self.preferred_model``.
+            model:   Override llm_type for this call (e.g., "openai").
+                     Defaults to ``self.preferred_llm['llm_type']``.
 
         Returns:
             (content, model_used, metadata_dict)
         """
         mm = context.model_manager
-        preferred = model or self.preferred_model
-        return mm.generate_with_fallback(prompt, preferred_model=preferred)
+        # Extract llm_type and model_name from preferred_llm config, or use override for llm_type
+        llm_type = model or self.preferred_llm["llm_type"]
+        model_name = self.preferred_llm["model_name"] if not model else None
+        return mm.generate_with_fallback(prompt, preferred_model=llm_type, model_name=model_name)
 
     def stream_llm(
         self,
@@ -534,14 +564,16 @@ class BaseAgent(abc.ABC):
         Args:
             context: The agent context (provides model_manager).
             prompt:  The full prompt string to send.
-            model:   Override model for this call.
+            model:   Override llm_type for this call.
 
         Returns:
             An iterator yielding string chunks.
         """
         mm = context.model_manager
-        preferred = model or self.preferred_model
-        return mm.stream_with_fallback(prompt, preferred_model=preferred)
+        # Extract llm_type and model_name from preferred_llm config, or use override for llm_type
+        llm_type = model or self.preferred_llm["llm_type"]
+        model_name = self.preferred_llm["model_name"] if not model else None
+        return mm.stream_with_fallback(prompt, preferred_model=llm_type, model_name=model_name)
 
     async def acall_llm(
         self,
@@ -626,7 +658,8 @@ class BaseAgent(abc.ABC):
     # ------------------------------------------------------------------
 
     def __repr__(self) -> str:
+        llm_info = f"{self.preferred_llm['llm_type']}/{self.preferred_llm['model_name']}"
         return (
             f"<{self.__class__.__name__} name={self.name!r} type={self.agent_type.value} "
-            f"v{self.version} model={self.preferred_model!r}>"
+            f"v{self.version} llm={llm_info!r}>"
         )

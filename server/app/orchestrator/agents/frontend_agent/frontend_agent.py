@@ -14,7 +14,7 @@ Responsibilities:
 
 from typing import Any, Dict
 from langgraph.graph import StateGraph
-from ..base_agent import BaseAgent, AgentContext, AgentType
+from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 
 
 class FrontendAgent(BaseAgent):
@@ -44,12 +44,13 @@ class FrontendAgent(BaseAgent):
         return 240  # 4 minutes
     
     @property
-    def preferred_model(self) -> str:
-        return "gemini-2.0-flash-exp"
+    def preferred_llm(self) -> LLMConfig:
+        # Note: Google/Gemini provider not yet in ModelManager, using OpenAI
+        return {"llm_type": "openai", "model_name": "gpt-4o"}
     
     @property
-    def fallback_models(self) -> list[str]:
-        return ["gpt-4o", "claude-3-5-sonnet-20241022"]
+    def fallback_llms(self) -> list[LLMConfig]:
+        return [{"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}]
     
     async def build_graph(self, context: AgentContext) -> StateGraph:
         """

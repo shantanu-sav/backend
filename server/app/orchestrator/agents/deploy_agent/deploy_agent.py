@@ -15,7 +15,7 @@ Responsibilities:
 
 from typing import Any, Dict
 from langgraph.graph import StateGraph
-from ..base_agent import BaseAgent, AgentContext, AgentType
+from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 
 
 class DeployAgent(BaseAgent):
@@ -45,11 +45,12 @@ class DeployAgent(BaseAgent):
         return 180  # 3 minutes for deployment
     
     @property
-    def preferred_model(self) -> str:
-        return "none"  # Deterministic agent
+    def preferred_llm(self) -> LLMConfig:
+        # Deterministic agent - doesn't use LLM
+        return {"llm_type": "none", "model_name": "none"}
     
     @property
-    def fallback_models(self) -> list[str]:
+    def fallback_llms(self) -> list[LLMConfig]:
         return []
     
     async def build_graph(self, context: AgentContext) -> StateGraph:

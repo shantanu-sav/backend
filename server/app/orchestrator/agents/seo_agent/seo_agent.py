@@ -15,7 +15,7 @@ Responsibilities:
 
 from typing import Any, Dict
 from langgraph.graph import StateGraph
-from ..base_agent import BaseAgent, AgentContext, AgentType
+from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 
 
 class SEOAgent(BaseAgent):
@@ -45,12 +45,12 @@ class SEOAgent(BaseAgent):
         return 60
     
     @property
-    def preferred_model(self) -> str:
-        return "gpt-4o"
+    def preferred_llm(self) -> LLMConfig:
+        return {"llm_type": "openai", "model_name": "gpt-4o"}
     
     @property
-    def fallback_models(self) -> list[str]:
-        return ["claude-3-5-sonnet-20241022"]
+    def fallback_llms(self) -> list[LLMConfig]:
+        return [{"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}]
     
     async def build_graph(self, context: AgentContext) -> StateGraph:
         """
