@@ -18,7 +18,7 @@ import time
 import traceback
 from typing import Any
 
-from langgraph.graph import StateGraph, END
+from langgraph.graph import StateGraph, END, Send
 from sqlalchemy.orm import Session
 
 from .graph_state import PipelineState
@@ -117,6 +117,150 @@ class GraphBuilder:
         logger.info(
             f"LangGraph compiled: {len(all_names)} agents, "
             f"{len(steps)} steps, stop_on_failure={pipeline.stop_on_failure}"
+        )
+        return compiled
+    
+    def build_with_routing(
+        self,
+        pipeline: PipelineConfig,
+        routing_functions: dict[str, callable] | None = None,
+        sync_nodes: dict[str, callable] | None = None
+    ) -> StateGraph:
+        """
+        Build LangGraph with conditional routing support.
+        
+        This enhanced builder supports:
+        - Conditional edges for dynamic routing
+        - Fan-out using Send API for parallel execution
+        - Sync barrier nodes for fan-in synchronization
+        - Backward compatibility with simple pipelines
+        
+        Args:
+            pipeline: Pipeline configuration
+            routing_functions: Dict of {node_name: routing_function}
+                Routing functions can return:
+                - Single string: next node name
+                - List[Send]: fan-out to multiple parallel branches
+            sync_nodes: Dict of {node_name: sync_function}
+                Sync functions merge results from parallel branches
+        
+        Returns:
+            Compiled LangGraph StateGraph
+        
+        Example::
+        
+            # Define routing
+            routing = {
+                "intent": route_by_plan,  # Returns "full"/"fix"/"feature"
+                "route_precode": route_precode_fanout,  # Returns List[Send]
+            }
+            
+            # Define sync nodes
+            syncs = {
+                "sync_precode": sync_precode_node
+            }
+            
+            # Build graph
+            graph = builder.build_with_routing(pipeline, routing, syncs)
+        """
+        routing_functions = routing_functions or {}
+        sync_nodes = sync_nodes or {}
+        
+        graph = StateGraph(PipelineState)
+        
+        # Resolve steps and validate agents
+        steps = pipeline.resolve_steps()
+        all_names = pipeline.all_agent_names()
+        
+        # Validate all agents exist
+        self.factory.resolve_pipeline(all_names)
+        
+        # Add agent nodes
+        for agent_name in all_names:
+            agent = self.factory.get(agent_name)
+            if agent:
+                node_fn = self._make_agent_node(agent, pipeline.stop_on_failure)
+                graph.add_node(agent_name, node_fn)
+        
+        # Add sync barrier nodes
+        for sync_name, sync_fn in sync_nodes.items():
+            graph.add_node(sync_name, sync_fn)
+        
+        # Build edges with routing support
+        # For now, use simple sequential flow if no routing specified
+        # (This maintains backward compatibility)
+        
+        if not routing_functions:
+            # Fall back to standard build logic
+            prev_step_agents: list[str] | None = None
+            
+            for i, step in enumerate(steps):
+                if i == 0:
+                    for agent_name in step.agents:
+                        graph.add_edge("__start__", agent_name)
+                else:
+                    if prev_step_agents:
+                        for prev_agent in prev_step_agents:
+                            for curr_agent in step.agents:
+                                graph.add_edge(prev_agent, curr_agent)
+                
+                prev_step_agents = step.agents
+            
+            if prev_step_agents:
+                for agent_name in prev_step_agents:
+                    graph.add_edge(agent_name, END)
+        else:
+            # Build graph with routing
+            # Note: This is a simplified implementation
+            # Full implementation would parse pipeline config for edge mappings
+            # For now, edges must be configured manually in routing functions
+            
+            # Start edge (typically to first agent like "intent")
+            if steps:
+                first_agent = steps[0].agents[0]
+                graph.add_edge("__start__", first_agent)
+            
+            # Add conditional edges based on routing functions
+            for node_name, route_fn in routing_functions.items():
+                # Check if this is a fan-out router (returns List[Send])
+                # vs single-path router (returns string)
+                # LangGraph handles this automatically based on return type
+                
+                # For fan-out routers, don't specify path_map
+                # For single-path routers, path_map is required
+                # We'll use a marker in the routing function to distinguish
+                
+                # Simple approach: If function name contains "fanout",
+                # treat as fan-out, else as single-path
+                if "fanout" in node_name or "fanout" in route_fn.__name__:
+                    # Fan-out router - no path_map
+                    graph.add_conditional_edges(node_name, route_fn)
+                else:
+                    # Single-path router - needs path_map
+                    # Path map should be provided in pipeline metadata
+                    # For now, use a default mapping
+                    path_map = {
+                        "full": "design",
+                        "fix": "repair",
+                        "feature": "integration",
+                        "skip": END,
+                        "review": "review",
+                        "audit": "audit",
+                        "deploy": "deploy",
+                        "repair": "repair",
+                    }
+                    graph.add_conditional_edges(node_name, route_fn, path_map)
+            
+            logger.info(
+                f"Graph built with routing: {len(routing_functions)} routers, "
+                f"{len(sync_nodes)} sync nodes"
+            )
+        
+        # Compile and return
+        compiled = graph.compile()
+        logger.info(
+            f"LangGraph compiled with routing: {len(all_names)} agents, "
+            f"{len(steps)} steps"
         )
         return compiled
     

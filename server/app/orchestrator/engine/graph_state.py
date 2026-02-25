@@ -39,6 +39,19 @@ class PipelineState(TypedDict, total=False):
         metadata: Arbitrary metadata dict
         errors: List of errors encountered (merged via operator.add)
         current_agent: Name of currently executing agent
+        
+    Routing fields (for conditional pipeline execution):
+        intent: Intent classification from IntentAgent
+        complexity: Project complexity (simple/standard/complex)
+        execution_plan: Which phases to execute (full/partial)
+        current_phase: Currently executing phase name
+        phases_completed: List of completed phase names
+        phases_skipped: List of skipped phase names
+        
+        design_output: Output from DesignAgent (for routing decisions)
+        integration_output: Output from IntegrationAgent
+        testing_output: Output from testing phase
+        audit_output: Output from AuditAgent
     """
     
     # Required context
@@ -54,3 +67,17 @@ class PipelineState(TypedDict, total=False):
     metadata: dict[str, Any]
     errors: Annotated[list[str], operator.add]
     current_agent: str
+    
+    # Routing context (for conditional pipeline execution)
+    intent: dict[str, Any]  # Intent classification output
+    complexity: str  # simple/standard/complex
+    execution_plan: dict[str, Any]  # Which phases to run
+    current_phase: str  # Current phase name
+    phases_completed: Annotated[list[str], operator.add]  # Completed phases
+    phases_skipped: Annotated[list[str], operator.add]  # Skipped phases
+    
+    # Phase outputs (for routing decisions)
+    design_output: dict[str, Any]
+    integration_output: dict[str, Any]
+    testing_output: dict[str, Any]
+    audit_output: dict[str, Any]
