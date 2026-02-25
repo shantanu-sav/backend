@@ -27,6 +27,8 @@ langchain-core==0.3.75
 langchain-openai==0.3.32
 langchain-text-splitters==0.3.11
 langsmith==0.4.21
+langgraph==1.0.9
+langgraph-checkpoint==4.0.0
 # AI API Dependencies
 openai>=1.0.0
 # Development Tools

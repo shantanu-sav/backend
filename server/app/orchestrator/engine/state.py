@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from typing import Dict, FrozenSet
 
-from ..schemas.orchestrator_schemas import AgentStateEnum, PipelineStateEnum
+from ..schemas import AgentStateEnum, PipelineStateEnum
 
 logger = logging.getLogger(__name__)
 

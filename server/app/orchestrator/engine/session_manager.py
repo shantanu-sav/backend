@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional
 
 from app.core.redis_client import get_redis
 
-from ..schemas.orchestrator_schemas import (
+from ..schemas import (
     AgentResult,
     AgentStateEnum,
     OrchestratorStatusResponse,
@@ -93,6 +93,11 @@ class OrchestratorSessionManager:
             "finished_at": "",
             "duration_ms": "",
             "metadata": json.dumps(metadata or {}),
+            # Checkpoint and retry tracking
+            "checkpoints": json.dumps({}),  # Dict[agent_name, checkpoint_data]
+            "retry_counts": json.dumps({}),  # Dict[agent_name, int]
+            "paused": "false",  # Human-in-the-loop pause flag
+            "paused_at_agent": "",  # Which agent triggered pause
         }
 
         await redis.hset(key, mapping=session_data)
@@ -212,6 +217,114 @@ class OrchestratorSessionManager:
             fields["error"] = error
         await self._update(session_id, fields)
         logger.info(f"Orchestrator session finalized: {session_id} -> {state.value} ({duration}ms)")
+
+    # ------------------------------------------------------------------
+    # Checkpoint Management (for human-in-the-loop and retry)
+    # ------------------------------------------------------------------
+
+    async def save_checkpoint(
+        self,
+        session_id: str,
+        agent_name: str,
+        checkpoint_data: Dict[str, Any],
+    ) -> None:
+        """
+        Save a checkpoint for an agent.
+        
+        Checkpoints allow resuming from specific points and enable human review.
+        
+        Args:
+            session_id: Session identifier
+            agent_name: Name of the agent
+            checkpoint_data: Intermediate state to save
+        """
+        raw = await self.get_session(session_id)
+        if raw is None:
+            logger.warning(f"Cannot save checkpoint; session {session_id} not found")
+            return
+        
+        checkpoints = json.loads(raw.get("checkpoints", "{}"))
+        checkpoints[agent_name] = checkpoint_data
+        
+        await self._update(session_id, {
+            "checkpoints": json.dumps(checkpoints),
+        })
+        logger.info(f"Checkpoint saved for agent '{agent_name}' in session {session_id}")
+
+    async def get_checkpoint(self, session_id: str, agent_name: str) -> Dict[str, Any] | None:
+        """
+        Retrieve checkpoint data for an agent.
+        
+        Returns:
+            Checkpoint data dict, or None if no checkpoint exists
+        """
+        raw = await self.get_session(session_id)
+        if raw is None:
+            return None
+        
+        checkpoints = json.loads(raw.get("checkpoints", "{}"))
+        return checkpoints.get(agent_name)
+
+    async def increment_retry_count(self, session_id: str, agent_name: str) -> int:
+        """
+        Increment and return retry count for an agent.
+        
+        Returns:
+            New retry count (1 = first retry, 2 = second retry, etc.)
+        """
+        raw = await self.get_session(session_id)
+        if raw is None:
+            logger.warning(f"Cannot increment retry; session {session_id} not found")
+            return 0
+        
+        retry_counts = json.loads(raw.get("retry_counts", "{}"))
+        current = retry_counts.get(agent_name, 0)
+        new_count = current + 1
+        retry_counts[agent_name] = new_count
+        
+        await self._update(session_id, {
+            "retry_counts": json.dumps(retry_counts),
+        })
+        logger.info(f"Agent '{agent_name}' retry count: {new_count} in session {session_id}")
+        return new_count
+
+    async def get_retry_count(self, session_id: str, agent_name: str) -> int:
+        """Get current retry count for an agent."""
+        raw = await self.get_session(session_id)
+        if raw is None:
+            return 0
+        
+        retry_counts = json.loads(raw.get("retry_counts", "{}"))
+        return retry_counts.get(agent_name, 0)
+
+    async def pause_session(self, session_id: str, agent_name: str) -> None:
+        """
+        Pause session for human-in-the-loop intervention.
+        
+        Args:
+            session_id: Session to pause
+            agent_name: Agent that triggered the pause
+        """
+        await self._update(session_id, {
+            "paused": "true",
+            "paused_at_agent": agent_name,
+        })
+        logger.info(f"Session {session_id} paused at agent '{agent_name}'")
+
+    async def resume_session(self, session_id: str) -> None:
+        """Resume a paused session."""
+        await self._update(session_id, {
+            "paused": "false",
+            "paused_at_agent": "",
+        })
+        logger.info(f"Session {session_id} resumed")
+
+    async def is_paused(self, session_id: str) -> bool:
+        """Check if session is paused."""
+        raw = await self.get_session(session_id)
+        if raw is None:
+            return False
+        return raw.get("paused", "false") == "true"
 
     # ------------------------------------------------------------------
     # Cleanup

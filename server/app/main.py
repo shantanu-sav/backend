@@ -164,8 +164,8 @@ async def startup():
     
     # Register orchestrator agents
     try:
-        from app.orchestrator.agents import register_all_agents
-        register_all_agents()
+        from app.orchestrator.agents import setup_agents
+        setup_agents()
         logger.info("✅ Orchestrator agents registered")
     except Exception as e:
         logger.warning(f"⚠️ Orchestrator agent registration failed: {e}")
