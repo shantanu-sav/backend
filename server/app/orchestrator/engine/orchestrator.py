@@ -45,6 +45,14 @@ from app.services.v1.job_service import JobService
 from app.models.job import JobType, JobStatus
 from app.core.database import get_db
 
+# Trace ID support for request tracking
+from ..utils.trace import (
+    generate_trace_id,
+    set_trace_context,
+    get_trace_context,
+    TraceContextLogger,
+)
+
 # Lazy import to avoid circular dependency at module level
 _model_manager = None
 
@@ -57,7 +65,7 @@ def _get_model_manager():
         _model_manager = ModelManager()
     return _model_manager
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)  # Auto-includes trace_id in all logs
 
 # ---------------------------------------------------------------------------
 # Concurrency control  (handles 100+ parallel users)
@@ -105,16 +113,46 @@ class Orchestrator:
         user_id: int,
         metadata: Dict[str, Any] | None = None,
         project_id: int | None = None,
+        trace_id: str | None = None,  # NEW: Accept optional trace_id
     ) -> PipelineResult:
         """
         Execute a pipeline end-to-end using LangGraph.
 
         Respects the global concurrency semaphore so 100+ users can run
         pipelines simultaneously without resource exhaustion.
+        
+        Args:
+            session_id: Unique orchestrator session identifier
+            pipeline: Pipeline configuration with agents to execute
+            prompt: User's original prompt
+            project_uid: Project being worked on
+            user_id: User who initiated the pipeline
+            metadata: Optional metadata dict
+            project_id: Optional database project ID
+            trace_id: Optional trace ID (generated if not provided)
+        
+        Returns:
+            PipelineResult with execution status and outputs
         """
+        # Generate trace ID if not provided
+        if not trace_id:
+            trace_id = generate_trace_id(prefix="orch")
+        
+        # Set trace context for this async execution
+        set_trace_context(trace_id=trace_id, session_id=session_id)
+        
+        logger.info(
+            f"Starting orchestration for pipeline '{pipeline.name}'",
+            extra={
+                "pipeline": pipeline.name,
+                "user_id": user_id,
+                "project_uid": project_uid,
+            }
+        )
+        
         async with _pipeline_semaphore:
             return await self._run_inner(
-                session_id, pipeline, prompt, project_uid, user_id, metadata, project_id,
+                session_id, pipeline, prompt, project_uid, user_id, metadata, project_id, trace_id,
             )
 
     async def _run_inner(
@@ -126,11 +164,13 @@ class Orchestrator:
         user_id: int,
         metadata: Dict[str, Any] | None = None,
         project_id: int | None = None,
+        trace_id: str | None = None,
     ) -> PipelineResult:
         """Execute pipeline using LangGraph."""
         pipeline_state = PipelineState()
         pipeline_result = PipelineResult(
             session_id=session_id,
+            trace_id=trace_id,
             pipeline_name=pipeline.name,
             state=PipelineStateEnum.CREATED,
         )
@@ -149,10 +189,14 @@ class Orchestrator:
                 description=f"Orchestrator pipeline: {pipeline.name}",
                 user_id=user_id,
                 project_id=project_id,
-                metadata={"session_id": session_id, "pipeline": pipeline.name}
+                metadata={
+                    "session_id": session_id,
+                    "trace_id": trace_id,
+                    "pipeline": pipeline.name
+                }
             )
             job_id = job.id
-            logger.info(f"✅ Created job {job_id} for orchestrator session {session_id}")
+            logger.info(f"✅ Created job {job_id} for orchestrator", extra={"job_id": job_id})
         except Exception as e:
             logger.warning(f"⚠️  Failed to create job for orchestrator: {e}")
             # Continue without database tracking
@@ -204,6 +248,7 @@ class Orchestrator:
         # Initial state for LangGraph
         initial_state = {
             "session_id": session_id,
+            "trace_id": trace_id,
             "project_uid": project_uid,
             "user_id": user_id,
             "prompt": prompt,

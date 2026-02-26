@@ -25,6 +25,7 @@ from .graph_state import PipelineState
 from .agent_factory import AgentFactory
 from ..agents.base_agent import AgentContext, BaseAgent
 from ..config import get_retry_config_manager
+from ..config.circuit_breaker import get_circuit_breaker_manager, CircuitBreakerOpenError
 from ..events.emitter import SSEEmitter
 from ..events.models import AgentEvent, EventType
 from ..schemas import (
@@ -38,7 +39,11 @@ from app.services.v1.job_service import JobService
 from app.services.v1.session_service import SessionService
 from app.schemas.v1.session import CheckpointStatus
 
-logger = logging.getLogger(__name__)
+# Trace ID support
+from ..utils.trace import get_trace_context, TraceContextLogger
+from ..exceptions import AgentTimeoutError, AgentExecutionError
+
+logger = TraceContextLogger(__name__)  # Auto-includes trace_id
 
 
 class GraphBuilder:
@@ -278,6 +283,7 @@ class GraphBuilder:
         async def node(state: PipelineState) -> dict[str, Any]:
             """Agent node function with retry and checkpoint support."""
             session_id = state["session_id"]
+            trace_id = state.get("trace_id")  # Extract trace_id from state
             agent_name = agent.name
             
             # Get retry configuration
@@ -286,11 +292,11 @@ class GraphBuilder:
             
             # Check if session is paused
             if await self.session_mgr.is_paused(session_id):
-                logger.info(f"Session {session_id} is paused, waiting for resume...")
+                logger.info("Session paused, waiting for resume...", extra={"agent": agent_name})
                 # Poll until resumed (could also use Redis pub/sub for efficiency)
                 while await self.session_mgr.is_paused(session_id):
                     await asyncio.sleep(1)
-                logger.info(f"Session {session_id} resumed, continuing agent '{agent_name}'")
+                logger.info("Session resumed, continuing agent", extra={"agent": agent_name})
             
             # Get project_uid for checkpoint tracking
             project_uid = state.get("project_uid", session_id)
@@ -315,8 +321,40 @@ class GraphBuilder:
             current_retry = await self.session_mgr.get_retry_count(session_id, agent_name)
             max_retries = retry_config.max_retries
             
+            # Get circuit breaker manager
+            breaker_mgr = get_circuit_breaker_manager()
+            
             while current_retry <= max_retries:
                 is_retry = current_retry > 0
+                
+                # ═════════════════════════════════════════════════════════
+                # CIRCUIT BREAKER CHECK
+                # ═════════════════════════════════════════════════════════
+                if not breaker_mgr.can_execute(agent_name):
+                    error_msg = f"Circuit breaker is OPEN - failing fast"
+                    logger.error(
+                        f"Circuit breaker blocked execution",
+                        extra={
+                            "agent": agent_name,
+                            "state": "OPEN",
+                        }
+                    )
+                    
+                    await self.emitter.emit(AgentEvent(
+                        event_type=EventType.AGENT_FAILED,
+                        session_id=session_id,
+                        agent_name=agent_name,
+                        data={
+                            "error": error_msg,
+                            "circuit_breaker": "OPEN",
+                            "retry_count": current_retry,
+                        },
+                    ))
+                    
+                    return {
+                        "agent_outputs": {agent_name: {}},
+                        "errors": [f"{agent_name}: {error_msg}"],
+                    }
                 
                 # Update session: this agent is running
                 await self.session_mgr._update(session_id, {
@@ -370,15 +408,32 @@ class GraphBuilder:
                         error_msg = f"Timeout after {agent.timeout_seconds}s"
                         await agent.on_cancel()
                         
+                        # ═════════════════════════════════════════════════════════
+                        # CIRCUIT BREAKER: Record Timeout Failure
+                        # ═════════════════════════════════════════════════════════
+                        timeout_error = AgentTimeoutError(
+                            agent_name=agent_name,
+                            timeout_seconds=agent.timeout_seconds,
+                            trace_id=get_trace_context().get("trace_id"),
+                            session_id=session_id,
+                        )
+                        breaker_mgr.record_failure(agent_name, timeout_error)
+                        
                         # Check if should retry timeout
                         if retry_mgr.should_retry(agent_name, current_retry, timed_out=True):
                             current_retry = await self.session_mgr.increment_retry_count(
                                 session_id, agent_name
                             )
-                            delay = retry_mgr.get_retry_delay(agent_name)
+                            # Use exponential backoff delay
+                            delay = retry_mgr.get_retry_delay(agent_name, current_retry - 1)
                             logger.warning(
-                                f"Agent '{agent_name}' timed out, retrying in {delay}s "
-                                f"(attempt {current_retry}/{max_retries})"
+                                f"Agent timed out, retrying in {delay}s (exponential backoff)",
+                                extra={
+                                    "agent": agent_name,
+                                    "attempt": f"{current_retry}/{max_retries}",
+                                    "timeout": agent.timeout_seconds,
+                                    "backoff_delay": delay,
+                                }
                             )
                             await asyncio.sleep(delay)
                             continue  # Retry
@@ -431,6 +486,12 @@ class GraphBuilder:
                             logger.warning(f"⚠️ Failed to complete Redis checkpoint: {e}")
                     
                     duration_ms = round((time.time() - started_at) * 1000, 2)
+                    
+                    # ═════════════════════════════════════════════════════════
+                    # CIRCUIT BREAKER: Record Success
+                    # ═════════════════════════════════════════════════════════
+                    breaker_mgr.record_success(agent_name)
+                    
                     await self.emitter.emit(AgentEvent(
                         event_type=EventType.AGENT_COMPLETED,
                         session_id=session_id,
@@ -446,17 +507,39 @@ class GraphBuilder:
                 except Exception as exc:
                     tb = traceback.format_exc()
                     error_msg = f"{type(exc).__name__}: {exc}"
-                    logger.error(f"Agent '{agent_name}' failed: {error_msg}\n{tb}")
+                    
+                    # ═════════════════════════════════════════════════════════
+                    # CIRCUIT BREAKER: Record Exception Failure
+                    # ═════════════════════════════════════════════════════════
+                    breaker_mgr.record_failure(agent_name, exc)
+                    
+                    # Enhanced error logging with trace context
+                    error_context = get_trace_context(
+                        agent=agent_name,
+                        error_type=type(exc).__name__,
+                        retry_count=current_retry,
+                    )
+                    logger.error(
+                        f"Agent failed: {error_msg}",
+                        extra=error_context,
+                        exc_info=True
+                    )
                     
                     # Check if should retry exception
                     if retry_mgr.should_retry(agent_name, current_retry, timed_out=False):
                         current_retry = await self.session_mgr.increment_retry_count(
                             session_id, agent_name
                         )
-                        delay = retry_mgr.get_retry_delay(agent_name)
+                        # Use exponential backoff delay
+                        delay = retry_mgr.get_retry_delay(agent_name, current_retry - 1)
                         logger.warning(
-                            f"Agent '{agent_name}' failed, retrying in {delay}s "
-                            f"(attempt {current_retry}/{max_retries})"
+                            f"Agent failed, retrying in {delay}s (exponential backoff)",
+                            extra={
+                                "agent": agent_name,
+                                "attempt": f"{current_retry}/{max_retries}",
+                                "error": error_msg,
+                                "backoff_delay": delay,
+                            }
                         )
                         await asyncio.sleep(delay)
                         continue  # Retry

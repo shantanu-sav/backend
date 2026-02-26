@@ -35,6 +35,7 @@ class AgentResult(BaseModel):
     Supports retry tracking and checkpoint data for human-in-the-loop.
     """
     agent_name: str
+    trace_id: str | None = None  # Trace ID for request tracking
     state: AgentStateEnum
     output: Dict[str, Any] = Field(default_factory=dict, description="Agent-specific output")
     error: str | None = None

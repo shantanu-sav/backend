@@ -75,6 +75,7 @@ class PipelineConfig(BaseModel):
 class PipelineResult(BaseModel):
     """Aggregated result of the entire pipeline execution."""
     session_id: str
+    trace_id: str | None = None  # Trace ID for request tracking and debugging
     pipeline_name: str
     state: PipelineStateEnum
     agent_results: List[Any] = Field(default_factory=list)  # List[AgentResult] - import would be circular

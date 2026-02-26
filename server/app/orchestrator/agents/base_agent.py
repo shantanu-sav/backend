@@ -333,6 +333,86 @@ class AgentContext(dict):
             )
         return self["_memory_manager"]
 
+    @property
+    def phases(self):
+        """
+        Return a helper for accessing phase context management.
+        
+        Provides convenient access to the phase_context_manager singleton
+        with pre-filled project/user context.
+        
+        Usage::
+        
+            # Fetch upstream phase contexts
+            upstream = await context.phases.fetch_dependencies(AgentPhase.FRONTEND)
+            
+            # Store current phase output
+            await context.phases.store(AgentPhase.FRONTEND, result_data)
+            
+            # Fetch specific phase
+            design = await context.phases.fetch(AgentPhase.DESIGN)
+        """
+        if "_phase_helper" not in self:
+            from app.orchestrator.phases import phase_context_manager
+            
+            # Create a helper that pre-fills project_uid, user_id, workspace_id
+            class PhaseHelper:
+                def __init__(self, context: AgentContext):
+                    self._context = context
+                    self._manager = phase_context_manager
+                
+                async def fetch(self, phase: str) -> Dict[str, Any]:
+                    """Fetch a specific phase context."""
+                    return await self._manager.fetch_phase_context(
+                        project_uid=self._context.project_uid,
+                        phase=phase,
+                        user_id=self._context.user_id,
+                        workspace_id=self._context.get("metadata", {}).get("workspace_id"),
+                    )
+                
+                async def fetch_dependencies(
+                    self,
+                    phase: str,
+                    include_current: bool = False
+                ) -> Dict[str, Dict[str, Any]]:
+                    """Fetch phase context with all dependencies."""
+                    return await self._manager.fetch_context_with_dependencies(
+                        project_uid=self._context.project_uid,
+                        phase=phase,
+                        user_id=self._context.user_id,
+                        workspace_id=self._context.get("metadata", {}).get("workspace_id"),
+                        include_current=include_current,
+                    )
+                
+                async def store(
+                    self,
+                    phase: str,
+                    context_data: Dict[str, Any],
+                    agent_name: str,
+                    metadata: Dict[str, Any] = None,
+                ) -> bool:
+                    """Store phase context."""
+                    return await self._manager.store_phase_context(
+                        project_uid=self._context.project_uid,
+                        phase=phase,
+                        context_data=context_data,
+                        agent_name=agent_name,
+                        user_id=self._context.user_id,
+                        workspace_id=self._context.get("metadata", {}).get("workspace_id"),
+                        metadata=metadata,
+                    )
+                
+                async def fetch_all(self) -> Dict[str, Dict[str, Any]]:
+                    """Fetch all phase contexts for this project."""
+                    return await self._manager.get_all_phase_contexts(
+                        project_uid=self._context.project_uid,
+                        user_id=self._context.user_id,
+                        workspace_id=self._context.get("metadata", {}).get("workspace_id"),
+                    )
+            
+            self["_phase_helper"] = PhaseHelper(self)
+        return self["_phase_helper"]
+
     def get_agent_output(self, agent_name: str) -> Dict[str, Any]:
         """Get the output of a previously executed agent."""
         return self.get("agent_outputs", {}).get(agent_name, {})

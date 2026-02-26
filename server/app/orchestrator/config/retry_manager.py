@@ -119,9 +119,19 @@ class RetryConfigManager:
         
         return True
     
-    def get_retry_delay(self, agent_name: str) -> int:
-        """Get retry delay in seconds for an agent."""
-        return self.get_config(agent_name).retry_delay_seconds
+    def get_retry_delay(self, agent_name: str, current_retry: int = 0) -> int:
+        """
+        Get retry delay in seconds for an agent (with exponential backoff support).
+        
+        Args:
+            agent_name: Name of the agent
+            current_retry: Current retry attempt (0 = first retry, 1 = second, etc.)
+            
+        Returns:
+            Delay in seconds (calculated with exponential backoff if enabled)
+        """
+        from .retry_config import get_retry_delay
+        return get_retry_delay(agent_name, current_retry)
     
     def is_checkpoint_enabled(self, agent_name: str) -> bool:
         """Check if checkpoints are enabled for an agent."""

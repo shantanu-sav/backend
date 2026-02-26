@@ -492,6 +492,7 @@ The `context` parameter passed to `execute()` is an `AgentContext` (a dict subcl
 | `context.emitter` | `SSEEmitter` | For emitting progress events |
 | `context.model_manager` | `ModelManager` | For LLM calls (prefer `self.call_llm()`) |
 | `context.memory` | `AgentContextManager` | Read/write conversation memory & project context |
+| `context.phases` | `PhaseHelper` | **NEW:** Orchestrator phase management (fetch/store phase contexts) |
 | `context.get_agent_output("agent_name")` | `dict` | Output from a previous agent |
 | `context["agent_outputs"]` | `Dict[str, dict]` | All previous outputs |
 | `context["metadata"]` | `dict` | Extra data from the API request |
@@ -554,6 +555,94 @@ async def execute(self, context: AgentContext) -> Dict[str, Any]:
 | `add_message(role, content, phase)` | Append to conversation memory |
 
 > **Note:** Memory access is async and handles errors gracefully (returns `{}` or `[]` on failure, logs warnings). Your agent won't crash if the memory service is temporarily unavailable.
+
+---
+
+### 6.1 Phase Management (NEW)
+
+Agents can now use **phase-based context management** via `context.phases` for efficient orchestrator phase tracking.
+
+**Phase System:**
+- 13 orchestrator phases: INTENT → BUSINESS → DESIGN → CONTENT → SEO → INTEGRATION → DATABASE → FRONTEND → BACKEND → TESTING → DEPLOYMENT → REVIEW
+- Automatic dependency management (e.g., FRONTEND depends on BUSINESS, DESIGN, CONTENT)
+- Phase execution tracking (timing, status, metadata)
+
+#### Using phases in agents
+
+```python
+from app.orchestrator.phases import AgentPhase
+
+async def execute(self, context: AgentContext) -> Dict[str, Any]:
+    # Fetch upstream phase contexts (automatic dependency resolution)
+    upstream = await context.phases.fetch_dependencies(
+        phase=AgentPhase.FRONTEND,
+        include_current=False
+    )
+    # Returns: {
+    #   "business": {"business_name": "...", ...},
+    #   "design": {"color_scheme": "...", ...},
+    #   "content": {"hero_text": "...", ...}
+    # }
+    
+    # Use upstream context
+    design = upstream.get("design", {})
+    colors = design.get("color_scheme", "default")
+    
+    # ... do agent work ...
+    result = {
+        "files": ["App.tsx", "index.html"],
+        "used_colors": colors
+    }
+    
+    # Store output for downstream agents
+    await context.phases.store(
+        phase=AgentPhase.FRONTEND,
+        context_data=result,
+        agent_name=self.name,
+        metadata={"model": "gpt-4", "tokens": 1500}
+    )
+    
+    return result
+```
+
+#### Available methods on `context.phases`
+
+| Method | Description |
+|---|---|
+| `fetch(phase)` | Fetch a specific phase context |
+| `fetch_dependencies(phase, include_current)` | Fetch phase + all dependencies (parallel) |
+| `store(phase, context_data, agent_name, metadata)` | Store phase output |
+| `fetch_all()` | Fetch all phase contexts for project |
+
+#### Phase definitions (AgentPhase enum)
+
+```python
+from app.orchestrator.phases import AgentPhase
+
+# Pre-code phases
+AgentPhase.INTENT
+AgentPhase.BUSINESS
+AgentPhase.DESIGN
+AgentPhase.CONTENT
+AgentPhase.SEO
+AgentPhase.INTEGRATION
+AgentPhase.DATABASE
+
+# Code generation phases
+AgentPhase.FRONTEND
+AgentPhase.BACKEND
+
+# Post-code phases
+AgentPhase.TESTING
+AgentPhase.DEPLOYMENT
+AgentPhase.REVIEW
+```
+
+> **When to use `context.phases` vs `context.memory`:**
+> - `context.phases` - For orchestrator agent phases (DESIGN, FRONTEND, etc.)
+> - `context.memory` - For conversation history and general project context (business, qa, web)
+> 
+> Both systems work together - phases are for agent execution flow, memory is for conversational context.
 
 ---
 

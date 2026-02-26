@@ -56,6 +56,7 @@ class PipelineState(TypedDict, total=False):
     
     # Required context
     session_id: str
+    trace_id: str  # Trace ID for request tracking and debugging
     project_uid: str
     user_id: int
     prompt: str
