@@ -290,13 +290,15 @@ class GraphBuilder:
             retry_mgr = get_retry_config_manager()
             retry_config = retry_mgr.get_config(agent_name)
             
-            # Check if session is paused
-            if await self.session_mgr.is_paused(session_id):
-                logger.info("Session paused, waiting for resume...", extra={"agent": agent_name})
-                # Poll until resumed (could also use Redis pub/sub for efficiency)
-                while await self.session_mgr.is_paused(session_id):
-                    await asyncio.sleep(1)
-                logger.info("Session resumed, continuing agent", extra={"agent": agent_name})
+            # Check for pending HITL interrupts (replaces old Redis-polling pause)
+            from ..hitl import human_loop_manager
+            pending = await human_loop_manager.get_pending_for_session(session_id)
+            if pending:
+                logger.info(
+                    f"Session has {len(pending)} pending HITL interrupt(s), "
+                    f"waiting for resolution...",
+                    extra={"agent": agent_name},
+                )
             
             # Get project_uid for checkpoint tracking
             project_uid = state.get("project_uid", session_id)
@@ -315,6 +317,7 @@ class GraphBuilder:
                 "model_manager": self.model_manager,
                 "metadata": state.get("metadata", {}),
                 "checkpoint": checkpoint,  # Pass checkpoint to agent
+                "current_agent": agent_name,  # For HITL context binding
             })
             
             # Retry loop

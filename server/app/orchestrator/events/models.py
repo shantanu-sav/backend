@@ -32,6 +32,12 @@ class EventType(str, Enum):
     SESSION_CREATED = "session_created"
     SESSION_EXPIRED = "session_expired"
 
+    # Human-in-the-loop (HITL) events
+    APPROVAL_REQUEST = "approval_request"
+    APPROVAL_RESOLVED = "approval_resolved"
+    PIPELINE_PAUSED = "pipeline_paused"
+    PIPELINE_RESUMED = "pipeline_resumed"
+
     # Heartbeat (keeps SSE connection alive)
     HEARTBEAT = "heartbeat"
 

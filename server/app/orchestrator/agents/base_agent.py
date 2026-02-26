@@ -413,6 +413,44 @@ class AgentContext(dict):
             self["_phase_helper"] = PhaseHelper(self)
         return self["_phase_helper"]
 
+    @property
+    def ask_human(self):
+        """
+        Return a helper for requesting human-in-the-loop input.
+
+        Provides convenient one-call methods to pause the pipeline and
+        wait for user input, with the session context pre-filled.
+
+        Usage::
+
+            # Yes/No gate
+            approved = await context.ask_human.confirm("Deploy to production?")
+
+            # Pick from options
+            choice = await context.ask_human.choose(
+                "Which framework?", ["React", "Vue", "Svelte"],
+            )
+
+            # Free-form text
+            key = await context.ask_human.ask_text("Enter API key")
+
+            # Full control
+            response = await context.ask_human.ask(
+                kind=InterruptKind.REVIEW,
+                title="Review generated code",
+                metadata={"code": html},
+            )
+        """
+        if "_ask_human_helper" not in self:
+            from app.orchestrator.hitl import HumanLoopHelper
+
+            self["_ask_human_helper"] = HumanLoopHelper(
+                session_id=self.session_id,
+                agent_name=self.get("current_agent", "unknown"),
+                emitter=self.get("emitter"),
+            )
+        return self["_ask_human_helper"]
+
     def get_agent_output(self, agent_name: str) -> Dict[str, Any]:
         """Get the output of a previously executed agent."""
         return self.get("agent_outputs", {}).get(agent_name, {})

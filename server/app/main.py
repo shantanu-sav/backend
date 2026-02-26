@@ -187,6 +187,14 @@ async def startup():
         # Start background health monitor
         asyncio.create_task(redis_health_monitor())
         logger.info("✅ Redis health monitor started")
+
+        # Start HITL timeout resolver (auto-resolves expired interrupts)
+        try:
+            from app.orchestrator.hitl import start_timeout_resolver
+            start_timeout_resolver()
+            logger.info("✅ HITL timeout resolver started")
+        except Exception as hitl_err:
+            logger.warning(f"⚠️ HITL timeout resolver failed to start: {hitl_err}")
         
     except Exception as e:
         logger.warning(f"⚠️ Redis initialization failed (idempotency will degrade gracefully): {e}")
@@ -210,6 +218,14 @@ async def startup():
 async def shutdown():
     """Cleanup resources on shutdown"""
     logger.info("👋 Vibe Coder API shutting down")
+
+    # Stop HITL timeout resolver
+    try:
+        from app.orchestrator.hitl import stop_timeout_resolver
+        stop_timeout_resolver()
+        logger.info("✅ HITL timeout resolver stopped")
+    except Exception as e:
+        logger.warning(f"⚠️ Error stopping HITL timeout resolver: {e}")
     
     # Clean up database connections
     try:

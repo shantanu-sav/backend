@@ -1,0 +1,154 @@
+"""
+HITL Timeout Resolver
+=====================
+
+Background asyncio task that periodically scans the global pending set
+for expired interrupts and auto-resolves them with their default values.
+
+Designed to run as a long-lived task started once at application boot::
+
+    import asyncio
+    from app.orchestrator.hitl.timeout_resolver import start_timeout_resolver
+
+    # In your FastAPI lifespan or startup event:
+    task = asyncio.create_task(start_timeout_resolver())
+
+    # On shutdown:
+    task.cancel()
+
+Architecture:
+    Uses Redis sorted set ``orch:hitl:pending`` where each member is
+    an interrupt_id scored by its expiry timestamp.  Every poll cycle
+    we query ``ZRANGEBYSCORE -inf <now>`` to find all expired entries,
+    then auto-resolve each one.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Optional
+
+from app.core.redis_client import get_redis
+
+from .constants import REDIS_PENDING_SET_KEY, TIMEOUT_POLL_INTERVAL
+from .manager import human_loop_manager
+from .models import InterruptResponse
+
+logger = logging.getLogger(__name__)
+
+# Module-level handle so callers can cancel the background task
+_resolver_task: Optional[asyncio.Task] = None
+
+
+async def _resolve_expired_interrupts() -> int:
+    """
+    Scan the pending set and auto-resolve any expired interrupts.
+
+    Returns:
+        Number of interrupts auto-resolved in this cycle.
+    """
+    redis = await get_redis()
+    now = time.time()
+
+    # Fetch all interrupt IDs whose expiry score <= now
+    # Score of inf means "never auto-resolve", so they won't appear here.
+    expired_ids = await redis.zrangebyscore(
+        REDIS_PENDING_SET_KEY, "-inf", str(now),
+    )
+    if not expired_ids:
+        return 0
+
+    resolved = 0
+    for raw_id in expired_ids:
+        interrupt_id = raw_id.decode() if isinstance(raw_id, bytes) else raw_id
+
+        state = await human_loop_manager.get_interrupt(interrupt_id)
+        if state is None:
+            # Stale entry — remove from pending set
+            await redis.zrem(REDIS_PENDING_SET_KEY, interrupt_id)
+            continue
+
+        if state.is_terminal():
+            # Already resolved/cancelled — just clean up pending set
+            await redis.zrem(REDIS_PENDING_SET_KEY, interrupt_id)
+            continue
+
+        # Auto-resolve with the default value
+        default_value = state.request.default_value
+        logger.info(
+            f"Timeout resolver: auto-resolving interrupt {interrupt_id} "
+            f"(agent={state.request.agent_name}, default={default_value!r})"
+        )
+
+        auto_response = InterruptResponse(
+            interrupt_id=interrupt_id,
+            value=default_value,
+            auto_resolved=True,
+        )
+
+        # Use the manager's internal finalize to wake the waiting coroutine
+        await human_loop_manager._finalize_interrupt(interrupt_id, auto_response)
+        resolved += 1
+
+    return resolved
+
+
+async def _timeout_resolver_loop() -> None:
+    """
+    Infinite loop that polls for expired interrupts.
+
+    Runs until cancelled.  Errors are caught and logged so the
+    resolver never silently dies.
+    """
+    logger.info(
+        f"HITL timeout resolver started (poll interval={TIMEOUT_POLL_INTERVAL}s)"
+    )
+    while True:
+        try:
+            resolved = await _resolve_expired_interrupts()
+            if resolved > 0:
+                logger.info(f"Timeout resolver: auto-resolved {resolved} interrupt(s)")
+        except asyncio.CancelledError:
+            logger.info("HITL timeout resolver shutting down")
+            raise
+        except Exception:
+            logger.exception("Timeout resolver encountered an error")
+
+        await asyncio.sleep(TIMEOUT_POLL_INTERVAL)
+
+
+def start_timeout_resolver() -> asyncio.Task:
+    """
+    Start the timeout resolver as a background asyncio task.
+
+    Call this once during application startup.  The returned task
+    can be cancelled on shutdown.
+
+    Returns:
+        The asyncio.Task running the resolver loop.
+    """
+    global _resolver_task
+    if _resolver_task is not None and not _resolver_task.done():
+        logger.warning("Timeout resolver is already running")
+        return _resolver_task
+
+    _resolver_task = asyncio.create_task(
+        _timeout_resolver_loop(),
+        name="hitl-timeout-resolver",
+    )
+    return _resolver_task
+
+
+def stop_timeout_resolver() -> None:
+    """
+    Cancel the timeout resolver background task.
+
+    Safe to call even if the resolver isn't running.
+    """
+    global _resolver_task
+    if _resolver_task is not None and not _resolver_task.done():
+        _resolver_task.cancel()
+        logger.info("HITL timeout resolver cancellation requested")
+    _resolver_task = None

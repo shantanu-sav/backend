@@ -2,14 +2,16 @@
 Orchestrator Tracking API
 =========================
 
-Clean API for tracking sessions, checkpoints, and agents.
-Only essential endpoints - no overhead.
+Clean API for tracking sessions, checkpoints, agents, and
+human-in-the-loop (HITL) interrupt management.
 """
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
 from typing import Dict, Any, List, Optional
 
 from ..services.session_service import OrchestratorService
 from ..schemas import OrchestratorStatusResponse
+from ..hitl import human_loop_manager, InterruptState
 
 router = APIRouter(prefix="/orchestrator", tags=["orchestrator"])
 
@@ -151,3 +153,111 @@ async def get_project_checkpoints(project_uid: str) -> Dict[str, Any]:
 async def health_check() -> Dict[str, str]:
     """Quick health check for orchestrator API"""
     return {"status": "healthy", "service": "orchestrator"}
+
+
+# ---------------------------------------------------------------------------
+# HITL (Human-in-the-Loop) Endpoints
+# ---------------------------------------------------------------------------
+
+class ResumeRequest(BaseModel):
+    """Request body for resuming a paused interrupt."""
+    interrupt_id: str = Field(..., description="ID of the interrupt to resolve")
+    value: Any = Field(..., description="User's response value")
+
+
+class CancelInterruptRequest(BaseModel):
+    """Request body for cancelling a specific interrupt."""
+    interrupt_id: str = Field(..., description="ID of the interrupt to cancel")
+
+
+@router.post("/sessions/{session_id}/resume")
+async def resume_session(session_id: str, body: ResumeRequest) -> Dict[str, Any]:
+    """
+    Submit the user's response to a pending HITL interrupt.
+
+    The pipeline resumes automatically once the interrupt is resolved.
+
+    Request body::
+
+        {
+            "interrupt_id": "int_abc123def456",
+            "value": true  // or string, list, etc. depending on interrupt kind
+        }
+
+    Returns:
+        - resolved: True if the interrupt was pending and resolved
+        - interrupt_id: Echo of the resolved interrupt ID
+    """
+    success = await human_loop_manager.resolve_interrupt(
+        interrupt_id=body.interrupt_id,
+        value=body.value,
+    )
+    if not success:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Interrupt {body.interrupt_id} is not pending or does not exist",
+        )
+    return {
+        "resolved": True,
+        "interrupt_id": body.interrupt_id,
+        "session_id": session_id,
+    }
+
+
+@router.post("/sessions/{session_id}/cancel")
+async def cancel_session_interrupts(
+    session_id: str,
+    body: Optional[CancelInterruptRequest] = None,
+) -> Dict[str, Any]:
+    """
+    Cancel pending HITL interrupts for a session.
+
+    If ``interrupt_id`` is provided in the body, cancels that specific
+    interrupt.  Otherwise, cancels **all** pending interrupts for the
+    session.
+
+    Returns:
+        - cancelled: Number of interrupts cancelled
+    """
+    if body and body.interrupt_id:
+        success = await human_loop_manager.cancel_interrupt(body.interrupt_id)
+        return {
+            "cancelled": 1 if success else 0,
+            "session_id": session_id,
+        }
+
+    count = await human_loop_manager.cancel_all_for_session(session_id)
+    return {
+        "cancelled": count,
+        "session_id": session_id,
+    }
+
+
+@router.get("/sessions/{session_id}/interrupts")
+async def get_session_interrupts(
+    session_id: str,
+    status: Optional[str] = Query(None, description="Filter by status: pending, resolved, timed_out, cancelled"),
+) -> Dict[str, Any]:
+    """
+    Get all HITL interrupts for a session.
+
+    Optionally filter by status (pending, resolved, timed_out, cancelled).
+
+    Returns:
+        - session_id
+        - interrupts: List of interrupt state objects
+        - count: Total number of interrupts returned
+    """
+    if status == "pending":
+        states = await human_loop_manager.get_pending_for_session(session_id)
+    else:
+        states = await human_loop_manager.get_all_for_session(session_id)
+        if status:
+            states = [s for s in states if s.status.value == status]
+
+    return {
+        "session_id": session_id,
+        "interrupts": [s.model_dump() for s in states],
+        "count": len(states),
+    }
+

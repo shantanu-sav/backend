@@ -52,6 +52,11 @@ class PipelineState(TypedDict, total=False):
         integration_output: Output from IntegrationAgent
         testing_output: Output from testing phase
         audit_output: Output from AuditAgent
+    
+    HITL fields (for human-in-the-loop interrupts):
+        pending_approval: Currently pending interrupt request dict
+        user_messages: List of user responses to interrupts (reducer: append)
+        interrupt_history: Complete lifecycle records of all interrupts (reducer: append)
     """
     
     # Required context
@@ -82,3 +87,13 @@ class PipelineState(TypedDict, total=False):
     integration_output: dict[str, Any]
     testing_output: dict[str, Any]
     audit_output: dict[str, Any]
+
+    # Human-in-the-loop (HITL) fields
+    pending_approval: dict[str, Any]
+    """Currently pending interrupt request (empty dict = no pending interrupt)."""
+    
+    user_messages: Annotated[list[dict[str, Any]], operator.add]
+    """User responses to HITL interrupts (appended via reducer)."""
+    
+    interrupt_history: Annotated[list[dict[str, Any]], operator.add]
+    """Complete lifecycle records of all interrupts (appended via reducer)."""
