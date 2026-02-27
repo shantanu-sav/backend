@@ -344,11 +344,21 @@ class SessionService:
         else:
             checkpoints = {
                 "context_generation": {},
-                "website_generation": {}
+                "website_generation": {},
+                "orchestrator": {}  # Added for orchestrator agents
             }
         
         # Determine which section to update
-        section = "context_generation" if job_type == "context" else "website_generation"
+        if job_type == "context":
+            section = "context_generation"
+        elif job_type == "orchestrator":
+            section = "orchestrator"
+        else:
+            section = "website_generation"
+        
+        # Ensure section exists (backward compatibility)
+        if section not in checkpoints:
+            checkpoints[section] = {}
         
         # Create checkpoint data
         checkpoint_data = {

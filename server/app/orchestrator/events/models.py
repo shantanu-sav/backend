@@ -32,6 +32,12 @@ class EventType(str, Enum):
     SESSION_CREATED = "session_created"
     SESSION_EXPIRED = "session_expired"
 
+    # Human-in-the-loop (HITL) events
+    APPROVAL_REQUEST = "approval_request"
+    APPROVAL_RESOLVED = "approval_resolved"
+    PIPELINE_PAUSED = "pipeline_paused"
+    PIPELINE_RESUMED = "pipeline_resumed"
+
     # Heartbeat (keeps SSE connection alive)
     HEARTBEAT = "heartbeat"
 
@@ -48,6 +54,7 @@ class AgentEvent(BaseModel):
 
     event_type: EventType
     session_id: str
+    trace_id: Optional[str] = None  # Trace ID for request tracking
     agent_name: Optional[str] = None
     data: Dict[str, Any] = Field(default_factory=dict)
     timestamp: float = Field(default_factory=time.time)
@@ -61,6 +68,7 @@ class AgentEvent(BaseModel):
         lines.append(f"event: {self.event_type.value}")
         payload = {
             "session_id": self.session_id,
+            "trace_id": self.trace_id,
             "agent_name": self.agent_name,
             "timestamp": self.timestamp,
             **self.data,

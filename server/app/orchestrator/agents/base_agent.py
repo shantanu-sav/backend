@@ -1,19 +1,24 @@
 """
-Base Agent
-==========
+Base Agent (LangGraph-Based)
+================================
 
 Abstract base class that every agent **must** subclass.
 
+All agents are now **LangGraph-based** using StateGraph execution.
+
 Responsibilities of a concrete agent:
     1. Declare ``name``, ``description``, ``version``, ``timeout_seconds``.
-    2. Declare ``preferred_model`` and ``fallback_models`` for multi-model support.
-    3. Implement ``async execute(context) -> dict``.
-    4. Optionally override ``validate_input`` / ``on_cancel``.
+    2. Declare ``preferred_llm`` and ``fallback_llms`` for multi-model support.
+    3. Implement ``build_graph(context)`` to return a compiled LangGraph StateGraph.
+    4. Optionally declare ``graph_state_class`` for typed state.
+    5. Optionally override ``validate_input`` / ``on_cancel``.
 
-Agent Types:
-    - **simple** (default): Override ``execute()`` directly.
-    - **graph** (LangGraph): Override ``build_graph()`` to return a compiled
-      LangGraph ``StateGraph``.  The orchestrator invokes the graph automatically.
+LangGraph Integration:
+    Every agent must implement ``build_graph()`` which returns a compiled
+    LangGraph StateGraph. The orchestrator:
+    - Calls ``build_graph(context)`` once per agent execution
+    - Invokes the graph with initial state containing session info
+    - Extracts the final state as the agent's output
 
 Context Management:
     Agents can access conversation memory and project context via
@@ -27,10 +32,9 @@ Multi-Model Support:
 
 Convention:
     - Agent names use snake_case and are globally unique.
-    - Return a plain dict from execute(); the orchestrator wraps it in AgentResult.
-    - Raise exceptions to signal failure (the orchestrator catches them).
-    - For long-running work, periodically call
-      ``await context['emitter'].emit_progress(...)`` to report progress.
+    - Your graph's final state becomes the agent output (wrapped in AgentResult).
+    - Raise exceptions in graph nodes to signal failure (orchestrator catches them).
+    - For long-running work, emit events via ``context['emitter']``.
     - Use ``self.call_llm()`` / ``self.stream_llm()`` for LLM calls — do NOT
       instantiate your own model clients.
 
@@ -42,9 +46,48 @@ from __future__ import annotations
 import abc
 import asyncio
 import logging
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from enum import StrEnum
+from typing import Any, Dict, Iterator, List, Optional, Tuple, TypedDict
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# LLM Configuration Type
+# ---------------------------------------------------------------------------
+
+class LLMConfig(TypedDict):
+    """
+    Configuration for an LLM provider and model.
+    
+    Attributes:
+        llm_type: Provider type ('openai', 'anthropic', 'google', etc.)
+        model_name: Specific model identifier (e.g., 'gpt-4o', 'claude-3-5-sonnet-20241022')
+    """
+    llm_type: str
+    model_name: str
+
+
+# ---------------------------------------------------------------------------
+# Agent Type Enum
+# ---------------------------------------------------------------------------
+
+class AgentType(StrEnum):
+    """
+    The five execution strategies for agents.
+    
+    - SINGLE_PASS: One LLM call → structured output → done
+    - SHALLOW_REACT: Tool loop with max iterations, hard timeout
+    - TEMPLATE_BACKED: Template match first, AI fallback
+    - DETERMINISTIC: Pure code execution, zero AI
+    - DEEPAGENT: Deep reasoning with multiple thought iterations
+    """
+    
+    SINGLE_PASS = "single_pass"
+    SHALLOW_REACT = "shallow_react"
+    TEMPLATE_BACKED = "template_backed"
+    DETERMINISTIC = "deterministic"
+    DEEPAGENT = "deepagent"
 
 
 # ---------------------------------------------------------------------------
@@ -290,6 +333,124 @@ class AgentContext(dict):
             )
         return self["_memory_manager"]
 
+    @property
+    def phases(self):
+        """
+        Return a helper for accessing phase context management.
+        
+        Provides convenient access to the phase_context_manager singleton
+        with pre-filled project/user context.
+        
+        Usage::
+        
+            # Fetch upstream phase contexts
+            upstream = await context.phases.fetch_dependencies(AgentPhase.FRONTEND)
+            
+            # Store current phase output
+            await context.phases.store(AgentPhase.FRONTEND, result_data)
+            
+            # Fetch specific phase
+            design = await context.phases.fetch(AgentPhase.DESIGN)
+        """
+        if "_phase_helper" not in self:
+            from app.orchestrator.phases import phase_context_manager
+            
+            # Create a helper that pre-fills project_uid, user_id, workspace_id
+            class PhaseHelper:
+                def __init__(self, context: AgentContext):
+                    self._context = context
+                    self._manager = phase_context_manager
+                
+                async def fetch(self, phase: str) -> Dict[str, Any]:
+                    """Fetch a specific phase context."""
+                    return await self._manager.fetch_phase_context(
+                        project_uid=self._context.project_uid,
+                        phase=phase,
+                        user_id=self._context.user_id,
+                        workspace_id=self._context.get("metadata", {}).get("workspace_id"),
+                    )
+                
+                async def fetch_dependencies(
+                    self,
+                    phase: str,
+                    include_current: bool = False
+                ) -> Dict[str, Dict[str, Any]]:
+                    """Fetch phase context with all dependencies."""
+                    return await self._manager.fetch_context_with_dependencies(
+                        project_uid=self._context.project_uid,
+                        phase=phase,
+                        user_id=self._context.user_id,
+                        workspace_id=self._context.get("metadata", {}).get("workspace_id"),
+                        include_current=include_current,
+                    )
+                
+                async def store(
+                    self,
+                    phase: str,
+                    context_data: Dict[str, Any],
+                    agent_name: str,
+                    metadata: Dict[str, Any] = None,
+                ) -> bool:
+                    """Store phase context."""
+                    return await self._manager.store_phase_context(
+                        project_uid=self._context.project_uid,
+                        phase=phase,
+                        context_data=context_data,
+                        agent_name=agent_name,
+                        user_id=self._context.user_id,
+                        workspace_id=self._context.get("metadata", {}).get("workspace_id"),
+                        metadata=metadata,
+                    )
+                
+                async def fetch_all(self) -> Dict[str, Dict[str, Any]]:
+                    """Fetch all phase contexts for this project."""
+                    return await self._manager.get_all_phase_contexts(
+                        project_uid=self._context.project_uid,
+                        user_id=self._context.user_id,
+                        workspace_id=self._context.get("metadata", {}).get("workspace_id"),
+                    )
+            
+            self["_phase_helper"] = PhaseHelper(self)
+        return self["_phase_helper"]
+
+    @property
+    def ask_human(self):
+        """
+        Return a helper for requesting human-in-the-loop input.
+
+        Provides convenient one-call methods to pause the pipeline and
+        wait for user input, with the session context pre-filled.
+
+        Usage::
+
+            # Yes/No gate
+            approved = await context.ask_human.confirm("Deploy to production?")
+
+            # Pick from options
+            choice = await context.ask_human.choose(
+                "Which framework?", ["React", "Vue", "Svelte"],
+            )
+
+            # Free-form text
+            key = await context.ask_human.ask_text("Enter API key")
+
+            # Full control
+            response = await context.ask_human.ask(
+                kind=InterruptKind.REVIEW,
+                title="Review generated code",
+                metadata={"code": html},
+            )
+        """
+        if "_ask_human_helper" not in self:
+            from app.orchestrator.hitl import HumanLoopHelper
+
+            self["_ask_human_helper"] = HumanLoopHelper(
+                session_id=self.session_id,
+                agent_name=self.get("current_agent", "unknown"),
+                emitter=self.get("emitter"),
+            )
+        return self["_ask_human_helper"]
+
     def get_agent_output(self, agent_name: str) -> Dict[str, Any]:
         """Get the output of a previously executed agent."""
         return self.get("agent_outputs", {}).get(agent_name, {})
@@ -301,21 +462,21 @@ class AgentContext(dict):
 
 class BaseAgent(abc.ABC):
     """
-    Abstract base class for all orchestrator agents.
+    Abstract base class for all orchestrator agents (LangGraph-based).
 
-    Subclass, implement ``execute()``, and register with
-    ``agent_registry.register(MyAgent())``.
+    Subclass, implement ``build_graph()``, and register in ``agents/__init__.py``
+    using ``agent_factory.register("agent_name", MyAgent)``.
 
-    Agent Types:
-        - ``agent_type = "simple"`` (default): Override ``execute()`` directly.
-        - ``agent_type = "graph"``: Override ``build_graph()`` to return a
-          compiled LangGraph ``StateGraph``.  The orchestrator invokes the
-          graph with the context as initial state.
+    LangGraph Integration:
+        ALL agents must implement ``build_graph()`` to return a compiled
+        LangGraph StateGraph. The orchestrator invokes your graph with
+        initial state containing session info, and extracts the final
+        state as your agent's output.
 
     Multi-Model:
         Override ``preferred_model`` and ``fallback_models`` to control
-        which LLM providers your agent uses.  Then call the helper
-        methods ``call_llm()`` or ``stream_llm()`` inside ``execute()``.
+        which LLM providers your agent uses. Then call the helper
+        methods ``call_llm()`` or ``stream_llm()`` inside your graph nodes.
     """
 
     # ------------------------------------------------------------------
@@ -348,83 +509,134 @@ class BaseAgent(abc.ABC):
         """Agent-specific configuration (surfaced in the registry)."""
         return {}
 
-    # ------------------------------------------------------------------
-    # Agent type  (simple vs LangGraph)
-    # ------------------------------------------------------------------
-
     @property
-    def agent_type(self) -> str:
+    def agent_type(self) -> AgentType:
         """
-        Agent execution type.
+        The execution strategy for this agent.
+        
+        Override this to specify which type of agent this is:
+        - SINGLE_PASS: One LLM call with structured output
+        - SHALLOW_REACT: Tool-use loop with iteration limit
+        - TEMPLATE_BACKED: Template matching with AI fallback
+        - DETERMINISTIC: Pure code execution, no AI
+        - DEEPAGENT: Deep reasoning with multiple thought iterations
+        
+        Default is SINGLE_PASS.
+        """
+        return AgentType.SINGLE_PASS
 
-        Returns:
-            ``"simple"`` — Override ``execute()`` directly (default).
-            ``"graph"``  — Override ``build_graph()`` to return a compiled
-                           LangGraph graph.  The orchestrator will invoke
-                           the graph with the agent context as initial state.
-        """
-        return "simple"
+    # ------------------------------------------------------------------
+    # LangGraph State & Graph Building
+    # ------------------------------------------------------------------
 
     @property
     def graph_state_class(self) -> Optional[type]:
         """
-        (Graph agents only) Return the TypedDict / Pydantic model that
-        represents the LangGraph state.
+        Return the TypedDict / Pydantic model that represents your
+        LangGraph state.
 
-        Override this alongside ``build_graph()`` for graph-based agents.
-        Returns ``None`` for simple agents.
+        Override this to provide type safety for your graph state.
+        Returns ``None`` if you're using a plain dict state.
+
+        Example::
+
+            from typing import TypedDict
+
+            class MyAgentState(TypedDict):
+                prompt: str
+                analysis: str
+                result: dict
+
+            @property
+            def graph_state_class(self):
+                return MyAgentState
         """
         return None
 
+    @abc.abstractmethod
     def build_graph(self, context: "AgentContext") -> Any:
         """
-        (Graph agents only) Build and return a **compiled** LangGraph graph.
+        Build and return a **compiled** LangGraph StateGraph.
 
-        The orchestrator calls this once, then invokes the graph with::
+        This is the core method every agent must implement. The orchestrator
+        calls this once, then invokes the graph::
 
             graph = agent.build_graph(context)
             result = await graph.ainvoke(initial_state)
 
-        Override this when ``agent_type = "graph"``.
-        Default raises ``NotImplementedError``.
+        Your graph receives initial state containing::
+
+            {
+                "prompt": str,
+                "session_id": str,
+                "project_uid": str,
+                "user_id": int,
+                "agent_outputs": dict,  # outputs from previous agents
+                "metadata": dict,
+            }
+
+        Your graph's final state is returned as the agent output.
 
         Args:
-            context: The agent context (for wiring LLM models, tools, etc.).
+            context: The agent context (for accessing emitter, model_manager,
+                     memory, etc. when building your graph nodes).
 
         Returns:
             A compiled LangGraph ``StateGraph`` (the result of
-            ``graph_builder.compile()``).
+            ``StateGraph(...).compile()``).
+
+        Example::
+
+            def build_graph(self, context):
+                from langgraph.graph import StateGraph, END
+
+                workflow = StateGraph(MyAgentState)
+                workflow.add_node("analyze", self._analyze_node)
+                workflow.add_node("generate", self._generate_node)
+                workflow.set_entry_point("analyze")
+                workflow.add_edge("analyze", "generate")
+                workflow.add_edge("generate", END)
+
+                return workflow.compile()
         """
-        raise NotImplementedError(
-            f"Agent '{self.name}' has agent_type='graph' but did not "
-            f"implement build_graph().  Either override build_graph() or "
-            f"set agent_type='simple' and override execute() instead."
-        )
+        ...
 
     # ------------------------------------------------------------------
     # Multi-model configuration
     # ------------------------------------------------------------------
 
     @property
-    def preferred_model(self) -> str:
+    @abc.abstractmethod
+    def preferred_llm(self) -> LLMConfig:
         """
-        Primary LLM provider for this agent.
+        Primary LLM configuration for this agent.
 
-        Supported values (as of now): ``"openai"``, ``"claude"``.
+        Returns a dict with 'llm_type' and 'model_name'.
+        
+        Example::
+        
+            @property
+            def preferred_llm(self) -> LLMConfig:
+                return {"llm_type": "openai", "model_name": "gpt-4o"}
+        
+        Supported llm_type values: ``"openai"``, ``"anthropic"``, ``"google"``.
         New providers can be added in ``app.utils.model_manager``.
         """
-        return "openai"
+        pass
 
     @property
-    def fallback_models(self) -> List[str]:
+    def fallback_llms(self) -> List[LLMConfig]:
         """
-        Ordered fallback list if the preferred model is unavailable.
+        Ordered fallback list if the preferred LLM is unavailable.
 
         Example::
 
             @property
-            def fallback_models(self):
-                return ["claude"]
+            def fallback_llms(self) -> List[LLMConfig]:
+                return [
+                    {"llm_type": "anthropic", "model_name": "claude-3-5-sonnet-20241022"},
+                    {"llm_type": "openai", "model_name": "gpt-4o-mini"}
+                ]
         """
         return []
 
@@ -445,15 +657,17 @@ class BaseAgent(abc.ABC):
         Args:
             context: The agent context (provides model_manager).
             prompt:  The full prompt string to send.
-            model:   Override model for this call.  Defaults to
-                     ``self.preferred_model``.
+            model:   Override llm_type for this call (e.g., "openai").
+                     Defaults to ``self.preferred_llm['llm_type']``.
 
         Returns:
             (content, model_used, metadata_dict)
         """
         mm = context.model_manager
-        preferred = model or self.preferred_model
-        return mm.generate_with_fallback(prompt, preferred_model=preferred)
+        # Extract llm_type and model_name from preferred_llm config, or use override for llm_type
+        llm_type = model or self.preferred_llm["llm_type"]
+        model_name = self.preferred_llm["model_name"] if not model else None
+        return mm.generate_with_fallback(prompt, preferred_model=llm_type, model_name=model_name)
 
     def stream_llm(
         self,
@@ -468,14 +682,16 @@ class BaseAgent(abc.ABC):
         Args:
             context: The agent context (provides model_manager).
             prompt:  The full prompt string to send.
-            model:   Override model for this call.
+            model:   Override llm_type for this call.
 
         Returns:
             An iterator yielding string chunks.
         """
         mm = context.model_manager
-        preferred = model or self.preferred_model
-        return mm.stream_with_fallback(prompt, preferred_model=preferred)
+        # Extract llm_type and model_name from preferred_llm config, or use override for llm_type
+        llm_type = model or self.preferred_llm["llm_type"]
+        model_name = self.preferred_llm["model_name"] if not model else None
+        return mm.stream_with_fallback(prompt, preferred_model=llm_type, model_name=model_name)
 
     async def acall_llm(
         self,
@@ -516,37 +732,52 @@ class BaseAgent(abc.ABC):
         pass
 
     # ------------------------------------------------------------------
-    # Core execution  (must implement)
+    # Helper: Create graph nodes that can access context
     # ------------------------------------------------------------------
 
-    @abc.abstractmethod
-    async def execute(self, context: AgentContext) -> Dict[str, Any]:
+    def create_node_with_context(
+        self,
+        context: AgentContext,
+        node_fn: callable,
+    ) -> callable:
         """
-        Run the agent's logic.
+        Wrap a node function to inject agent context.
+
+        LangGraph nodes receive only the state dict. Use this helper to
+        create nodes that can also access the agent context (for emitter,
+        model_manager, memory, etc.).
 
         Args:
-            context: An AgentContext dict containing session info, the user
-                     prompt, outputs from previous agents, an SSE emitter,
-                     and a model_manager for LLM calls.
+            context: The agent context.
+            node_fn: A function ``async def node(state, context) -> dict``.
 
         Returns:
-            A dict of outputs.  This is stored in ``AgentResult.output``
-            and made available to subsequent agents via
-            ``context.get_agent_output("<your_agent_name>")``.
+            A wrapped function ``async def node(state) -> dict`` that
+            LangGraph can call.
 
-        Raises:
-            Any exception to signal failure.  The orchestrator catches it,
-            records it in ``AgentResult.error``, and emits an
-            ``agent_failed`` SSE event.
+        Example::
+
+            async def my_node(state, context):
+                # Can access both state and context
+                prompt = state["prompt"]
+                await context.emitter.emit_progress(...)
+                result = await self.acall_llm(context, prompt)
+                return {"result": result}
+
+            workflow.add_node("process",
+                self.create_node_with_context(context, my_node))
         """
-        ...
+        async def wrapper(state):
+            return await node_fn(state, context)
+        return wrapper
 
     # ------------------------------------------------------------------
     # Dunder
     # ------------------------------------------------------------------
 
     def __repr__(self) -> str:
+        llm_info = f"{self.preferred_llm['llm_type']}/{self.preferred_llm['model_name']}"
         return (
-            f"<{self.__class__.__name__} name={self.name!r} v{self.version} "
-            f"model={self.preferred_model!r}>"
+            f"<{self.__class__.__name__} name={self.name!r} type={self.agent_type.value} "
+            f"v{self.version} llm={llm_info!r}>"
         )

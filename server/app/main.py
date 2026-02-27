@@ -31,6 +31,7 @@ from .api.v1.router.ai_log_router import router as ai_log_router
 from .api.v1.router.fly_deploy_router import router as fly_deploy_router
 from .api.v1.router.third_party_secrets_router import router as third_party_secrets_router
 from .api.v1.router.supabase_data_router import router as supabase_data_router
+from .orchestrator.routes import tracking_router as orchestrator_router
 from .core.config import settings, get_docs_config
 from .core.logging_config import setup_logging
 from .core.exceptions import (
@@ -133,6 +134,7 @@ app.include_router(ai_log_router)
 app.include_router(fly_deploy_router)
 app.include_router(third_party_secrets_router)
 app.include_router(supabase_data_router)
+app.include_router(orchestrator_router)
 # app.include_router(memory_status_router)  # Add memory status router
 
 
@@ -164,8 +166,8 @@ async def startup():
     
     # Register orchestrator agents
     try:
-        from app.orchestrator.agents import register_all_agents
-        register_all_agents()
+        from app.orchestrator.agents import setup_agents
+        setup_agents()
         logger.info("✅ Orchestrator agents registered")
     except Exception as e:
         logger.warning(f"⚠️ Orchestrator agent registration failed: {e}")
@@ -185,6 +187,14 @@ async def startup():
         # Start background health monitor
         asyncio.create_task(redis_health_monitor())
         logger.info("✅ Redis health monitor started")
+
+        # Start HITL timeout resolver (auto-resolves expired interrupts)
+        try:
+            from app.orchestrator.hitl import start_timeout_resolver
+            start_timeout_resolver()
+            logger.info("✅ HITL timeout resolver started")
+        except Exception as hitl_err:
+            logger.warning(f"⚠️ HITL timeout resolver failed to start: {hitl_err}")
         
     except Exception as e:
         logger.warning(f"⚠️ Redis initialization failed (idempotency will degrade gracefully): {e}")
@@ -208,6 +218,14 @@ async def startup():
 async def shutdown():
     """Cleanup resources on shutdown"""
     logger.info("👋 Vibe Coder API shutting down")
+
+    # Stop HITL timeout resolver
+    try:
+        from app.orchestrator.hitl import stop_timeout_resolver
+        stop_timeout_resolver()
+        logger.info("✅ HITL timeout resolver stopped")
+    except Exception as e:
+        logger.warning(f"⚠️ Error stopping HITL timeout resolver: {e}")
     
     # Clean up database connections
     try:
