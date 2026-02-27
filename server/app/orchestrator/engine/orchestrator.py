@@ -43,7 +43,7 @@ from .session_manager import OrchestratorSessionManager, orchestrator_session_ma
 from .state import PipelineState
 from app.services.v1.job_service import JobService
 from app.models.job import JobType, JobStatus
-from app.core.database import get_db
+from app.models.database import get_db
 
 # Trace ID support for request tracking
 from ..utils.trace import (
