@@ -15,6 +15,7 @@ See AGENT_DEVELOPMENT_GUIDE.md for the full developer guide.
 
 Available agents:
     - IntentAgent: Parses user prompts into structured intent (proof-of-concept)
+    - FrontendAgent: Builds the Next.js frontend inside an E2B sandbox
 """
 
 from .base_agent import BaseAgent
@@ -29,9 +30,11 @@ def register_all_agents() -> None:
     """
     from app.orchestrator.engine.agent_registry import agent_registry
     from .intent_agent import IntentAgent
+    from .frontend_agent import FrontendAgent
 
     # ── Register agents here ────────────────────────────────
     agent_registry.register(IntentAgent())
+    agent_registry.register(FrontendAgent())
     # agent_registry.register(CodeGenAgent())     # TODO: future
     # agent_registry.register(DeployAgent())      # TODO: future
 
