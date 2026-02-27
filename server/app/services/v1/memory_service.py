@@ -7,14 +7,52 @@ from typing import Dict, List, Optional
 from datetime import datetime
 import time
 import asyncio
-from langchain.memory import ConversationBufferWindowMemory
-from langchain_core.messages import HumanMessage, AIMessage
+from langchain_core.messages import HumanMessage, AIMessage, BaseMessage
 
 logger = logging.getLogger(__name__)
 # import services
 from app.services.v1.context_history_service import context_history_service
 
 from app.models.database import get_db
+
+
+# Custom memory buffer to replace deprecated ConversationBufferWindowMemory
+class ConversationBufferWindowMemory:
+    """Simple conversation buffer that keeps the last k exchanges"""
+    
+    def __init__(self, k: int = 8, return_messages: bool = True, memory_key: str = "chat_history"):
+        self.k = k  # number of exchanges to keep
+        self.return_messages = return_messages
+        self.memory_key = memory_key
+        self.chat_memory: List[BaseMessage] = []
+    
+    def save_context(self, inputs: Dict, outputs: Dict):
+        """Save context from this conversation turn"""
+        if "input" in inputs:
+            self.chat_memory.append(HumanMessage(content=inputs["input"]))
+        if "output" in outputs:
+            self.chat_memory.append(AIMessage(content=outputs["output"]))
+        
+        # Keep only last k*2 messages (k exchanges = k human + k AI messages)
+        if len(self.chat_memory) > self.k * 2:
+            self.chat_memory = self.chat_memory[-(self.k * 2):]
+    
+    def load_memory_variables(self, inputs: Dict = None) -> Dict:
+        """Return chat history"""
+        return {self.memory_key: self.chat_memory if self.return_messages else self._get_buffer_string()}
+    
+    def _get_buffer_string(self) -> str:
+        """Get buffer as string"""
+        string_messages = []
+        for message in self.chat_memory:
+            role = "Human" if isinstance(message, HumanMessage) else "AI"
+            string_messages.append(f"{role}: {message.content}")
+        return "\n".join(string_messages)
+    
+    def clear(self):
+        """Clear memory"""
+        self.chat_memory = []
+
           
 # Constants
 CONVERSATIONS_DATA_DIR = "app/data/conversations"

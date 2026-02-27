@@ -25,11 +25,17 @@ from .base import AgentInputBase, AgentOutputBase
 # When agents are implemented, import their schemas here:
 # from .intent_schemas import IntentAgentInput, IntentAgentOutput
 # from .design_schemas import DesignAgentInput, DesignAgentOutput
+from .seo_schemas import PageSEO, SEOConfig, SEOAgentOutput
 
 __all__ = [
     # Base classes
     "AgentInputBase",
     "AgentOutputBase",
+    
+    # SEO Agent schemas
+    "PageSEO",
+    "SEOConfig",
+    "SEOAgentOutput",
     
     # Agent-specific schemas (add as implemented)
     # "IntentAgentInput",
