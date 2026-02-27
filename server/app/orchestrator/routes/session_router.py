@@ -318,11 +318,16 @@ class CancelInterruptRequest(BaseModel):
 
 
 @router.post("/sessions/{session_id}/resume")
-async def resume_session(session_id: str, body: ResumeRequest) -> Dict[str, Any]:
+async def resume_session(
+    session_id: str,
+    body: ResumeRequest,
+    background_tasks: BackgroundTasks,
+) -> Dict[str, Any]:
     """
     Submit the user's response to a pending HITL interrupt.
 
-    The pipeline resumes automatically once the interrupt is resolved.
+    Uses LangGraph's ``Command(resume=value)`` to resume the pipeline
+    from the exact checkpoint where ``interrupt()`` paused it.
 
     Request body::
 
@@ -332,22 +337,63 @@ async def resume_session(session_id: str, body: ResumeRequest) -> Dict[str, Any]
         }
 
     Returns:
-        - resolved: True if the interrupt was pending and resolved
+        - resumed: True if the graph resume was triggered
         - interrupt_id: Echo of the resolved interrupt ID
     """
-    success = await human_loop_manager.resolve_interrupt(
+    # 1. Mark interrupt as resolved in Redis (for tracking)
+    await human_loop_manager.resolve_interrupt(
         interrupt_id=body.interrupt_id,
         value=body.value,
     )
-    if not success:
+
+    # 2. Get session info to rebuild the pipeline config
+    session_data = await OrchestratorSessionManager.get_session(session_id)
+    if not session_data:
         raise HTTPException(
-            status_code=409,
-            detail=f"Interrupt {body.interrupt_id} is not pending or does not exist",
+            status_code=404,
+            detail=f"Session {session_id} not found",
         )
+
+    import json
+    agent_names = json.loads(session_data.get("agent_names", "[]"))
+    pipeline_name = session_data.get("pipeline_name", "full_pipeline")
+    prompt = session_data.get("prompt", "")
+    project_uid = session_data.get("project_uid", "")
+    user_id = int(session_data.get("user_id", 0))
+
+    pipeline = PipelineConfig(
+        name=pipeline_name,
+        agent_names=agent_names,
+    )
+
+    # 3. Resume the graph in the background via Command(resume=value)
+    async def _resume_pipeline():
+        try:
+            result = await orchestrator.resume(
+                session_id=session_id,
+                pipeline=pipeline,
+                resume_value=body.value,
+                prompt=prompt,
+                project_uid=project_uid,
+                user_id=user_id,
+            )
+            logger.info(
+                f"✅ Pipeline resumed: session={session_id} "
+                f"state={result.state.value} duration={result.duration_ms}ms"
+            )
+        except Exception as exc:
+            logger.error(
+                f"❌ Pipeline resume failed: session={session_id} error={exc}",
+                exc_info=True,
+            )
+
+    background_tasks.add_task(_resume_pipeline)
+
     return {
-        "resolved": True,
+        "resumed": True,
         "interrupt_id": body.interrupt_id,
         "session_id": session_id,
+        "message": "Pipeline resume triggered via LangGraph Command(resume=...)",
     }
 
 

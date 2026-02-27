@@ -1,39 +1,32 @@
 """
-Human Loop Manager
-==================
+Human Loop Manager (Simplified for LangGraph)
+===============================================
 
-The core engine of the HITL interrupt system.
+With LangGraph's ``interrupt()`` / ``Command(resume=...)`` handling the
+core pause/resume mechanism, this module is now a **thin query layer**
+for the REST API:
 
-Responsibilities:
-    - Create interrupt requests and persist them to Redis.
-    - Park the calling coroutine on an ``asyncio.Event`` until the user responds.
-    - Resolve / cancel / expire interrupts and wake the parked coroutine.
-    - Emit SSE events so the client renders the appropriate UI.
-    - Maintain a global pending set for the timeout resolver.
+- ``get_pending_for_session()`` — query interrupt history from Redis
+- ``get_all_for_session()``     — query all interrupts for a session
+- ``cancel_all_for_session()``  — cancel pending interrupts
 
-Architecture:
-    Agent calls ``await manager.request_interrupt(...)`` →
-        1. InterruptState is persisted to Redis.
-        2. SSE event ``APPROVAL_REQUEST`` is emitted.
-        3. Coroutine awaits an ``asyncio.Event``.
-        4. User submits response via API → ``resolve_interrupt()`` is called.
-        5. The Event is set, coroutine resumes with the response.
+The heavy lifting (durable pause, state persistence, coroutine resume)
+is done by LangGraph's checkpointer.  This module only provides:
 
-    If the timeout elapses first, the timeout resolver calls
-    ``auto_resolve_interrupt()`` which uses the default_value.
+1. **Query methods** for the API to inspect interrupt status.
+2. **SSE event emission** helpers for real-time client notifications.
+3. **Backward-compatible imports** so existing code doesn't break.
+4. **Redis tracking** of interrupt history for the REST API.
 
-Thread-safety:
-    All methods are async and use ``asyncio.Lock`` for in-process
-    synchronisation.  Redis provides cross-process consistency.
+The old 508-line HumanLoopManager with asyncio.Event + Redis state machine
+has been replaced by LangGraph's built-in interrupt mechanism.
 """
 
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from app.core.redis_client import get_redis
 
@@ -42,7 +35,6 @@ from .constants import (
     REDIS_INTERRUPT_TTL,
     REDIS_PENDING_SET_KEY,
     REDIS_SESSION_INTERRUPTS_KEY,
-    compute_effective_timeout,
 )
 from .models import (
     InterruptKind,
@@ -58,155 +50,71 @@ logger = logging.getLogger(__name__)
 
 class HumanLoopManager:
     """
-    Singleton manager for all human-in-the-loop interrupts.
+    Simplified HITL manager — query + SSE layer only.
 
-    Usage::
+    Core pause/resume is handled by LangGraph ``interrupt()`` /
+    ``Command(resume=...)``.  This class provides:
 
-        manager = HumanLoopManager()
-        response = await manager.request_interrupt(
-            session_id="orch_abc123",
-            agent_name="deploy_agent",
-            kind=InterruptKind.APPROVAL,
-            title="Deploy to production?",
-            description="About to deploy v2.3.1 to production.",
-            default_value=False,
-        )
-        if response.value:
-            # user approved
-            ...
+    - Query methods for the REST API (get pending, get all)
+    - Cancel methods (cancel interrupt, cancel all for session)
+    - SSE emission helpers
+    - Redis-based interrupt history tracking
+
+    The old ``request_interrupt()`` / ``resolve_interrupt()`` with
+    asyncio.Event are no longer needed — LangGraph handles that
+    via durable PostgreSQL-backed checkpoints.
     """
 
     def __init__(self) -> None:
-        # interrupt_id → asyncio.Event  (in-process wait handles)
-        self._events: Dict[str, asyncio.Event] = {}
-        # interrupt_id → InterruptResponse  (set before waking the event)
-        self._responses: Dict[str, InterruptResponse] = {}
-        self._lock = asyncio.Lock()
+        pass  # No in-process events needed — LangGraph handles pause/resume
 
     # ------------------------------------------------------------------
-    # Request  (agent → user)
+    # Track interrupts (for API queries & SSE)
     # ------------------------------------------------------------------
 
-    async def request_interrupt(
+    async def track_interrupt(
         self,
         session_id: str,
         agent_name: str,
-        kind: InterruptKind,
-        title: str,
-        *,
-        description: str = "",
-        priority: InterruptPriority = InterruptPriority.NORMAL,
-        options: list[str] | None = None,
-        default_value: Any = None,
-        timeout_seconds: float | None = None,
-        metadata: Dict[str, Any] | None = None,
-        emitter: Any | None = None,
-    ) -> InterruptResponse:
+        interrupt_data: Dict[str, Any],
+    ) -> str:
         """
-        Create an interrupt and suspend until the user responds.
+        Record an interrupt in Redis for API query purposes.
 
-        This is the primary method agents call (indirectly via
-        ``context.ask_human``).  It:
-
-        1. Builds an ``InterruptRequest``.
-        2. Persists the ``InterruptState`` to Redis.
-        3. Emits an ``APPROVAL_REQUEST`` SSE event.
-        4. Awaits an ``asyncio.Event`` until resolution or timeout.
-
-        Args:
-            session_id:       Current orchestrator session.
-            agent_name:       Calling agent's name.
-            kind:             What kind of input is requested.
-            title:            Short summary for the dialog header.
-            description:      Detailed explanation text.
-            priority:         Urgency level.
-            options:          Selectable options (for CHOICE kind).
-            default_value:    Fallback if auto-resolved on timeout.
-            timeout_seconds:  Override the computed effective timeout.
-            metadata:         Extra data forwarded to the client.
-            emitter:          Optional SSEEmitter — if provided, emits events.
+        Called by the SSE layer when an interrupt is emitted so the
+        GET /interrupts endpoint can list them.
 
         Returns:
-            ``InterruptResponse`` with the user's answer.
-
-        Raises:
-            asyncio.CancelledError: If the pipeline is cancelled while waiting.
+            The interrupt_id.
         """
-        effective_timeout = compute_effective_timeout(
-            kind, priority, timeout_seconds,
-        )
+        interrupt_id = f"lg_{session_id}_{agent_name}_{int(time.time())}"
 
         request = InterruptRequest(
             session_id=session_id,
             agent_name=agent_name,
-            kind=kind,
-            priority=priority,
-            title=title,
-            description=description,
-            options=options or [],
-            default_value=default_value,
-            timeout_seconds=effective_timeout,
-            metadata=metadata or {},
+            kind=InterruptKind(interrupt_data.get("kind", "confirmation")),
+            priority=InterruptPriority(interrupt_data.get("priority", "normal")),
+            title=interrupt_data.get("title", ""),
+            description=interrupt_data.get("description", ""),
+            options=interrupt_data.get("options", []),
+            default_value=interrupt_data.get("default_value"),
+            timeout_seconds=interrupt_data.get("timeout_seconds", 300),
+            metadata=interrupt_data.get("metadata", {}),
         )
+        # Override the auto-generated ID with our predictable one
+        request.interrupt_id = interrupt_id
 
         state = InterruptState(request=request)
-
-        # Persist to Redis
         await self._persist_state(state)
 
-        # Register in-process wait handle
-        event = asyncio.Event()
-        async with self._lock:
-            self._events[request.interrupt_id] = event
-
-        # Emit SSE event so client renders the dialog
-        if emitter:
-            await self._emit_request_event(emitter, request)
-
         logger.info(
-            f"HITL interrupt created: id={request.interrupt_id} "
-            f"session={session_id} agent={agent_name} kind={kind.value} "
-            f"timeout={effective_timeout}s"
+            f"HITL interrupt tracked: id={interrupt_id} "
+            f"session={session_id} agent={agent_name}"
         )
-
-        # Wait for user response (or timeout)
-        try:
-            if effective_timeout > 0:
-                await asyncio.wait_for(event.wait(), timeout=effective_timeout)
-            else:
-                # timeout=0 means wait forever (CRITICAL priority)
-                await event.wait()
-        except asyncio.TimeoutError:
-            # Auto-resolve with default value
-            logger.info(
-                f"HITL interrupt timed out: id={request.interrupt_id} "
-                f"using default_value={default_value!r}"
-            )
-            auto_response = InterruptResponse(
-                interrupt_id=request.interrupt_id,
-                value=default_value,
-                auto_resolved=True,
-            )
-            await self._finalize_interrupt(request.interrupt_id, auto_response)
-        finally:
-            # Always clean up the in-process event
-            async with self._lock:
-                self._events.pop(request.interrupt_id, None)
-
-        # Return the response (set by resolve, cancel, or timeout)
-        response = self._responses.pop(request.interrupt_id, None)
-        if response is None:
-            # Shouldn't happen, but be defensive
-            response = InterruptResponse(
-                interrupt_id=request.interrupt_id,
-                value=default_value,
-                auto_resolved=True,
-            )
-
-        return response
+        return interrupt_id
 
     # ------------------------------------------------------------------
-    # Resolve  (user → agent)
+    # Resolve / Cancel  (for API endpoints)
     # ------------------------------------------------------------------
 
     async def resolve_interrupt(
@@ -217,18 +125,15 @@ class HumanLoopManager:
         emitter: Any | None = None,
     ) -> bool:
         """
-        Submit the user's response to a pending interrupt.
+        Mark an interrupt as resolved in Redis.
 
-        Called by the API route ``POST /sessions/{id}/resume``.
-
-        Args:
-            interrupt_id: The interrupt to resolve.
-            value:        The user's answer.
-            emitter:      Optional SSEEmitter for the resolved event.
+        Note: The actual graph resumption happens via
+        ``graph.ainvoke(Command(resume=value), config)`` in the
+        orchestrator's ``resume()`` method.  This only updates the
+        Redis tracking state for API queries.
 
         Returns:
-            True if the interrupt was pending and successfully resolved.
-            False if the interrupt was already in a terminal state.
+            True if the interrupt was found and marked as resolved.
         """
         state = await self._load_state(interrupt_id)
         if state is None:
@@ -246,15 +151,15 @@ class HumanLoopManager:
             interrupt_id=interrupt_id,
             value=value,
         )
+        state.resolve(response)
+        await self._persist_state(state)
+        await self._remove_from_pending(interrupt_id)
 
-        await self._finalize_interrupt(interrupt_id, response, emitter=emitter)
+        if emitter:
+            await self._emit_resolved_event(emitter, state)
 
         logger.info(f"HITL interrupt resolved: id={interrupt_id} value={value!r}")
         return True
-
-    # ------------------------------------------------------------------
-    # Cancel  (user or system)
-    # ------------------------------------------------------------------
 
     async def cancel_interrupt(
         self,
@@ -262,16 +167,7 @@ class HumanLoopManager:
         *,
         emitter: Any | None = None,
     ) -> bool:
-        """
-        Cancel a pending interrupt (e.g. pipeline aborted).
-
-        Args:
-            interrupt_id: The interrupt to cancel.
-            emitter:      Optional SSEEmitter for the cancelled event.
-
-        Returns:
-            True if the interrupt was pending and cancelled.
-        """
+        """Cancel a pending interrupt."""
         state = await self._load_state(interrupt_id)
         if state is None or state.is_terminal():
             return False
@@ -279,18 +175,6 @@ class HumanLoopManager:
         state.cancel()
         await self._persist_state(state)
         await self._remove_from_pending(interrupt_id)
-
-        # Wake the waiting coroutine with a cancel response
-        cancel_response = InterruptResponse(
-            interrupt_id=interrupt_id,
-            value=None,
-            auto_resolved=True,
-        )
-        async with self._lock:
-            self._responses[interrupt_id] = cancel_response
-            event = self._events.get(interrupt_id)
-            if event:
-                event.set()
 
         if emitter:
             await self._emit_resolved_event(emitter, state)
@@ -304,14 +188,7 @@ class HumanLoopManager:
         *,
         emitter: Any | None = None,
     ) -> int:
-        """
-        Cancel all pending interrupts for a session.
-
-        Called when a pipeline is aborted or the session expires.
-
-        Returns:
-            Number of interrupts cancelled.
-        """
+        """Cancel all pending interrupts for a session."""
         interrupt_ids = await self._get_session_interrupt_ids(session_id)
         cancelled = 0
         for iid in interrupt_ids:
@@ -329,10 +206,10 @@ class HumanLoopManager:
 
     async def get_pending_for_session(
         self, session_id: str,
-    ) -> list[InterruptState]:
+    ) -> List[InterruptState]:
         """Return all pending interrupts for a session, oldest first."""
         ids = await self._get_session_interrupt_ids(session_id)
-        results: list[InterruptState] = []
+        results: List[InterruptState] = []
         for iid in ids:
             state = await self._load_state(iid)
             if state and state.status == InterruptStatus.PENDING:
@@ -341,10 +218,10 @@ class HumanLoopManager:
 
     async def get_all_for_session(
         self, session_id: str,
-    ) -> list[InterruptState]:
+    ) -> List[InterruptState]:
         """Return all interrupts for a session (any status), oldest first."""
         ids = await self._get_session_interrupt_ids(session_id)
-        results: list[InterruptState] = []
+        results: List[InterruptState] = []
         for iid in ids:
             state = await self._load_state(iid)
             if state:
@@ -352,54 +229,13 @@ class HumanLoopManager:
         return results
 
     # ------------------------------------------------------------------
-    # Internal helpers
+    # Internal helpers — Redis persistence
     # ------------------------------------------------------------------
 
-    async def _finalize_interrupt(
-        self,
-        interrupt_id: str,
-        response: InterruptResponse,
-        *,
-        emitter: Any | None = None,
-    ) -> None:
-        """
-        Apply a response to an interrupt and wake the waiting coroutine.
-
-        Shared by ``resolve_interrupt``, ``cancel_interrupt``, and
-        the timeout path inside ``request_interrupt``.
-        """
-        state = await self._load_state(interrupt_id)
-        if state is None:
-            return
-
-        state.resolve(response)
-        await self._persist_state(state)
-        await self._remove_from_pending(interrupt_id)
-
-        # Store response so the waiting coroutine can read it after waking
-        async with self._lock:
-            self._responses[interrupt_id] = response
-            event = self._events.get(interrupt_id)
-            if event:
-                event.set()
-
-        if emitter:
-            await self._emit_resolved_event(emitter, state)
-
-    # -- Redis persistence ------------------------------------------------
-
     async def _load_state(self, interrupt_id: str) -> Optional[InterruptState]:
-        """Load interrupt state from Redis by scanning session keys."""
+        """Load interrupt state from Redis."""
         redis = await get_redis()
 
-        # We need to find the session_id for this interrupt.
-        # Check the global pending set first, then scan.
-        # Alternative: store interrupt_id → session_id mapping.
-        # For efficiency, we store session_id in interrupt metadata.
-
-        # Strategy: try the pending set to get all interrupt IDs, then
-        # iterate session keys. But that's expensive. Instead, store
-        # a reverse lookup key.
         reverse_key = f"{REDIS_INTERRUPT_KEY.split('{')[0]}lookup:{interrupt_id}"
         session_id = await redis.get(reverse_key)
         if session_id:
@@ -417,26 +253,24 @@ class HumanLoopManager:
         return None
 
     async def _persist_state(self, state: InterruptState) -> None:
-        """Write interrupt state to Redis hash + add to session set + reverse lookup."""
+        """Write interrupt state to Redis."""
         redis = await get_redis()
         iid = state.request.interrupt_id
         sid = state.request.session_id
 
-        key = REDIS_INTERRUPT_KEY.format(
-            session_id=sid, interrupt_id=iid,
-        )
+        key = REDIS_INTERRUPT_KEY.format(session_id=sid, interrupt_id=iid)
         await redis.set(key, state.model_dump_json(), ex=REDIS_INTERRUPT_TTL)
 
         # Reverse lookup: interrupt_id → session_id
         reverse_key = f"{REDIS_INTERRUPT_KEY.split('{')[0]}lookup:{iid}"
         await redis.set(reverse_key, sid, ex=REDIS_INTERRUPT_TTL)
 
-        # Add to session's interrupt sorted set (scored by created_at)
+        # Session interrupt sorted set (scored by created_at)
         session_key = REDIS_SESSION_INTERRUPTS_KEY.format(session_id=sid)
         await redis.zadd(session_key, {iid: state.request.created_at})
         await redis.expire(session_key, REDIS_INTERRUPT_TTL)
 
-        # If pending, add to global pending set (scored by expiry time)
+        # Global pending set (for timeout resolver)
         if state.status == InterruptStatus.PENDING:
             expiry = (
                 state.request.created_at + state.request.timeout_seconds
@@ -450,7 +284,7 @@ class HumanLoopManager:
         redis = await get_redis()
         await redis.zrem(REDIS_PENDING_SET_KEY, interrupt_id)
 
-    async def _get_session_interrupt_ids(self, session_id: str) -> list[str]:
+    async def _get_session_interrupt_ids(self, session_id: str) -> List[str]:
         """Return all interrupt IDs for a session, oldest first."""
         redis = await get_redis()
         session_key = REDIS_SESSION_INTERRUPTS_KEY.format(session_id=session_id)
@@ -461,27 +295,6 @@ class HumanLoopManager:
         ]
 
     # -- SSE event helpers ------------------------------------------------
-
-    async def _emit_request_event(self, emitter: Any, request: InterruptRequest) -> None:
-        """Emit an APPROVAL_REQUEST SSE event."""
-        from ..events.models import AgentEvent, EventType
-
-        await emitter.emit(AgentEvent(
-            event_type=EventType.APPROVAL_REQUEST,
-            session_id=request.session_id,
-            agent_name=request.agent_name,
-            data={
-                "interrupt_id": request.interrupt_id,
-                "kind": request.kind.value,
-                "priority": request.priority.value,
-                "title": request.title,
-                "description": request.description,
-                "options": request.options,
-                "default_value": request.default_value,
-                "timeout_seconds": request.timeout_seconds,
-                "metadata": request.metadata,
-            },
-        ))
 
     async def _emit_resolved_event(self, emitter: Any, state: InterruptState) -> None:
         """Emit an APPROVAL_RESOLVED SSE event."""

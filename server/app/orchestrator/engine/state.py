@@ -45,7 +45,8 @@ def validate_agent_transition(current: AgentStateEnum, target: AgentStateEnum) -
 
 PIPELINE_TRANSITIONS: Dict[PipelineStateEnum, FrozenSet[PipelineStateEnum]] = {
     PipelineStateEnum.CREATED:   frozenset({PipelineStateEnum.RUNNING, PipelineStateEnum.CANCELLED}),
-    PipelineStateEnum.RUNNING:   frozenset({PipelineStateEnum.COMPLETED, PipelineStateEnum.FAILED, PipelineStateEnum.CANCELLED}),
+    PipelineStateEnum.RUNNING:   frozenset({PipelineStateEnum.COMPLETED, PipelineStateEnum.FAILED, PipelineStateEnum.CANCELLED, PipelineStateEnum.PAUSED}),
+    PipelineStateEnum.PAUSED:    frozenset({PipelineStateEnum.RUNNING, PipelineStateEnum.FAILED, PipelineStateEnum.CANCELLED}),
     PipelineStateEnum.COMPLETED: frozenset(),  # terminal
     PipelineStateEnum.FAILED:    frozenset(),  # terminal
     PipelineStateEnum.CANCELLED: frozenset(),  # terminal

@@ -204,62 +204,15 @@ def _make_mock_redis():
 
 
 class TestHumanLoopManager:
-    """Tests for the HumanLoopManager singleton."""
+    """Tests for the simplified HumanLoopManager (query + SSE layer).
+    
+    Core pause/resume is now handled by LangGraph interrupt().
+    The manager is a thin Redis tracking layer for the API.
+    """
 
     @pytest.mark.asyncio
-    async def test_request_and_resolve(self):
-        """Full lifecycle: request → resolve → response returned."""
-        manager = HumanLoopManager()
-        mock_redis = _make_mock_redis()
-
-        # Store for tracking persisted states
-        stored_states: dict[str, str] = {}
-
-        async def mock_set(key, value, **kwargs):
-            stored_states[key] = value
-
-        async def mock_get(key):
-            return stored_states.get(key)
-
-        mock_redis.set = mock_set
-        mock_redis.get = mock_get
-
-        with patch("app.orchestrator.hitl.manager.get_redis", return_value=mock_redis):
-            # Start request in background
-            async def do_request():
-                return await manager.request_interrupt(
-                    session_id="s1",
-                    agent_name="test_agent",
-                    kind=InterruptKind.CONFIRMATION,
-                    title="Continue?",
-                    default_value=True,
-                    timeout_seconds=10.0,
-                )
-
-            task = asyncio.create_task(do_request())
-
-            # Give the request time to register the event
-            await asyncio.sleep(0.05)
-
-            # Find the interrupt_id from the registered events
-            async with manager._lock:
-                interrupt_ids = list(manager._events.keys())
-            assert len(interrupt_ids) == 1
-            iid = interrupt_ids[0]
-
-            # Resolve it
-            response = InterruptResponse(interrupt_id=iid, value=True)
-            async with manager._lock:
-                manager._responses[iid] = response
-                manager._events[iid].set()
-
-            result = await task
-            assert result.value is True
-            assert result.auto_resolved is False
-
-    @pytest.mark.asyncio
-    async def test_request_timeout_auto_resolves(self):
-        """Request with short timeout auto-resolves with default_value."""
+    async def test_track_interrupt(self):
+        """track_interrupt() persists interrupt state to Redis."""
         manager = HumanLoopManager()
         mock_redis = _make_mock_redis()
         stored: dict[str, str] = {}
@@ -274,21 +227,62 @@ class TestHumanLoopManager:
         mock_redis.get = mock_get
 
         with patch("app.orchestrator.hitl.manager.get_redis", return_value=mock_redis):
-            result = await manager.request_interrupt(
-                session_id="s2",
-                agent_name="timeout_agent",
-                kind=InterruptKind.CONFIRMATION,
-                title="Should proceed?",
-                default_value="default_answer",
-                timeout_seconds=0.1,  # 100ms timeout
+            iid = await manager.track_interrupt(
+                session_id="s1",
+                agent_name="test_agent",
+                interrupt_data={
+                    "kind": "confirmation",
+                    "title": "Continue?",
+                    "default_value": True,
+                },
             )
 
-        assert result.value == "default_answer"
-        assert result.auto_resolved is True
+        assert iid.startswith("lg_s1_test_agent_")
+        assert len(stored) > 0  # State was persisted
+
+    @pytest.mark.asyncio
+    async def test_resolve_interrupt(self):
+        """resolve_interrupt() marks state as resolved in Redis."""
+        manager = HumanLoopManager()
+        mock_redis = _make_mock_redis()
+        stored: dict[str, str] = {}
+
+        async def mock_set(key, value, **kwargs):
+            stored[key] = value
+
+        async def mock_get(key):
+            return stored.get(key)
+
+        mock_redis.set = mock_set
+        mock_redis.get = mock_get
+
+        # First track an interrupt
+        with patch("app.orchestrator.hitl.manager.get_redis", return_value=mock_redis):
+            iid = await manager.track_interrupt(
+                session_id="s1",
+                agent_name="agent",
+                interrupt_data={"kind": "confirmation", "title": "Go?"},
+            )
+
+            # Now resolve it
+            success = await manager.resolve_interrupt(iid, value=True)
+
+        assert success is True
+
+    @pytest.mark.asyncio
+    async def test_resolve_nonexistent_returns_false(self):
+        """resolve_interrupt() returns False for unknown interrupt."""
+        manager = HumanLoopManager()
+        mock_redis = _make_mock_redis()
+
+        with patch("app.orchestrator.hitl.manager.get_redis", return_value=mock_redis):
+            success = await manager.resolve_interrupt("nonexistent", value=True)
+
+        assert success is False
 
     @pytest.mark.asyncio
     async def test_cancel_interrupt(self):
-        """Cancel wakes the waiting coroutine."""
+        """cancel_interrupt() marks state as cancelled in Redis."""
         manager = HumanLoopManager()
         mock_redis = _make_mock_redis()
         stored: dict[str, str] = {}
@@ -303,30 +297,14 @@ class TestHumanLoopManager:
         mock_redis.get = mock_get
 
         with patch("app.orchestrator.hitl.manager.get_redis", return_value=mock_redis):
-            async def do_request():
-                return await manager.request_interrupt(
-                    session_id="s3",
-                    agent_name="cancel_agent",
-                    kind=InterruptKind.APPROVAL,
-                    title="Approve?",
-                    default_value=False,
-                    timeout_seconds=30.0,
-                )
+            iid = await manager.track_interrupt(
+                session_id="s1",
+                agent_name="agent",
+                interrupt_data={"kind": "approval", "title": "Approve?"},
+            )
+            success = await manager.cancel_interrupt(iid)
 
-            task = asyncio.create_task(do_request())
-            await asyncio.sleep(0.05)
-
-            # Cancel it
-            async with manager._lock:
-                interrupt_ids = list(manager._events.keys())
-            assert len(interrupt_ids) >= 1
-            iid = interrupt_ids[0]
-
-            await manager.cancel_interrupt(iid)
-
-            result = await task
-            assert result.value is None  # Cancel returns None
-            assert result.auto_resolved is True
+        assert success is True
 
 
 # ---------------------------------------------------------------------------
@@ -405,15 +383,12 @@ class TestHumanLoopHelper:
             assert result.value == {"feedback": "change color"}
 
     @pytest.mark.asyncio
-    async def test_ask_delegates_to_manager(self):
-        """ask() calls HumanLoopManager.request_interrupt with correct args."""
-        expected_resp = InterruptResponse(interrupt_id="x", value="test")
-
+    async def test_ask_uses_langgraph_interrupt(self):
+        """ask() calls LangGraph interrupt() and returns InterruptResponse."""
         with patch(
-            "app.orchestrator.hitl.context_mixin.human_loop_manager"
-        ) as mock_mgr:
-            mock_mgr.request_interrupt = AsyncMock(return_value=expected_resp)
-
+            "app.orchestrator.hitl.context_mixin.interrupt",
+            return_value="user_answer",
+        ) as mock_interrupt:
             helper = HumanLoopHelper("sess1", "my_agent", emitter=MagicMock())
             result = await helper.ask(
                 kind=InterruptKind.TEXT_INPUT,
@@ -422,12 +397,14 @@ class TestHumanLoopHelper:
                 priority=InterruptPriority.HIGH,
             )
 
-            assert result == expected_resp
-            mock_mgr.request_interrupt.assert_called_once()
-            call_kwargs = mock_mgr.request_interrupt.call_args
-            assert call_kwargs.kwargs.get("priority") == InterruptPriority.HIGH
-            assert call_kwargs[0][0] == "sess1"  # session_id
-            assert call_kwargs[0][1] == "my_agent"  # agent_name
+            assert result.value == "user_answer"
+            assert result.auto_resolved is False
+            mock_interrupt.assert_called_once()
+            call_data = mock_interrupt.call_args[0][0]
+            assert call_data["kind"] == "text_input"
+            assert call_data["priority"] == "high"
+            assert call_data["session_id"] == "sess1"
+            assert call_data["agent_name"] == "my_agent"
 
 
 # ---------------------------------------------------------------------------
@@ -487,16 +464,15 @@ class TestTimeoutResolver:
                 "app.orchestrator.hitl.timeout_resolver.human_loop_manager"
             ) as mock_mgr:
                 mock_mgr.get_interrupt = AsyncMock(return_value=state)
-                mock_mgr._finalize_interrupt = AsyncMock()
+                mock_mgr.resolve_interrupt = AsyncMock(return_value=True)
 
                 count = await _resolve_expired_interrupts()
 
         assert count == 1
-        mock_mgr._finalize_interrupt.assert_called_once()
-        call_args = mock_mgr._finalize_interrupt.call_args
-        response = call_args[0][1]
-        assert response.value == "yes_default"
-        assert response.auto_resolved is True
+        mock_mgr.resolve_interrupt.assert_called_once()
+        call_kwargs = mock_mgr.resolve_interrupt.call_args
+        assert call_kwargs.kwargs.get("interrupt_id") or call_kwargs[0][0] == req.interrupt_id
+        assert call_kwargs.kwargs.get("value") or call_kwargs[0][1] == "yes_default"
 
 
 # ---------------------------------------------------------------------------

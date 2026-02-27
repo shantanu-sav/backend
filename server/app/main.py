@@ -227,6 +227,14 @@ async def shutdown():
     except Exception as e:
         logger.warning(f"⚠️ Error stopping HITL timeout resolver: {e}")
     
+    # Close LangGraph PostgreSQL checkpointer connection pool
+    try:
+        from app.orchestrator.engine.checkpointer import close_checkpointer
+        await close_checkpointer()
+        logger.info("✅ LangGraph checkpointer closed")
+    except Exception as e:
+        logger.warning(f"⚠️ Error closing LangGraph checkpointer: {e}")
+    
     # Clean up database connections
     try:
         from app.models.database import close_db
