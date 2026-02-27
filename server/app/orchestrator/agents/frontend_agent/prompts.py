@@ -46,7 +46,7 @@ CRITICAL RULES:
    - Follow the style_direction for spatial rhythm, component shapes, and animation
    - Apply border_radius and spacing_unit consistently
 
-7. Type everything properly. Use TypeScript interfaces for all data shapes (products, blog posts, etc.). Derive types from the db_schema when available.
+7. Type everything properly. Use TypeScript interfaces for all data shapes (products, blog posts, etc.). Derive types from the intent_data capabilities when available.
 
 8. Wire API calls to the blueprint's api_contract. Use the exact endpoints, request/response shapes. Create a typed API client in src/lib/api.ts.
 
@@ -144,7 +144,7 @@ def build_user_message(
     blueprint: Dict[str, Any],
     seo_data: Dict[str, Any],
     content_data: Dict[str, Any],
-    db_schema: Dict[str, Any] | None = None,
+    intent_data: Dict[str, Any] | None = None,
 ) -> str:
     """
     Assemble the user message from upstream agent outputs.
@@ -156,12 +156,18 @@ def build_user_message(
         blueprint: Full design blueprint from Design Agent.
         seo_data: Per-page SEO metadata from SEO Agent.
         content_data: All user-facing content from Content Agent.
-        db_schema: Database schema from Database Agent (optional reference).
+        intent_data: Tech stack and capabilities from Intent Agent (optional).
 
     Returns:
         Formatted user message string.
     """
     parts = []
+
+    if intent_data:
+        parts.append("# Intent & Tech Stack (from Intent Agent)\n")
+        parts.append("```json")
+        parts.append(json.dumps(intent_data, indent=2, default=str))
+        parts.append("```\n")
 
     parts.append("# Blueprint (from Design Agent)\n")
     parts.append("```json")
@@ -178,12 +184,6 @@ def build_user_message(
     parts.append(json.dumps(content_data, indent=2, default=str))
     parts.append("```\n")
 
-    if db_schema:
-        parts.append("# Database Schema (from Database Agent — reference only)\n")
-        parts.append("```json")
-        parts.append(json.dumps(db_schema, indent=2, default=str))
-        parts.append("```\n")
-
     parts.append(
         "Build this frontend. Use the content and SEO data directly — "
         "never generate placeholder text. Follow the blueprint's file_tree "
@@ -197,7 +197,7 @@ def build_messages(
     blueprint: Dict[str, Any],
     seo_data: Dict[str, Any],
     content_data: Dict[str, Any],
-    db_schema: Dict[str, Any] | None = None,
+    intent_data: Dict[str, Any] | None = None,
 ) -> List[Dict[str, str]]:
     """
     Build the full messages array including system prompt and user message.
@@ -209,7 +209,7 @@ def build_messages(
         {"role": "system", "content": SYSTEM_PROMPT},
         {
             "role": "user",
-            "content": build_user_message(blueprint, seo_data, content_data, db_schema),
+            "content": build_user_message(blueprint, seo_data, content_data, intent_data),
         },
     ]
 
@@ -360,9 +360,9 @@ def extract_content_data(agent_outputs: Dict[str, Any]) -> Dict[str, Any]:
     return content_output.get("content", content_output.get("data", content_output))
 
 
-def extract_db_schema(agent_outputs: Dict[str, Any]) -> Dict[str, Any] | None:
-    """Extract database schema from upstream agent outputs (optional)."""
-    db_output = agent_outputs.get("database_agent", {})
-    if not db_output:
+def extract_intent_data(agent_outputs: Dict[str, Any]) -> Dict[str, Any] | None:
+    """Extract intent/tech-stack data from upstream Intent Agent outputs."""
+    intent_output = agent_outputs.get("intent_agent", {})
+    if not intent_output:
         return None
-    return db_output.get("schema", db_output.get("data", db_output))
+    return intent_output

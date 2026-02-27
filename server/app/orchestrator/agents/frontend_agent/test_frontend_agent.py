@@ -286,31 +286,23 @@ DUMMY_CONTENT_DATA = {
     },
 }
 
-DUMMY_DB_SCHEMA = {
-    "tables": {
-        "products": {
-            "columns": [
-                {"name": "id", "type": "uuid", "primary_key": True},
-                {"name": "name", "type": "varchar(255)", "nullable": False},
-                {"name": "slug", "type": "varchar(255)", "unique": True},
-                {"name": "description", "type": "text"},
-                {"name": "price", "type": "decimal(10,2)", "nullable": False},
-                {"name": "category", "type": "varchar(100)"},
-                {"name": "image_url", "type": "varchar(512)"},
-                {"name": "stock", "type": "integer", "default": 0},
-                {"name": "created_at", "type": "timestamp", "default": "now()"},
-            ],
-        },
-        "cart_items": {
-            "columns": [
-                {"name": "id", "type": "uuid", "primary_key": True},
-                {"name": "session_id", "type": "varchar(255)", "nullable": False},
-                {"name": "product_id", "type": "uuid", "foreign_key": "products.id"},
-                {"name": "quantity", "type": "integer", "default": 1},
-                {"name": "created_at", "type": "timestamp", "default": "now()"},
-            ],
-        },
+DUMMY_INTENT_DATA = {
+    "tech_stack": {
+        "frontend": "react",
+        "framework": "nextjs-14",
+        "styling": "tailwindcss",
+        "language": "typescript",
     },
+    "capabilities": [
+        "product_listing",
+        "shopping_cart",
+        "search",
+        "responsive_design",
+    ],
+    "constraints": [
+        "no_external_auth",
+        "static_content_only",
+    ],
 }
 
 
@@ -533,9 +525,7 @@ async def run_test() -> None:
             "content_agent": {
                 "content": DUMMY_CONTENT_DATA,
             },
-            "database_agent": {
-                "schema": DUMMY_DB_SCHEMA,
-            },
+            "intent_agent": DUMMY_INTENT_DATA,
         },
         "metadata": {},
     })
@@ -604,29 +594,29 @@ async def test_prompts_only() -> None:
         extract_blueprint,
         extract_seo_data,
         extract_content_data,
-        extract_db_schema,
+        extract_intent_data,
     )
 
     agent_outputs = {
         "design_agent": {"blueprint": DUMMY_BLUEPRINT},
         "seo_agent": {"seo_data": DUMMY_SEO_DATA},
         "content_agent": {"content": DUMMY_CONTENT_DATA},
-        "database_agent": {"schema": DUMMY_DB_SCHEMA},
+        "intent_agent": DUMMY_INTENT_DATA,
     }
 
     blueprint = extract_blueprint(agent_outputs)
     seo_data = extract_seo_data(agent_outputs)
     content_data = extract_content_data(agent_outputs)
-    db_schema = extract_db_schema(agent_outputs)
+    intent_data = extract_intent_data(agent_outputs)
 
     logger.info("── Extracted upstream data ──")
     logger.info(f"  Blueprint keys:    {list(blueprint.keys())}")
     logger.info(f"  File tree entries:  {len(blueprint.get('file_tree', []))}")
     logger.info(f"  SEO pages:          {len(seo_data.get('pages', {}))}")
     logger.info(f"  Content sections:   {list(content_data.keys())}")
-    logger.info(f"  DB tables:          {list((db_schema or {}).get('tables', {}).keys())}")
+    logger.info(f"  Intent tech stack:  {(intent_data or {}).get('tech_stack', {})}")
 
-    messages = build_messages(blueprint, seo_data, content_data, db_schema)
+    messages = build_messages(blueprint, seo_data, content_data, intent_data)
 
     logger.info(f"\n── Built messages ──")
     logger.info(f"  Message count: {len(messages)}")
