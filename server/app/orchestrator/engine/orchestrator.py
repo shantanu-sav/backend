@@ -12,18 +12,18 @@ agent execution. The orchestrator wraps LangGraph and provides:
     - Error aggregation
 
 Concurrency:
-    - 100+ users can run pipelines simultaneously — each pipeline is an
-      independent asyncio task with its own session_id.
-    - A global semaphore caps concurrent pipeline executions to prevent
-      resource exhaustion (configurable via MAX_CONCURRENT_PIPELINES).
-    - LangGraph handles parallel agent execution via StateGraph nodes
+    - Each orchestration runs as an independent Celery task (1 worker = 1 pipeline).
+    - Concurrency is controlled at the Celery worker pool level (--concurrency=N),
+      NOT via in-process semaphores.
+    - LangGraph handles parallel agent execution via StateGraph nodes.
+    - During HITL pauses, the Celery worker is released. A new worker picks
+      up the resume task from the queue.
 
 SSE events fire within 100ms of each state change (acceptance criterion).
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
 from typing import Any, Dict, List, Optional
@@ -67,12 +67,6 @@ def _get_model_manager():
     return _model_manager
 
 logger = TraceContextLogger(__name__)  # Auto-includes trace_id in all logs
-
-# ---------------------------------------------------------------------------
-# Concurrency control  (handles 100+ parallel users)
-# ---------------------------------------------------------------------------
-MAX_CONCURRENT_PIPELINES = 100
-_pipeline_semaphore = asyncio.Semaphore(MAX_CONCURRENT_PIPELINES)
 
 
 class Orchestrator:
@@ -119,8 +113,8 @@ class Orchestrator:
         """
         Execute a pipeline end-to-end using LangGraph.
 
-        Respects the global concurrency semaphore so 100+ users can run
-        pipelines simultaneously without resource exhaustion.
+        Concurrency is managed at the Celery worker pool level — each
+        pipeline runs in its own worker. No in-process semaphore needed.
         
         Args:
             session_id: Unique orchestrator session identifier
@@ -151,10 +145,9 @@ class Orchestrator:
             }
         )
         
-        async with _pipeline_semaphore:
-            return await self._run_inner(
-                session_id, pipeline, prompt, project_uid, user_id, metadata, project_id, trace_id,
-            )
+        return await self._run_inner(
+            session_id, pipeline, prompt, project_uid, user_id, metadata, project_id, trace_id,
+        )
 
     async def _run_inner(
         self,
@@ -452,108 +445,107 @@ class Orchestrator:
         # Mark session as running again (was paused)
         await self._session.resume_session(session_id)
 
-        async with _pipeline_semaphore:
-            pipeline_result = PipelineResult(
-                session_id=session_id,
-                trace_id=trace_id,
-                pipeline_name=pipeline.name,
-            )
+        pipeline_result = PipelineResult(
+            session_id=session_id,
+            trace_id=trace_id,
+            pipeline_name=pipeline.name,
+        )
 
+        try:
+            checkpointer = await get_checkpointer()
+
+            db = None
             try:
-                checkpointer = await get_checkpointer()
+                db = next(get_db())
+            except Exception:
+                pass
 
-                db = None
-                try:
-                    db = next(get_db())
-                except Exception:
-                    pass
-
-                builder = GraphBuilder(
-                    factory=self._factory,
-                    emitter=self._emitter,
-                    session_mgr=self._session,
-                    model_manager=_get_model_manager(),
-                    db=db,
-                    job_id=None,
-                    checkpointer=checkpointer,
-                )
-                graph = builder.build(pipeline)
-
-                lg_config = {"configurable": {"thread_id": session_id}}
-
-                # Resume the graph from the interrupt with user's value
-                final_state = await graph.ainvoke(
-                    Command(resume=resume_value),
-                    config=lg_config,
-                )
-
-                # ── Check if another interrupt occurred during resume ──
-                state_snapshot = await graph.aget_state(lg_config)
-                if state_snapshot.next:
-                    paused_at = state_snapshot.next[0] if state_snapshot.next else ""
-                    logger.info(
-                        f"Pipeline re-paused for HITL after resume: "
-                        f"session={session_id} paused_at={paused_at}"
-                    )
-                    pipeline_result.state = PipelineStateEnum.PAUSED
-                    await self._session.pause_session(session_id, paused_at)
-                    return pipeline_result
-
-                # Process results (same as normal run)
-                agent_outputs = final_state.get("agent_outputs", {})
-                errors = final_state.get("errors", [])
-                all_names = pipeline.all_agent_names()
-
-                for agent_name in all_names:
-                    output = agent_outputs.get(agent_name, {})
-                    agent_errors = [e for e in errors if e.startswith(f"{agent_name}:")]
-
-                    if agent_errors:
-                        result = AgentResult(
-                            agent_name=agent_name,
-                            state=AgentStateEnum.FAILED,
-                            output=output,
-                            error=agent_errors[0],
-                        )
-                    else:
-                        result = AgentResult(
-                            agent_name=agent_name,
-                            state=AgentStateEnum.COMPLETED,
-                            output=output,
-                        )
-
-                    result.finalize(result.state, output=output, error=result.error)
-                    pipeline_result.agent_results.append(result)
-                    await self._session.append_agent_result(session_id, result)
-
-                if errors and pipeline.stop_on_failure:
-                    final_state_enum = PipelineStateEnum.FAILED
-                elif errors:
-                    final_state_enum = PipelineStateEnum.COMPLETED
-                else:
-                    final_state_enum = PipelineStateEnum.COMPLETED
-
-                pipeline_result.finalize(final_state_enum, error=errors[0] if errors else None)
-
-            except Exception as exc:
-                import traceback
-                error_msg = f"Resume failed: {type(exc).__name__}: {exc}"
-                logger.error(f"{error_msg}\n{traceback.format_exc()}")
-                pipeline_result.finalize(PipelineStateEnum.FAILED, error=error_msg)
-                final_state_enum = PipelineStateEnum.FAILED
-
-            await self._session.finalize(session_id, final_state_enum, pipeline_result.error)
-
-            if final_state_enum == PipelineStateEnum.COMPLETED:
-                await self._emit_pipeline_completed(session_id, pipeline.name, pipeline_result.duration_ms)
-            else:
-                await self._emit_pipeline_failed(session_id, pipeline.name, pipeline_result.error or "Unknown")
-
-            logger.info(
-                f"Pipeline resumed: {final_state_enum.value} "
-                f"({pipeline_result.duration_ms}ms) session={session_id}"
+            builder = GraphBuilder(
+                factory=self._factory,
+                emitter=self._emitter,
+                session_mgr=self._session,
+                model_manager=_get_model_manager(),
+                db=db,
+                job_id=None,
+                checkpointer=checkpointer,
             )
-            return pipeline_result
+            graph = builder.build(pipeline)
+
+            lg_config = {"configurable": {"thread_id": session_id}}
+
+            # Resume the graph from the interrupt with user's value
+            final_state = await graph.ainvoke(
+                Command(resume=resume_value),
+                config=lg_config,
+            )
+
+            # ── Check if another interrupt occurred during resume ──
+            state_snapshot = await graph.aget_state(lg_config)
+            if state_snapshot.next:
+                paused_at = state_snapshot.next[0] if state_snapshot.next else ""
+                logger.info(
+                    f"Pipeline re-paused for HITL after resume: "
+                    f"session={session_id} paused_at={paused_at}"
+                )
+                pipeline_result.state = PipelineStateEnum.PAUSED
+                await self._session.pause_session(session_id, paused_at)
+                return pipeline_result
+
+            # Process results (same as normal run)
+            agent_outputs = final_state.get("agent_outputs", {})
+            errors = final_state.get("errors", [])
+            all_names = pipeline.all_agent_names()
+
+            for agent_name in all_names:
+                output = agent_outputs.get(agent_name, {})
+                agent_errors = [e for e in errors if e.startswith(f"{agent_name}:")]
+
+                if agent_errors:
+                    result = AgentResult(
+                        agent_name=agent_name,
+                        state=AgentStateEnum.FAILED,
+                        output=output,
+                        error=agent_errors[0],
+                    )
+                else:
+                    result = AgentResult(
+                        agent_name=agent_name,
+                        state=AgentStateEnum.COMPLETED,
+                        output=output,
+                    )
+
+                result.finalize(result.state, output=output, error=result.error)
+                pipeline_result.agent_results.append(result)
+                await self._session.append_agent_result(session_id, result)
+
+            if errors and pipeline.stop_on_failure:
+                final_state_enum = PipelineStateEnum.FAILED
+            elif errors:
+                final_state_enum = PipelineStateEnum.COMPLETED
+            else:
+                final_state_enum = PipelineStateEnum.COMPLETED
+
+            pipeline_result.finalize(final_state_enum, error=errors[0] if errors else None)
+
+        except Exception as exc:
+            import traceback
+            error_msg = f"Resume failed: {type(exc).__name__}: {exc}"
+            logger.error(f"{error_msg}\n{traceback.format_exc()}")
+            pipeline_result.finalize(PipelineStateEnum.FAILED, error=error_msg)
+            final_state_enum = PipelineStateEnum.FAILED
+
+        await self._session.finalize(session_id, final_state_enum, pipeline_result.error)
+
+        if final_state_enum == PipelineStateEnum.COMPLETED:
+            await self._emit_pipeline_completed(session_id, pipeline.name, pipeline_result.duration_ms)
+        else:
+            await self._emit_pipeline_failed(session_id, pipeline.name, pipeline_result.error or "Unknown")
+
+        logger.info(
+            f"Pipeline resumed: {final_state_enum.value} "
+            f"({pipeline_result.duration_ms}ms) session={session_id}"
+        )
+        return pipeline_result
 
     # ------------------------------------------------------------------
     # Shutdown
