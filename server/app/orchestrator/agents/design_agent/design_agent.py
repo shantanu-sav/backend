@@ -11,9 +11,12 @@ Responsibilities:
 - Set design system standards
 """
 
+import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph
+from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+
+logger = logging.getLogger(__name__)
 
 
 class DesignAgent(BaseAgent):
@@ -49,41 +52,48 @@ class DesignAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return [{"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}]
     
-    async def build_graph(self, context: AgentContext) -> StateGraph:
+    def build_graph(self, context: AgentContext):
         """
         Build LangGraph for design generation.
         
-        TODO: Implement logic to:
-        - Analyze project requirements
-        - Design color palette
-        - Define typography system
-        - Create component specifications
-        - Generate layout guidelines
-        
-        Returns graph with output:
-        {
-            "design_system": {
-                "colors": {...},
-                "typography": {...},
-                "spacing": {...}
-            },
-            "components": [...],
-            "layouts": [...]
-        }
+        TODO: Implement full logic for colors, typography, components.
         """
-        # TODO: Implement graph nodes
-        pass
+        from typing import TypedDict
+
+        class DesignState(TypedDict, total=False):
+            prompt: str
+            session_id: str
+            project_uid: str
+            user_id: int
+            agent_outputs: dict
+            metadata: dict
+            design_system: dict
+            components: list
+            layouts: list
+
+        async def generate_design(state: dict) -> dict:
+            logger.info(f"🎨 [design_agent] ── STARTED ── project={state.get('project_uid')}")
+            # TODO: Replace stub with real LLM design generation
+            result = {
+                "design_system": {
+                    "colors": {"primary": "#3B82F6", "secondary": "#10B981"},
+                    "typography": {"heading": "Inter", "body": "Inter"},
+                    "spacing": {"unit": 4}
+                },
+                "components": ["Header", "Footer", "Card", "Button"],
+                "layouts": ["dashboard", "landing"],
+            }
+            logger.info(f"🎨 [design_agent] ── COMPLETED ── components={result['components']}")
+            return result
+
+        workflow = StateGraph(DesignState)
+        workflow.add_node("generate_design", generate_design)
+        workflow.set_entry_point("generate_design")
+        workflow.add_edge("generate_design", END)
+        return workflow.compile()
     
     async def validate_input(self, context: AgentContext) -> None:
-        """
-        Validate design inputs.
-        
-        TODO: Check that:
-        - Project requirements exist
-        - Brand guidelines (if any) are provided
-        """
-        pass
+        logger.info(f"🎨 [design_agent] Validating input")
     
     async def on_cancel(self) -> None:
-        """Handle cancellation."""
-        pass
+        logger.info("🎨 [design_agent] Cancelled")

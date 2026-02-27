@@ -378,7 +378,7 @@ class GraphBuilder:
                     await SessionService.update_checkpoint(
                         project_uid=project_uid,
                         checkpoint_name=agent_name,
-                        status=CheckpointStatus.RUNNING,
+                        status=CheckpointStatus.PROCESSING,
                         job_type="orchestrator"
                     )
                 except Exception as e:
@@ -597,8 +597,22 @@ class GraphBuilder:
         All agents are now graph-based, so this method builds the agent's
         graph and invokes it with initial state.
         """
+        agent_name = agent.name
+        logger.info(
+            f"🔧 [{agent_name}] Building agent graph (type={agent.agent_type.value}, "
+            f"timeout={agent.timeout_seconds}s, llm={agent.preferred_llm})"
+        )
+        
         # Build the agent's graph
         graph = agent.build_graph(context)
+        
+        # Handle agents that return None (not yet implemented)
+        if graph is None:
+            logger.warning(
+                f"⚠️  [{agent_name}] build_graph() returned None — agent not yet implemented. "
+                f"Returning empty output."
+            )
+            return {"status": "not_implemented", "agent": agent_name}
         
         # Build initial state for the agent's graph
         initial_state: dict[str, Any] = {
@@ -610,8 +624,14 @@ class GraphBuilder:
             "metadata": context.get("metadata", {}),
         }
         
+        logger.info(f"▶️  [{agent_name}] Invoking agent graph with prompt length={len(context.prompt)}")
+        
         # Invoke the graph
+        started = time.time()
         final_state = await graph.ainvoke(initial_state)
+        elapsed_ms = round((time.time() - started) * 1000, 2)
+        
+        logger.info(f"✅ [{agent_name}] Agent graph completed in {elapsed_ms}ms")
         
         # Extract output from final state
         if isinstance(final_state, dict):
@@ -619,6 +639,9 @@ class GraphBuilder:
             # Remove internal keys that shouldn't be in output
             output = {k: v for k, v in final_state.items() 
                      if k not in {"session_id", "project_uid", "user_id", "metadata"}}
+            logger.info(
+                f"📦 [{agent_name}] Output keys: {list(output.keys())}"
+            )
             return output
         
         # Fallback for non-dict returns

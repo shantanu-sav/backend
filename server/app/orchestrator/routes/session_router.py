@@ -4,16 +4,163 @@ Orchestrator Tracking API
 
 Clean API for tracking sessions, checkpoints, agents, and
 human-in-the-loop (HITL) interrupt management.
+
+Includes POST /orchestrator/run to trigger a full pipeline execution.
 """
-from fastapi import APIRouter, HTTPException, Query
+import logging
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel, Field
 from typing import Dict, Any, List, Optional
 
 from ..services.session_service import OrchestratorService
 from ..schemas import OrchestratorStatusResponse
+from ..schemas.pipeline.models import PipelineConfig, PipelineStep
+from ..engine.orchestrator import orchestrator
+from ..engine.session_manager import OrchestratorSessionManager
 from ..hitl import human_loop_manager, InterruptState
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/orchestrator", tags=["orchestrator"])
+
+
+# ---------------------------------------------------------------------------
+# All registered agents (in pipeline execution order)
+# ---------------------------------------------------------------------------
+ALL_AGENTS = [
+    "intent_agent",
+    "design_agent",
+    "integration_agent",
+    "content_agent",
+    "seo_agent",
+    "frontend_agent",
+    "backend_agent",
+    "review_agent",
+    "deploy_agent",
+    "audit_agent",
+    "repair_agent",
+]
+
+
+# ---------------------------------------------------------------------------
+# Request / Response models
+# ---------------------------------------------------------------------------
+
+class RunPipelineRequest(BaseModel):
+    """Request body for POST /orchestrator/run"""
+    prompt: str = Field(..., description="User prompt describing what to build")
+    project_uid: str = Field(..., description="Project UID to run the pipeline for")
+    user_id: int = Field(..., description="User ID who triggered the run")
+    agent_names: Optional[List[str]] = Field(
+        default=None,
+        description="Agents to run (defaults to ALL agents). Order matters.",
+    )
+    pipeline_name: str = Field(default="full_pipeline", description="Pipeline name")
+    stop_on_failure: bool = Field(default=True, description="Stop pipeline if an agent fails")
+    metadata: Optional[Dict[str, Any]] = Field(default=None, description="Extra metadata")
+
+
+class RunPipelineResponse(BaseModel):
+    """Response for POST /orchestrator/run"""
+    session_id: str
+    pipeline_name: str
+    agents: List[str]
+    status: str = "started"
+    message: str
+
+
+# ---------------------------------------------------------------------------
+# POST /orchestrator/run — Trigger full pipeline
+# ---------------------------------------------------------------------------
+
+@router.post("/run", response_model=RunPipelineResponse)
+async def run_pipeline(body: RunPipelineRequest, background_tasks: BackgroundTasks):
+    """
+    🚀 Trigger the orchestrator pipeline to run all (or selected) agents.
+
+    This creates a new session and launches the pipeline in the background.
+    The session_id is returned immediately — use the tracking endpoints to
+    monitor progress:
+
+    - GET /orchestrator/sessions/{session_id}       → overall status
+    - GET /orchestrator/sessions/{session_id}/agents → per-agent details
+
+    **Example request:**
+    ```json
+    {
+        "prompt": "Build me a landing page for a SaaS product",
+        "project_uid": "proj_abc123",
+        "user_id": 1
+    }
+    ```
+
+    **Example with specific agents:**
+    ```json
+    {
+        "prompt": "Only run intent + design",
+        "project_uid": "proj_abc123",
+        "user_id": 1,
+        "agent_names": ["intent_agent", "design_agent"]
+    }
+    ```
+    """
+    # Decide which agents to run
+    agents = body.agent_names or ALL_AGENTS
+
+    logger.info(
+        f"🚀 POST /orchestrator/run — prompt={body.prompt[:80]!r} "
+        f"project={body.project_uid} user={body.user_id} agents={agents}"
+    )
+
+    # Build PipelineConfig
+    pipeline = PipelineConfig(
+        name=body.pipeline_name,
+        agent_names=agents,
+        stop_on_failure=body.stop_on_failure,
+        metadata=body.metadata or {},
+    )
+
+    # Create session in Redis
+    session_id = await OrchestratorSessionManager.create_session(
+        project_uid=body.project_uid,
+        user_id=body.user_id,
+        pipeline_name=pipeline.name,
+        prompt=body.prompt,
+        agent_names=agents,
+        metadata=body.metadata,
+    )
+
+    logger.info(f"✅ Session created: {session_id} — launching pipeline in background")
+
+    # Launch the orchestrator in the background so the API responds immediately
+    async def _run_pipeline():
+        try:
+            result = await orchestrator.run(
+                session_id=session_id,
+                pipeline=pipeline,
+                prompt=body.prompt,
+                project_uid=body.project_uid,
+                user_id=body.user_id,
+                metadata=body.metadata,
+            )
+            logger.info(
+                f"✅ Pipeline finished: session={session_id} "
+                f"state={result.state.value} duration={result.duration_ms}ms"
+            )
+        except Exception as exc:
+            logger.error(f"❌ Pipeline crashed: session={session_id} error={exc}", exc_info=True)
+
+    background_tasks.add_task(_run_pipeline)
+
+    return RunPipelineResponse(
+        session_id=session_id,
+        pipeline_name=pipeline.name,
+        agents=agents,
+        status="started",
+        message=f"Pipeline '{pipeline.name}' started with {len(agents)} agents. "
+                f"Track progress at GET /orchestrator/sessions/{session_id}",
+    )
 
 
 @router.get("/sessions/{session_id}")

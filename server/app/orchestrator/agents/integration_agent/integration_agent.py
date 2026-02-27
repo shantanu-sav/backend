@@ -11,9 +11,12 @@ Responsibilities:
 - Set up authentication/authorization logic
 """
 
+import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph
+from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+
+logger = logging.getLogger(__name__)
 
 
 class IntegrationAgent(BaseAgent):
@@ -49,38 +52,46 @@ class IntegrationAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return [{"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}]
     
-    async def build_graph(self, context: AgentContext) -> StateGraph:
+    def build_graph(self, context: AgentContext):
         """
         Build LangGraph for integration planning.
         
-        TODO: Implement logic to:
-        - Analyze business requirements
-        - Design API endpoints
-        - Plan third-party service integrations (Stripe, Auth0, etc.)
-        - Define data models and relationships
-        - Create integration specifications
-        
-        Returns graph with output:
-        {
-            "api_design": {...},
-            "integrations": [...],
-            "data_models": {...},
-            "auth_strategy": "..."
-        }
+        TODO: Implement full integration logic.
         """
-        # TODO: Implement graph nodes
-        pass
+        from typing import TypedDict
+
+        class IntegrationState(TypedDict, total=False):
+            prompt: str
+            session_id: str
+            project_uid: str
+            user_id: int
+            agent_outputs: dict
+            metadata: dict
+            api_design: dict
+            integrations: list
+            data_models: dict
+            auth_strategy: str
+
+        async def plan_integrations(state: dict) -> dict:
+            logger.info(f"🔗 [integration_agent] ── STARTED ── project={state.get('project_uid')}")
+            # TODO: Replace stub with real integration planning
+            result = {
+                "api_design": {"endpoints": ["/api/health"]},
+                "integrations": [],
+                "data_models": {},
+                "auth_strategy": "jwt",
+            }
+            logger.info(f"🔗 [integration_agent] ── COMPLETED ── integrations={len(result['integrations'])}, auth={result['auth_strategy']}")
+            return result
+
+        workflow = StateGraph(IntegrationState)
+        workflow.add_node("plan_integrations", plan_integrations)
+        workflow.set_entry_point("plan_integrations")
+        workflow.add_edge("plan_integrations", END)
+        return workflow.compile()
     
     async def validate_input(self, context: AgentContext) -> None:
-        """
-        Validate integration planning inputs.
-        
-        TODO: Check that:
-        - Tech stack is defined (from think_agent)
-        - Business requirements are clear
-        """
-        pass
+        logger.info(f"🔗 [integration_agent] Validating input")
     
     async def on_cancel(self) -> None:
-        """Handle cancellation."""
-        pass
+        logger.info("🔗 [integration_agent] Cancelled")
