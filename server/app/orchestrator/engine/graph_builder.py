@@ -18,7 +18,8 @@ import time
 import traceback
 from typing import Any
 
-from langgraph.graph import StateGraph, END, Send
+from langgraph.graph import StateGraph, END
+from langgraph.types import Send
 from sqlalchemy.orm import Session
 
 from .graph_state import PipelineState
