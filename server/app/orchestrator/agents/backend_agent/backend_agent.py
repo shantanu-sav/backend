@@ -3,7 +3,7 @@ Backend Agent
 =============
 
 Generates backend code using SSR (Server-Side Rendering).
-Runs in parallel with ForegroundAgent.
+Runs in parallel with FrontendAgent.
 
 Responsibilities:
 - Generate API endpoints
@@ -12,15 +12,18 @@ Responsibilities:
 - Set up middleware and utilities
 """
 
+import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph
+from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+
+logger = logging.getLogger(__name__)
 
 
 class BackendAgent(BaseAgent):
     """
-    Generates backend code using SSR approach.
-    Executes in parallel with ForegroundAgent for speed.
+    Generates backend code.
+    Executes in parallel with FrontendAgent for speed.
     """
     
     @property
@@ -51,40 +54,48 @@ class BackendAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return [{"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}]
     
-    async def build_graph(self, context: AgentContext) -> StateGraph:
+    def build_graph(self, context: AgentContext):
         """
         Build LangGraph for backend generation.
         
-        TODO: Implement logic to:
-        - Read tech stack and integration plan
-        - Generate API route handlers
-        - Create database models and migrations
-        - Implement authentication middleware
-        - Generate validation schemas
-        - Set up environment configuration
-        
-        Returns graph with output:
-        {
-            "backend_files": {...},
-            "api_routes": [...],
-            "database_schema": {...},
-            "migrations": [...]
-        }
+        TODO: Implement full backend code generation logic.
         """
-        # TODO: Implement graph nodes
-        pass
+        from typing import TypedDict
+
+        class BackendState(TypedDict, total=False):
+            prompt: str
+            session_id: str
+            project_uid: str
+            user_id: int
+            agent_outputs: dict
+            metadata: dict
+            backend_files: dict
+            api_routes: list
+            database_schema: dict
+            migrations: list
+
+        async def generate_backend(state: dict) -> dict:
+            logger.info(f"🔧 [backend_agent] ── STARTED ── project={state.get('project_uid')}")
+            prev_outputs = state.get("agent_outputs", {})
+            logger.info(f"🔧 [backend_agent] Upstream agent outputs: {list(prev_outputs.keys())}")
+            # TODO: Replace stub with real backend generation
+            result = {
+                "backend_files": {"src/index.ts": "// stub", "src/routes.ts": "// stub"},
+                "api_routes": ["/api/health", "/api/users"],
+                "database_schema": {"users": {"id": "int", "email": "string"}},
+                "migrations": [],
+            }
+            logger.info(f"🔧 [backend_agent] ── COMPLETED ── files={list(result['backend_files'].keys())}")
+            return result
+
+        workflow = StateGraph(BackendState)
+        workflow.add_node("generate_backend", generate_backend)
+        workflow.set_entry_point("generate_backend")
+        workflow.add_edge("generate_backend", END)
+        return workflow.compile()
     
     async def validate_input(self, context: AgentContext) -> None:
-        """
-        Validate backend generation inputs.
-        
-        TODO: Check that:
-        - Tech stack includes backend framework
-        - Integration plan exists
-        - Database requirements are defined
-        """
-        pass
+        logger.info(f"🔧 [backend_agent] Validating input")
     
     async def on_cancel(self) -> None:
-        """Handle cancellation."""
-        pass
+        logger.info("🔧 [backend_agent] Cancelled")

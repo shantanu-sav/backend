@@ -31,6 +31,8 @@ from langgraph.graph import StateGraph, END
 
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 
+logger = logging.getLogger(__name__)
+
 from .errors import (
     FrontendErrorCode,
     create_frontend_error,

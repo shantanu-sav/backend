@@ -11,8 +11,10 @@ A trace ID allows you to:
 - Debug issues by filtering logs by trace_id
 - Monitor request flow and performance
 
-Trace ID Format: orch_<timestamp>_<random>
-Example: orch_1709000000_a1b2c3d4
+Trace ID Format: trc_<timestamp>_<random>
+Example: trc_1709000000_a1b2c3d4
+
+Note: Trace IDs use the 'trc_' prefix to distinguish from session IDs ('orch_').
 
 Usage::
 
@@ -41,15 +43,15 @@ _trace_id_var: ContextVar[str | None] = ContextVar("trace_id", default=None)
 _session_id_var: ContextVar[str | None] = ContextVar("session_id", default=None)
 
 
-def generate_trace_id(prefix: str = "orch") -> str:
+def generate_trace_id(prefix: str = "trc") -> str:
     """
     Generate a unique trace ID for orchestration request.
     
     Format: {prefix}_{timestamp}_{uuid}
-    Example: orch_1709000000_a1b2c3d4
+    Example: trc_1709000000_a1b2c3d4
     
     Args:
-        prefix: Prefix for the trace ID (default: "orch")
+        prefix: Prefix for the trace ID (default: "trc")
     
     Returns:
         Unique trace ID string
@@ -123,7 +125,7 @@ def get_trace_context(
     Example::
     
         logger.info("Agent started", extra=get_trace_context(agent="design"))
-        # Logs: Agent started | trace_id=orch_123_abc | session_id=sess_456 | agent=design
+        # Logs: Agent started | trace_id=trc_123_abc | session_id=orch_456 | agent=design
     """
     context = {
         "trace_id": trace_id or _trace_id_var.get(),

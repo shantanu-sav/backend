@@ -27,6 +27,10 @@ class CompactJSONFormatter(logging.Formatter):
         if hasattr(record, "correlation_id") and record.correlation_id:
             log_obj["request_id"] = record.correlation_id
         
+        # Add trace ID if present (orchestrator trace tracking)
+        if hasattr(record, "trace_id") and record.trace_id:
+            log_obj["trace_id"] = record.trace_id
+
         # Add session ID if present
         if hasattr(record, "session_id") and record.session_id:
             log_obj["session_id"] = record.session_id
@@ -63,6 +67,9 @@ class HumanReadableFormatter(logging.Formatter):
 
         if hasattr(record, "correlation_id") and record.correlation_id:
             parts.append(f"[{record.correlation_id}]")
+
+        if hasattr(record, "trace_id") and record.trace_id:
+            parts.append(f"[trc:{record.trace_id}]")
         
         if hasattr(record, "session_id") and record.session_id:
             parts.append(f"[sess:{record.session_id}]")

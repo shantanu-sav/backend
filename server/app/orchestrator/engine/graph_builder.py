@@ -22,6 +22,8 @@ from langgraph.graph import StateGraph, END
 from langgraph.types import Send
 from sqlalchemy.orm import Session
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
+
 from .graph_state import PipelineState
 from .agent_factory import AgentFactory
 from ..agents.base_agent import AgentContext, BaseAgent
@@ -37,8 +39,6 @@ from ..schemas import (
 from .session_manager import OrchestratorSessionManager
 from .timeout import TimeoutEnforcer
 from app.services.v1.job_service import JobService
-from app.services.v1.session_service import SessionService
-from app.schemas.v1.session import CheckpointStatus
 
 # Trace ID support
 from ..utils.trace import get_trace_context, TraceContextLogger
@@ -63,6 +63,7 @@ class GraphBuilder:
         model_manager: Any,
         db: Session | None = None,
         job_id: int | None = None,
+        checkpointer: BaseCheckpointSaver | None = None,
     ):
         self.factory = factory
         self.emitter = emitter
@@ -70,6 +71,7 @@ class GraphBuilder:
         self.model_manager = model_manager
         self.db = db
         self.job_id = job_id
+        self.checkpointer = checkpointer
     
     def build(self, pipeline: PipelineConfig) -> StateGraph:
         """
@@ -118,11 +120,12 @@ class GraphBuilder:
             for agent_name in prev_step_agents:
                 graph.add_edge(agent_name, END)
         
-        # Compile and return
-        compiled = graph.compile()
+        # Compile and return (with checkpointer for durable state)
+        compiled = graph.compile(checkpointer=self.checkpointer)
         logger.info(
             f"LangGraph compiled: {len(all_names)} agents, "
-            f"{len(steps)} steps, stop_on_failure={pipeline.stop_on_failure}"
+            f"{len(steps)} steps, stop_on_failure={pipeline.stop_on_failure}, "
+            f"checkpointer={repr(self.checkpointer) if self.checkpointer else 'None'}"
         )
         return compiled
     
@@ -262,11 +265,11 @@ class GraphBuilder:
                 f"{len(sync_nodes)} sync nodes"
             )
         
-        # Compile and return
-        compiled = graph.compile()
+        # Compile and return (with checkpointer for durable state)
+        compiled = graph.compile(checkpointer=self.checkpointer)
         logger.info(
             f"LangGraph compiled with routing: {len(all_names)} agents, "
-            f"{len(steps)} steps"
+            f"{len(steps)} steps, checkpointer={repr(self.checkpointer) if self.checkpointer else 'None'}"
         )
         return compiled
     
@@ -291,23 +294,12 @@ class GraphBuilder:
             retry_mgr = get_retry_config_manager()
             retry_config = retry_mgr.get_config(agent_name)
             
-            # Check for pending HITL interrupts (replaces old Redis-polling pause)
-            from ..hitl import human_loop_manager
-            pending = await human_loop_manager.get_pending_for_session(session_id)
-            if pending:
-                logger.info(
-                    f"Session has {len(pending)} pending HITL interrupt(s), "
-                    f"waiting for resolution...",
-                    extra={"agent": agent_name},
-                )
-            
             # Get project_uid for checkpoint tracking
             project_uid = state.get("project_uid", session_id)
             
-            # Load checkpoint if exists (for resume scenarios)
-            checkpoint = await self.session_mgr.get_checkpoint(session_id, agent_name)
-            
             # Build agent context
+            # Note: LangGraph checkpointer handles state persistence/resume.
+            # HITL uses LangGraph interrupt() — no manual pending check needed.
             context = AgentContext({
                 "session_id": session_id,
                 "project_uid": state["project_uid"],
@@ -317,7 +309,6 @@ class GraphBuilder:
                 "emitter": self.emitter,
                 "model_manager": self.model_manager,
                 "metadata": state.get("metadata", {}),
-                "checkpoint": checkpoint,  # Pass checkpoint to agent
                 "current_agent": agent_name,  # For HITL context binding
             })
             
@@ -365,24 +356,14 @@ class GraphBuilder:
                     "current_agent": agent_name,
                 })
                 
-                # --- DUAL CHECKPOINT TRACKING (Database + Redis) ---
-                # 1. Database tracking (PostgreSQL via JobService)
+                # --- JOB CHECKPOINT TRACKING (Database only) ---
+                # LangGraph checkpointer handles state persistence.
+                # We only track start/complete/fail in the job audit table.
                 if self.job_id and self.db:
                     try:
                         JobService.start_checkpoint(self.db, self.job_id, agent_name)
                     except Exception as e:
                         logger.warning(f"⚠️  Failed to start DB checkpoint: {e}")
-                
-                # 2. Redis tracking (SessionService)
-                try:
-                    await SessionService.update_checkpoint(
-                        project_uid=project_uid,
-                        checkpoint_name=agent_name,
-                        status=CheckpointStatus.RUNNING,
-                        job_type="orchestrator"
-                    )
-                except Exception as e:
-                    logger.warning(f"⚠️ Failed to start Redis checkpoint: {e}")
                 
                 # Emit started event
                 await self.emitter.emit(AgentEvent(
@@ -455,39 +436,18 @@ class GraphBuilder:
                             "errors": [f"{agent_name}: {error_msg}"],
                         }
                     
-                    # Success! Save checkpoint if enabled
-                    if retry_config.checkpoint_enabled and output:
-                        # Save to Redis (session manager)
-                        await self.session_mgr.save_checkpoint(
-                            session_id=session_id,
-                            agent_name=agent_name,
-                            checkpoint_data=output,
-                        )
-                        
-                        # --- DUAL CHECKPOINT TRACKING: Complete checkpoint ---
-                        # 1. Database tracking (PostgreSQL via JobService)
-                        if self.job_id and self.db:
-                            try:
-                                JobService.complete_checkpoint(
-                                    self.db, 
-                                    self.job_id, 
-                                    {"agent": agent_name, "output_keys": list(output.keys())}
-                                )
-                            except Exception as e:
-                                logger.warning(f"⚠️  Failed to complete DB checkpoint: {e}")
-                        
-                        # 2. Redis tracking (SessionService)
+                    # --- JOB CHECKPOINT TRACKING: Complete checkpoint ---
+                    # LangGraph checkpointer handles state persistence automatically.
+                    if self.job_id and self.db:
                         try:
-                            await SessionService.update_checkpoint(
-                                project_uid=project_uid,
-                                checkpoint_name=agent_name,
-                                status=CheckpointStatus.COMPLETED,
-                                db_ref={"session_id": session_id, "agent": agent_name},
-                                job_type="orchestrator"
+                            JobService.complete_checkpoint(
+                                self.db, 
+                                self.job_id, 
+                                {"agent": agent_name, "output_keys": list(output.keys()) if output else []}
                             )
                             logger.info(f"✅ Checkpoint completed: {agent_name}")
                         except Exception as e:
-                            logger.warning(f"⚠️ Failed to complete Redis checkpoint: {e}")
+                            logger.warning(f"⚠️  Failed to complete DB checkpoint: {e}")
                     
                     duration_ms = round((time.time() - started_at) * 1000, 2)
                     
@@ -549,23 +509,12 @@ class GraphBuilder:
                         continue  # Retry
                     
                     # No more retries, fail
-                    # --- DUAL CHECKPOINT TRACKING: Mark as failed ---
+                    # --- JOB CHECKPOINT TRACKING: Mark as failed ---
                     if self.job_id and self.db:
                         try:
                             JobService.fail_checkpoint(self.db, self.job_id, error_msg)
                         except Exception as e:
                             logger.warning(f"⚠️  Failed to mark DB checkpoint as failed: {e}")
-                    
-                    try:
-                        await SessionService.update_checkpoint(
-                            project_uid=project_uid,
-                            checkpoint_name=agent_name,
-                            status=CheckpointStatus.FAILED,
-                            message=error_msg,
-                            job_type="orchestrator"
-                        )
-                    except Exception as e:
-                        logger.warning(f"⚠️ Failed to mark Redis checkpoint as failed: {e}")
                     
                     duration_ms = round((time.time() - started_at) * 1000, 2)
                     await self.emitter.emit(AgentEvent(
@@ -597,8 +546,22 @@ class GraphBuilder:
         All agents are now graph-based, so this method builds the agent's
         graph and invokes it with initial state.
         """
+        agent_name = agent.name
+        logger.info(
+            f"🔧 [{agent_name}] Building agent graph (type={agent.agent_type.value}, "
+            f"timeout={agent.timeout_seconds}s, llm={agent.preferred_llm})"
+        )
+        
         # Build the agent's graph
         graph = agent.build_graph(context)
+        
+        # Handle agents that return None (not yet implemented)
+        if graph is None:
+            logger.warning(
+                f"⚠️  [{agent_name}] build_graph() returned None — agent not yet implemented. "
+                f"Returning empty output."
+            )
+            return {"status": "not_implemented", "agent": agent_name}
         
         # Build initial state for the agent's graph
         initial_state: dict[str, Any] = {
@@ -610,8 +573,14 @@ class GraphBuilder:
             "metadata": context.get("metadata", {}),
         }
         
+        logger.info(f"▶️  [{agent_name}] Invoking agent graph with prompt length={len(context.prompt)}")
+        
         # Invoke the graph
+        started = time.time()
         final_state = await graph.ainvoke(initial_state)
+        elapsed_ms = round((time.time() - started) * 1000, 2)
+        
+        logger.info(f"✅ [{agent_name}] Agent graph completed in {elapsed_ms}ms")
         
         # Extract output from final state
         if isinstance(final_state, dict):
@@ -619,6 +588,9 @@ class GraphBuilder:
             # Remove internal keys that shouldn't be in output
             output = {k: v for k, v in final_state.items() 
                      if k not in {"session_id", "project_uid", "user_id", "metadata"}}
+            logger.info(
+                f"📦 [{agent_name}] Output keys: {list(output.keys())}"
+            )
             return output
         
         # Fallback for non-dict returns

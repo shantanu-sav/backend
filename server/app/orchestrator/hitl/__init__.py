@@ -2,7 +2,8 @@
 Human-in-the-Loop (HITL) Module
 ================================
 
-Drop-in interrupt system for the orchestrator pipeline.
+Interrupt system for the orchestrator pipeline, powered by
+**LangGraph's built-in ``interrupt()`` / ``Command(resume=...)``**.
 
 Add a human checkpoint **anywhere** in your agent with one call::
 
@@ -25,9 +26,14 @@ Add a human checkpoint **anywhere** in your agent with one call::
 Architecture:
     models.py          — Pure data classes (InterruptRequest, InterruptResponse, etc.)
     constants.py       — Timeouts, Redis keys, config knobs
-    manager.py         — Core HumanLoopManager singleton (asyncio.Event + Redis)
-    context_mixin.py   — HumanLoopHelper (agent-facing API)
+    manager.py         — Simplified query + SSE layer (LangGraph handles core pause/resume)
+    context_mixin.py   — HumanLoopHelper uses LangGraph interrupt() (agent-facing API)
     timeout_resolver.py— Background task for auto-resolving expired interrupts
+
+Core mechanism:
+    LangGraph ``interrupt()`` pauses the graph and persists state via
+    ``AsyncPostgresSaver``.  ``Command(resume=value)`` resumes from
+    the exact checkpoint.  No asyncio.Event or in-process state needed.
 
 Public API:
     - ``HumanLoopHelper``   — bound to ``context.ask_human`` in AgentContext

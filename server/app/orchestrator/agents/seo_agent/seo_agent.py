@@ -13,9 +13,12 @@ Responsibilities:
 - Optimize page performance for SEO
 """
 
+import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph
+from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+
+logger = logging.getLogger(__name__)
 
 
 class SEOAgent(BaseAgent):
@@ -52,49 +55,50 @@ class SEOAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return [{"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}]
     
-    async def build_graph(self, context: AgentContext) -> StateGraph:
+    def build_graph(self, context: AgentContext):
         """
         Build LangGraph for SEO optimization.
         
-        TODO: Implement logic to:
-        - Analyze project content and purpose
-        - Generate meta tags (title, description, keywords)
-        - Create sitemap.xml
-        - Generate robots.txt
-        - Add structured data (JSON-LD schema)
-        - Create Open Graph tags for social sharing
-        - Add Twitter Card metadata
-        - Optimize images with alt tags
-        - Generate canonical URLs
-        
-        Returns graph with output:
-        {
-            "meta_tags": {
-                "title": "...",
-                "description": "...",
-                "keywords": [...]
-            },
-            "sitemap": "...",
-            "robots_txt": "...",
-            "structured_data": {...},
-            "og_tags": {...},
-            "twitter_tags": {...}
-        }
+        TODO: Implement full SEO generation logic.
         """
-        # TODO: Implement graph nodes
-        pass
+        from typing import TypedDict
+
+        class SEOState(TypedDict, total=False):
+            prompt: str
+            session_id: str
+            project_uid: str
+            user_id: int
+            agent_outputs: dict
+            metadata: dict
+            meta_tags: dict
+            sitemap: str
+            robots_txt: str
+            structured_data: dict
+            og_tags: dict
+            twitter_tags: dict
+
+        async def generate_seo(state: dict) -> dict:
+            logger.info(f"🔍 [seo_agent] ── STARTED ── project={state.get('project_uid')}")
+            # TODO: Replace stub with real SEO generation
+            result = {
+                "meta_tags": {"title": "Stub Title", "description": "Stub desc", "keywords": []},
+                "sitemap": "<sitemap>stub</sitemap>",
+                "robots_txt": "User-agent: *\nAllow: /",
+                "structured_data": {},
+                "og_tags": {},
+                "twitter_tags": {},
+            }
+            logger.info(f"🔍 [seo_agent] ── COMPLETED ── meta_title={result['meta_tags']['title']}")
+            return result
+
+        workflow = StateGraph(SEOState)
+        workflow.add_node("generate_seo", generate_seo)
+        workflow.set_entry_point("generate_seo")
+        workflow.add_edge("generate_seo", END)
+        return workflow.compile()
     
     async def validate_input(self, context: AgentContext) -> None:
-        """
-        Validate SEO optimization inputs.
-        
-        TODO: Check that:
-        - Project content exists
-        - Business context is available
-        - Frontend routes are defined
-        """
-        pass
+        logger.info(f"🔍 [seo_agent] Validating input")
     
     async def on_cancel(self) -> None:
-        """Handle cancellation."""
-        pass
+        logger.info("🔍 [seo_agent] Cancelled")

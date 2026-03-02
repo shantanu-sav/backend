@@ -22,6 +22,7 @@ class PipelineStateEnum(str, Enum):
     """Overall pipeline lifecycle states."""
     CREATED = "created"
     RUNNING = "running"
+    PAUSED = "paused"       # HITL interrupt — waiting for user input
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"

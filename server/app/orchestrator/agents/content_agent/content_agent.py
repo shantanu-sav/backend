@@ -12,9 +12,12 @@ Responsibilities:
 - Stream progress via SSE
 """
 
+import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph
+from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+
+logger = logging.getLogger(__name__)
 
 
 class ContentAgent(BaseAgent):
@@ -51,38 +54,44 @@ class ContentAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return [{"llm_type": "openai", "model_name": "gpt-4o"}]
     
-    async def build_graph(self, context: AgentContext) -> StateGraph:
+    def build_graph(self, context: AgentContext):
         """
         Build LangGraph for content generation.
         
-        TODO: Implement logic to:
-        - Call existing content generation service
-        - Stream progress via SSE (use context.emitter)
-        - Perform web searches
-        - Scrape relevant pages
-        - Generate business content summary
-        
-        Returns graph with output:
-        {
-            "business_content": {...},
-            "research_data": [...],
-            "qa_pairs": [...]
-        }
+        TODO: Implement full content/research logic.
         """
-        # TODO: Implement graph nodes
-        # Note: Use existing ContextService and stream via context['emitter']
-        pass
+        from typing import TypedDict
+
+        class ContentState(TypedDict, total=False):
+            prompt: str
+            session_id: str
+            project_uid: str
+            user_id: int
+            agent_outputs: dict
+            metadata: dict
+            business_content: dict
+            research_data: list
+            qa_pairs: list
+
+        async def generate_content(state: dict) -> dict:
+            logger.info(f"📝 [content_agent] ── STARTED ── project={state.get('project_uid')}")
+            # TODO: Replace stub with real content generation
+            result = {
+                "business_content": {"summary": "stub business content"},
+                "research_data": [],
+                "qa_pairs": [],
+            }
+            logger.info(f"📝 [content_agent] ── COMPLETED ── content_keys={list(result.keys())}")
+            return result
+
+        workflow = StateGraph(ContentState)
+        workflow.add_node("generate_content", generate_content)
+        workflow.set_entry_point("generate_content")
+        workflow.add_edge("generate_content", END)
+        return workflow.compile()
     
     async def validate_input(self, context: AgentContext) -> None:
-        """
-        Validate content generation inputs.
-        
-        TODO: Check that:
-        - Project requirements exist
-        - Emitter is available for SSE
-        """
-        pass
+        logger.info(f"📝 [content_agent] Validating input")
     
     async def on_cancel(self) -> None:
-        """Handle cancellation - stop SSE stream."""
-        pass
+        logger.info("📝 [content_agent] Cancelled")

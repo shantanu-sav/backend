@@ -4,14 +4,18 @@ HITL Context Mixin (HumanLoopHelper)
 
 Drop-in helper that agents access via ``context.ask_human``.
 
-Provides high-level convenience methods that hide the manager's
-lower-level API:
+Uses **LangGraph's built-in ``interrupt()``** to pause the graph and
+wait for user input.  The pipeline resumes when the API route calls
+``graph.ainvoke(Command(resume=value), config)`` with the thread_id.
+
+Provides high-level convenience methods:
 
 - ``ask()``       — generic interrupt (any kind)
 - ``confirm()``   — yes/no gate
 - ``choose()``    — pick from options
 - ``ask_text()``  — free-form text input
 - ``review()``    — artefact review checkpoint
+- ``approve()``   — high-priority approval gate
 
 Each method is a one-liner in agent code::
 
@@ -28,8 +32,11 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
+from langgraph.types import interrupt
+
 from .manager import human_loop_manager
 from .models import InterruptKind, InterruptPriority, InterruptResponse
+from ..events.models import AgentEvent, EventType
 
 logger = logging.getLogger(__name__)
 
@@ -39,8 +46,16 @@ class HumanLoopHelper:
     Agent-facing HITL helper — pre-filled with session context.
 
     Instantiated lazily inside ``AgentContext.ask_human`` property.
-    Every method delegates to the singleton ``HumanLoopManager``
-    with session_id, agent_name, and emitter already bound.
+    Every method uses **LangGraph ``interrupt()``** to pause the graph.
+
+    When ``interrupt()`` is called, LangGraph:
+    1. Persists current state via the dual-layer checkpointer
+       (Redis for fast access + PostgreSQL for durability).
+    2. Returns from ``graph.ainvoke()`` with the interrupt data.
+    3. The API endpoint picks up the interrupt and shows it to the user.
+    4. When the user responds, the API calls
+       ``graph.ainvoke(Command(resume=value), config)``
+       and the graph resumes from exactly where it paused.
 
     Args:
         session_id:  Current orchestrator session.
@@ -75,10 +90,12 @@ class HumanLoopHelper:
         metadata: Dict[str, Any] | None = None,
     ) -> InterruptResponse:
         """
-        Send an interrupt request and wait for the user's response.
+        Send an interrupt request and pause the graph until the user responds.
 
-        This is the universal entry point — all other methods (``confirm``,
-        ``choose``, ``ask_text``, ``review``) are thin wrappers around it.
+        Uses LangGraph's ``interrupt()`` — the graph state is persisted
+        to both Redis (fast) and PostgreSQL (durable) via the dual-layer
+        checkpointer, and the pipeline yields control.  The user submits
+        a response via the REST API which calls ``Command(resume=value)``.
 
         Args:
             kind:             Category of input requested.
@@ -94,19 +111,77 @@ class HumanLoopHelper:
             ``InterruptResponse`` — inspect ``.value`` for the answer
             and ``.auto_resolved`` to check if it was a timeout default.
         """
-        return await human_loop_manager.request_interrupt(
-            session_id=self._session_id,
-            agent_name=self._agent_name,
-            kind=kind,
-            title=title,
-            description=description,
-            priority=priority,
-            options=options,
-            default_value=default_value,
-            timeout_seconds=timeout_seconds,
-            metadata=metadata,
-            emitter=self._emitter,
+        # Build the interrupt payload that gets persisted in graph state
+        interrupt_data = {
+            "session_id": self._session_id,
+            "agent_name": self._agent_name,
+            "kind": kind.value,
+            "priority": priority.value,
+            "title": title,
+            "description": description,
+            "options": options or [],
+            "default_value": default_value,
+            "timeout_seconds": timeout_seconds,
+            "metadata": metadata or {},
+        }
+
+        # Emit SSE event so the client renders the interrupt dialog
+        if self._emitter:
+            try:
+                await self._emitter.emit(AgentEvent(
+                    event_type=EventType.APPROVAL_REQUEST,
+                    session_id=self._session_id,
+                    agent_name=self._agent_name,
+                    data=interrupt_data,
+                ))
+            except Exception as e:
+                logger.warning(f"Failed to emit HITL SSE event: {e}")
+
+        # Track in Redis so REST API /interrupts endpoint can query it
+        try:
+            await human_loop_manager.track_interrupt(
+                session_id=self._session_id,
+                agent_name=self._agent_name,
+                interrupt_data=interrupt_data,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to track HITL interrupt in Redis: {e}")
+
+        logger.info(
+            f"HITL interrupt: session={self._session_id} "
+            f"agent={self._agent_name} kind={kind.value} title={title!r}"
         )
+
+        # ── LangGraph interrupt() ──
+        # This pauses the graph and persists state via the dual-layer
+        # checkpointer (Redis L1 + PostgreSQL L2).
+        # When the user responds via API, Command(resume=value) resumes here.
+        answer = interrupt(interrupt_data)
+
+        # Build typed response from the resumed value
+        response = InterruptResponse(
+            interrupt_id=f"lg_{self._session_id}_{self._agent_name}",
+            value=answer,
+            auto_resolved=False,
+        )
+
+        # Emit resolution SSE event
+        if self._emitter:
+            try:
+                await self._emitter.emit(AgentEvent(
+                    event_type=EventType.APPROVAL_RESOLVED,
+                    session_id=self._session_id,
+                    agent_name=self._agent_name,
+                    data={
+                        "kind": kind.value,
+                        "value": answer,
+                        "auto_resolved": False,
+                    },
+                ))
+            except Exception as e:
+                logger.warning(f"Failed to emit HITL resolved SSE event: {e}")
+
+        return response
 
     # ------------------------------------------------------------------
     # Convenience: yes / no gate
