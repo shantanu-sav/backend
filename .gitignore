@@ -6,9 +6,13 @@ server/.env
 __pycache__/
 *.py[cod]
 *$py.class
-
+.superset
 # C extensions
 *.so
+#coding tools
+.claude
+.superset
+junk
 
 # Distribution / packaging
 .Python
@@ -158,3 +162,4 @@ Thumbs.db
 server/app/static/
 scraper/crawl_results/
 server/app/data/conversations
+.dockerignore.daemon
