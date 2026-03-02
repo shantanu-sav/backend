@@ -31,16 +31,28 @@ FILE_CONTENT_SIZE_LIMIT = 1048576  # 1MB limit for file content fetching
 GITHUB_API_BASE_URL = "https://api.github.com"
 GITHUB_USERNAME = "vibesav"
 
-# Dynamic repo prefix based on environment (aligned with config.py)
-_environment = os.getenv("ENVIRONMENT", "local").lower()
-if _environment == "prod":
-    GITHUB_REPO_PREFIX = "vibeprod-"
-elif _environment == "stag" or _environment == "staging":
-    GITHUB_REPO_PREFIX = "vibestag-"
-elif _environment == "dev" or _environment == "development":
-    GITHUB_REPO_PREFIX = "vibedev-"
-elif _environment == "local":
-    GITHUB_REPO_PREFIX = "vibelocal-"  # Local development prefix
+# ─── Environment Resolution ────────────────────────────────────────────────────
+# ENVIRONMENT   → used ONLY for HashiCorp Vault login
+# SERVICE_ENV   → controls ALL service project naming (Supabase, Fly, Vercel, GitHub)
+#                 Falls back to ENVIRONMENT if not set.
+# ────────────────────────────────────────────────────────────────────────────────
+
+_environment = os.getenv("ENVIRONMENT", "local").lower()            # HashiCorp only
+_service_env = os.getenv("SERVICE_ENV", _environment).lower()       # All service naming
+
+def _env_prefix(env_value: str) -> str:
+    """Return the vibe-prefix for a given environment value."""
+    if env_value == "prod" or env_value == "production":
+        return "vibeprod-"
+    elif env_value in ("stag", "staging"):
+        return "vibestag-"
+    elif env_value in ("dev", "development"):
+        return "vibedev-"
+    else:  # local or anything else
+        return "vibelocal-"
+
+# Dynamic repo prefix driven by SERVICE_ENV (used for GitHub repos + Vercel projects)
+GITHUB_REPO_PREFIX = _env_prefix(_service_env)
 
 GITHUB_EMAIL = "vibe@sav.com"
 GIT_USER_NAME = "vibesav"
@@ -82,12 +94,8 @@ PRODUCTION_ENV = "prod"
 # Supabase API Configuration
 SUPABASE_BASE_URL = "https://api.supabase.com/v1"
 
+# Supabase project name prefix driven by SERVICE_ENV
+SUPABASE_BASE_NAME = _env_prefix(_service_env)
 
-if _environment == "prod":
-    SUPABASE_BASE_NAME = "vibeprod-"
-elif _environment == "stag" or _environment == "staging":
-    SUPABASE_BASE_NAME = "vibestag-"
-elif _environment == "dev" or _environment == "development":
-    SUPABASE_BASE_NAME = "vibedev-"
-elif _environment == "local":
-    SUPABASE_BASE_NAME = "vibelocal-"  # Local development prefix
+# Fly.io app name prefix driven by SERVICE_ENV
+FLY_APP_PREFIX = _env_prefix(_service_env)
