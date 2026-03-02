@@ -38,7 +38,7 @@ GITHUB_USERNAME = "vibesav"
 # ────────────────────────────────────────────────────────────────────────────────
 
 _environment = os.getenv("ENVIRONMENT", "local").lower()            # HashiCorp only
-_service_env = os.getenv("SERVICE_ENV", _environment).lower()       # All service naming
+service_env = os.getenv("SERVICE_ENV", _environment).lower()        # All service naming
 
 def _env_prefix(env_value: str) -> str:
     """Return the vibe-prefix for a given environment value."""
@@ -52,7 +52,7 @@ def _env_prefix(env_value: str) -> str:
         return "vibelocal-"
 
 # Dynamic repo prefix driven by SERVICE_ENV (used for GitHub repos + Vercel projects)
-GITHUB_REPO_PREFIX = _env_prefix(_service_env)
+GITHUB_REPO_PREFIX = _env_prefix(service_env)
 
 GITHUB_EMAIL = "vibe@sav.com"
 GIT_USER_NAME = "vibesav"
@@ -95,7 +95,7 @@ PRODUCTION_ENV = "prod"
 SUPABASE_BASE_URL = "https://api.supabase.com/v1"
 
 # Supabase project name prefix driven by SERVICE_ENV
-SUPABASE_BASE_NAME = _env_prefix(_service_env)
+SUPABASE_BASE_NAME = _env_prefix(service_env)
 
 # Fly.io app name prefix driven by SERVICE_ENV
-FLY_APP_PREFIX = _env_prefix(_service_env)
+FLY_APP_PREFIX = _env_prefix(service_env)
