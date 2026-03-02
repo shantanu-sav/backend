@@ -25,14 +25,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Any, Dict, List, Optional, TypedDict
+from typing import Any, Dict, List, TypedDict
 
 from langgraph.graph import StateGraph, END
 
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
-
-logger = logging.getLogger(__name__)
-
 from .errors import (
     FrontendErrorCode,
     create_frontend_error,
@@ -40,7 +37,6 @@ from .errors import (
 from .events import FrontendEventEmitter
 from .guardrails import run_all_guardrails
 from .prompts import (
-    SYSTEM_PROMPT,
     build_messages,
     extract_blueprint,
     extract_content_data,
@@ -436,10 +432,10 @@ class FrontendAgent(BaseAgent):
                         },
                     }
 
-                # Fallback: use model_manager's generate method
+                # Fallback: use model_manager's generate method (async to avoid blocking)
                 prompt = _flatten_messages_to_prompt(system_content, api_messages)
                 llm_type = self.preferred_llm["llm_type"]
-                content, model_used, metadata = self.call_llm(
+                content, model_used, metadata = await self.acall_llm(
                     context, prompt, model=llm_type
                 )
 
