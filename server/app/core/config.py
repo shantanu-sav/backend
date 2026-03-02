@@ -5,7 +5,11 @@ import logging
 import os
 from dotenv import load_dotenv
 from app.utils.hashicorp_utils import get_hashicorp_oauth_token, get_hashicorp_variables
-from app.core.constants import GITHUB_USERNAME, GITHUB_REPO_PREFIX, GITHUB_EMAIL, GIT_USER_NAME, GIT_USER_EMAIL, VERCEL_TEAM_ID, PRODUCTION_ENV
+from app.core.constants import (
+    GITHUB_USERNAME, GITHUB_REPO_PREFIX, GITHUB_EMAIL,
+    GIT_USER_NAME, GIT_USER_EMAIL, VERCEL_TEAM_ID, PRODUCTION_ENV,
+    service_env,
+)
 from app.core.logging_config import setup_logging
 
 
@@ -185,6 +189,9 @@ class Settings(BaseSettings):
     
     # Environment and docs access control  
     environment: str = environment
+    
+    # Service naming environment (Supabase, Fly, Vercel, GitHub)
+    service_env: str = service_env         # Single env for all service naming
 
 settings = Settings()
 
