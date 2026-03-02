@@ -113,19 +113,19 @@ class LandingPagePipeline(BasePipeline):
         pipeline_id = context.get("pipeline_id", "landing_page")
         
         return PipelineConfig(
-            pipeline_id=pipeline_id,
+            name=pipeline_id,
             steps=[
                 # Phase 1: Intent classification
-                PipelineStep(agent_names=["intent"]),
+                PipelineStep(agents=["intent"]),
                 
                 # Phase 2: Pre-code parallel (design, seo, content)
                 # Handled by routing function
                 
                 # Phase 3: Frontend only
-                PipelineStep(agent_names=["frontend"]),
+                PipelineStep(agents=["frontend"]),
                 
                 # Phase 4: Direct deployment
-                PipelineStep(agent_names=["deploy"])
+                PipelineStep(agents=["deploy"])
             ]
         )
     

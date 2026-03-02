@@ -24,9 +24,12 @@ Example::
     all_pipelines = PipelineRegistry.list_all()
 """
 
+import logging
 import threading
 from typing import Dict, List, Optional
 from .base import BasePipeline
+
+logger = logging.getLogger(__name__)
 
 
 class PipelineRegistry:
@@ -157,7 +160,7 @@ class PipelineRegistry:
                     return pipeline
             except Exception as e:
                 # Log but don't fail selection due to one bad pipeline
-                print(f"Warning: {pipeline.name}.can_handle() failed: {e}")
+                logger.warning(f"{pipeline.name}.can_handle() failed: {e}", exc_info=True)
                 continue
         
         # Fall back to default pipeline

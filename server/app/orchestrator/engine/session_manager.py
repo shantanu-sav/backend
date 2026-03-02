@@ -81,7 +81,7 @@ class OrchestratorSessionManager:
             "project_uid": project_uid,
             "user_id": str(user_id),
             "pipeline_name": pipeline_name,
-            "state": PipelineStateEnum.CREATED.value,
+            "state": PipelineStateEnum.INIT.value,
             "prompt": prompt,
             "agent_names": json.dumps(agent_names),
             "current_agent": "",
@@ -168,7 +168,7 @@ class OrchestratorSessionManager:
     async def set_running(self, session_id: str, agent_name: str) -> None:
         """Mark session as running, record which agent is active."""
         await self._update(session_id, {
-            "state": PipelineStateEnum.RUNNING.value,
+            "state": PipelineStateEnum.PLANNING.value,
             "current_agent": agent_name,
         })
 
