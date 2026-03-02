@@ -49,7 +49,8 @@ class HumanLoopHelper:
     Every method uses **LangGraph ``interrupt()``** to pause the graph.
 
     When ``interrupt()`` is called, LangGraph:
-    1. Persists current state to the PostgreSQL checkpointer.
+    1. Persists current state via the dual-layer checkpointer
+       (Redis for fast access + PostgreSQL for durability).
     2. Returns from ``graph.ainvoke()`` with the interrupt data.
     3. The API endpoint picks up the interrupt and shows it to the user.
     4. When the user responds, the API calls
@@ -92,7 +93,8 @@ class HumanLoopHelper:
         Send an interrupt request and pause the graph until the user responds.
 
         Uses LangGraph's ``interrupt()`` — the graph state is persisted
-        to PostgreSQL and the pipeline yields control.  The user submits
+        to both Redis (fast) and PostgreSQL (durable) via the dual-layer
+        checkpointer, and the pipeline yields control.  The user submits
         a response via the REST API which calls ``Command(resume=value)``.
 
         Args:
@@ -151,7 +153,8 @@ class HumanLoopHelper:
         )
 
         # ── LangGraph interrupt() ──
-        # This pauses the graph and persists state via the checkpointer.
+        # This pauses the graph and persists state via the dual-layer
+        # checkpointer (Redis L1 + PostgreSQL L2).
         # When the user responds via API, Command(resume=value) resumes here.
         answer = interrupt(interrupt_data)
 

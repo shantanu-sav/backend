@@ -22,6 +22,8 @@ from langgraph.graph import StateGraph, END
 from langgraph.types import Send
 from sqlalchemy.orm import Session
 
+from langgraph.checkpoint.base import BaseCheckpointSaver
+
 from .graph_state import PipelineState
 from .agent_factory import AgentFactory
 from ..agents.base_agent import AgentContext, BaseAgent
@@ -61,7 +63,7 @@ class GraphBuilder:
         model_manager: Any,
         db: Session | None = None,
         job_id: int | None = None,
-        checkpointer: Any | None = None,
+        checkpointer: BaseCheckpointSaver | None = None,
     ):
         self.factory = factory
         self.emitter = emitter
@@ -123,7 +125,7 @@ class GraphBuilder:
         logger.info(
             f"LangGraph compiled: {len(all_names)} agents, "
             f"{len(steps)} steps, stop_on_failure={pipeline.stop_on_failure}, "
-            f"checkpointer={'PostgresSaver' if self.checkpointer else 'None'}"
+            f"checkpointer={repr(self.checkpointer) if self.checkpointer else 'None'}"
         )
         return compiled
     
@@ -267,7 +269,7 @@ class GraphBuilder:
         compiled = graph.compile(checkpointer=self.checkpointer)
         logger.info(
             f"LangGraph compiled with routing: {len(all_names)} agents, "
-            f"{len(steps)} steps, checkpointer={'PostgresSaver' if self.checkpointer else 'None'}"
+            f"{len(steps)} steps, checkpointer={repr(self.checkpointer) if self.checkpointer else 'None'}"
         )
         return compiled
     

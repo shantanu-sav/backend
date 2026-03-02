@@ -11,7 +11,8 @@ for the REST API:
 - ``cancel_all_for_session()``  — cancel pending interrupts
 
 The heavy lifting (durable pause, state persistence, coroutine resume)
-is done by LangGraph's checkpointer.  This module only provides:
+is done by LangGraph's dual-layer checkpointer (Redis L1 + PostgreSQL L2).
+This module only provides:
 
 1. **Query methods** for the API to inspect interrupt status.
 2. **SSE event emission** helpers for real-time client notifications.
@@ -62,7 +63,8 @@ class HumanLoopManager:
 
     The old ``request_interrupt()`` / ``resolve_interrupt()`` with
     asyncio.Event are no longer needed — LangGraph handles that
-    via durable PostgreSQL-backed checkpoints.
+    via the dual-layer checkpointer (Redis for speed + PostgreSQL
+    for durability).
     """
 
     def __init__(self) -> None:

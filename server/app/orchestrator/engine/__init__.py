@@ -7,6 +7,12 @@ from .session_manager import OrchestratorSessionManager, orchestrator_session_ma
 from .graph_state import PipelineState as GraphPipelineState
 from .graph_builder import GraphBuilder
 from .agent_factory import AgentFactory, agent_factory
+from .checkpointer import (
+    DualLayerCheckpointer,
+    get_checkpointer,
+    close_checkpointer,
+    get_checkpoint_status,
+)
 
 __all__ = [
     "Orchestrator",
@@ -19,4 +25,9 @@ __all__ = [
     "GraphBuilder",
     "AgentFactory",
     "agent_factory",
+    # Checkpointer (dual-layer: Redis L1 + PostgreSQL L2)
+    "DualLayerCheckpointer",
+    "get_checkpointer",
+    "close_checkpointer",
+    "get_checkpoint_status",
 ]

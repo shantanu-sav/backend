@@ -18,6 +18,7 @@ from ..schemas import OrchestratorStatusResponse
 from ..schemas.pipeline.models import PipelineConfig, PipelineStep
 from ..engine.orchestrator import orchestrator
 from ..engine.session_manager import OrchestratorSessionManager
+from ..engine.checkpointer import get_checkpoint_status
 from ..hitl import human_loop_manager, InterruptState
 
 logger = logging.getLogger(__name__)
@@ -296,10 +297,96 @@ async def get_project_checkpoints(project_uid: str) -> Dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# LangGraph Checkpoint Inspection (dual-layer: Redis L1 + PostgreSQL L2)
+# ---------------------------------------------------------------------------
+
+@router.get("/sessions/{session_id}/checkpoint")
+async def get_langgraph_checkpoint(session_id: str) -> Dict[str, Any]:
+    """
+    Get the latest LangGraph checkpoint for a session.
+
+    Returns the actual graph state snapshot stored by the dual-layer
+    checkpointer (Redis for fast access, PostgreSQL for durability).
+
+    This shows what LangGraph has persisted after each node execution,
+    including channel keys, versions, and metadata.
+
+    Returns::
+
+        {
+            "session_id": "orch_abc123",
+            "checkpoint": {
+                "thread_id": "orch_abc123",
+                "checkpoint_id": "1ef...",
+                "checkpoint_ts": "2026-03-02T...",
+                "channel_keys": ["session_id", "agent_outputs", "errors", ...],
+                "channel_versions": {...},
+                "metadata": {"source": "loop", "step": 3, ...},
+                "source": "redis",
+                "has_parent": true
+            }
+        }
+    """
+    checkpoint = await OrchestratorService.get_langgraph_checkpoint(session_id)
+    if checkpoint is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No LangGraph checkpoint found for session {session_id}",
+        )
+    return {
+        "session_id": session_id,
+        "checkpoint": checkpoint,
+    }
+
+
+@router.get("/sessions/{session_id}/checkpoint/history")
+async def get_langgraph_checkpoint_history(
+    session_id: str,
+    limit: int = Query(20, ge=1, le=100, description="Max checkpoints to return"),
+) -> Dict[str, Any]:
+    """
+    List LangGraph checkpoint history for a session (newest first).
+
+    Uses PostgreSQL as the authoritative source since it has the
+    complete checkpoint history (Redis may have evicted older entries).
+
+    Returns::
+
+        {
+            "session_id": "orch_abc123",
+            "checkpoints": [
+                {
+                    "checkpoint_id": "1ef...",
+                    "checkpoint_ts": "2026-03-02T...",
+                    "channel_keys": [...],
+                    "metadata": {"source": "loop", "step": 3},
+                    "has_parent": true
+                },
+                ...
+            ],
+            "count": 3
+        }
+    """
+    history = await OrchestratorService.get_langgraph_checkpoint_history(
+        session_id, limit=limit
+    )
+    return {
+        "session_id": session_id,
+        "checkpoints": history,
+        "count": len(history),
+    }
+
+
 @router.get("/health")
-async def health_check() -> Dict[str, str]:
-    """Quick health check for orchestrator API"""
-    return {"status": "healthy", "service": "orchestrator"}
+async def health_check() -> Dict[str, Any]:
+    """Health check for orchestrator API — includes checkpointer status."""
+    checkpoint_info = await get_checkpoint_status()
+    return {
+        "status": "healthy",
+        "service": "orchestrator",
+        "checkpointer": checkpoint_info,
+    }
 
 
 # ---------------------------------------------------------------------------

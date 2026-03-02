@@ -131,7 +131,7 @@ class Orchestrator:
         """
         # Generate trace ID if not provided
         if not trace_id:
-            trace_id = generate_trace_id(prefix="orch")
+            trace_id = generate_trace_id(prefix="trc")
         
         # Set trace context for this async execution
         set_trace_context(trace_id=trace_id, session_id=session_id)
@@ -215,7 +215,7 @@ class Orchestrator:
 
         # Build LangGraph
         try:
-            # Get LangGraph PostgreSQL checkpointer for durable state
+            # Get dual-layer checkpointer (Redis L1 + PostgreSQL L2)
             checkpointer = await get_checkpointer()
             
             builder = GraphBuilder(
@@ -320,15 +320,19 @@ class Orchestrator:
                 if agent_errors:
                     result = AgentResult(
                         agent_name=agent_name,
+                        trace_id=trace_id,
                         state=AgentStateEnum.FAILED,
                         output=output,
                         error=agent_errors[0],
+                        has_checkpoint=True,  # LangGraph auto-checkpoints after each node
                     )
                 else:
                     result = AgentResult(
                         agent_name=agent_name,
+                        trace_id=trace_id,
                         state=AgentStateEnum.COMPLETED,
                         output=output,
+                        has_checkpoint=True,  # LangGraph auto-checkpoints after each node
                     )
                 
                 result.finalize(result.state, output=output, error=result.error)
@@ -367,7 +371,7 @@ class Orchestrator:
                     JobService.complete_job(
                         db=db,
                         job_id=job_id,
-                        result={
+                        output_data={
                             "session_id": session_id,
                             "pipeline": pipeline.name,
                             "agents_completed": len(all_names)
@@ -438,7 +442,7 @@ class Orchestrator:
         """
         from langgraph.types import Command
 
-        trace_id = generate_trace_id(prefix="orch_resume")
+        trace_id = generate_trace_id(prefix="trc_resume")
         set_trace_context(trace_id=trace_id, session_id=session_id)
         logger.info(f"Resuming pipeline for session={session_id}")
 
@@ -503,15 +507,19 @@ class Orchestrator:
                 if agent_errors:
                     result = AgentResult(
                         agent_name=agent_name,
+                        trace_id=trace_id,
                         state=AgentStateEnum.FAILED,
                         output=output,
                         error=agent_errors[0],
+                        has_checkpoint=True,
                     )
                 else:
                     result = AgentResult(
                         agent_name=agent_name,
+                        trace_id=trace_id,
                         state=AgentStateEnum.COMPLETED,
                         output=output,
+                        has_checkpoint=True,
                     )
 
                 result.finalize(result.state, output=output, error=result.error)
