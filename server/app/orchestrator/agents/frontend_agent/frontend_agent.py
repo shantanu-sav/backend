@@ -23,10 +23,9 @@ LangGraph's built-in ToolNode).
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import time
-from typing import Any, Dict, List, Optional, Tuple, TypedDict
+from typing import Any, Dict, List, Optional, TypedDict
 
 from langgraph.graph import StateGraph, END
 
@@ -337,7 +336,7 @@ class FrontendAgent(BaseAgent):
                 logger.warning(f"Guardrails check failed (non-critical): {exc}")
 
             # 7. Build output dict (merged into LangGraph state)
-            output = {
+            output: Dict[str, Any] = {
                 "status": "success" if result.success else "failed",
                 "build_success": result.build_success,
                 "files_created": result.files_created,
@@ -401,7 +400,7 @@ class FrontendAgent(BaseAgent):
             try:
                 # Extract system prompt from messages
                 system_content = ""
-                api_messages = []
+                api_messages: List[Dict[str, Any]] = []
                 for msg in messages:
                     if msg.get("role") == "system":
                         system_content = msg["content"]
@@ -412,25 +411,28 @@ class FrontendAgent(BaseAgent):
                 mm = context.model_manager
 
                 # Try to use the Anthropic client directly if available
-                if hasattr(mm, "anthropic_client") or hasattr(mm, "_anthropic_client"):
-                    client = getattr(mm, "anthropic_client", None) or getattr(mm, "_anthropic_client", None)
-                    if client:
-                        response = await asyncio.to_thread(
-                            client.messages.create,
-                            model=model,
-                            max_tokens=9000,
-                            system=system_content,
-                            messages=api_messages,
-                            tools=tools,
-                        )
-                        return {
-                            "content": [_content_block_to_dict(b) for b in response.content],
-                            "stop_reason": response.stop_reason,
-                            "usage": {
-                                "input_tokens": response.usage.input_tokens,
-                                "output_tokens": response.usage.output_tokens,
-                            },
-                        }
+                client = getattr(mm, "anthropic_client", None) or getattr(
+                    mm, "_anthropic_client", None
+                )
+                if client:
+                    response = await asyncio.to_thread(
+                        client.messages.create,
+                        model=model,
+                        max_tokens=9000,
+                        system=system_content,
+                        messages=api_messages,
+                        tools=tools,
+                    )
+                    return {
+                        "content": [
+                            _content_block_to_dict(b) for b in response.content
+                        ],
+                        "stop_reason": response.stop_reason,
+                        "usage": {
+                            "input_tokens": response.usage.input_tokens,
+                            "output_tokens": response.usage.output_tokens,
+                        },
+                    }
 
                 # Fallback: use model_manager's generate method
                 prompt = _flatten_messages_to_prompt(system_content, api_messages)
@@ -482,7 +484,8 @@ class FrontendAgent(BaseAgent):
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _content_block_to_dict(block) -> Dict[str, Any]:
+
+def _content_block_to_dict(block: Any) -> Dict[str, Any]:
     """Convert an Anthropic content block to a dict."""
     if hasattr(block, "type"):
         if block.type == "text":
@@ -504,7 +507,7 @@ def _flatten_messages_to_prompt(system: str, messages: List[Dict]) -> str:
     Used as a fallback when the Anthropic client is not directly available
     and we must go through the model_manager's simpler interface.
     """
-    parts = []
+    parts: List[str] = []
     if system:
         parts.append(f"System: {system}\n")
     for msg in messages:
@@ -517,7 +520,9 @@ def _flatten_messages_to_prompt(system: str, messages: List[Dict]) -> str:
                     if block.get("type") == "text":
                         text_parts.append(block["text"])
                     elif block.get("type") == "tool_result":
-                        text_parts.append(f"[Tool Result: {block.get('content', '')}]")
+                        text_parts.append(
+                            f"[Tool Result: {block.get('content', '')}]"
+                        )
                 elif isinstance(block, str):
                     text_parts.append(block)
             content = "\n".join(text_parts)
