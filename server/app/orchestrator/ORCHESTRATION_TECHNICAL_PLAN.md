@@ -1,8 +1,8 @@
 # Orchestration Engine — Technical Plan
 
-> **Updated:** February 27, 2026  
+> **Updated:** March 2, 2026  
 > **Stack:** Python 3.11 · FastAPI · LangGraph · Celery · PostgreSQL · Redis · Docker  
-> **Status:** All infrastructure done. 11 agents scaffolded as stubs, ready for LLM logic.
+> **Status:** All infrastructure done. Dual-layer checkpointer (Redis L1 + PostgreSQL L2) implemented. Trace ID tracking in all logs. 11 agents scaffolded as stubs, ready for LLM logic.
 
 ---
 
@@ -22,17 +22,20 @@ User prompt: "Build me a SaaS landing page"
 POST /orchestrator/run → Celery task
   │
   ▼
-┌─────────────────────────────────────────────────┐
-│  LangGraph Pipeline (checkpointed to PostgreSQL) │
-│                                                   │
-│  intent → design → integration → content → seo   │
-│     → frontend → backend → review → deploy        │
-│        → audit → repair                            │
-│                                                   │
-│  Any agent can PAUSE for human input:             │
-│    deploy_agent: "Deploy to production?" → PAUSE  │
-│    User clicks "Yes" → RESUME → continue          │
-└─────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│  LangGraph Pipeline (dual-layer checkpoint: Redis + PG)  │
+│                                                          │
+│  intent → design → integration → content → seo          │
+│     → frontend → backend → review → deploy               │
+│        → audit → repair                                   │
+│                                                          │
+│  Writes: Redis L1 (fast) + PostgreSQL L2 (durable)       │
+│  Reads:  Redis first → PG fallback → backfill Redis      │
+│                                                          │
+│  Any agent can PAUSE for human input:                    │
+│    deploy_agent: "Deploy to production?" → PAUSE         │
+│    User clicks "Yes" → RESUME → continue                 │
+└──────────────────────────────────────────────────────────┘
   │
   ▼
 Result: deployed website + audit report
@@ -86,12 +89,14 @@ Client                          Server                         Celery Worker
 
 **What happens inside `orchestrator.run()`:**
 
-1. Creates a job record in PostgreSQL (for tracking/analytics)
-2. Builds a LangGraph `StateGraph` from the pipeline config
-3. Compiles it with `AsyncPostgresSaver` checkpointer (auto-saves after every agent)
-4. Calls `graph.ainvoke()` — LangGraph runs each agent node in order
-5. Each agent node: emits SSE events, runs with retry + circuit breaker + timeout
-6. When all agents finish → finalizes session in Redis, completes job in PostgreSQL
+1. Generates a trace ID (`trc_<timestamp>_<uuid>`) for end-to-end request tracking
+2. Creates a job record in PostgreSQL (for tracking/analytics)
+3. Builds a LangGraph `StateGraph` from the pipeline config
+4. Compiles it with `DualLayerCheckpointer` (writes to Redis L1 + PostgreSQL L2 after every agent)
+5. Calls `graph.ainvoke()` — LangGraph runs each agent node in order
+6. Each agent node: emits SSE events, runs with retry + circuit breaker + timeout
+7. When all agents finish → finalizes session in Redis, completes job in PostgreSQL
+8. All logs include `trace_id` and `session_id` for filtering/debugging
 
 ### 3.2 Human-in-the-Loop (HITL)
 
@@ -106,7 +111,7 @@ Pipeline running on Worker W1
   │    ├── Interrupt tracked in Redis (4 keys + sorted set with expiry)
   │    └── LangGraph interrupt() called
   │           │
-  │           ├── Graph state saved to PostgreSQL (checkpoint)
+  │           ├── Graph state saved to Redis L1 + PostgreSQL L2 (dual checkpoint)
   │           └── ainvoke() returns immediately
   │
   │  Orchestrator detects pause (aget_state().next is non-empty)
@@ -118,12 +123,12 @@ Pipeline running on Worker W1
   │  POST /sessions/{id}/resume { value: true }
   │    │
   │    ├── Any worker (W1, W2, ...) picks up the resume task
-  │    ├── Loads checkpoint from PostgreSQL
+  │    ├── Loads checkpoint from Redis L1 (or PG L2 fallback)
   │    ├── graph.ainvoke(Command(resume=true))
   │    └── Pipeline continues from exactly where it paused
 ```
 
-**Key point: Workers are NOT blocked during pauses.** When `interrupt()` fires, the Celery worker finishes and goes back to the pool. Any worker can resume later because the full graph state is in PostgreSQL, not in-process memory.
+**Key point: Workers are NOT blocked during pauses.** When `interrupt()` fires, the Celery worker finishes and goes back to the pool. Any worker can resume later because the full graph state is in Redis + PostgreSQL (dual-layer), not in-process memory.
 
 **5 types of interrupts agents can use:**
 
@@ -173,12 +178,14 @@ A background task (`timeout_resolver.py`) runs every 5 seconds. It checks Redis 
 
 If the server crashes mid-pipeline:
 
-1. Graph state was already checkpointed to PostgreSQL (auto-saved after every agent node)
+1. Graph state was already checkpointed to both Redis L1 and PostgreSQL L2 (auto-saved after every agent node)
 2. On restart, call `orchestrator.resume()` with the same `session_id`
-3. LangGraph loads the checkpoint and continues from the last completed agent
-4. No work is lost, no duplicate execution
+3. `DualLayerCheckpointer` tries Redis first (fast), falls back to PostgreSQL (durable)
+4. LangGraph loads the checkpoint and continues from the last completed agent
+5. If Redis was lost (restart), PostgreSQL still has all checkpoints — Redis gets backfilled on read
+6. No work is lost, no duplicate execution
 
-This works because we use LangGraph's `AsyncPostgresSaver` — not in-memory state.
+This works because we use a `DualLayerCheckpointer` wrapping `AsyncRedisSaver` (L1) + `AsyncPostgresSaver` (L2) — not in-memory state.
 
 ### 3.5 Concurrency Model
 
@@ -202,38 +209,83 @@ Celery Worker Pool (--concurrency=N)
 - **1 Celery worker = 1 pipeline** — concurrency controlled by Celery, not in-process
 - **No semaphore** — removed, it was redundant with Celery's pool
 - **Scale horizontally** — add workers or containers
-- **HITL pauses free workers** — state in PostgreSQL + Redis, not memory
+- **HITL pauses free workers** — state in Redis + PostgreSQL, not memory
 
 ---
 
-## 4. Three Storage Layers
+## 4. Storage Layers & Dual-Layer Checkpointing
 
 Each store serves a different purpose. They are complementary, not redundant.
 
 | Store | What It Stores | Why This Store |
 |---|---|---|
-| **PostgreSQL (LangGraph)** | Full graph state checkpoints | Durable, crash-resilient, enables resume from any worker |
+| **Redis (Checkpoint L1)** | Full graph state checkpoints (fast layer) | Sub-ms reads on resume, hot path for active pipelines |
+| **PostgreSQL (Checkpoint L2)** | Full graph state checkpoints (durable layer) | Crash-resilient, survives Redis restart, source of truth for `alist()` |
 | **PostgreSQL (JobService)** | Job records, per-agent start/complete/fail | Business audit trail, analytics, status history |
-| **Redis** | Session state, SSE events, HITL interrupt tracking, progress % | Sub-ms reads, real-time UI updates |
+| **Redis (Session/Events)** | Session state, SSE events, HITL interrupt tracking, progress % | Sub-ms reads, real-time UI updates |
+
+### 4.1 Dual-Layer Checkpointer Architecture
+
+`DualLayerCheckpointer` wraps two LangGraph-native checkpoint savers:
+
+| Layer | Implementation | Role |
+|---|---|---|
+| **L1 (Redis)** | `AsyncRedisSaver` (`langgraph-checkpoint-redis`) | Fast read/write for active pipelines |
+| **L2 (PostgreSQL)** | `AsyncPostgresSaver` (`langgraph-checkpoint-postgres`) | Durable persistence, authoritative source |
+
+**Write strategy (dual-write):** Both layers written concurrently via `asyncio.gather()`. PostgreSQL is authoritative — if Redis write fails, the checkpoint still succeeds.
+
+**Read strategy (L1 → L2 fallback):**
+1. Try Redis first (sub-ms latency)
+2. If Redis miss → read from PostgreSQL
+3. On PG hit → backfill Redis (so next read is fast)
+
+**Listing:** Always reads from PostgreSQL (source of truth for history).
+
+```
+  DualLayerCheckpointer
+  ├── aput()      → write to Redis L1 + PostgreSQL L2 (concurrent)
+  ├── aget_tuple() → read Redis L1 → fallback PG L2 → backfill Redis
+  └── alist()     → always from PostgreSQL (authoritative)
+```
+
+**Modes:** The checkpointer supports three modes:
+- `redis+postgres` (default) — dual-layer, full resilience
+- `redis-only` — if `DATABASE_URL` is not set
+- `postgres-only` — if `REDIS_URL` is not set
+
+### 4.2 Storage Diagram
 
 ```
                     ┌─────────────┐
                     │  PostgreSQL  │
                     │              │
-  ┌────────────────▶│ Checkpoints  │◀── LangGraph auto-saves after every agent
+  ┌────────────────▶│ Checkpoints  │◀── L2: Durable, source of truth
+  │                 │ (L2 layer)   │    Written concurrently with Redis
   │                 │ Job Records  │◀── JobService tracks start/complete/fail
   │                 └─────────────┘
   │
-  │  orchestrator
+  │  DualLayerCheckpointer
   │
   │                 ┌─────────────┐
   └────────────────▶│    Redis     │
                     │              │
+                    │ Checkpoints  │◀── L1: Fast path, sub-ms reads
+                    │ (L1 layer)   │    Written concurrently with PG
                     │ Sessions     │◀── Real-time status, progress %
                     │ SSE events   │◀── Push to client within 100ms
                     │ HITL tracking│◀── 4 keys per interrupt + expiry set
                     └─────────────┘
 ```
+
+### 4.3 Checkpoint Inspection
+
+Two API endpoints for inspecting checkpoint data:
+
+| Endpoint | What It Returns |
+|---|---|
+| `GET /sessions/{id}/checkpoint` | Latest checkpoint (thread_id, checkpoint_id, timestamp, channel values, pending writes) |
+| `GET /sessions/{id}/checkpoint/history?limit=20` | List of checkpoint entries with metadata (configurable limit 1-100) |
 
 ---
 
@@ -258,7 +310,9 @@ Every agent runs inside a wrapper (in `GraphBuilder`) that provides:
 | `POST` | `/orchestrator/run` | Start a pipeline. Returns `session_id` immediately |
 | `GET` | `/orchestrator/sessions/{id}` | Get session status + progress % |
 | `GET` | `/orchestrator/sessions/{id}/agents` | Per-agent results and outputs |
-| `GET` | `/orchestrator/sessions/{id}/checkpoints` | Checkpoint history |
+| `GET` | `/orchestrator/sessions/{id}/checkpoint` | Latest LangGraph checkpoint (dual-layer) |
+| `GET` | `/orchestrator/sessions/{id}/checkpoint/history` | Checkpoint history with limit param |
+| `GET` | `/orchestrator/sessions/{id}/checkpoints` | Checkpoint history (legacy) |
 | `GET` | `/orchestrator/sessions/{id}/interrupts` | List HITL interrupts (pending/resolved) |
 | `POST` | `/orchestrator/sessions/{id}/resume` | Resume from HITL pause with user's response |
 | `POST` | `/orchestrator/sessions/{id}/cancel` | Cancel pending interrupts |
@@ -279,18 +333,40 @@ Every agent runs inside a wrapper (in `GraphBuilder`) that provides:
 
 **Rejected alternatives:** Simple for-loop (no parallelism, no checkpointing), Celery chains (poor state visibility), single monolithic graph (agents can't be developed independently).
 
-### 7.2 LangGraph Checkpointer over Custom Checkpointing
+### 7.2 Dual-Layer Checkpointer over Single-Layer
 
-We initially built custom checkpoint code (~350 lines). Then migrated to LangGraph's `AsyncPostgresSaver`:
+Evolution: Custom checkpoint code → `AsyncPostgresSaver` → `DualLayerCheckpointer`.
 
-| | Custom (removed) | LangGraph (current) |
-|---|---|---|
-| Save after every node | Manual code | Automatic |
-| Resume from failure | Manual reload | Re-invoke with same `thread_id` |
-| Multi-worker safe | No (in-memory) | Yes (PostgreSQL) |
-| Lines of code | ~350 | 0 (just pass `checkpointer=`) |
+| | Custom (removed) | Single PostgreSQL (v1) | Dual-Layer (current) |
+|---|---|---|---|
+| Save after every node | Manual code | Automatic | Automatic (both layers) |
+| Resume from failure | Manual reload | Re-invoke with `thread_id` | Re-invoke — Redis first, PG fallback |
+| Multi-worker safe | No (in-memory) | Yes (PostgreSQL) | Yes (Redis + PostgreSQL) |
+| Resume latency | N/A | ~5-20ms (PG query) | ~0.5ms (Redis hit) |
+| Survives Redis restart | N/A | Yes | Yes (PG backfills Redis) |
+| Lines of code | ~350 | 0 | ~200 (`DualLayerCheckpointer`) |
 
-### 7.3 LangGraph `interrupt()` over `asyncio.Event`
+**Why dual-layer:** PostgreSQL-only checkpointing added 5-20ms latency on every resume and checkpoint read. Redis L1 brings this to sub-ms for active pipelines while PostgreSQL L2 guarantees durability. The system degrades gracefully — if Redis is down, it falls back to PG-only mode automatically.
+
+**Dependencies:**
+- `langgraph-checkpoint-redis>=0.3.0` (Redis requires RedisJSON + RediSearch modules)
+- `langgraph-checkpoint-postgres>=2.0.0`
+
+### 7.3 Trace ID Tracking
+
+**Trace IDs** (`trc_<timestamp>_<uuid8>`) are generated for every pipeline run and included in all log output. This enables filtering all logs for a single request across all agents and services.
+
+- **Format:** `trc_1772434557_28de74b1` (distinct from session IDs which use `orch_` prefix)
+- **Resume traces:** `trc_resume_<timestamp>_<uuid8>`
+- **Injection:** `LoggingContextFilter` auto-injects `trace_id` from async context vars into every log record
+- **Output:** Both `CompactJSONFormatter` (production JSON) and `HumanReadableFormatter` (dev mode) include `trace_id`
+
+Example log output:
+```json
+{"timestamp": "2026-03-02 06:55:58", "level": "INFO", "message": "...", "request_id": "2b03afe4-...", "trace_id": "trc_1772434557_28de74b1", "session_id": "orch_2d70d710ddd84003"}
+```
+
+### 7.4 LangGraph `interrupt()` over `asyncio.Event`
 
 We initially built HITL with `asyncio.Event.wait()` (~500 lines). Then migrated to LangGraph `interrupt()`:
 
@@ -304,7 +380,7 @@ We initially built HITL with `asyncio.Event.wait()` (~500 lines). Then migrated 
 
 **The agent-facing API didn't change** — agents still write `await context.ask_human.confirm("Deploy?")`.
 
-### 7.4 Celery Worker Pool over In-Process Semaphore
+### 7.5 Celery Worker Pool over In-Process Semaphore
 
 We initially had `asyncio.Semaphore(100)` inside the orchestrator. Removed it because:
 
@@ -313,7 +389,7 @@ We initially had `asyncio.Semaphore(100)` inside the orchestrator. Removed it be
 - During HITL pauses, workers are freed (state is in PostgreSQL, not memory)
 - Scaling = add more Celery workers or containers
 
-### 7.5 SSE over WebSocket
+### 7.6 SSE over WebSocket
 
 SSE (Server-Sent Events) for pushing progress to the client.
 
@@ -369,7 +445,7 @@ orchestrator/
 │   ├── state.py               # Agent + Pipeline state machine transitions
 │   ├── agent_factory.py       # Lazy singleton agent registry
 │   ├── session_manager.py     # Redis session CRUD + pause/resume
-│   ├── checkpointer.py        # AsyncPostgresSaver singleton
+│   ├── checkpointer.py        # DualLayerCheckpointer (Redis L1 + PostgreSQL L2)
 │   └── timeout.py             # TimeoutEnforcer (asyncio.wait_for)
 ├── agents/
 │   ├── __init__.py            # setup_agents() — registers all 11
@@ -381,7 +457,7 @@ orchestrator/
 │   ├── definitions/           # website_full, feature_add, landing_page
 │   └── routing/conditions.py  # 7 routing functions + 2 sync barriers
 ├── routes/
-│   └── session_router.py      # 10 API endpoints
+│   └── session_router.py      # 12 API endpoints (incl. checkpoint inspection)
 ├── events/
 │   ├── emitter.py             # SSE fan-out with back-pressure
 │   └── models.py              # 15 event types
@@ -397,7 +473,7 @@ orchestrator/
 │   ├── retry_manager.py       # should_retry() + backoff + jitter
 │   └── circuit_breaker.py     # 3-state circuit breaker FSM
 ├── schemas/                   # PipelineConfig, PipelineResult, enums
-├── services/                  # OrchestratorService (session queries)
-├── utils/                     # Trace ID generation + context logger
+├── services/                  # OrchestratorService (session queries + checkpoint inspection)
+├── utils/                     # Trace ID (trc_ prefix) generation + TraceContextLogger
 └── exceptions.py              # AgentTimeoutError, etc.
 ```
