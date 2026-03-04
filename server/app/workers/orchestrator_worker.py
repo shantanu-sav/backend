@@ -38,7 +38,9 @@ from typing import Any
 
 from celery import shared_task
 from celery.signals import worker_process_init, worker_process_shutdown
-
+# Deferred imports avoid heavy module loading at fork time.
+from app.orchestrator.schemas.pipeline.models import PipelineConfig
+from app.orchestrator.engine.orchestrator import orchestrator
 # Import the configured Celery app so shared_task binds to it
 # (without this, Celery creates a default app pointing at localhost).
 from app.core.celery_app import celery_app  # noqa: F401
@@ -157,10 +159,6 @@ def run_pipeline(
 
     loop = _get_loop()
     try:
-        # Deferred imports avoid heavy module loading at fork time.
-        from app.orchestrator.schemas.pipeline.models import PipelineConfig
-        from app.orchestrator.engine.orchestrator import orchestrator
-
         pipeline = PipelineConfig(
             name=pipeline_name,
             agent_names=agent_names,
@@ -246,9 +244,6 @@ def resume_pipeline(
 
     loop = _get_loop()
     try:
-        from app.orchestrator.schemas.pipeline.models import PipelineConfig
-        from app.orchestrator.engine.orchestrator import orchestrator
-
         pipeline = PipelineConfig(
             name=pipeline_name,
             agent_names=agent_names,
