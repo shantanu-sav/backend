@@ -87,7 +87,7 @@ class GraphBuilder:
         all_names = pipeline.all_agent_names()
         
         # Validate all agents exist
-        self.factory.resolve_pipeline(all_names)
+        self.factory.validate_agents(all_names)
         
         # Add a node for each unique agent
         for agent_name in all_names:
@@ -182,7 +182,7 @@ class GraphBuilder:
         all_names = pipeline.all_agent_names()
         
         # Validate all agents exist
-        self.factory.resolve_pipeline(all_names)
+        self.factory.validate_agents(all_names)
         
         # Add agent nodes
         for agent_name in all_names:

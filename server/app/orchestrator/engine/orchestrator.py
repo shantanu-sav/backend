@@ -189,12 +189,12 @@ class Orchestrator:
             job_id = job.id
             logger.info(f"✅ Created job {job_id} for orchestrator", extra={"job_id": job_id})
         except Exception as e:
-            logger.warning(f"⚠️  Failed to create job for orchestrator: {e}")
+            logger.error(f"⚠️  Failed to create job for orchestrator: {e}")
             # Continue without database tracking
 
         # Validate agents exist
         try:
-            self._factory.resolve_pipeline(agent_names)
+            self._factory.validate_agents(agent_names)
         except ValueError as exc:
             pipeline_result.finalize(PipelineStateEnum.FAILED, error=str(exc))
             await self._emit_pipeline_failed(session_id, pipeline.name, str(exc))
