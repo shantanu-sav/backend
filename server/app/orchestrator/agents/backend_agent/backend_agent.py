@@ -75,18 +75,10 @@ class BackendAgent(BaseAgent):
             migrations: list
 
         async def generate_backend(state: dict) -> dict:
-            logger.info(f"🔧 [backend_agent] ── STARTED ── project={state.get('project_uid')}")
-            prev_outputs = state.get("agent_outputs", {})
-            logger.info(f"🔧 [backend_agent] Upstream agent outputs: {list(prev_outputs.keys())}")
+            logger.info(f"🔧 [backend_agent] ── STARTED ── session={state.get('session_id')}")
             # TODO: Replace stub with real backend generation
-            result = {
-                "backend_files": {"src/index.ts": "// stub", "src/routes.ts": "// stub"},
-                "api_routes": ["/api/health", "/api/users"],
-                "database_schema": {"users": {"id": "int", "email": "string"}},
-                "migrations": [],
-            }
-            logger.info(f"🔧 [backend_agent] ── COMPLETED ── files={list(result['backend_files'].keys())}")
-            return result
+            logger.info("🔧 [backend_agent] ── COMPLETED")
+            return {"status": "ok"}
 
         workflow = StateGraph(BackendState)
         workflow.add_node("generate_backend", generate_backend)

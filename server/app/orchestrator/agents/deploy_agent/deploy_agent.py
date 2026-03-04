@@ -76,18 +76,10 @@ class DeployAgent(BaseAgent):
             deployment_status: str
 
         async def deploy(state: dict) -> dict:
-            logger.info(f"🚀 [deploy_agent] ── STARTED ── project={state.get('project_uid')}")
-            prev_outputs = state.get("agent_outputs", {})
-            logger.info(f"🚀 [deploy_agent] Upstream agent outputs: {list(prev_outputs.keys())}")
+            logger.info(f"🚀 [deploy_agent] ── STARTED ── session={state.get('session_id')}")
             # TODO: Replace stub with real deployment
-            result = {
-                "github_repo": "stub-repo",
-                "vercel_url": "https://stub.vercel.app",
-                "supabase_project_id": "stub-project",
-                "deployment_status": "success",
-            }
-            logger.info(f"🚀 [deploy_agent] ── COMPLETED ── status={result['deployment_status']}")
-            return result
+            logger.info("🚀 [deploy_agent] ── COMPLETED")
+            return {"status": "ok"}
 
         workflow = StateGraph(DeployState)
         workflow.add_node("deploy", deploy)

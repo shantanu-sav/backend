@@ -73,18 +73,10 @@ class ReviewAgent(BaseAgent):
             approved: bool
 
         async def review_code(state: dict) -> dict:
-            logger.info(f"📋 [review_agent] ── STARTED ── project={state.get('project_uid')}")
-            prev_outputs = state.get("agent_outputs", {})
-            logger.info(f"📋 [review_agent] Reviewing outputs from: {list(prev_outputs.keys())}")
+            logger.info(f"📋 [review_agent] ── STARTED ── session={state.get('session_id')}")
             # TODO: Replace stub with real review
-            result = {
-                "review_score": 0.92,
-                "issues": [],
-                "suggestions": ["Consider adding error handling"],
-                "approved": True,
-            }
-            logger.info(f"📋 [review_agent] ── COMPLETED ── score={result['review_score']}, approved={result['approved']}")
-            return result
+            logger.info("📋 [review_agent] ── COMPLETED")
+            return {"status": "ok"}
 
         workflow = StateGraph(ReviewState)
         workflow.add_node("review_code", review_code)

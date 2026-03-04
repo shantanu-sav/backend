@@ -73,16 +73,10 @@ class IntegrationAgent(BaseAgent):
             auth_strategy: str
 
         async def plan_integrations(state: dict) -> dict:
-            logger.info(f"🔗 [integration_agent] ── STARTED ── project={state.get('project_uid')}")
+            logger.info(f"🔗 [integration_agent] ── STARTED ── session={state.get('session_id')}")
             # TODO: Replace stub with real integration planning
-            result = {
-                "api_design": {"endpoints": ["/api/health"]},
-                "integrations": [],
-                "data_models": {},
-                "auth_strategy": "jwt",
-            }
-            logger.info(f"🔗 [integration_agent] ── COMPLETED ── integrations={len(result['integrations'])}, auth={result['auth_strategy']}")
-            return result
+            logger.info("🔗 [integration_agent] ── COMPLETED")
+            return {"status": "ok"}
 
         workflow = StateGraph(IntegrationState)
         workflow.add_node("plan_integrations", plan_integrations)

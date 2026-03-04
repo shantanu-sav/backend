@@ -70,6 +70,32 @@ async def get_agent_tracking(session_id: str) -> Dict[str, Any]:
     return {"session_id": session_id, "agents": agents}
 
 
+@router.get("/sessions/{session_id}/agents/{agent_name}")
+async def get_agent_result(session_id: str, agent_name: str) -> Dict[str, Any]:
+    """Get a single agent's result from a session."""
+    result = await OrchestratorService.get_agent_result(session_id, agent_name)
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Agent '{agent_name}' not found in session {session_id}",
+        )
+    return {"session_id": session_id, "agent": result}
+
+
+# ------------------------------------------------------------------
+# Session Cleanup
+# ------------------------------------------------------------------
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(session_id: str) -> Dict[str, str]:
+    """Delete a session from Redis (cleanup old / test sessions)."""
+    status = await OrchestratorService.get_session_status(session_id)
+    if not status:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+    await OrchestratorService.delete_session(session_id)
+    return {"detail": f"Session {session_id} deleted"}
+
+
 # ------------------------------------------------------------------
 # Project-level queries
 # ------------------------------------------------------------------

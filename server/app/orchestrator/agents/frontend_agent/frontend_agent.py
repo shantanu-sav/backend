@@ -75,18 +75,10 @@ class FrontendAgent(BaseAgent):
             package_json: dict
 
         async def generate_frontend(state: dict) -> dict:
-            logger.info(f"⚛️  [frontend_agent] ── STARTED ── project={state.get('project_uid')}")
-            prev_outputs = state.get("agent_outputs", {})
-            logger.info(f"⚛️  [frontend_agent] Upstream agent outputs: {list(prev_outputs.keys())}")
+            logger.info(f"⚛️  [frontend_agent] ── STARTED ── session={state.get('session_id')}")
             # TODO: Replace stub with real frontend generation
-            result = {
-                "frontend_files": {"src/App.tsx": "// stub"},
-                "components": ["App", "Header", "Footer"],
-                "routes": ["/", "/about"],
-                "package_json": {"name": "frontend", "version": "1.0.0"},
-            }
-            logger.info(f"⚛️  [frontend_agent] ── COMPLETED ── files={list(result['frontend_files'].keys())}")
-            return result
+            logger.info("⚛️  [frontend_agent] ── COMPLETED")
+            return {"status": "ok"}
 
         workflow = StateGraph(FrontendState)
         workflow.add_node("generate_frontend", generate_frontend)

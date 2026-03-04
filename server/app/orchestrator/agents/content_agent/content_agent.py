@@ -74,15 +74,10 @@ class ContentAgent(BaseAgent):
             qa_pairs: list
 
         async def generate_content(state: dict) -> dict:
-            logger.info(f"📝 [content_agent] ── STARTED ── project={state.get('project_uid')}")
+            logger.info(f"📝 [content_agent] ── STARTED ── session={state.get('session_id')}")
             # TODO: Replace stub with real content generation
-            result = {
-                "business_content": {"summary": "stub business content"},
-                "research_data": [],
-                "qa_pairs": [],
-            }
-            logger.info(f"📝 [content_agent] ── COMPLETED ── content_keys={list(result.keys())}")
-            return result
+            logger.info("📝 [content_agent] ── COMPLETED")
+            return {"status": "ok"}
 
         workflow = StateGraph(ContentState)
         workflow.add_node("generate_content", generate_content)

@@ -82,21 +82,10 @@ class IntentAgent(BaseAgent):
             constraints: list
 
         async def analyze_intent(state: dict) -> dict:
-            logger.info(f"🧠 [intent_agent] ── STARTED ── prompt='{state.get('prompt', '')[:80]}...'")
-            logger.info(f"🧠 [intent_agent] session_id={state.get('session_id')}, project_uid={state.get('project_uid')}")
+            logger.info(f"🧠 [intent_agent] ── STARTED ── session={state.get('session_id')}")
             # TODO: Replace stub with real LLM analysis
-            result = {
-                "tech_stack": {
-                    "frontend": "react",
-                    "backend": "node",
-                    "database": "postgresql",
-                    "deployment": "vercel"
-                },
-                "capabilities": ["responsive_ui", "rest_api", "auth"],
-                "constraints": [],
-            }
-            logger.info(f"🧠 [intent_agent] ── COMPLETED ── tech_stack={result['tech_stack']}")
-            return result
+            logger.info("🧠 [intent_agent] ── COMPLETED")
+            return {"status": "ok"}
 
         workflow = StateGraph(IntentState)
         workflow.add_node("analyze_intent", analyze_intent)
