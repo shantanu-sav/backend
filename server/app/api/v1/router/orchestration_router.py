@@ -1,0 +1,432 @@
+"""
+Orchestration Router — Pipeline Execution & HITL Control
+=========================================================
+
+POST endpoints that **mutate** pipeline state:
+
+- ``POST /run``                          — trigger a new pipeline
+- ``POST /sessions/{id}/resume``         — submit HITL human response
+- ``POST /sessions/{id}/cancel``         — cancel pending interrupts
+- ``POST /sessions/{id}/pause``          — pause a running session
+- ``POST /sessions/{id}/unpause``        — unpause a paused session
+- ``POST /sessions/{id}/agents/{n}/reset-retry`` — reset retry counter
+- ``GET  /sessions/{id}/retry-counts``   — retry counters (read, but lives here for co-location)
+- ``GET  /health``                       — orchestrator health + checkpointer status
+
+Read-only session inspection lives in ``orchestration_session_router``.
+"""
+
+import json
+import logging
+from typing import Dict, Any, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.core.security import verify_token
+from app.orchestrator.engine.session_manager import (
+    OrchestratorSessionManager,
+    orchestrator_session_manager,
+)
+from app.orchestrator.engine.checkpointer import get_checkpoint_status
+from app.orchestrator.hitl import human_loop_manager
+from app.workers.orchestrator_worker import run_pipeline, resume_pipeline
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/orchestrator", tags=["Orchestrator"])
+
+
+# ------------------------------------------------------------------
+# All registered agents (in pipeline execution order)
+# ------------------------------------------------------------------
+
+ALL_AGENTS = [
+    "intent_agent",
+    "design_agent",
+    "integration_agent",
+    "content_agent",
+    "seo_agent",
+    "frontend_agent",
+    "backend_agent",
+    "review_agent",
+    "deploy_agent",
+    "audit_agent",
+    "repair_agent",
+]
+
+
+# ------------------------------------------------------------------
+# Request / Response models
+# ------------------------------------------------------------------
+
+class RunPipelineRequest(BaseModel):
+    """Request body for POST /orchestrator/run"""
+    prompt: str = Field(..., description="User prompt describing what to build")
+    project_uid: str = Field(..., description="Project UID to run the pipeline for")
+    user_id: int = Field(..., description="User ID who triggered the run")
+    agent_names: Optional[List[str]] = Field(
+        default=None,
+        description="Agents to run (defaults to ALL agents). Order matters.",
+    )
+    pipeline_name: str = Field(default="full_pipeline", description="Pipeline name")
+    stop_on_failure: bool = Field(default=True, description="Stop pipeline if an agent fails")
+    metadata: Optional[Dict[str, Any]] = Field(default=None, description="Extra metadata")
+
+
+class RunPipelineResponse(BaseModel):
+    """Response for POST /orchestrator/run"""
+    session_id: str
+    pipeline_name: str
+    agents: List[str]
+    status: str = "started"
+    message: str
+
+
+class PauseSessionRequest(BaseModel):
+    """Request to pause a running session."""
+    agent_name: str = Field(..., description="Agent that triggered the pause")
+    reason: str = Field(default="", description="Optional reason for pausing")
+
+
+class SessionControlResponse(BaseModel):
+    """Response for pause/resume/unpause operations."""
+    session_id: str
+    success: bool
+    message: str
+    current_state: str
+    is_paused: bool
+
+
+class ResumeRequest(BaseModel):
+    """Request body for resuming a pending HITL interrupt."""
+    interrupt_id: str = Field(..., description="ID of the interrupt to resolve")
+    value: Any = Field(..., description="User's response value")
+
+
+class CancelInterruptRequest(BaseModel):
+    """Request body for cancelling a specific interrupt."""
+    interrupt_id: str = Field(..., description="ID of the interrupt to cancel")
+
+
+class RetryCountResponse(BaseModel):
+    """Response containing retry counts for agents."""
+    session_id: str
+    retry_counts: Dict[str, int] = Field(description="Map of agent_name -> retry_count")
+
+
+# ------------------------------------------------------------------
+# POST /orchestrator/run — Trigger full pipeline
+# ------------------------------------------------------------------
+
+@router.post("/run", response_model=RunPipelineResponse)
+async def trigger_pipeline(
+    body: RunPipelineRequest,
+    user_info: dict = Depends(verify_token),
+):
+    """
+    Trigger the orchestrator pipeline via a **Celery task**.
+
+    1. Create a Redis session (instant)
+    2. Enqueue ``run_pipeline`` Celery task
+    3. Return ``session_id`` immediately
+
+    Track progress via:
+
+    - ``GET /orchestrator/sessions/{session_id}``
+    - ``GET /orchestrator/sessions/{session_id}/agents``
+    """
+    agents = body.agent_names or ALL_AGENTS
+
+    logger.info(
+        f"🚀 POST /orchestrator/run — prompt={body.prompt[:80]!r} "
+        f"project={body.project_uid} user={body.user_id} agents={agents}"
+    )
+
+    # Create session in Redis
+    session_id = await OrchestratorSessionManager.create_session(
+        project_uid=body.project_uid,
+        user_id=body.user_id,
+        pipeline_name=body.pipeline_name,
+        prompt=body.prompt,
+        agent_names=agents,
+        metadata=body.metadata,
+    )
+
+    # Enqueue the pipeline as a Celery task
+    try:
+        task = run_pipeline.delay(
+            session_id=session_id,
+            pipeline_name=body.pipeline_name,
+            agent_names=agents,
+            prompt=body.prompt,
+            project_uid=body.project_uid,
+            user_id=body.user_id,
+            stop_on_failure=body.stop_on_failure,
+            metadata=body.metadata,
+        )
+        logger.info(
+            f"✅ Session {session_id} created — Celery task {task.id} enqueued"
+        )
+    except Exception as exc:
+        logger.error(f"❌ Failed to enqueue pipeline task: {exc}", exc_info=True)
+        raise HTTPException(
+            status_code=503,
+            detail="Task queue unavailable. Please retry shortly.",
+        )
+
+    return RunPipelineResponse(
+        session_id=session_id,
+        pipeline_name=body.pipeline_name,
+        agents=agents,
+        status="started",
+        message=(
+            f"Pipeline '{body.pipeline_name}' started with {len(agents)} agents. "
+            f"Track progress at GET /orchestrator/sessions/{session_id}"
+        ),
+    )
+
+
+# ------------------------------------------------------------------
+# HITL Resume — submit user response to a pending interrupt
+# ------------------------------------------------------------------
+
+@router.post("/sessions/{session_id}/resume")
+async def resume_session_hitl(
+    session_id: str,
+    body: ResumeRequest,
+    user_info: dict = Depends(verify_token),
+) -> Dict[str, Any]:
+    """
+    Submit the user's response to a pending HITL interrupt via **Celery**.
+
+    1. Mark the interrupt as resolved in Redis
+    2. Read session data to rebuild the PipelineConfig
+    3. Enqueue ``resume_pipeline`` Celery task
+    4. Return immediately
+    """
+    # 1. Mark interrupt as resolved
+    await human_loop_manager.resolve_interrupt(
+        interrupt_id=body.interrupt_id,
+        value=body.value,
+    )
+
+    # 2. Read session data
+    session_data = await OrchestratorSessionManager.get_session(session_id)
+    if not session_data:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+    agent_names = json.loads(session_data.get("agent_names", "[]"))
+    pipeline_name = session_data.get("pipeline_name", "full_pipeline")
+    prompt = session_data.get("prompt", "")
+    project_uid = session_data.get("project_uid", "")
+    user_id = int(session_data.get("user_id", 0))
+
+    # 3. Enqueue the resume as a Celery task
+    try:
+        task = resume_pipeline.delay(
+            session_id=session_id,
+            pipeline_name=pipeline_name,
+            agent_names=agent_names,
+            resume_value=body.value,
+            prompt=prompt,
+            project_uid=project_uid,
+            user_id=user_id,
+        )
+        logger.info(f"✅ Resume enqueued: session={session_id} task={task.id}")
+    except Exception as exc:
+        logger.error(f"❌ Failed to enqueue resume task: {exc}", exc_info=True)
+        raise HTTPException(
+            status_code=503,
+            detail="Task queue unavailable. Please retry shortly.",
+        )
+
+    return {
+        "resumed": True,
+        "interrupt_id": body.interrupt_id,
+        "session_id": session_id,
+        "message": "Pipeline resume enqueued via Celery task",
+    }
+
+
+# ------------------------------------------------------------------
+# Cancel interrupts
+# ------------------------------------------------------------------
+
+@router.post("/sessions/{session_id}/cancel")
+async def cancel_session_interrupts(
+    session_id: str,
+    body: Optional[CancelInterruptRequest] = None,
+    user_info: dict = Depends(verify_token),
+) -> Dict[str, Any]:
+    """
+    Cancel pending HITL interrupts for a session.
+
+    If ``interrupt_id`` is provided, cancels that specific interrupt.
+    Otherwise cancels **all** pending interrupts for the session.
+    """
+    if body and body.interrupt_id:
+        success = await human_loop_manager.cancel_interrupt(body.interrupt_id)
+        return {"cancelled": 1 if success else 0, "session_id": session_id}
+
+    count = await human_loop_manager.cancel_all_for_session(session_id)
+    return {"cancelled": count, "session_id": session_id}
+
+
+# ------------------------------------------------------------------
+# Pause / Unpause
+# ------------------------------------------------------------------
+
+@router.post("/sessions/{session_id}/pause", response_model=SessionControlResponse)
+async def pause_session(
+    session_id: str,
+    request: PauseSessionRequest,
+    user_info: dict = Depends(verify_token),
+):
+    """Pause a running orchestrator session for human review."""
+    try:
+        session = await orchestrator_session_manager.get_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+        if await orchestrator_session_manager.is_paused(session_id):
+            return SessionControlResponse(
+                session_id=session_id,
+                success=True,
+                message="Session is already paused",
+                current_state=session["state"],
+                is_paused=True,
+            )
+
+        await orchestrator_session_manager.pause_session(session_id, request.agent_name)
+        logger.info(
+            f"Session {session_id} paused by user {user_info.get('user_id')} "
+            f"at agent '{request.agent_name}': {request.reason}"
+        )
+
+        return SessionControlResponse(
+            session_id=session_id,
+            success=True,
+            message=f"Session paused at agent '{request.agent_name}'",
+            current_state=session["state"],
+            is_paused=True,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to pause session {session_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to pause session: {e}")
+
+
+@router.post("/sessions/{session_id}/unpause", response_model=SessionControlResponse)
+async def unpause_session(
+    session_id: str,
+    user_info: dict = Depends(verify_token),
+):
+    """Unpause a paused orchestrator session so execution can continue."""
+    try:
+        session = await orchestrator_session_manager.get_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+        if not await orchestrator_session_manager.is_paused(session_id):
+            return SessionControlResponse(
+                session_id=session_id,
+                success=True,
+                message="Session is not paused",
+                current_state=session["state"],
+                is_paused=False,
+            )
+
+        await orchestrator_session_manager.resume_session(session_id)
+        logger.info(f"Session {session_id} unpaused by user {user_info.get('user_id')}")
+
+        return SessionControlResponse(
+            session_id=session_id,
+            success=True,
+            message="Session resumed successfully",
+            current_state=session["state"],
+            is_paused=False,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to unpause session {session_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to unpause session: {e}")
+
+
+# ------------------------------------------------------------------
+# Retry management
+# ------------------------------------------------------------------
+
+@router.get("/sessions/{session_id}/retry-counts", response_model=RetryCountResponse)
+async def get_retry_counts(
+    session_id: str,
+    user_info: dict = Depends(verify_token),
+):
+    """Get retry counts for all agents in a session."""
+    try:
+        session = await orchestrator_session_manager.get_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+        retry_counts = json.loads(session.get("retry_counts", "{}"))
+        return RetryCountResponse(session_id=session_id, retry_counts=retry_counts)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to get retry counts for {session_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to retrieve retry counts: {e}")
+
+
+@router.post("/sessions/{session_id}/agents/{agent_name}/reset-retry")
+async def reset_agent_retry(
+    session_id: str,
+    agent_name: str,
+    user_info: dict = Depends(verify_token),
+) -> Dict[str, Any]:
+    """Reset retry count for a specific agent to 0."""
+    try:
+        session = await orchestrator_session_manager.get_session(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+
+        retry_counts = json.loads(session.get("retry_counts", "{}"))
+        old_count = retry_counts.get(agent_name, 0)
+        retry_counts[agent_name] = 0
+
+        await orchestrator_session_manager._update(session_id, {
+            "retry_counts": json.dumps(retry_counts),
+        })
+
+        logger.info(
+            f"Reset retry count for '{agent_name}' in {session_id} "
+            f"({old_count} → 0)"
+        )
+        return {
+            "session_id": session_id,
+            "agent_name": agent_name,
+            "old_count": old_count,
+            "new_count": 0,
+            "message": "Retry count reset successfully",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Failed to reset retry count for {agent_name}: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to reset retry count: {e}")
+
+
+# ------------------------------------------------------------------
+# Health
+# ------------------------------------------------------------------
+
+@router.get("/health")
+async def health_check() -> Dict[str, Any]:
+    """Health check — includes checkpointer status."""
+    checkpoint_info = await get_checkpoint_status()
+    return {
+        "status": "healthy",
+        "service": "orchestrator",
+        "checkpointer": checkpoint_info,
+    }
