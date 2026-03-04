@@ -58,7 +58,7 @@ RUN mkdir -p /app/logs /app/crawl_results
 RUN chmod 777 /app/logs
 
 # Expose ports
-EXPOSE 8000 9001
+EXPOSE 8000 9001 5555
 
 # Create startup script that runs migrations.
 RUN echo '#!/bin/bash\n\

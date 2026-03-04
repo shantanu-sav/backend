@@ -1,0 +1,53 @@
+---
+config:
+  flowchart:
+    curve: linear
+---
+graph TD;
+	__start__([<p>__start__</p>]):::first
+	intent(intent)
+	design(design)
+	seo(seo)
+	content(content)
+	database(database)
+	frontend(frontend)
+	backend(backend)
+	integration(integration)
+	testing(testing)
+	repair(repair)
+	deployment(deployment)
+	audit(audit)
+	hitl_after_intent(hitl_after_intent)
+	hitl_after_design(hitl_after_design)
+	hitl_after_frontend(hitl_after_frontend)
+	hitl_after_testing(hitl_after_testing)
+	hitl_before_deploy(hitl_before_deploy)
+	__end__([<p>__end__</p>]):::last
+	__start__ --> intent;
+	backend --> integration;
+	content --> backend;
+	content --> frontend;
+	database --> backend;
+	database --> frontend;
+	deployment --> hitl_before_deploy;
+	design --> hitl_after_design;
+	frontend --> hitl_after_frontend;
+	hitl_after_design --> content;
+	hitl_after_design --> database;
+	hitl_after_design --> seo;
+	hitl_after_frontend --> integration;
+	hitl_after_intent --> design;
+	hitl_after_testing --> deployment;
+	hitl_before_deploy --> audit;
+	integration --> testing;
+	intent --> hitl_after_intent;
+	repair --> testing;
+	seo --> backend;
+	seo --> frontend;
+	testing -.-> hitl_after_testing;
+	testing -.-> repair;
+	audit --> __end__;
+	classDef default fill:#f2f0ff,line-height:1.2
+	classDef first fill-opacity:0
+	classDef last fill:#bfb6fc
+

@@ -56,11 +56,11 @@ class BaseProvider(ABC):
         return self.is_available()
 
     @abstractmethod
-    def generate(self, prompt: str) -> ModelCallResult:
+    def generate(self, prompt: str, model: Optional[str] = None) -> ModelCallResult:
         """Generate content using the provider and return result with metadata."""
         pass
 
-    def stream(self, prompt: str) -> Iterator[str]:
+    def stream(self, prompt: str, model: Optional[str] = None) -> Iterator[str]:
         """Stream content chunks using the provider."""
         raise NotImplementedError("Streaming not supported for this provider")
 
@@ -96,16 +96,28 @@ class OpenAIProvider(BaseProvider):
         """
         return self.is_available()
 
-    def generate(self, prompt: str) -> ModelCallResult:
+    def generate(self, prompt: str, model: Optional[str] = None) -> ModelCallResult:
         if not self.model:
             raise Exception("OpenAI model not initialized")
+
+        # Use custom model if provided, otherwise use default
+        model_name = model or "gpt-5.1"
+        model_instance = self.model
+        if model and model != "gpt-5.1":
+            # Create a new instance with the specified model
+            model_instance = ChatOpenAI(
+                model=model,
+                temperature=0.8,
+                max_completion_tokens=64000,
+                openai_api_key=self.api_key
+            )
 
         start_time = time.time()
         messages = [
             HumanMessage(content=prompt),
         ]
 
-        response = self.model.invoke(messages)
+        response = model_instance.invoke(messages)
         end_time = time.time()
         execution_time = end_time - start_time
 
@@ -114,7 +126,7 @@ class OpenAIProvider(BaseProvider):
         output_tokens = usage.get('output_tokens', 0)
         
         logger.info(
-            f"OpenAI GPT-5.1 - Time taken: {execution_time:.2f}s, "
+            f"OpenAI {model_name} - Time taken: {execution_time:.2f}s, "
             f"Input tokens: {input_tokens}, "
             f"Output tokens: {output_tokens}"
         )
@@ -124,12 +136,24 @@ class OpenAIProvider(BaseProvider):
             execution_time=execution_time,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
-            model_name="gpt-5.1"
+            model_name=model_name
         )
 
-    def stream(self, prompt: str) -> Iterator[str]:
+    def stream(self, prompt: str, model: Optional[str] = None) -> Iterator[str]:
         if not self.model:
             raise Exception("OpenAI model not initialized")
+
+        # Use custom model if provided, otherwise use default
+        model_name = model or "gpt-5.1"
+        model_instance = self.model
+        if model and model != "gpt-5.1":
+            # Create a new instance with the specified model
+            model_instance = ChatOpenAI(
+                model=model,
+                temperature=0.8,
+                max_completion_tokens=64000,
+                openai_api_key=self.api_key
+            )
 
         messages = [
             HumanMessage(content=prompt),
@@ -138,7 +162,7 @@ class OpenAIProvider(BaseProvider):
         def _stream() -> Iterator[str]:
             start_time = time.time()
             aggregated_chunks: List[str] = []
-            for chunk in self.model.stream(messages):
+            for chunk in model_instance.stream(messages):
                 chunk_text = getattr(chunk, "content", "") or ""
                 if not chunk_text:
                     continue
@@ -147,7 +171,7 @@ class OpenAIProvider(BaseProvider):
             end_time = time.time()
             total_chars = sum(len(part) for part in aggregated_chunks)
             logger.info(
-                f"OpenAI GPT-5.1 streaming completed in {end_time - start_time:.2f}s "
+                f"OpenAI {model_name} streaming completed in {end_time - start_time:.2f}s "
                 f"with {total_chars} characters streamed"
             )
 
@@ -223,9 +247,22 @@ class ClaudeProvider(BaseProvider):
         """
         return self.is_available()
 
-    def generate(self, prompt: str) -> ModelCallResult:
+    def generate(self, prompt: str, model: Optional[str] = None) -> ModelCallResult:
         if not self.model:
             raise Exception("Claude model not initialized")
+
+        # Use custom model if provided, otherwise use default
+        model_name = model or "claude-sonnet-4-5-20250929"
+        model_instance = self.model
+        if model and model != "claude-sonnet-4-5-20250929":
+            # Create a new instance with the specified model
+            model_instance = ChatAnthropic(
+                model=model,
+                anthropic_api_key=self.api_key,
+                temperature=settings.claude_temperature,
+                max_tokens=settings.claude_max_tokens,
+                cache=False,
+            )
 
         start_time = time.time()
         messages = [
@@ -235,7 +272,7 @@ class ClaudeProvider(BaseProvider):
             HumanMessage(content=prompt),
         ]
 
-        response = self.model.invoke(messages)
+        response = model_instance.invoke(messages)
         end_time = time.time()
         execution_time = end_time - start_time
 
@@ -244,7 +281,7 @@ class ClaudeProvider(BaseProvider):
         output_tokens = usage.get('output_tokens', 0)
         
         logger.info(
-            f"Claude - Time taken: {execution_time:.2f}s, "
+            f"Claude {model_name} - Time taken: {execution_time:.2f}s, "
             f"Input tokens: {input_tokens}, "
             f"Output tokens: {output_tokens}"
         )
@@ -254,12 +291,25 @@ class ClaudeProvider(BaseProvider):
             execution_time=execution_time,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
-            model_name="claude-sonnet-4-5-20250929"
+            model_name=model_name
         )
 
-    def stream(self, prompt: str) -> Iterator[str]:
+    def stream(self, prompt: str, model: Optional[str] = None) -> Iterator[str]:
         if not self.model:
             raise Exception("Claude model not initialized")
+
+        # Use custom model if provided, otherwise use default
+        model_name = model or "claude-sonnet-4-5-20250929"
+        model_instance = self.model
+        if model and model != "claude-sonnet-4-5-20250929":
+            # Create a new instance with the specified model
+            model_instance = ChatAnthropic(
+                model=model,
+                anthropic_api_key=self.api_key,
+                temperature=settings.claude_temperature,
+                max_tokens=settings.claude_max_tokens,
+                cache=False,
+            )
 
         messages = [
             SystemMessage(
@@ -272,7 +322,7 @@ class ClaudeProvider(BaseProvider):
             start_time = time.time()
             aggregated_chunks: List[str] = []
             try:
-                for chunk in self.model.stream(messages):
+                for chunk in model_instance.stream(messages):
                     chunk_text = getattr(chunk, "content", "") or ""
                     if not chunk_text:
                         continue
@@ -310,7 +360,7 @@ class ClaudeProvider(BaseProvider):
             end_time = time.time()
             total_chars = sum(len(part) for part in aggregated_chunks)
             logger.info(
-                f"Claude streaming completed in {end_time - start_time:.2f}s "
+                f"Claude {model_name} streaming completed in {end_time - start_time:.2f}s "
                 f"with {total_chars} characters"
             )
 
@@ -349,7 +399,7 @@ class ModelManager:
             name for name, provider in self.providers.items() if provider.is_available()
         ]
 
-    def generate_content(self, prompt: str, model_type: str = "claude") -> Tuple[str, Optional[Dict]]:
+    def generate_content(self, prompt: str, model_type: str = "claude", model_name: Optional[str] = None) -> Tuple[str, Optional[Dict]]:
         """Generate content using specified model and return content with metadata."""
         if model_type not in self.providers:
             raise ValueError(f"Unknown model type: {model_type}")
@@ -362,9 +412,9 @@ class ModelManager:
             )
 
         try:
-            logger.info(f"Starting generation with {model_type} model")
+            logger.info(f"Starting generation with {model_type} model" + (f" ({model_name})" if model_name else ""))
 
-            result = provider.generate(prompt)
+            result = provider.generate(prompt, model=model_name)
             logger.info(f"Successfully generated content with {model_type}")
             
             metadata = {
@@ -407,17 +457,18 @@ class ModelManager:
         """Return prompt as-is (template removed for simplicity)."""
         return prompt
 
-    def stream_content(self, prompt: str, model_type: str = "openai", *, apply_template: bool = True) -> Iterator[str]:
+    def stream_content(self, prompt: str, model_type: str = "openai", model_name: Optional[str] = None, *, apply_template: bool = True) -> Iterator[str]:
         """Stream content chunks using the specified model without fallback."""
         provider = self._get_stream_provider(model_type)
 
         full_prompt = self._apply_website_template(prompt) if apply_template else prompt
-        return provider.stream(full_prompt)
+        return provider.stream(full_prompt, model=model_name)
 
     def stream_with_fallback(
         self,
         prompt: str,
         preferred_model: str = "openai",
+        model_name: Optional[str] = None,
         *,
         apply_template: bool = False,
     ) -> Iterator[str]:
@@ -455,39 +506,40 @@ class ModelManager:
         def _stream_with_fallback() -> Iterator[str]:
             last_error: Optional[Tuple[str, Exception]] = None
 
-            for model_name in streaming_candidates:
+            for model_type in streaming_candidates:
                 # Check if provider is active (no token issues/outages)
-                provider_instance = self.providers.get(model_name)
+                provider_instance = self.providers.get(model_type)
                 if provider_instance and not provider_instance.is_active():
                     logger.warning(
-                        f"Skipping {model_name} for streaming: provider not active (token/quota/outage issue)"
+                        f"Skipping {model_type} for streaming: provider not active (token/quota/outage issue)"
                     )
-                    last_error = (model_name, Exception("Provider not active"))
+                    last_error = (model_type, Exception("Provider not active"))
                     continue
 
                 try:
-                    provider = self._get_stream_provider(model_name)
+                    provider = self._get_stream_provider(model_type)
                 except Exception as availability_error:
                     logger.warning(
-                        f"Skipping {model_name} for streaming: {availability_error}"
+                        f"Skipping {model_type} for streaming: {availability_error}"
                     )
-                    last_error = (model_name, availability_error)
+                    last_error = (model_type, availability_error)
                     continue
 
                 try:
                     logger.info(
-                        f"Streaming with {model_name} provider (preferred: {normalized_preferred})"
+                        f"Streaming with {model_type} provider" + (f" ({model_name})" if model_name else "") +
+                        f" (preferred: {normalized_preferred})"
                     )
                     has_yielded = False
-                    for chunk in provider.stream(full_prompt):
+                    for chunk in provider.stream(full_prompt, model=model_name):
                         has_yielded = True
                         yield chunk
-                    logger.info(f"Streaming completed with {model_name}")
+                    logger.info(f"Streaming completed with {model_type}")
                     return
                 except Exception as stream_error:
                     if has_yielded:
                         logger.error(
-                            f"Streaming interrupted mid-response by {model_name}: {stream_error}"
+                            f"Streaming interrupted mid-response by {model_type}: {stream_error}"
                         )
                         raise
                     
@@ -502,14 +554,14 @@ class ModelManager:
                     
                     if is_recoverable_error:
                         logger.warning(
-                            f"Streaming failed for {model_name} due to recoverable error (will try fallback): {stream_error}"
+                            f"Streaming failed for {model_type} due to recoverable error (will try fallback): {stream_error}"
                         )
                     else:
                         logger.warning(
-                            f"Streaming failed for {model_name}: {stream_error}"
+                            f"Streaming failed for {model_type}: {stream_error}"
                         )
                     
-                    last_error = (model_name, stream_error)
+                    last_error = (model_type, stream_error)
                     continue
 
             error_detail = (
@@ -521,7 +573,7 @@ class ModelManager:
 
         return _stream_with_fallback()
 
-    def generate_with_fallback(self, prompt: str, preferred_model: str = "openai") -> Tuple[str, str, Optional[Dict]]:
+    def generate_with_fallback(self, prompt: str, preferred_model: str = "openai", model_name: Optional[str] = None) -> Tuple[str, str, Optional[Dict]]:
         """Generate content with fallback to other available models. Returns (content, model_used, metadata)."""
         available_models = self.get_available_models()
         
@@ -531,7 +583,7 @@ class ModelManager:
         # Try preferred model first
         if preferred_model in available_models:
             try:
-                content, metadata = self.generate_content(prompt, preferred_model)
+                content, metadata = self.generate_content(prompt, preferred_model, model_name=model_name)
                 return content, preferred_model, metadata
             except Exception as e:
                 logger.warning(f"Preferred model {preferred_model} failed: {e}")
@@ -539,7 +591,7 @@ class ModelManager:
         # Use OpenAI as the first fallback if available
         if 'openai' in available_models and 'openai' != preferred_model:
             try:
-                content, metadata = self.generate_content(prompt, 'openai')
+                content, metadata = self.generate_content(prompt, 'openai', model_name=model_name)
                 return content, 'openai', metadata
             except Exception as e:
                 logger.warning(f"OpenAI fallback failed: {e}")
@@ -548,7 +600,7 @@ class ModelManager:
         for model in available_models:
             if model != preferred_model and model != 'openai':
                 try:
-                    content, metadata = self.generate_content(prompt, model)
+                    content, metadata = self.generate_content(prompt, model, model_name=model_name)
                     return content, model, metadata
                 except Exception as e:
                     logger.warning(f"Model {model} failed: {e}")
