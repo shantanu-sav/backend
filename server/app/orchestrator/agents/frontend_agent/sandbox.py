@@ -113,19 +113,31 @@ class SandboxManager:
                 )
 
             self._sandbox = await asyncio.to_thread(
-                Sandbox,
+                Sandbox.create,
                 template=template,
                 api_key=api_key,
                 metadata={"agent": "frontend"},
                 timeout=SANDBOX_CONFIG["timeout"],
+                secure=False,
             )
-            self._sandbox_id = self._sandbox.id
+            self._sandbox_id = self._sandbox.sandbox_id
             self._is_alive = True
             logger.info(f"E2B sandbox created: {self._sandbox_id}")
+
+            # Ensure pnpm is available (nextjs-developer template may not have it)
+            try:
+                pnpm_check = await asyncio.to_thread(
+                    self._sandbox.commands.run,
+                    "npm install -g pnpm",
+                    timeout=60,
+                )
+                logger.info(f"pnpm installed (exit_code={pnpm_check.exit_code})")
+            except Exception as pnpm_exc:
+                logger.warning(f"Failed to install pnpm: {pnpm_exc}")
         except ImportError:
             logger.warning(
-                "e2b_code_interpreter not installed. Using mock sandbox. "
-                "Install with: pip install e2b-code-interpreter"
+                "e2b not installed. Using mock sandbox. "
+                "Install with: pip install e2b"
             )
             self._sandbox = MockSandbox()
             self._sandbox_id = "mock-sandbox"
@@ -195,7 +207,7 @@ class SandboxManager:
 
         try:
             await asyncio.to_thread(
-                self._sandbox.filesystem.write, path, content
+                self._sandbox.files.write, path, content
             )
             size_bytes = len(content.encode("utf-8"))
             self._created_files.append(path)
@@ -222,7 +234,7 @@ class SandboxManager:
 
         try:
             content = await asyncio.to_thread(
-                self._sandbox.filesystem.read, path
+                self._sandbox.files.read, path
             )
             if start_line is not None or end_line is not None:
                 lines = content.split("\n")
@@ -261,7 +273,7 @@ class SandboxManager:
 
         new_content = content.replace(old_str, new_str, 1)
         await asyncio.to_thread(
-            self._sandbox.filesystem.write, path, new_content
+            self._sandbox.files.write, path, new_content
         )
         return {"path": path, "status": "edited", "change_size": len(new_str) - len(old_str)}
 
@@ -357,7 +369,7 @@ class SandboxManager:
 
         try:
             result = await asyncio.to_thread(
-                self._sandbox.process.start_and_wait,
+                self._sandbox.commands.run,
                 command,
                 timeout=timeout,
                 cwd=cwd,
@@ -388,8 +400,9 @@ class SandboxManager:
 
         try:
             process = await asyncio.to_thread(
-                self._sandbox.process.start,
+                self._sandbox.commands.run,
                 command,
+                background=True,
             )
             self._dev_server_process = getattr(process, "pid", "dev-server")
 
@@ -398,8 +411,8 @@ class SandboxManager:
 
             # Get the public URL
             url = None
-            if hasattr(self._sandbox, "get_hostname"):
-                hostname = await asyncio.to_thread(self._sandbox.get_hostname, port)
+            if hasattr(self._sandbox, "get_host"):
+                hostname = self._sandbox.get_host(port)
                 url = f"https://{hostname}"
             else:
                 url = f"http://localhost:{port}"
