@@ -147,7 +147,7 @@ The LLM can call these tools to build the site:
 | **Preview** (3) | `get_preview_url`, `screenshot_preview`, `get_browser_errors` | Get live preview, take screenshots |
 | **Knowledge** (2) | `search_docs`, `check_npm_package` | Look up docs, check if an npm package exists |
 
-### `events.py` — Live UI Updates
+### `events.py` — Live UI Updates (Dual-Write)
 
 16 SSE event types so the user sees progress in real time:
 
@@ -157,6 +157,28 @@ install_started → install_complete → build_started → build_result →
 repair_attempt → model_escalated → preview_ready →
 screenshot_captured → frontend_complete / frontend_failed
 ```
+
+**Dual-write strategy** — every event is written to two places:
+
+```
+FrontendEventEmitter._emit()
+    │
+    ├──▶ In-Memory SSEEmitter (orchestrator internal)
+    │    └─ asyncio queues for direct subscribers
+    │
+    └──▶ Redis Stream + Pub/Sub (FE client hydration)
+         └─ Channel: events:generation_{project_uid}
+         └─ Event type: agent_progress.{frontend_event}
+         └─ Client subscribes via stream_from_redis() SSE endpoint
+```
+
+**Why dual-write?**
+- The orchestrator's `SSEEmitter` is **in-memory only** (asyncio queues)
+- The frontend client connects via Redis (`stream_from_redis()`)
+- Without dual-write, agent events (thinking, file_created, build progress)
+  would never reach the frontend
+- Redis is **optional** — if unavailable, events still go to the in-memory
+  emitter (graceful degradation, never crashes the agent)
 
 ### `errors.py` — Error Handling
 

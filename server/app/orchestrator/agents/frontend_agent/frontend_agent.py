@@ -263,10 +263,32 @@ class FrontendAgent(BaseAgent):
         """
         start_time = time.time()
         session_id = state.get("session_id", context.session_id)
+        project_uid = state.get("project_uid", context.project_uid)
         agent_outputs = state.get("agent_outputs", context.get("agent_outputs", {}))
 
-        # Create event emitter
-        events = FrontendEventEmitter(context.emitter, session_id)
+        # Create Redis handlers for dual-write (Stream + Pub/Sub → FE hydration)
+        redis_publisher = None
+        redis_stream = None
+        try:
+            from app.core.redis_client import redis_client as _redis_singleton
+            from app.core.redis_handlers import PubSubHandler, StreamHandler
+
+            await _redis_singleton.initialize()
+            redis_publisher = PubSubHandler(_redis_singleton)
+            redis_stream = StreamHandler(_redis_singleton)
+        except Exception as exc:
+            logger.warning(
+                f"Redis unavailable — frontend events will not stream to FE client: {exc}"
+            )
+
+        # Create event emitter (dual-write: in-memory SSE + Redis pub/sub)
+        events = FrontendEventEmitter(
+            context.emitter,
+            session_id,
+            redis_publisher=redis_publisher,
+            redis_stream=redis_stream,
+            project_uid=project_uid,
+        )
 
         # 1. Extract inputs from upstream agents
         intent_data = extract_intent_data(agent_outputs)

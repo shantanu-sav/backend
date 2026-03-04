@@ -102,10 +102,20 @@ class SandboxManager:
         """
         try:
             from e2b_code_interpreter import Sandbox
+            from app.core.config import settings
+
+            # Get API key from settings (loaded from .env / config)
+            api_key = settings.e2b_api_key
+            if not api_key:
+                raise SandboxError(
+                    "E2B_API_KEY is not configured. "
+                    "Set it in your .env file or environment variables."
+                )
 
             self._sandbox = await asyncio.to_thread(
                 Sandbox,
                 template=template,
+                api_key=api_key,
                 metadata={"agent": "frontend"},
                 timeout=SANDBOX_CONFIG["timeout"],
             )
@@ -120,6 +130,8 @@ class SandboxManager:
             self._sandbox = MockSandbox()
             self._sandbox_id = "mock-sandbox"
             self._is_alive = True
+        except SandboxError:
+            raise
         except Exception as exc:
             logger.error(f"Failed to create E2B sandbox: {exc}")
             raise SandboxError(f"Failed to create sandbox: {exc}") from exc
