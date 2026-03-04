@@ -40,6 +40,7 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_DB: 0
+      REDIS_URL: ${REDIS_URL}
       PYTHONDONTWRITEBYTECODE: 1
       PYTHONUNBUFFERED: 1
       SUPERVISOR_USERNAME: ${SUPERVISOR_USERNAME}
@@ -53,6 +54,7 @@ services:
     ports:
       - "8000:8000"
       - "9001:9001"
+      - "5555:5555"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 10s

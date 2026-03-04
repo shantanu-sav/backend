@@ -9,17 +9,17 @@ Includes POST /orchestrator/run to trigger a full pipeline execution.
 """
 import logging
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 from typing import Dict, Any, List, Optional
 
 from ..services.session_service import OrchestratorService
 from ..schemas import OrchestratorStatusResponse
 from ..schemas.pipeline.models import PipelineConfig, PipelineStep
-from ..engine.orchestrator import orchestrator
 from ..engine.session_manager import OrchestratorSessionManager
 from ..engine.checkpointer import get_checkpoint_status
 from ..hitl import human_loop_manager, InterruptState
+from app.workers.orchestrator_worker import run_pipeline, resume_pipeline
 
 logger = logging.getLogger(__name__)
 
@@ -76,35 +76,48 @@ class RunPipelineResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 @router.post("/run", response_model=RunPipelineResponse)
-async def run_pipeline(body: RunPipelineRequest, background_tasks: BackgroundTasks):
+async def trigger_pipeline(body: RunPipelineRequest):
     """
-    🚀 Trigger the orchestrator pipeline to run all (or selected) agents.
+    Trigger the orchestrator pipeline via a **Celery task**.
 
-    This creates a new session and launches the pipeline in the background.
-    The session_id is returned immediately — use the tracking endpoints to
-    monitor progress:
+    Flow::
 
-    - GET /orchestrator/sessions/{session_id}       → overall status
-    - GET /orchestrator/sessions/{session_id}/agents → per-agent details
+        1. Create a Redis session (instant)
+        2. Enqueue ``run_pipeline`` Celery task
+        3. Return session_id immediately
+
+    The actual execution happens in a separate Celery worker process.
+    Track progress via:
+
+    - ``GET /orchestrator/sessions/{session_id}``       → overall status
+    - ``GET /orchestrator/sessions/{session_id}/agents`` → per-agent details
 
     **Example request:**
-    ```json
-    {
-        "prompt": "Build me a landing page for a SaaS product",
-        "project_uid": "proj_abc123",
-        "user_id": 1
-    }
-    ```
+
+    .. code-block:: json
+
+        {
+            "prompt": "Build me a landing page for a SaaS product",
+            "project_uid": "proj_abc123",
+            "user_id": 1
+        }
 
     **Example with specific agents:**
-    ```json
-    {
-        "prompt": "Only run intent + design",
-        "project_uid": "proj_abc123",
-        "user_id": 1,
-        "agent_names": ["intent_agent", "design_agent"]
-    }
-    ```
+
+    .. code-block:: json
+
+        {
+            "prompt": "Only run intent + design",
+            "project_uid": "proj_abc123",
+            "user_id": 1,
+            "agent_names": ["intent_agent", "design_agent"]
+        }
+
+    Returns:
+        RunPipelineResponse with session_id and status.
+
+    Raises:
+        HTTPException 503: If the Celery broker (Redis) is unreachable.
     """
     # Decide which agents to run
     agents = body.agent_names or ALL_AGENTS
@@ -114,52 +127,44 @@ async def run_pipeline(body: RunPipelineRequest, background_tasks: BackgroundTas
         f"project={body.project_uid} user={body.user_id} agents={agents}"
     )
 
-    # Build PipelineConfig
-    pipeline = PipelineConfig(
-        name=body.pipeline_name,
-        agent_names=agents,
-        stop_on_failure=body.stop_on_failure,
-        metadata=body.metadata or {},
-    )
-
     # Create session in Redis
     session_id = await OrchestratorSessionManager.create_session(
         project_uid=body.project_uid,
         user_id=body.user_id,
-        pipeline_name=pipeline.name,
+        pipeline_name=body.pipeline_name,
         prompt=body.prompt,
         agent_names=agents,
         metadata=body.metadata,
     )
 
-    logger.info(f"✅ Session created: {session_id} — launching pipeline in background")
-
-    # Launch the orchestrator in the background so the API responds immediately
-    async def _run_pipeline():
-        try:
-            result = await orchestrator.run(
-                session_id=session_id,
-                pipeline=pipeline,
-                prompt=body.prompt,
-                project_uid=body.project_uid,
-                user_id=body.user_id,
-                metadata=body.metadata,
-            )
-            logger.info(
-                f"✅ Pipeline finished: session={session_id} "
-                f"state={result.state.value} duration={result.duration_ms}ms"
-            )
-        except Exception as exc:
-            logger.error(f"❌ Pipeline crashed: session={session_id} error={exc}", exc_info=True)
-
-    background_tasks.add_task(_run_pipeline)
+    # Enqueue the pipeline as a Celery task (executes in a separate worker)
+    try:
+        task = run_pipeline.delay(
+            session_id=session_id,
+            pipeline_name=body.pipeline_name,
+            agent_names=agents,
+            prompt=body.prompt,
+            project_uid=body.project_uid,
+            user_id=body.user_id,
+            stop_on_failure=body.stop_on_failure,
+            metadata=body.metadata,
+        )
+        logger.info(
+            f"✅ Session {session_id} created — Celery task {task.id} enqueued"
+        )
+    except Exception as exc:
+        logger.error(f"❌ Failed to enqueue pipeline task: {exc}", exc_info=True)
+        raise HTTPException(
+            status_code=503,
+            detail="Task queue unavailable. Please retry shortly.",
+        )
 
     return RunPipelineResponse(
         session_id=session_id,
-        pipeline_name=pipeline.name,
+        pipeline_name=body.pipeline_name,
         agents=agents,
         status="started",
-        message=f"Pipeline '{pipeline.name}' started with {len(agents)} agents. "
+        message=f"Pipeline '{body.pipeline_name}' started with {len(agents)} agents. "
                 f"Track progress at GET /orchestrator/sessions/{session_id}",
     )
 
@@ -408,24 +413,35 @@ class CancelInterruptRequest(BaseModel):
 async def resume_session(
     session_id: str,
     body: ResumeRequest,
-    background_tasks: BackgroundTasks,
 ) -> Dict[str, Any]:
     """
-    Submit the user's response to a pending HITL interrupt.
+    Submit the user's response to a pending HITL interrupt via **Celery**.
 
-    Uses LangGraph's ``Command(resume=value)`` to resume the pipeline
-    from the exact checkpoint where ``interrupt()`` paused it.
+    Flow::
+
+        1. Mark the interrupt as resolved in Redis
+        2. Read session data to rebuild the PipelineConfig
+        3. Enqueue ``resume_pipeline`` Celery task
+        4. Return immediately
+
+    The actual graph resume (``Command(resume=value)``) executes in a
+    Celery worker — which may be a different process than the one that
+    ran the original pipeline.  State continuity is guaranteed by the
+    LangGraph checkpointer.
 
     Request body::
 
         {
             "interrupt_id": "int_abc123def456",
-            "value": true  // or string, list, etc. depending on interrupt kind
+            "value": true
         }
 
     Returns:
-        - resumed: True if the graph resume was triggered
-        - interrupt_id: Echo of the resolved interrupt ID
+        Dict with ``resumed``, ``interrupt_id``, ``session_id``, ``message``.
+
+    Raises:
+        HTTPException 404: Session not found.
+        HTTPException 503: Celery broker unreachable.
     """
     # 1. Mark interrupt as resolved in Redis (for tracking)
     await human_loop_manager.resolve_interrupt(
@@ -448,39 +464,32 @@ async def resume_session(
     project_uid = session_data.get("project_uid", "")
     user_id = int(session_data.get("user_id", 0))
 
-    pipeline = PipelineConfig(
-        name=pipeline_name,
-        agent_names=agent_names,
-    )
-
-    # 3. Resume the graph in the background via Command(resume=value)
-    async def _resume_pipeline():
-        try:
-            result = await orchestrator.resume(
-                session_id=session_id,
-                pipeline=pipeline,
-                resume_value=body.value,
-                prompt=prompt,
-                project_uid=project_uid,
-                user_id=user_id,
-            )
-            logger.info(
-                f"✅ Pipeline resumed: session={session_id} "
-                f"state={result.state.value} duration={result.duration_ms}ms"
-            )
-        except Exception as exc:
-            logger.error(
-                f"❌ Pipeline resume failed: session={session_id} error={exc}",
-                exc_info=True,
-            )
-
-    background_tasks.add_task(_resume_pipeline)
+    # 3. Enqueue the resume as a Celery task
+    try:
+        task = resume_pipeline.delay(
+            session_id=session_id,
+            pipeline_name=pipeline_name,
+            agent_names=agent_names,
+            resume_value=body.value,
+            prompt=prompt,
+            project_uid=project_uid,
+            user_id=user_id,
+        )
+        logger.info(
+            f"✅ Resume enqueued: session={session_id} Celery task={task.id}"
+        )
+    except Exception as exc:
+        logger.error(f"❌ Failed to enqueue resume task: {exc}", exc_info=True)
+        raise HTTPException(
+            status_code=503,
+            detail="Task queue unavailable. Please retry shortly.",
+        )
 
     return {
         "resumed": True,
         "interrupt_id": body.interrupt_id,
         "session_id": session_id,
-        "message": "Pipeline resume triggered via LangGraph Command(resume=...)",
+        "message": "Pipeline resume enqueued via Celery task",
     }
 
 

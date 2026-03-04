@@ -49,14 +49,19 @@ _resolver_task: Optional[asyncio.Task] = None
 
 async def _resume_graph_for_timeout(session_id: str, default_value) -> None:
     """
-    Resume the LangGraph graph after a timeout auto-resolve.
+    Enqueue a Celery ``resume_pipeline`` task after a HITL timeout auto-resolve.
 
-    Imports are deferred to avoid circular imports at module level.
+    Instead of calling ``orchestrator.resume()`` directly in this process,
+    we dispatch a Celery task so the resume runs in an isolated worker —
+    consistent with the normal user-initiated resume flow.
+
+    Args:
+        session_id:    Session whose pipeline should resume.
+        default_value: The default value to feed into the LangGraph
+                       ``Command(resume=...)`` call.
     """
     try:
-        from app.orchestrator.engine.orchestrator import orchestrator
         from app.orchestrator.engine.session_manager import OrchestratorSessionManager
-        from app.orchestrator.schemas import PipelineConfig
 
         session_data = await OrchestratorSessionManager.get_session(session_id)
         if not session_data:
@@ -72,26 +77,25 @@ async def _resume_graph_for_timeout(session_id: str, default_value) -> None:
         project_uid = session_data.get("project_uid", "")
         user_id = int(session_data.get("user_id", 0))
 
-        pipeline = PipelineConfig(
-            name=pipeline_name,
-            agent_names=agent_names,
-        )
+        # Enqueue via Celery instead of running directly
+        from app.workers.orchestrator_worker import resume_pipeline
 
-        result = await orchestrator.resume(
+        task = resume_pipeline.delay(
             session_id=session_id,
-            pipeline=pipeline,
+            pipeline_name=pipeline_name,
+            agent_names=agent_names,
             resume_value=default_value,
             prompt=prompt,
             project_uid=project_uid,
             user_id=user_id,
         )
         logger.info(
-            f"Timeout resolver: graph resumed for session={session_id} "
-            f"state={result.state.value}"
+            f"Timeout resolver: enqueued resume task {task.id} "
+            f"for session={session_id}"
         )
     except Exception as e:
         logger.error(
-            f"Timeout resolver: failed to resume graph for "
+            f"Timeout resolver: failed to enqueue resume for "
             f"session={session_id}: {e}",
             exc_info=True,
         )

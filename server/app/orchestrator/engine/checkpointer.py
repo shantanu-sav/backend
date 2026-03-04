@@ -58,27 +58,10 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Try to import Redis saver (optional — falls back to AppRedisCheckpointSaver)
+# Redis saver: always use AppRedisCheckpointSaver (works with plain Redis).
+# The official langgraph-checkpoint-redis requires Redis Stack (RediSearch +
+# RedisJSON modules) which plain redis:7-alpine does not include.
 # ---------------------------------------------------------------------------
-_REDIS_SAVER_AVAILABLE = False
-AsyncRedisSaver = None
-
-try:
-    from langgraph.checkpoint.redis.aio import AsyncRedisSaver as _AsyncRedisSaver
-
-    AsyncRedisSaver = _AsyncRedisSaver
-    _REDIS_SAVER_AVAILABLE = True
-except ImportError:
-    try:
-        from langgraph.checkpoint.redis import AsyncRedisSaver as _AsyncRedisSaver
-
-        AsyncRedisSaver = _AsyncRedisSaver
-        _REDIS_SAVER_AVAILABLE = True
-    except ImportError:
-        logger.info(
-            "langgraph-checkpoint-redis not installed — "
-            "using AppRedisCheckpointSaver with existing redis_client"
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -526,7 +509,6 @@ class DualLayerCheckpointer(BaseCheckpointSaver):
 
 _checkpointer: Optional[DualLayerCheckpointer] = None
 _pg_cm = None  # PostgreSQL async context manager
-_redis_cm = None  # Redis async context manager
 _lock = asyncio.Lock()
 
 
@@ -600,26 +582,17 @@ async def get_checkpointer() -> DualLayerCheckpointer:
             await _app_redis_client.initialize()
             redis_conn = _app_redis_client.redis
 
-            if _REDIS_SAVER_AVAILABLE:
-                # Use official LangGraph Redis saver with existing service URL
-                logger.info("Initializing AsyncRedisSaver (L1 — fast cache)...")
-                global _redis_cm
-                _redis_cm = AsyncRedisSaver.from_conn_string(settings.redis_url)
-                redis_saver = await _redis_cm.__aenter__()
-                await redis_saver.asetup()
-                logger.info("✅ AsyncRedisSaver ready (L1)")
-            else:
-                # Use lightweight saver backed by the existing redis_client
-                logger.info("Initializing AppRedisCheckpointSaver (L1 — fast cache)...")
-                redis_saver = AppRedisCheckpointSaver(redis_conn)
-                await redis_saver.asetup()
-                logger.info("✅ AppRedisCheckpointSaver ready (L1)")
+            # Use lightweight saver backed by the existing redis_client
+            # (works with plain Redis — no Redis Stack modules needed)
+            logger.info("Initializing AppRedisCheckpointSaver (L1 — fast cache)...")
+            redis_saver = AppRedisCheckpointSaver(redis_conn)
+            await redis_saver.asetup()
+            logger.info("✅ AppRedisCheckpointSaver ready (L1)")
         except Exception as e:
             logger.warning(
                 f"⚠️  Redis checkpointer init failed — running PG-only mode: {e}"
             )
             redis_saver = None
-            _redis_cm = None
 
         # ── Compose dual-layer ──
         _checkpointer = DualLayerCheckpointer(
@@ -634,16 +607,10 @@ async def get_checkpointer() -> DualLayerCheckpointer:
 
 async def close_checkpointer() -> None:
     """Close both checkpoint backend connections. Call on app shutdown."""
-    global _checkpointer, _pg_cm, _redis_cm
+    global _checkpointer, _pg_cm
 
-    # Close Redis (L1)
-    if _redis_cm is not None:
-        try:
-            await _redis_cm.__aexit__(None, None, None)
-            logger.info("Redis checkpointer (L1) closed")
-        except Exception as e:
-            logger.warning(f"Error closing Redis checkpointer: {e}")
-        _redis_cm = None
+    # Note: Redis (L1) uses AppRedisCheckpointSaver backed by the shared
+    # redis_client singleton — no separate connection to close here.
 
     # Close PostgreSQL (L2)
     if _pg_cm is not None:
