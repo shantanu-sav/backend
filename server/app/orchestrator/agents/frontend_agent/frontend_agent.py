@@ -124,7 +124,7 @@ class FrontendAgent(BaseAgent):
 
     @property
     def timeout_seconds(self) -> float:
-        return 300.0  # 5 minutes
+        return 600.0  # 10 minutes — Claude tool-calling loop + pnpm install/build
 
     @property
     def agent_type(self) -> AgentType:
@@ -170,11 +170,12 @@ class FrontendAgent(BaseAgent):
         - content_agent output
         """
         agent_outputs = context.get("agent_outputs", {})
+        logger.info(f"agent_outputs : {agent_outputs}")
 
         # Intent Agent — provides tech stack and capabilities
         intent_output = agent_outputs.get("intent_agent")
         if not intent_output:
-            logger.warning(
+            logger.info(
                 "Frontend Agent: 'intent_agent' output missing. "
                 "Tech stack context will be unavailable."
             )
@@ -190,14 +191,14 @@ class FrontendAgent(BaseAgent):
         # SEO and Content are critical for a complete site
         seo_output = agent_outputs.get("seo_agent")
         if not seo_output:
-            logger.warning(
+            logger.info(
                 "Frontend Agent: 'seo_agent' output missing. "
                 "SEO metadata will be incomplete."
             )
 
         content_output = agent_outputs.get("content_agent")
         if not content_output:
-            logger.warning(
+            logger.info(
                 "Frontend Agent: 'content_agent' output missing. "
                 "Content may use fallback placeholders (violates spec)."
             )
@@ -295,6 +296,10 @@ class FrontendAgent(BaseAgent):
         blueprint = extract_blueprint(agent_outputs)
         seo_data = extract_seo_data(agent_outputs)
         content_data = extract_content_data(agent_outputs)
+        logger.info(f"intnet data : {intent_data}")
+        logger.info(f"blueprint data : {blueprint}")
+        logger.info(f"seo data : {seo_data}")
+        logger.info(f"content data : {content_data}")
 
         # Determine project complexity for event
         file_tree = blueprint.get("file_tree", [])
@@ -385,8 +390,10 @@ class FrontendAgent(BaseAgent):
             return output
 
         finally:
+            # TODO: Re-enable after testing
             # Always tear down sandbox
-            await sandbox.destroy()
+            # await sandbox.destroy()
+            logger.info(f"Skipping sandbox.destroy() for testing — sandbox_id={sandbox.sandbox_id}")
 
     # ------------------------------------------------------------------
     # LLM Caller Factory
@@ -396,9 +403,8 @@ class FrontendAgent(BaseAgent):
         """
         Create an async function that calls the LLM with tools.
 
-        Uses the orchestrator's model_manager for the actual API call,
-        wrapping it to match the Anthropic Messages API format expected
-        by the ReAct executor.
+        Uses the Anthropic Python SDK directly (not LangChain) to ensure
+        we get proper tool_use content blocks back from Claude.
         """
 
         async def call_llm(
@@ -418,6 +424,9 @@ class FrontendAgent(BaseAgent):
                 Response dict with content, stop_reason, usage.
             """
             try:
+                import anthropic
+                from app.core.config import settings
+
                 # Extract system prompt from messages
                 system_content = ""
                 api_messages: List[Dict[str, Any]] = []
@@ -427,46 +436,24 @@ class FrontendAgent(BaseAgent):
                     else:
                         api_messages.append(msg)
 
-                # Use the context's model_manager to make the API call
-                mm = context.model_manager
+                # Create Anthropic client directly with the API key
+                client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
 
-                # Try to use the Anthropic client directly if available
-                client = getattr(mm, "anthropic_client", None) or getattr(
-                    mm, "_anthropic_client", None
+                response = client.messages.create(
+                    model=model,
+                    max_tokens=16000,
+                    system=system_content,
+                    messages=api_messages,
+                    tools=tools,
                 )
-                if client:
-                    response = await asyncio.to_thread(
-                        client.messages.create,
-                        model=model,
-                        max_tokens=9000,
-                        system=system_content,
-                        messages=api_messages,
-                        tools=tools,
-                    )
-                    return {
-                        "content": [
-                            _content_block_to_dict(b) for b in response.content
-                        ],
-                        "stop_reason": response.stop_reason,
-                        "usage": {
-                            "input_tokens": response.usage.input_tokens,
-                            "output_tokens": response.usage.output_tokens,
-                        },
-                    }
-
-                # Fallback: use model_manager's generate method (async to avoid blocking)
-                prompt = _flatten_messages_to_prompt(system_content, api_messages)
-                llm_type = self.preferred_llm["llm_type"]
-                content, model_used, metadata = await self.acall_llm(
-                    context, prompt, model=llm_type
-                )
-
                 return {
-                    "content": [{"type": "text", "text": content}],
-                    "stop_reason": "end_turn",
+                    "content": [
+                        _content_block_to_dict(b) for b in response.content
+                    ],
+                    "stop_reason": response.stop_reason,
                     "usage": {
-                        "input_tokens": (metadata or {}).get("input_tokens", 0),
-                        "output_tokens": (metadata or {}).get("output_tokens", 0),
+                        "input_tokens": response.usage.input_tokens,
+                        "output_tokens": response.usage.output_tokens,
                     },
                 }
 

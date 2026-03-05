@@ -33,13 +33,17 @@ FRONTEND_WRITE_DIRS = {"src/", "public/"}
 GLOBAL_LOCK_FILES = {
     "package.json",
     ".env",
+    ".env.local",
+    ".gitignore",
     "tsconfig.json",
     "tailwind.config.ts",
     "tailwind.config.js",
     "next.config.js",
     "next.config.mjs",
+    "next.config.ts",
     "postcss.config.js",
     "postcss.config.mjs",
+    "components.json",
 }
 
 # Commands that are blocked for security
@@ -50,6 +54,7 @@ BLOCKED_COMMAND_PATTERNS = [
     r"\bnmap\b",
     r"\bnetcat\b",
     r"\bnc\s+",
+    r"\bnpx\b",  # prevent downloading wrong package versions
     r"curl\s+(?!.*(?:registry\.npmjs|cdn\.|fonts\.google))",
     r"wget\s+(?!.*(?:registry\.npmjs|cdn\.|fonts\.google))",
 ]
@@ -61,7 +66,7 @@ SANDBOX_CONFIG = {
     "cpu_count": 1,
     "memory_mb": 2048,
     "disk_size_mb": 10240,
-    "timeout": 300,  # 5 minutes
+    "timeout": 600,  # 10 minutes — must outlive the agent's own timeout
 }
 
 
@@ -130,10 +135,23 @@ class SandboxManager:
                     self._sandbox.commands.run,
                     "npm install -g pnpm",
                     timeout=60,
+                    user="root",
                 )
                 logger.info(f"pnpm installed (exit_code={pnpm_check.exit_code})")
             except Exception as pnpm_exc:
                 logger.warning(f"Failed to install pnpm: {pnpm_exc}")
+
+            # Remove stale .next cache and template pages/ dir (conflicts with app/ router)
+            try:
+                await asyncio.to_thread(
+                    self._sandbox.commands.run,
+                    "rm -rf /home/user/.next /home/user/pages && chown -R user:user /home/user",
+                    timeout=15,
+                    user="root",
+                )
+                logger.info("Cleaned .next cache and removed template pages/ directory")
+            except Exception:
+                pass  # Non-critical
         except ImportError:
             logger.warning(
                 "e2b not installed. Using mock sandbox. "
@@ -367,12 +385,33 @@ class SandboxManager:
         self._enforce_command_allowed(command)
         self._ensure_alive()
 
+        # Build commands need root to handle .next cache owned by root
+        is_build = any(kw in command for kw in ("pnpm build", "npm build", "next build"))
+        run_as = "root" if is_build else None
+
+        # If this is a build command, clean .next first (root-owned from dev server)
+        if is_build:
+            try:
+                await asyncio.to_thread(
+                    self._sandbox.commands.run,
+                    "rm -rf /home/user/.next",
+                    timeout=10,
+                    user="root",
+                )
+            except Exception:
+                pass
+
         try:
+            kwargs: dict[str, Any] = {"timeout": timeout}
+            if cwd:
+                kwargs["cwd"] = cwd
+            if run_as:
+                kwargs["user"] = run_as
+
             result = await asyncio.to_thread(
                 self._sandbox.commands.run,
                 command,
-                timeout=timeout,
-                cwd=cwd,
+                **kwargs,
             )
             return {
                 "stdout": getattr(result, "stdout", ""),
@@ -380,6 +419,26 @@ class SandboxManager:
                 "exit_code": getattr(result, "exit_code", -1),
             }
         except Exception as exc:
+            # E2B SDK may raise on non-zero exit codes.
+            # Try to extract stdout/stderr from the result object on the exception
+            # so the LLM can see the actual build errors.
+            result_obj = getattr(exc, "result", None)
+            stdout = getattr(result_obj, "stdout", "") if result_obj else ""
+            stderr = getattr(result_obj, "stderr", str(exc)) if result_obj else str(exc)
+            exit_code = getattr(result_obj, "exit_code", -1) if result_obj else -1
+
+            # If we got a result with stdout, return it normally instead of raising
+            if stdout or (result_obj is not None and exit_code != -1):
+                logger.warning(
+                    f"Command {command!r} exited with code {exit_code}, "
+                    f"returning output to LLM for debugging"
+                )
+                return {
+                    "stdout": stdout,
+                    "stderr": stderr,
+                    "exit_code": exit_code,
+                }
+
             raise SandboxError(f"Command failed: {command!r}: {exc}") from exc
 
     async def start_dev_server(
@@ -453,100 +512,43 @@ class SandboxManager:
         viewport: dict | None = None,
     ) -> str | None:
         """
-        Capture a screenshot using headless Playwright.
+        Capture a screenshot of the preview.
+
+        Note: The nextjs-developer E2B template does not include Python or
+        Playwright, so screenshot capture is not available. Returns None
+        gracefully.
 
         Args:
             url: URL to screenshot (default: preview URL).
             viewport: Optional dict with w, h keys.
 
         Returns:
-            Base64-encoded PNG string, or None on failure.
+            None (screenshot not supported on this template).
         """
         target_url = url or self._preview_url
         if not target_url:
             return None
 
-        self._ensure_alive()
-        vw = (viewport or {}).get("w", 1280)
-        vh = (viewport or {}).get("h", 720)
-
-        try:
-            # Use Playwright in the sandbox to capture screenshot
-            script = f"""
-import asyncio
-from playwright.async_api import async_playwright
-import base64
-
-async def capture():
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        page = await browser.new_page(viewport={{"width": {vw}, "height": {vh}}})
-        await page.goto("{target_url}", wait_until="networkidle", timeout=15000)
-        screenshot = await page.screenshot(type="png")
-        await browser.close()
-        return base64.b64encode(screenshot).decode()
-
-result = asyncio.run(capture())
-print(result)
-"""
-            result = await self.run_command(
-                f'python3 -c \'{script}\'',
-                timeout=30,
-            )
-            stdout = result.get("stdout", "").strip()
-            if stdout and result.get("exit_code") == 0:
-                return stdout
-            logger.warning(f"Screenshot failed: {result.get('stderr', '')}")
-            return None
-        except Exception as exc:
-            logger.warning(f"Screenshot capture failed: {exc}")
-            return None
+        logger.info(
+            f"Screenshot skipped: nextjs-developer template does not have "
+            f"Python/Playwright. Preview URL: {target_url}"
+        )
+        return None
 
     async def get_browser_errors(self) -> list[dict]:
         """
         Capture JS console errors and network errors from the preview.
 
+        Note: Not available on nextjs-developer template (no Python/Playwright).
+
         Returns:
-            List of error dicts with type, message, source.
+            Empty list (not supported on this template).
         """
         if not self._preview_url:
             return []
 
-        self._ensure_alive()
-
-        try:
-            script = f"""
-import asyncio, json
-from playwright.async_api import async_playwright
-
-async def capture_errors():
-    errors = []
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True)
-        page = await browser.new_page()
-        page.on("console", lambda msg: errors.append({{"type": msg.type, "text": msg.text}}) if msg.type == "error" else None)
-        page.on("pageerror", lambda exc: errors.append({{"type": "pageerror", "text": str(exc)}}))
-        try:
-            await page.goto("{self._preview_url}", wait_until="networkidle", timeout=15000)
-        except Exception as e:
-            errors.append({{"type": "navigation", "text": str(e)}})
-        await browser.close()
-    print(json.dumps(errors))
-
-asyncio.run(capture_errors())
-"""
-            result = await self.run_command(
-                f"python3 -c '{script}'",
-                timeout=30,
-            )
-            import json as _json
-            stdout = result.get("stdout", "").strip()
-            if stdout and result.get("exit_code") == 0:
-                return _json.loads(stdout)
-            return []
-        except Exception as exc:
-            logger.warning(f"Browser error capture failed: {exc}")
-            return []
+        logger.info("Browser error capture skipped: no Python/Playwright in sandbox")
+        return []
 
     # ------------------------------------------------------------------
     # Write Lock Enforcement
@@ -558,7 +560,10 @@ asyncio.run(capture_errors())
 
         Frontend Agent can only write to: src/, public/, and global lock files.
         """
-        normalized = path.lstrip("./")
+        # Strip leading "./" prefix only (not arbitrary . or / chars)
+        normalized = path
+        while normalized.startswith("./"):
+            normalized = normalized[2:]
 
         # Allow global lock files (these need mutex, handled separately)
         if normalized in GLOBAL_LOCK_FILES:

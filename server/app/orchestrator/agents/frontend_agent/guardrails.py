@@ -273,17 +273,28 @@ async def validate_tailwind_config(
     color_palette = design_system.get("color_palette", {})
     typography = design_system.get("typography", {})
 
-    # Find and read tailwind config
+    # Find and read tailwind config + layout + globals (fonts may be in any of these)
     tailwind_config = ""
+    font_search_content = ""  # Broader search scope for fonts
     for filepath in files:
         if "tailwind.config" in filepath:
             try:
                 tailwind_config = await sandbox.read_file(filepath)
-                break
+                font_search_content += tailwind_config + "\n"
+            except Exception:
+                pass
+        elif filepath.endswith("layout.tsx") or filepath.endswith("layout.ts"):
+            try:
+                font_search_content += await sandbox.read_file(filepath) + "\n"
+            except Exception:
+                pass
+        elif "globals.css" in filepath:
+            try:
+                font_search_content += await sandbox.read_file(filepath) + "\n"
             except Exception:
                 pass
 
-    if not tailwind_config:
+    if not tailwind_config and not font_search_content:
         return {"status": "no_tailwind_config", "note": "tailwind.config not found in created files"}
 
     # Check colors
@@ -295,14 +306,15 @@ async def validate_tailwind_config(
             if value.lower() in tailwind_config.lower():
                 colors_found.append(key)
 
-    # Check fonts
+    # Check fonts (search in tailwind config, layout, and globals)
     fonts_expected = []
     fonts_found = []
+    search_blob = (font_search_content or tailwind_config).lower()
     for key in ["heading_font", "body_font"]:
         font = typography.get(key, "")
         if font:
             fonts_expected.append(font)
-            if font.lower() in tailwind_config.lower():
+            if font.lower() in search_blob:
                 fonts_found.append(font)
 
     mismatches = []

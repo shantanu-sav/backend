@@ -674,7 +674,9 @@ async def test_guardrails_only() -> None:
     logger.info("── Guardrail Results ──")
     logger.info(json.dumps(results, indent=2, default=str))
 
-    await sandbox.destroy()
+    # TODO: Re-enable after testing
+    # await sandbox.destroy()
+    logger.info(f"  Skipping sandbox.destroy() for testing — sandbox_id={sandbox.sandbox_id}")
     logger.info("  ✓ Guardrails test complete.\n")
 
 

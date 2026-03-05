@@ -791,10 +791,12 @@ async def run_agent(project_uid: str) -> Dict[str, Any]:
             files_dict = await extract_files_from_sandbox(sandbox, result.files_created)
 
     finally:
+        # TODO: Re-enable after testing
         # Always destroy the sandbox
-        logger.info("\n── Destroying sandbox ──")
-        await sandbox.destroy()
-        logger.info("  ✓ Sandbox destroyed")
+        # logger.info("\n── Destroying sandbox ──")
+        # await sandbox.destroy()
+        # logger.info("  ✓ Sandbox destroyed")
+        logger.info(f"\n── Skipping sandbox.destroy() for testing — sandbox_id={sandbox.sandbox_id} ──")
 
     return {
         "agent_result": agent_result,

@@ -34,7 +34,7 @@ CRITICAL RULES:
 
 2. NEVER invent files not in the blueprint. The Design Agent's file_tree is the manifest. Create exactly those files assigned to you (agent: "frontend"). If you think a file is missing, work around it — don't create surprise files.
 
-3. ALWAYS embed real SEO data. Every page component exports `metadata` using values from the SEO data. Every public page has JSON-LD from the SEO data. The robots.txt and sitemap config come from SEO data. No hardcoded SEO values.
+3. ALWAYS embed real SEO data. EVERY `page.tsx` file (without exception) MUST have `export const metadata: Metadata = { ... }` at the top using values from the SEO data for that route. This is NOT optional — shop pages, cart pages, dynamic [slug] pages, ALL of them. Every public page also has JSON-LD from the SEO data. No hardcoded SEO values.
 
 4. ALWAYS read_file before edit_file. The Backend Agent runs in parallel and may have modified shared files (.env, package.json). The sandbox filesystem is the source of truth.
 
@@ -42,7 +42,7 @@ CRITICAL RULES:
 
 6. Follow the Design System precisely:
    - Use the exact colors from design_system.color_palette (as Tailwind config or CSS custom properties)
-   - Use the exact fonts from design_system.typography
+   - Use the exact fonts from design_system.typography. Put the font family names in `tailwind.config.ts` under `theme.extend.fontFamily` (e.g., `heading: ['DM Serif Display', 'serif']`). Also import them via `next/font/google` in layout.tsx.
    - Follow the style_direction for spatial rhythm, component shapes, and animation
    - Apply border_radius and spacing_unit consistently
 

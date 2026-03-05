@@ -24,15 +24,17 @@ TERMINAL_TOOLS: List[Dict[str, Any]] = [
         "name": "run_terminal",
         "description": (
             "Execute a shell command in the sandbox. Use for: pnpm install, "
-            "pnpm build, mkdir, and other one-shot commands. Default timeout "
-            "is 120 seconds. pnpm install may need up to 90s."
+            "pnpm build, mkdir, etc. ALWAYS use 'pnpm' (never npm/npx). "
+            "Do NOT prefix with 'cd .' or 'cd /home/user'. The working "
+            "directory is already the project root (/home/user). Default "
+            "timeout is 120 seconds."
         ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "command": {
                     "type": "string",
-                    "description": "Shell command to execute (e.g. 'pnpm install', 'pnpm build')",
+                    "description": "Shell command to execute (e.g. 'pnpm install', 'pnpm build'). Always use pnpm, never npm or npx.",
                 },
                 "timeout": {
                     "type": "integer",

@@ -370,7 +370,7 @@ class ReActExecutor:
         if not self._build_attempted:
             await self._events.build_started()
             build_result = await self._execute_tool_safe(
-                "run_terminal", {"command": "pnpm build", "timeout": 60}
+                "run_terminal", {"command": "pnpm build", "timeout": 120}
             )
             build_output = (
                 build_result.get("stdout", "") + "\n" + build_result.get("stderr", "")
