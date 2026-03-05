@@ -580,12 +580,12 @@ async def execute(self, context: AgentContext) -> Dict[str, Any]:
     )
     # Returns: {
     #   "business": {"business_name": "...", ...},
-    #   "design": {"color_scheme": "...", ...},
+    #   "architecture": {"color_scheme": "...", ...},
     #   "content": {"hero_text": "...", ...}
     # }
     
     # Use upstream context
-    design = upstream.get("design", {})
+    design = upstream.get("architecture", {})
     colors = design.get("color_scheme", "default")
     
     # ... do agent work ...
@@ -1361,7 +1361,7 @@ class PipelineState(TypedDict):
     phases_skipped: List[str]            # Skipped phases
     
     # Phase outputs (for routing decisions)
-    design_output: Dict[str, Any]        # From DesignAgent
+    architecture_output: Dict[str, Any]        # From ArchitectureAgent
     integration_output: Dict[str, Any]   # From IntegrationAgent
     testing_output: Dict[str, Any]       # From testing phase
     audit_output: Dict[str, Any]         # From AuditAgent
@@ -1379,7 +1379,7 @@ class MyAgent(BaseAgent):
             execution_plan = state.get("execution_plan", {})
             
             # Read previous agent outputs
-            design_output = state.get("design_output", {})
+            design_output = state.get("architecture_output", {})
             tech_stack = design_output.get("tech_stack", {})
             
             # Your logic here

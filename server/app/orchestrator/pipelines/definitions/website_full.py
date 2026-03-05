@@ -215,7 +215,7 @@ class WebsiteFullPipeline(BasePipeline):
             },
             {
                 "name": "Pre-Code Preparation",
-                "agents": ["design", "seo", "content", "integration"],
+                "agents": ["architecture", "seo", "content", "integration"],
                 "parallel": True
             },
             {

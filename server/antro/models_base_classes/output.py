@@ -55,7 +55,7 @@ class AgentOutput(BaseModel):
     """Standardized output from every agent.
 
     Node functions in the LangGraph graph return this, which then gets
-    merged into the appropriate channel in PipelineState (e.g. design_output).
+    merged into the appropriate channel in PipelineState (e.g. architecture_output).
     """
 
     agent_name: str = Field(..., description="Which agent produced this output")

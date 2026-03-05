@@ -50,7 +50,7 @@ Each agent is a self-contained LangGraph that receives previous agents' outputs 
 | # | Agent | What It Does | LLM | Timeout | Status |
 |---|---|---|---|---|---|
 | 1 | `intent_agent` | Analyzes prompt → tech stack, features, constraints | gpt-4o | 60s | **STUB** |
-| 2 | `design_agent` | Creates UI spec → components, layouts, colors | gpt-4o | 90s | **STUB** |
+| 2 | `architecture_agent` | Creates system architecture and blueprint | claude-sonnet-4-5 | 90s | **IMPLEMENTED** |
 | 3 | `integration_agent` | Designs APIs, data models, auth strategy | gpt-4o | 120s | **STUB** |
 | 4 | `content_agent` | Writes business copy, researches domain | gpt-4o-mini | 300s | **STUB** |
 | 5 | `seo_agent` | Generates meta tags, sitemap, structured data | gpt-4o | 60s | **STUB** |
@@ -81,7 +81,7 @@ Client                          Server                         Celery Worker
   │                               │         builds LangGraph      │
   │  SSE: agent_started           │◀──────── intent_agent runs    │
   │  SSE: agent_completed         │◀──────── intent_agent done    │
-  │  SSE: agent_started           │◀──────── design_agent runs    │
+  │  SSE: agent_started           │◀──────── architecture_agent runs    │
   │  ...                          │          ...                  │
   │  SSE: pipeline_completed      │◀──────── all agents done      │
   │                               │                    worker free │

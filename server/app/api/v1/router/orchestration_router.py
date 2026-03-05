@@ -43,7 +43,7 @@ router = APIRouter(prefix="/orchestrator", tags=["Orchestrator"])
 
 ALL_AGENTS = [
     "intent_agent",
-    "design_agent",
+    "architecture_agent",
     "integration_agent",
     "content_agent",
     "seo_agent",

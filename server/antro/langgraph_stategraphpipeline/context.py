@@ -31,7 +31,7 @@ logger = logging.getLogger("savannah.orchestrator.context")
 # ---------------------------------------------------------------------------
 
 _TIER_1_AGENTS = {"intent", "seo"}
-_TIER_2_AGENTS = {"design", "content", "database"}
+_TIER_2_AGENTS = {"architecture", "content", "database"}
 _TIER_3_AGENTS = {"frontend", "backend", "integration", "testing", "repair", "deployment", "audit"}
 
 # Token budget per tier (approximate — enforced by truncation)
@@ -63,8 +63,8 @@ class ContextAssembler:
     Usage::
 
         assembler = ContextAssembler()
-        envelope = assembler.assemble("design", state)
-        output = await design_agent.execute(envelope)
+        envelope = assembler.assemble("architecture", state)
+        output = await architecture_agent.execute(envelope)
     """
 
     def assemble(self, agent_name: str, state: dict) -> ContextEnvelope:

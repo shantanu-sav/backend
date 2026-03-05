@@ -14,7 +14,7 @@ Usage:
         project_uid="proj_123",
         phase=AgentPhase.DESIGN,
         context_data={"color_scheme": "modern", "layout": "responsive"},
-        agent_name="design_agent",
+        agent_name="architecture_agent",
         user_id=1,
         workspace_id=1
     )
@@ -198,7 +198,7 @@ class PhaseContextManager:
             Dict mapping phase names to their context data
             Example: {
                 "business": {"industry": "...", ...},
-                "design": {"layout": "...", ...},
+                "architecture": {"layout": "...", ...},
                 ...
             }
         """
