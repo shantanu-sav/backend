@@ -17,7 +17,6 @@ Read-only session inspection lives in ``orchestration_session_router``.
 """
 
 import json
-import logging
 from typing import Dict, Any, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -25,6 +24,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.core.security import verify_token
+from app.orchestrator.engine.agent_factory import agent_factory
 from app.orchestrator.engine.session_manager import (
     OrchestratorSessionManager,
     orchestrator_session_manager,
@@ -34,30 +34,20 @@ from app.orchestrator.hitl import human_loop_manager
 from app.orchestrator.services.session_service import OrchestratorService
 from app.orchestrator.services.orchestration_streaming_service import OrchestrationStreamingService
 from app.workers.orchestrator_worker import run_pipeline, resume_pipeline
-from app.orchestrator.utils.trace import get_trace_id as _get_trace_id
+from app.orchestrator.utils.trace import get_trace_id as _get_trace_id, TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 router = APIRouter(prefix="/orchestrator", tags=["Orchestrator"])
 
 
-# ------------------------------------------------------------------
-# All registered agents (in pipeline execution order)
-# ------------------------------------------------------------------
+def _get_all_agents() -> List[str]:
+    """Return the ordered list of registered agent names from the factory.
 
-ALL_AGENTS = [
-    "intent_agent",
-    "design_agent",
-    "integration_agent",
-    "content_agent",
-    "seo_agent",
-    "frontend_agent",
-    "backend_agent",
-    "review_agent",
-    "deploy_agent",
-    "audit_agent",
-    "repair_agent",
-]
+    This replaces the old hardcoded ``ALL_AGENTS`` list so that adding or
+    removing an agent only requires a change in ``setup_agents()``.
+    """
+    return agent_factory.list_available()
 
 
 # ------------------------------------------------------------------
@@ -191,7 +181,7 @@ async def trigger_pipeline(
             detail="'prompt' is required when starting a new pipeline run.",
         )
 
-    agents = body.agent_names or ALL_AGENTS
+    agents = body.agent_names or _get_all_agents()
 
     # ── Duplicate run protection ──────────────────────────────────
     # Scan for an active pipeline on this project to prevent duplicates.
