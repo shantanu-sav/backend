@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import time
 from typing import AsyncGenerator, Optional, Set
 
@@ -28,8 +27,9 @@ from redis.exceptions import ConnectionError as RedisConnectionError, RedisError
 
 from app.core.redis_client import redis_client, get_redis
 from app.core.redis_handlers import StreamHandler, HeartbeatHandler
+from ..utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 # Stream key prefix — must match the one used by SSEEmitter
 _STREAM_PREFIX = "orchestration"

@@ -21,7 +21,6 @@ This satisfies the acceptance criteria:
 from __future__ import annotations
 
 import json
-import logging
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -35,8 +34,9 @@ from ..schemas import (
     PipelineResult,
     PipelineStateEnum,
 )
+from ..utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 # Redis key prefixes
 _SESSION_PREFIX = "orch:session"

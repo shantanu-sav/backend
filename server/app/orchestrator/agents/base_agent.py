@@ -45,11 +45,12 @@ from __future__ import annotations
 
 import abc
 import asyncio
-import logging
 from enum import StrEnum
 from typing import Any, Dict, Iterator, List, Optional, Tuple, TypedDict
 
-logger = logging.getLogger(__name__)
+from ..utils.trace import TraceContextLogger
+
+logger = TraceContextLogger(__name__)
 
 
 # ---------------------------------------------------------------------------

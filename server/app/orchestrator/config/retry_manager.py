@@ -10,14 +10,14 @@ Python-based config is recommended for better IDE support and type safety.
 
 from __future__ import annotations
 
-import logging
 import os
 from pathlib import Path
 from typing import Dict, Any
 
 from pydantic import BaseModel, Field
+from ..utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 class RetryConfig(BaseModel):

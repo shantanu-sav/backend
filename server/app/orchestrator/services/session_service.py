@@ -5,7 +5,6 @@ Orchestrator Service Layer
 Clean service for API operations.
 Wraps session_manager and provides API-friendly responses.
 """
-import logging
 from typing import Dict, Any, List, Optional
 
 from ..engine.session_manager import OrchestratorSessionManager
@@ -13,8 +12,9 @@ from ..engine.checkpointer import get_checkpointer, get_checkpoint_status
 from ..schemas import OrchestratorStatusResponse, AgentResult
 from app.services.v1.session_service import SessionService
 from app.core.redis_client import get_redis
+from ..utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 class OrchestratorService:

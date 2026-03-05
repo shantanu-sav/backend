@@ -13,11 +13,11 @@ Responsibilities:
 - Configure environment variables
 """
 
-import logging
 from typing import Any, Dict
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+from ...utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 class DeployAgent(BaseAgent):
