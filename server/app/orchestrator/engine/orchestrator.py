@@ -199,6 +199,7 @@ class Orchestrator:
             pipeline_result.finalize(PipelineStateEnum.FAILED, error=str(exc))
             await self._emit_pipeline_failed(session_id, pipeline.name, str(exc))
             await self._session.finalize(session_id, PipelineStateEnum.FAILED, str(exc))
+            await self._emitter.close_session(session_id)
             
             # Fail job if created
             if job_id and db:
@@ -230,6 +231,7 @@ class Orchestrator:
             pipeline_result.finalize(PipelineStateEnum.FAILED, error=error_msg)
             await self._emit_pipeline_failed(session_id, pipeline.name, error_msg)
             await self._session.finalize(session_id, PipelineStateEnum.FAILED, error_msg)
+            await self._emitter.close_session(session_id)
             
             # Fail job if created
             if job_id and db:
@@ -542,6 +544,8 @@ class Orchestrator:
             await self._emit_pipeline_completed(session_id, pipeline.name, pipeline_result.duration_ms)
         else:
             await self._emit_pipeline_failed(session_id, pipeline.name, pipeline_result.error or "Unknown")
+
+        await self._emitter.close_session(session_id)
 
         logger.info(
             f"Pipeline resumed: {final_state_enum.value} "
