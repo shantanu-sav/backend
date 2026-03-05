@@ -22,8 +22,11 @@ from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 from app.core.security import verify_token
+from app.models.database import get_db
+from app.services.v1.user_service import UserService
 from app.orchestrator.engine.agent_factory import agent_factory
 from app.orchestrator.engine.session_manager import (
     OrchestratorSessionManager,
@@ -58,7 +61,6 @@ class RunPipelineRequest(BaseModel):
     """Request body for POST /orchestrator/run"""
     prompt: str = Field(default="", description="User prompt describing what to build (required for new runs)")
     project_uid: str = Field(..., description="Project UID to run the pipeline for")
-    user_id: int = Field(..., description="User ID who triggered the run")
     agent_names: Optional[List[str]] = Field(
         default=None,
         description="Agents to run (defaults to ALL agents). Order matters.",
@@ -125,6 +127,7 @@ class RetryCountResponse(BaseModel):
 @router.post("/run")
 async def trigger_pipeline(
     body: RunPipelineRequest,
+    db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token),
 ):
     """
@@ -145,9 +148,11 @@ async def trigger_pipeline(
 
     # ── Reconnect to existing session ─────────────────────────────
     if body.session_id:
+        authenticated_user = UserService(db).get_user_from_user_info(user_info)
+        authenticated_uid = authenticated_user.id
         logger.info(
             f"♻️ POST /orchestrator/run — reconnect session={body.session_id} "
-            f"last_event_id={body.last_event_id}"
+            f"last_event_id={body.last_event_id} user={authenticated_uid}"
         )
 
         # Verify session exists
@@ -161,7 +166,7 @@ async def trigger_pipeline(
         return StreamingResponse(
             OrchestrationStreamingService.stream_events(
                 session_id=body.session_id,
-                user_id=body.user_id,
+                user_id=authenticated_uid,
                 last_event_id=body.last_event_id,
             ),
             media_type="text/event-stream",
@@ -183,6 +188,10 @@ async def trigger_pipeline(
 
     agents = body.agent_names or _get_all_agents()
 
+    # Derive the trusted user_id from the DB via JWT — never trust the body.
+    authenticated_user = UserService(db).get_user_from_user_info(user_info)
+    authenticated_uid = authenticated_user.id
+
     # ── Duplicate run protection ──────────────────────────────────
     # Scan for an active pipeline on this project to prevent duplicates.
     # Active = any state that is not terminal (done, failed, cancelled).
@@ -201,13 +210,13 @@ async def trigger_pipeline(
 
     logger.info(
         f"🚀 POST /orchestrator/run — prompt={body.prompt[:80]!r} "
-        f"project={body.project_uid} user={body.user_id} agents={agents}"
+        f"project={body.project_uid} user={authenticated_uid} agents={agents}"
     )
 
     # Create session in Redis
     session_id = await OrchestratorSessionManager.create_session(
         project_uid=body.project_uid,
-        user_id=body.user_id,
+        user_id=authenticated_uid,
         pipeline_name=body.pipeline_name,
         prompt=body.prompt,
         agent_names=agents,
@@ -226,7 +235,7 @@ async def trigger_pipeline(
             agent_names=agents,
             prompt=body.prompt,
             project_uid=body.project_uid,
-            user_id=body.user_id,
+            user_id=authenticated_uid,
             stop_on_failure=body.stop_on_failure,
             metadata=body.metadata,
             trace_id=_trace_id,
@@ -246,7 +255,7 @@ async def trigger_pipeline(
     return StreamingResponse(
         OrchestrationStreamingService.stream_events(
             session_id=session_id,
-            user_id=body.user_id,
+            user_id=authenticated_uid,
             last_event_id=None,
         ),
         media_type="text/event-stream",
