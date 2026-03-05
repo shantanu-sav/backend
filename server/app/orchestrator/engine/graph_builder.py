@@ -576,64 +576,30 @@ class GraphBuilder:
         self, agent: BaseAgent, context: AgentContext
     ) -> dict[str, Any]:
         """
-        Build and invoke a LangGraph-based agent's StateGraph.
-        
-        All agents are now graph-based, so this method builds the agent's
-        graph and invokes it with initial state.
+        Invoke an agent's ``execute()`` method and return the result dict.
+
+        The outer pipeline graph is built in ``build()``; individual agents
+        simply implement ``execute(context) -> dict``.
         """
         agent_name = agent.name
         logger.info(
-            f"🔧 [{agent_name}] Building agent graph (type={agent.agent_type.value}, "
+            f"▶️  [{agent_name}] Executing agent (type={agent.agent_type.value}, "
             f"timeout={agent.timeout_seconds}s, llm={agent.preferred_llm})"
         )
-        
-        # Build the agent's graph
-        graph = agent.build_graph(context)
-        
-        # Handle agents that return None (not yet implemented)
-        if graph is None:
-            logger.warning(
-                f"⚠️  [{agent_name}] build_graph() returned None — agent not yet implemented. "
-                f"Returning empty output."
-            )
-            return {"status": "not_implemented", "agent": agent_name}
-        
-        # Build initial state for the agent's graph
-        initial_state: dict[str, Any] = {
-            "prompt": context.prompt,
-            "session_id": context.session_id,
-            "project_uid": context.project_uid,
-            "user_id": context.user_id,
-            "agent_outputs": context.get("agent_outputs", {}),
-            "metadata": context.get("metadata", {}),
-        }
-        
-        logger.info(f"▶️  [{agent_name}] Invoking agent graph with prompt length={len(context.prompt)}")
-        
-        # Invoke the graph
+
         started = time.time()
-        final_state = await graph.ainvoke(initial_state)
+        output = await agent.execute(context)
         elapsed_ms = round((time.time() - started) * 1000, 2)
-        
-        logger.info(f"✅ [{agent_name}] Agent graph completed in {elapsed_ms}ms")
-        
-        # Extract output from final state
-        if isinstance(final_state, dict):
-            # Return only the agent's own output, stripping all pipeline-level
-            # and accumulated state keys.  These are either LangGraph internal,
-            # pipeline context passed as initial_state, or the accumulated
-            # outputs of previous agents — none belong in this agent's result.
-            _STRIP_KEYS = {
-                "session_id", "project_uid", "user_id", "metadata",
-                "prompt", "agent_outputs", "errors", "current_agent",
-                "trace_id",
-            }
-            output = {k: v for k, v in final_state.items() if k not in _STRIP_KEYS}
-            logger.info(
-                f"📦 [{agent_name}] Output keys: {list(output.keys())}"
+
+        logger.info(f"✅ [{agent_name}] Agent completed in {elapsed_ms}ms")
+
+        if not isinstance(output, dict):
+            logger.warning(
+                f"⚠️  [{agent_name}] execute() returned {type(output).__name__} "
+                f"instead of dict — wrapping."
             )
-            return output
-        
-        # Fallback for non-dict returns
-        return {"result": final_state}
+            return {"result": output}
+
+        logger.info(f"📦 [{agent_name}] Output keys: {list(output.keys())}")
+        return output
 

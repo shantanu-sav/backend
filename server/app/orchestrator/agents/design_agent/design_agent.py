@@ -13,7 +13,6 @@ Responsibilities:
 
 import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 
 logger = logging.getLogger(__name__)
@@ -52,36 +51,16 @@ class DesignAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return [{"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}]
     
-    def build_graph(self, context: AgentContext):
+    async def execute(self, context: AgentContext) -> Dict[str, Any]:
         """
-        Build LangGraph for design generation.
-        
+        Generate UI/UX design specifications.
+
         TODO: Implement full logic for colors, typography, components.
         """
-        from typing import TypedDict
-
-        class DesignState(TypedDict, total=False):
-            prompt: str
-            session_id: str
-            project_uid: str
-            user_id: int
-            agent_outputs: dict
-            metadata: dict
-            design_system: dict
-            components: list
-            layouts: list
-
-        async def generate_design(state: dict) -> dict:
-            logger.info(f"🎨 [design_agent] ── STARTED ── session={state.get('session_id')}")
-            # TODO: Replace stub with real LLM design generation
-            logger.info("🎨 [design_agent] ── COMPLETED")
-            return {"status": "ok"}
-
-        workflow = StateGraph(DesignState)
-        workflow.add_node("generate_design", generate_design)
-        workflow.set_entry_point("generate_design")
-        workflow.add_edge("generate_design", END)
-        return workflow.compile()
+        logger.info(f"🎨 [design_agent] ── STARTED ── session={context.session_id}")
+        # TODO: Replace stub with real LLM design generation
+        logger.info("🎨 [design_agent] ── COMPLETED")
+        return {"status": "ok"}
     
     async def validate_input(self, context: AgentContext) -> None:
         logger.info(f"🎨 [design_agent] Validating input")

@@ -15,7 +15,6 @@ Responsibilities:
 
 import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 
 logger = logging.getLogger(__name__)
@@ -55,37 +54,16 @@ class DeployAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return []
     
-    def build_graph(self, context: AgentContext):
+    async def execute(self, context: AgentContext) -> Dict[str, Any]:
         """
-        Build LangGraph for deployment.
-        
+        Deploy to GitHub, Vercel, and Supabase.
+
         TODO: Implement real deployment via GitService, VercelService, etc.
         """
-        from typing import TypedDict
-
-        class DeployState(TypedDict, total=False):
-            prompt: str
-            session_id: str
-            project_uid: str
-            user_id: int
-            agent_outputs: dict
-            metadata: dict
-            github_repo: str
-            vercel_url: str
-            supabase_project_id: str
-            deployment_status: str
-
-        async def deploy(state: dict) -> dict:
-            logger.info(f"🚀 [deploy_agent] ── STARTED ── session={state.get('session_id')}")
-            # TODO: Replace stub with real deployment
-            logger.info("🚀 [deploy_agent] ── COMPLETED")
-            return {"status": "ok"}
-
-        workflow = StateGraph(DeployState)
-        workflow.add_node("deploy", deploy)
-        workflow.set_entry_point("deploy")
-        workflow.add_edge("deploy", END)
-        return workflow.compile()
+        logger.info(f"🚀 [deploy_agent] ── STARTED ── session={context.session_id}")
+        # TODO: Replace stub with real deployment
+        logger.info("🚀 [deploy_agent] ── COMPLETED")
+        return {"status": "ok"}
     
     async def validate_input(self, context: AgentContext) -> None:
         logger.info(f"🚀 [deploy_agent] Validating input")

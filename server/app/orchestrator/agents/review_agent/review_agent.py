@@ -13,7 +13,6 @@ Responsibilities:
 
 import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 
 logger = logging.getLogger(__name__)
@@ -52,37 +51,16 @@ class ReviewAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return [{"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}]
     
-    def build_graph(self, context: AgentContext):
+    async def execute(self, context: AgentContext) -> Dict[str, Any]:
         """
-        Build LangGraph for code review.
-        
+        Review code quality and architecture.
+
         TODO: Implement full code review logic.
         """
-        from typing import TypedDict
-
-        class ReviewState(TypedDict, total=False):
-            prompt: str
-            session_id: str
-            project_uid: str
-            user_id: int
-            agent_outputs: dict
-            metadata: dict
-            review_score: float
-            issues: list
-            suggestions: list
-            approved: bool
-
-        async def review_code(state: dict) -> dict:
-            logger.info(f"📋 [review_agent] ── STARTED ── session={state.get('session_id')}")
-            # TODO: Replace stub with real review
-            logger.info("📋 [review_agent] ── COMPLETED")
-            return {"status": "ok"}
-
-        workflow = StateGraph(ReviewState)
-        workflow.add_node("review_code", review_code)
-        workflow.set_entry_point("review_code")
-        workflow.add_edge("review_code", END)
-        return workflow.compile()
+        logger.info(f"📋 [review_agent] ── STARTED ── session={context.session_id}")
+        # TODO: Replace stub with real review
+        logger.info("📋 [review_agent] ── COMPLETED")
+        return {"status": "ok"}
     
     async def validate_input(self, context: AgentContext) -> None:
         logger.info(f"📋 [review_agent] Validating input")

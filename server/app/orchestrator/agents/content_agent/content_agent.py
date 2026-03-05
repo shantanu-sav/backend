@@ -14,7 +14,6 @@ Responsibilities:
 
 import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 
 logger = logging.getLogger(__name__)
@@ -54,36 +53,16 @@ class ContentAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return [{"llm_type": "openai", "model_name": "gpt-4o"}]
     
-    def build_graph(self, context: AgentContext):
+    async def execute(self, context: AgentContext) -> Dict[str, Any]:
         """
-        Build LangGraph for content generation.
-        
+        Generate business content via web research and LLM.
+
         TODO: Implement full content/research logic.
         """
-        from typing import TypedDict
-
-        class ContentState(TypedDict, total=False):
-            prompt: str
-            session_id: str
-            project_uid: str
-            user_id: int
-            agent_outputs: dict
-            metadata: dict
-            business_content: dict
-            research_data: list
-            qa_pairs: list
-
-        async def generate_content(state: dict) -> dict:
-            logger.info(f"📝 [content_agent] ── STARTED ── session={state.get('session_id')}")
-            # TODO: Replace stub with real content generation
-            logger.info("📝 [content_agent] ── COMPLETED")
-            return {"status": "ok"}
-
-        workflow = StateGraph(ContentState)
-        workflow.add_node("generate_content", generate_content)
-        workflow.set_entry_point("generate_content")
-        workflow.add_edge("generate_content", END)
-        return workflow.compile()
+        logger.info(f"📝 [content_agent] ── STARTED ── session={context.session_id}")
+        # TODO: Replace stub with real content generation
+        logger.info("📝 [content_agent] ── COMPLETED")
+        return {"status": "ok"}
     
     async def validate_input(self, context: AgentContext) -> None:
         logger.info(f"📝 [content_agent] Validating input")
