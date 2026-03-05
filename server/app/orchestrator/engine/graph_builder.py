@@ -44,6 +44,9 @@ from app.services.v1.job_service import JobService
 from ..utils.trace import get_trace_context, TraceContextLogger
 from ..exceptions import AgentTimeoutError, AgentExecutionError
 
+# Dual-layer context persistence (Redis L1 + Postgres L2)
+from ..context import context_service
+
 logger = TraceContextLogger(__name__)  # Auto-includes trace_id
 
 
@@ -463,6 +466,38 @@ class GraphBuilder:
                         data={"duration_ms": duration_ms, "retry_count": current_retry},
                     ))
                     
+                    # ═════════════════════════════════════════════════════════
+                    # DUAL-LAYER CONTEXT PERSIST (Redis L1 + Postgres L2)
+                    # ═════════════════════════════════════════════════════════
+                    # Auto-persist agent output so downstream agents can read
+                    # via context.ctx.read("phase") without manual save.
+                    if output:
+                        try:
+                            user_id = state.get("user_id", 0)
+                            workspace_id = state.get("metadata", {}).get("workspace_id")
+                            await context_service.write_phase(
+                                project_uid=project_uid,
+                                phase=agent_name.replace("_agent", ""),
+                                data=output,
+                                agent_name=agent_name,
+                                user_id=user_id,
+                                workspace_id=workspace_id,
+                                session_id=session_id,
+                                trace_id=trace_id,
+                            )
+                        except Exception as ctx_exc:
+                            # Context persist failure must NOT block the pipeline.
+                            # Log at error level so it's never silent.
+                            logger.error(
+                                f"Context persist failed for {agent_name} — "
+                                f"downstream agents may have stale data: {ctx_exc}",
+                                extra={
+                                    "agent": agent_name,
+                                    "project_uid": project_uid,
+                                    "error_type": type(ctx_exc).__name__,
+                                },
+                            )
+
                     # Return success
                     return {
                         "agent_outputs": {agent_name: output or {}},

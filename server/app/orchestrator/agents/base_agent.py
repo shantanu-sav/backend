@@ -451,6 +451,165 @@ class AgentContext(dict):
             )
         return self["_ask_human_helper"]
 
+    @property
+    def ctx(self):
+        """
+        Return a helper for dual-layer context access (Redis L1 + Postgres L2).
+
+        This is the recommended way for agents to read upstream context
+        and write their own output. Reads are sub-millisecond from Redis;
+        writes are durable to both Redis and Postgres.
+
+        Usage::
+
+            # Read single upstream phase
+            design = await context.ctx.read("design")
+
+            # Read current phase + all upstream dependencies
+            upstream = await context.ctx.read_deps("frontend")
+
+            # Write current agent's output (auto-called by graph_builder,
+            # but agents can call explicitly for intermediate results)
+            await context.ctx.write("frontend", result_data)
+
+            # Read all available phases
+            all_phases = await context.ctx.read_all()
+
+            # Get full snapshot with metadata
+            snapshot = await context.ctx.snapshot()
+        """
+        if "_ctx_helper" not in self:
+            from app.orchestrator.context import context_service
+            from app.orchestrator.utils.trace import TraceContextLogger
+
+            _ctx_logger = TraceContextLogger(__name__ + ".ContextHelper")
+
+            class ContextHelper:
+                """Pre-fills project/user context for OrchestratorContextService calls."""
+
+                def __init__(self, agent_context: AgentContext):
+                    self._context = agent_context
+                    self._service = context_service
+
+                @property
+                def _workspace_id(self) -> Optional[int]:
+                    return self._context.get("metadata", {}).get("workspace_id")
+
+                async def read(self, phase: str) -> Dict[str, Any]:
+                    """Read a single phase context (Redis L1 → Postgres L2 fallback)."""
+                    try:
+                        return await self._service.read_phase(
+                            project_uid=self._context.project_uid,
+                            phase=phase,
+                            user_id=self._context.user_id,
+                            workspace_id=self._workspace_id,
+                        )
+                    except Exception as exc:
+                        _ctx_logger.error(
+                            f"ctx.read({phase!r}) failed: {exc}",
+                            extra={
+                                "phase": phase,
+                                "project_uid": self._context.project_uid,
+                                "error_type": type(exc).__name__,
+                            },
+                        )
+                        return {}
+
+                async def read_deps(
+                    self, phase: str, include_current: bool = False,
+                ) -> Dict[str, Dict[str, Any]]:
+                    """Read phase + all upstream dependency contexts."""
+                    try:
+                        return await self._service.read_with_dependencies(
+                            project_uid=self._context.project_uid,
+                            phase=phase,
+                            user_id=self._context.user_id,
+                            workspace_id=self._workspace_id,
+                            include_current=include_current,
+                        )
+                    except Exception as exc:
+                        _ctx_logger.error(
+                            f"ctx.read_deps({phase!r}) failed: {exc}",
+                            extra={
+                                "phase": phase,
+                                "project_uid": self._context.project_uid,
+                                "error_type": type(exc).__name__,
+                            },
+                        )
+                        return {}
+
+                async def write(
+                    self,
+                    phase: str,
+                    data: Dict[str, Any],
+                    agent_name: Optional[str] = None,
+                ) -> bool:
+                    """Write phase context to Redis L1 + Postgres L2."""
+                    resolved_agent = agent_name or self._context.get("current_agent", "unknown")
+                    try:
+                        return await self._service.write_phase(
+                            project_uid=self._context.project_uid,
+                            phase=phase,
+                            data=data,
+                            agent_name=resolved_agent,
+                            user_id=self._context.user_id,
+                            workspace_id=self._workspace_id,
+                            session_id=self._context.session_id,
+                        )
+                    except Exception as exc:
+                        _ctx_logger.error(
+                            f"ctx.write({phase!r}) failed: {exc}",
+                            extra={
+                                "phase": phase,
+                                "project_uid": self._context.project_uid,
+                                "agent": resolved_agent,
+                                "error_type": type(exc).__name__,
+                            },
+                        )
+                        return False
+
+                async def read_all(self) -> Dict[str, Dict[str, Any]]:
+                    """Read all phase contexts for this project."""
+                    try:
+                        return await self._service.read_all(
+                            project_uid=self._context.project_uid,
+                            user_id=self._context.user_id,
+                            workspace_id=self._workspace_id,
+                        )
+                    except Exception as exc:
+                        _ctx_logger.error(
+                            f"ctx.read_all() failed: {exc}",
+                            extra={
+                                "project_uid": self._context.project_uid,
+                                "error_type": type(exc).__name__,
+                            },
+                        )
+                        return {}
+
+                async def snapshot(self):
+                    """Get full AgentContextSnapshot with metadata."""
+                    try:
+                        return await self._service.get_snapshot(
+                            project_uid=self._context.project_uid,
+                            user_id=self._context.user_id,
+                            workspace_id=self._workspace_id,
+                        )
+                    except Exception as exc:
+                        _ctx_logger.error(
+                            f"ctx.snapshot() failed: {exc}",
+                            extra={
+                                "project_uid": self._context.project_uid,
+                                "error_type": type(exc).__name__,
+                            },
+                        )
+                        from app.orchestrator.context.models import AgentContextSnapshot
+                        return AgentContextSnapshot(
+                            project_uid=self._context.project_uid,
+                        )
+
+            self["_ctx_helper"] = ContextHelper(self)
+        return self["_ctx_helper"]
+
     def get_agent_output(self, agent_name: str) -> Dict[str, Any]:
         """Get the output of a previously executed agent."""
         return self.get("agent_outputs", {}).get(agent_name, {})

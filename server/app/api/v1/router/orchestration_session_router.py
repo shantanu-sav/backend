@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Query
 from app.orchestrator.services.session_service import OrchestratorService
 from app.orchestrator.schemas import OrchestratorStatusResponse
 from app.orchestrator.hitl import human_loop_manager
+from app.orchestrator.context import context_service
 
 logger = logging.getLogger(__name__)
 
@@ -178,4 +179,87 @@ async def get_session_interrupts(
         "session_id": session_id,
         "interrupts": [s.model_dump() for s in states],
         "count": len(states),
+    }
+
+
+# ------------------------------------------------------------------
+# Context Inspection (Dual-Layer: Redis L1 + Postgres L2)
+# ------------------------------------------------------------------
+
+@router.get("/projects/{project_uid}/context")
+async def get_project_context(
+    project_uid: str,
+    user_id: int = Query(..., description="User ID who owns the project"),
+    workspace_id: Optional[int] = Query(None, description="Workspace ID"),
+) -> Dict[str, Any]:
+    """
+    Get **all** saved orchestrator context phases for a project.
+
+    Returns a dict of ``{ phase_name: phase_data }`` from the dual-layer
+    store (Redis L1 first, Postgres L2 fallback).
+    """
+    data = await context_service.read_all(
+        project_uid=project_uid,
+        user_id=user_id,
+        workspace_id=workspace_id,
+    )
+    return {
+        "project_uid": project_uid,
+        "phases": data,
+        "phase_count": len(data),
+    }
+
+
+@router.get("/projects/{project_uid}/context/{phase}")
+async def get_project_phase_context(
+    project_uid: str,
+    phase: str,
+    user_id: int = Query(..., description="User ID who owns the project"),
+    workspace_id: Optional[int] = Query(None, description="Workspace ID"),
+) -> Dict[str, Any]:
+    """
+    Get saved context for a **single phase** (e.g. ``design``, ``frontend``).
+
+    Returns the raw data dict stored by the agent, or empty ``{}`` if
+    no context exists yet for that phase.
+    """
+    data = await context_service.read_phase(
+        project_uid=project_uid,
+        phase=phase,
+        user_id=user_id,
+        workspace_id=workspace_id,
+    )
+    return {
+        "project_uid": project_uid,
+        "phase": phase,
+        "data": data,
+        "found": bool(data),
+    }
+
+
+@router.get("/projects/{project_uid}/context-snapshot")
+async def get_project_context_snapshot(
+    project_uid: str,
+    user_id: int = Query(..., description="User ID who owns the project"),
+    workspace_id: Optional[int] = Query(None, description="Workspace ID"),
+) -> Dict[str, Any]:
+    """
+    Get a full ``AgentContextSnapshot`` — every phase with metadata
+    (trace_id, session_id, timestamps, version).
+
+    Useful for debugging to see exactly what each agent stored.
+    """
+    snapshot = await context_service.get_snapshot(
+        project_uid=project_uid,
+        user_id=user_id,
+        workspace_id=workspace_id,
+    )
+    return {
+        "project_uid": project_uid,
+        "updated_at": snapshot.updated_at.isoformat(),
+        "phases": {
+            name: pc.model_dump(mode="json")
+            for name, pc in snapshot.phases.items()
+        },
+        "phase_count": len(snapshot.phases),
     }
