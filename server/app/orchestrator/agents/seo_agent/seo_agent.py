@@ -250,7 +250,7 @@ class SEOAgent(BaseAgent):
         # ── Auto-truncate overlong fields before schema validation ──
         # meta_description capped at 160 (SEO sweet spot), schema allows 200
         for path, page in (data.get("pages") or {}).items():
-            for field, limit in [("title", 70), ("meta_description", 160), ("og_description", 165)]:
+            for field, limit in [("title", 60), ("og_title", 60), ("meta_description", 160), ("og_description", 165)]:
                 val = page.get(field, "")
                 if isinstance(val, str) and len(val) > limit:
                     # Truncate at last word boundary within limit
@@ -323,10 +323,10 @@ class SEOAgent(BaseAgent):
                     f"SEO Agent: title for '{path}' is {len(title)} chars "
                     f"(target 50-60): {title!r}"
                 )
-            elif len(title) > 70:
+            elif len(title) > 60:
                 logger.warning(
                     f"SEO Agent: title for '{path}' is {len(title)} chars "
-                    f"(hard limit 70): {title!r}"
+                    f"(hard limit 60): {title!r}"
                 )
 
             if len(meta) < 140:

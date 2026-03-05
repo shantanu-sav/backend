@@ -13,9 +13,10 @@ SEOConfig: { pages: {path: PageSEO}, global_keywords: str[5-8], sitemap_base_url
 PageSEO: { path, title, meta_description, og_title, og_description, og_type, og_image_hint, twitter_card, canonical_pattern, json_ld_type, json_ld, keyword_targets, sitemap_priority, sitemap_changefreq }
 
 === TITLE RULES (CRITICAL — STRICTLY ENFORCED) ===
-EVERY title MUST be 50-60 characters. Hard max 70. Titles under 50 chars are REJECTED.
+EVERY title MUST be 50-60 characters. NEVER exceed 60 characters — hard max is 60.
+Titles under 50 chars are REJECTED. Titles over 60 chars are REJECTED.
 Format: "{Primary Keyword Phrase} | {Brand Name}" — put the keyword within the first 30 chars.
-After writing each title, mentally count its length. If it is under 50 chars, you MUST extend it by adding a secondary keyword, location, qualifier, or value phrase BEFORE the pipe separator.
+After writing each title, mentally count its length. If under 50, add descriptive words. If over 60, remove words until 50-60.
 GOOD examples (each is 50-60 chars — copy this length):
 - "Authentic Neapolitan Wood-Fired Pizza | Mario's" (49→ pad) → "Authentic Neapolitan Wood-Fired Pizza Menu | Mario's" (53 chars)
 - "Online Yoga Classes & Meditation Sessions | ZenFlow" (52 chars)
@@ -69,7 +70,7 @@ CANONICALS: MUST use {base_url} placeholder. Static: "https://{base_url}/path" |
 SITEMAP: Homepage 1.0/weekly | High-value 0.7-0.9/weekly | Medium 0.4-0.6/monthly | Low 0.2-0.3/monthly | Utility 0.0-0.1/never
 
 === QUALITY GATES (hard requirements — output will be machine-validated) ===
-(1) EVERY title is 50-60 chars (count carefully, pad if short, trim if long)
+(1) EVERY title is 50-60 chars (NEVER over 60, pad if short, trim if long)
 (2) EVERY meta_description is 150-160 chars (NEVER over 160, expand if short, trim if long)
 (3) Every json_ld has @context + @type + ALL required properties for that type
 (4) No duplicate keyword phrases across pages (zero cannibalization)

@@ -27,8 +27,8 @@ class PageSEO(BaseModel):
     )
     title: str = Field(
         ...,
-        max_length=70,
-        description="HTML <title> tag. Target 50-60 chars, hard limit 70.",
+        max_length=60,
+        description="HTML <title> tag. Must be 50-60 chars, hard limit 60.",
     )
     meta_description: str = Field(
         ...,
@@ -37,8 +37,8 @@ class PageSEO(BaseModel):
     )
     og_title: str = Field(
         ...,
-        max_length=70,
-        description="Open Graph title for social sharing.",
+        max_length=60,
+        description="Open Graph title for social sharing. Max 60 chars.",
     )
     og_description: str = Field(
         ...,
