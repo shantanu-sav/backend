@@ -5,6 +5,10 @@ HITL Timeout Resolver
 Background asyncio task that periodically scans the global pending set
 for expired interrupts and auto-resolves them with their default values.
 
+After marking the interrupt as resolved in Redis, it also resumes the
+LangGraph graph via ``orchestrator.resume()`` so the pipeline actually
+continues with the default value.
+
 Designed to run as a long-lived task started once at application boot::
 
     import asyncio
@@ -20,12 +24,14 @@ Architecture:
     Uses Redis sorted set ``orch:hitl:pending`` where each member is
     an interrupt_id scored by its expiry timestamp.  Every poll cycle
     we query ``ZRANGEBYSCORE -inf <now>`` to find all expired entries,
-    then auto-resolve each one.
+    then mark them as resolved with their default value and resume the
+    LangGraph graph.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from typing import Optional
@@ -34,12 +40,65 @@ from app.core.redis_client import get_redis
 
 from .constants import REDIS_PENDING_SET_KEY, TIMEOUT_POLL_INTERVAL
 from .manager import human_loop_manager
-from .models import InterruptResponse
 
 logger = logging.getLogger(__name__)
 
 # Module-level handle so callers can cancel the background task
 _resolver_task: Optional[asyncio.Task] = None
+
+
+async def _resume_graph_for_timeout(session_id: str, default_value) -> None:
+    """
+    Enqueue a Celery ``resume_pipeline`` task after a HITL timeout auto-resolve.
+
+    Instead of calling ``orchestrator.resume()`` directly in this process,
+    we dispatch a Celery task so the resume runs in an isolated worker —
+    consistent with the normal user-initiated resume flow.
+
+    Args:
+        session_id:    Session whose pipeline should resume.
+        default_value: The default value to feed into the LangGraph
+                       ``Command(resume=...)`` call.
+    """
+    try:
+        from app.orchestrator.engine.session_manager import OrchestratorSessionManager
+
+        session_data = await OrchestratorSessionManager.get_session(session_id)
+        if not session_data:
+            logger.warning(
+                f"Timeout resolver: session {session_id} not found, "
+                f"cannot resume graph"
+            )
+            return
+
+        agent_names = json.loads(session_data.get("agent_names", "[]"))
+        pipeline_name = session_data.get("pipeline_name", "full_pipeline")
+        prompt = session_data.get("prompt", "")
+        project_uid = session_data.get("project_uid", "")
+        user_id = int(session_data.get("user_id", 0))
+
+        # Enqueue via Celery instead of running directly
+        from app.workers.orchestrator_worker import resume_pipeline
+
+        task = resume_pipeline.delay(
+            session_id=session_id,
+            pipeline_name=pipeline_name,
+            agent_names=agent_names,
+            resume_value=default_value,
+            prompt=prompt,
+            project_uid=project_uid,
+            user_id=user_id,
+        )
+        logger.info(
+            f"Timeout resolver: enqueued resume task {task.id} "
+            f"for session={session_id}"
+        )
+    except Exception as e:
+        logger.error(
+            f"Timeout resolver: failed to enqueue resume for "
+            f"session={session_id}: {e}",
+            exc_info=True,
+        )
 
 
 async def _resolve_expired_interrupts() -> int:
@@ -53,7 +112,6 @@ async def _resolve_expired_interrupts() -> int:
     now = time.time()
 
     # Fetch all interrupt IDs whose expiry score <= now
-    # Score of inf means "never auto-resolve", so they won't appear here.
     expired_ids = await redis.zrangebyscore(
         REDIS_PENDING_SET_KEY, "-inf", str(now),
     )
@@ -75,21 +133,22 @@ async def _resolve_expired_interrupts() -> int:
             await redis.zrem(REDIS_PENDING_SET_KEY, interrupt_id)
             continue
 
-        # Auto-resolve with the default value
+        # Auto-resolve with the default value via the manager's resolve method
         default_value = state.request.default_value
         logger.info(
             f"Timeout resolver: auto-resolving interrupt {interrupt_id} "
             f"(agent={state.request.agent_name}, default={default_value!r})"
         )
 
-        auto_response = InterruptResponse(
+        await human_loop_manager.resolve_interrupt(
             interrupt_id=interrupt_id,
             value=default_value,
-            auto_resolved=True,
         )
 
-        # Use the manager's internal finalize to wake the waiting coroutine
-        await human_loop_manager._finalize_interrupt(interrupt_id, auto_response)
+        # Resume the LangGraph graph with the default value
+        session_id = state.request.session_id
+        await _resume_graph_for_timeout(session_id, default_value)
+
         resolved += 1
 
     return resolved

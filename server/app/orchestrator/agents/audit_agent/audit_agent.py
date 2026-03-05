@@ -13,9 +13,12 @@ Responsibilities:
 - Generate test report
 """
 
+import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph
+from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+
+logger = logging.getLogger(__name__)
 
 
 class AuditAgent(BaseAgent):
@@ -38,11 +41,11 @@ class AuditAgent(BaseAgent):
     
     @property
     def agent_type(self) -> AgentType:
-        return AgentType.DEEPAGENT  # Deep reasoning for test generation
+        return AgentType.DEEPAGENT
     
     @property
     def timeout_seconds(self) -> int:
-        return 300  # 5 minutes for comprehensive testing
+        return 300
     
     @property
     def preferred_llm(self) -> LLMConfig:
@@ -52,48 +55,40 @@ class AuditAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return [{"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}]
     
-    async def build_graph(self, context: AgentContext) -> StateGraph:
+    def build_graph(self, context: AgentContext):
         """
         Build LangGraph for automated testing.
         
-        TODO: Implement logic to:
-        - Generate test cases based on requirements
-        - Run unit tests on backend code
-        - Run integration tests on API endpoints
-        - Check deployment health (HTTP status, performance)
-        - Scan for security vulnerabilities
-        - Validate accessibility standards
-        - Check code quality metrics
-        - Generate comprehensive test report
-        
-        Returns graph with output:
-        {
-            "test_results": {
-                "unit_tests": {...},
-                "integration_tests": {...},
-                "security_scan": {...},
-                "performance_metrics": {...}
-            },
-            "overall_score": 0.95,
-            "issues_found": [...],
-            "recommendations": [...]
-        }
+        TODO: Implement full test generation logic.
         """
-        # TODO: Implement graph nodes
-        # Note: Use Deep Eval Model for test generation
-        pass
+        from typing import TypedDict
+
+        class AuditState(TypedDict, total=False):
+            prompt: str
+            session_id: str
+            project_uid: str
+            user_id: int
+            agent_outputs: dict
+            metadata: dict
+            test_results: dict
+            overall_score: float
+            issues_found: list
+            recommendations: list
+
+        async def run_audit(state: dict) -> dict:
+            logger.info(f"🛡️  [audit_agent] ── STARTED ── session={state.get('session_id')}")
+            # TODO: Replace stub with real audit/test
+            logger.info("🛡️  [audit_agent] ── COMPLETED")
+            return {"status": "ok"}
+
+        workflow = StateGraph(AuditState)
+        workflow.add_node("run_audit", run_audit)
+        workflow.set_entry_point("run_audit")
+        workflow.add_edge("run_audit", END)
+        return workflow.compile()
     
     async def validate_input(self, context: AgentContext) -> None:
-        """
-        Validate audit inputs.
-        
-        TODO: Check that:
-        - Deployment is complete
-        - Code is accessible
-        - Test environment is ready
-        """
-        pass
+        logger.info(f"🛡️  [audit_agent] Validating input")
     
     async def on_cancel(self) -> None:
-        """Handle cancellation - stop running tests."""
-        pass
+        logger.info("🛡️  [audit_agent] Cancelled")

@@ -13,9 +13,12 @@ Responsibilities:
 - Configure environment variables
 """
 
+import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph
+from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+
+logger = logging.getLogger(__name__)
 
 
 class DeployAgent(BaseAgent):
@@ -38,56 +41,54 @@ class DeployAgent(BaseAgent):
     
     @property
     def agent_type(self) -> AgentType:
-        return AgentType.DETERMINISTIC  # Pure code execution, no AI
+        return AgentType.DETERMINISTIC
     
     @property
     def timeout_seconds(self) -> int:
-        return 180  # 3 minutes for deployment
+        return 180
     
     @property
     def preferred_llm(self) -> LLMConfig:
-        # Deterministic agent - doesn't use LLM
         return {"llm_type": "none", "model_name": "none"}
     
     @property
     def fallback_llms(self) -> list[LLMConfig]:
         return []
     
-    async def build_graph(self, context: AgentContext) -> StateGraph:
+    def build_graph(self, context: AgentContext):
         """
         Build LangGraph for deployment.
         
-        TODO: Implement logic to:
-        - Create GitHub repository (use existing GitService)
-        - Push frontend and backend code
-        - Deploy to Vercel (use existing VercelService)
-        - Set up Supabase project (use existing SupabaseService)
-        - Configure environment variables
-        - Set up domain/DNS if needed
-        
-        Returns graph with output:
-        {
-            "github_repo": "...",
-            "vercel_url": "...",
-            "supabase_project_id": "...",
-            "deployment_status": "success"
-        }
+        TODO: Implement real deployment via GitService, VercelService, etc.
         """
-        # TODO: Implement graph nodes
-        # Note: Use existing deployment services
-        pass
+        from typing import TypedDict
+
+        class DeployState(TypedDict, total=False):
+            prompt: str
+            session_id: str
+            project_uid: str
+            user_id: int
+            agent_outputs: dict
+            metadata: dict
+            github_repo: str
+            vercel_url: str
+            supabase_project_id: str
+            deployment_status: str
+
+        async def deploy(state: dict) -> dict:
+            logger.info(f"🚀 [deploy_agent] ── STARTED ── session={state.get('session_id')}")
+            # TODO: Replace stub with real deployment
+            logger.info("🚀 [deploy_agent] ── COMPLETED")
+            return {"status": "ok"}
+
+        workflow = StateGraph(DeployState)
+        workflow.add_node("deploy", deploy)
+        workflow.set_entry_point("deploy")
+        workflow.add_edge("deploy", END)
+        return workflow.compile()
     
     async def validate_input(self, context: AgentContext) -> None:
-        """
-        Validate deployment inputs.
-        
-        TODO: Check that:
-        - Frontend and backend code are generated
-        - Deployment credentials exist
-        - Project name is valid
-        """
-        pass
+        logger.info(f"🚀 [deploy_agent] Validating input")
     
     async def on_cancel(self) -> None:
-        """Handle cancellation - may need to cleanup partial deployments."""
-        pass
+        logger.info("🚀 [deploy_agent] Cancelled")

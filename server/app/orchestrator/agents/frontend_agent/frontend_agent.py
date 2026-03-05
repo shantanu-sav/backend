@@ -12,9 +12,12 @@ Responsibilities:
 - Generate API client code
 """
 
+import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph
+from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+
+logger = logging.getLogger(__name__)
 
 
 class FrontendAgent(BaseAgent):
@@ -45,47 +48,46 @@ class FrontendAgent(BaseAgent):
     
     @property
     def preferred_llm(self) -> LLMConfig:
-        # Note: Google/Gemini provider not yet in ModelManager, using OpenAI
         return {"llm_type": "openai", "model_name": "gpt-4o"}
     
     @property
     def fallback_llms(self) -> list[LLMConfig]:
         return [{"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}]
     
-    async def build_graph(self, context: AgentContext) -> StateGraph:
+    def build_graph(self, context: AgentContext):
         """
         Build LangGraph for frontend generation.
         
-        TODO: Implement logic to:
-        - Read tech stack from think_agent
-        - Generate component structure
-        - Create pages/routes based on requirements
-        - Implement UI state management
-        - Generate API integration code
-        - Apply design system
-        
-        Returns graph with output:
-        {
-            "frontend_files": {...},
-            "components": [...],
-            "routes": [...],
-            "package_json": {...}
-        }
+        TODO: Implement full code generation logic.
         """
-        # TODO: Implement graph nodes
-        pass
+        from typing import TypedDict
+
+        class FrontendState(TypedDict, total=False):
+            prompt: str
+            session_id: str
+            project_uid: str
+            user_id: int
+            agent_outputs: dict
+            metadata: dict
+            frontend_files: dict
+            components: list
+            routes: list
+            package_json: dict
+
+        async def generate_frontend(state: dict) -> dict:
+            logger.info(f"⚛️  [frontend_agent] ── STARTED ── session={state.get('session_id')}")
+            # TODO: Replace stub with real frontend generation
+            logger.info("⚛️  [frontend_agent] ── COMPLETED")
+            return {"status": "ok"}
+
+        workflow = StateGraph(FrontendState)
+        workflow.add_node("generate_frontend", generate_frontend)
+        workflow.set_entry_point("generate_frontend")
+        workflow.add_edge("generate_frontend", END)
+        return workflow.compile()
     
     async def validate_input(self, context: AgentContext) -> None:
-        """
-        Validate frontend generation inputs.
-        
-        TODO: Check that:
-        - Tech stack includes frontend framework
-        - Design specifications exist
-        - API contracts are defined
-        """
-        pass
+        logger.info(f"⚛️  [frontend_agent] Validating input")
     
     async def on_cancel(self) -> None:
-        """Handle cancellation."""
-        pass
+        logger.info("⚛️  [frontend_agent] Cancelled")

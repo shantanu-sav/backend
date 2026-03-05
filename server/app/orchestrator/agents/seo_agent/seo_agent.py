@@ -21,6 +21,7 @@ from typing_extensions import TypedDict
 from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 
+
 from .prompt import SYSTEM_PROMPT, USER_TEMPLATE
 
 logger = logging.getLogger(__name__)

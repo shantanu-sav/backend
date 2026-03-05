@@ -64,8 +64,19 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
 
 
 class LoggingContextFilter(logging.Filter):
-    """Filter to add correlation ID to log records"""
+    """Filter to add correlation ID and trace context to log records."""
 
     def filter(self, record):
         record.correlation_id = correlation_id_var.get()
+
+        # Inject trace_id / session_id from orchestrator context vars
+        # (set by set_trace_context() at the start of each pipeline run)
+        if not getattr(record, "trace_id", None):
+            try:
+                from app.orchestrator.utils.trace import get_trace_id, get_session_id
+                record.trace_id = get_trace_id()
+                if not getattr(record, "session_id", None):
+                    record.session_id = get_session_id()
+            except Exception:
+                record.trace_id = None
         return True

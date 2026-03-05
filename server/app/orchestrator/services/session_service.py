@@ -9,6 +9,7 @@ import logging
 from typing import Dict, Any, List, Optional
 
 from ..engine.session_manager import OrchestratorSessionManager
+from ..engine.checkpointer import get_checkpointer, get_checkpoint_status
 from ..schemas import OrchestratorStatusResponse, AgentResult
 from app.services.v1.session_service import SessionService
 from app.core.redis_client import get_redis
@@ -32,6 +33,26 @@ class OrchestratorService:
         """
         return await OrchestratorSessionManager.get_status(session_id)
     
+    @staticmethod
+    async def get_agent_result(session_id: str, agent_name: str) -> Optional[Dict[str, Any]]:
+        """
+        Get a single agent's result from a session.
+
+        Returns the agent result dict (sanitised) or None if session/agent not found.
+        """
+        status = await OrchestratorSessionManager.get_status(session_id)
+        if status is None:
+            return None
+        for ar in status.agent_results:
+            if ar.agent_name == agent_name:
+                return ar.model_dump()
+        return None
+
+    @staticmethod
+    async def delete_session(session_id: str) -> None:
+        """Delete a session from Redis."""
+        await OrchestratorSessionManager.delete_session(session_id)
+
     @staticmethod
     async def get_checkpoints(session_id: str, project_uid: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """
@@ -151,3 +172,52 @@ class OrchestratorService:
             orchestrator_checkpoints = all_checkpoints["orchestrator"]
         
         return orchestrator_checkpoints
+
+    # ------------------------------------------------------------------
+    # LangGraph Checkpoint Inspection (dual-layer: Redis L1 + PG L2)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    async def get_langgraph_checkpoint(session_id: str) -> Optional[Dict[str, Any]]:
+        """
+        Get the latest LangGraph checkpoint for a session.
+
+        This returns the actual graph state snapshot stored in
+        Redis (L1) / PostgreSQL (L2) by the DualLayerCheckpointer.
+
+        Args:
+            session_id: Orchestrator session ID (used as thread_id)
+
+        Returns:
+            Checkpoint info dict or None if no checkpoint exists
+        """
+        try:
+            checkpointer = await get_checkpointer()
+            return await checkpointer.get_latest_checkpoint(session_id)
+        except Exception as e:
+            logger.error(f"Failed to get LangGraph checkpoint: {e}")
+            return None
+
+    @staticmethod
+    async def get_langgraph_checkpoint_history(
+        session_id: str,
+        limit: int = 20,
+    ) -> List[Dict[str, Any]]:
+        """
+        List LangGraph checkpoint history for a session (newest first).
+
+        Uses PostgreSQL as the authoritative source (has complete history).
+
+        Args:
+            session_id: Orchestrator session ID (used as thread_id)
+            limit: Max checkpoints to return
+
+        Returns:
+            List of checkpoint info dicts
+        """
+        try:
+            checkpointer = await get_checkpointer()
+            return await checkpointer.get_checkpoint_history(session_id, limit=limit)
+        except Exception as e:
+            logger.error(f"Failed to list LangGraph checkpoint history: {e}")
+            return []

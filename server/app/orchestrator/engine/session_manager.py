@@ -81,7 +81,7 @@ class OrchestratorSessionManager:
             "project_uid": project_uid,
             "user_id": str(user_id),
             "pipeline_name": pipeline_name,
-            "state": PipelineStateEnum.CREATED.value,
+            "state": PipelineStateEnum.INIT.value,
             "prompt": prompt,
             "agent_names": json.dumps(agent_names),
             "current_agent": "",
@@ -93,8 +93,7 @@ class OrchestratorSessionManager:
             "finished_at": "",
             "duration_ms": "",
             "metadata": json.dumps(metadata or {}),
-            # Checkpoint and retry tracking
-            "checkpoints": json.dumps({}),  # Dict[agent_name, checkpoint_data]
+            # Retry tracking (checkpoints now handled by LangGraph PostgresSaver)
             "retry_counts": json.dumps({}),  # Dict[agent_name, int]
             "paused": "false",  # Human-in-the-loop pause flag
             "paused_at_agent": "",  # Which agent triggered pause
@@ -141,6 +140,14 @@ class OrchestratorSessionManager:
         agent_results_raw = json.loads(raw.get("agent_results", "[]"))
         agent_results = [AgentResult(**r) for r in agent_results_raw]
 
+        # Sanitise each agent result's output: strip accumulated pipeline
+        # state keys that leak from LangGraph (prompt, agent_outputs, etc.)
+        _STRIP_KEYS = {"prompt", "agent_outputs", "errors", "current_agent",
+                        "session_id", "project_uid", "user_id", "metadata", "trace_id"}
+        for ar in agent_results:
+            if isinstance(ar.output, dict):
+                ar.output = {k: v for k, v in ar.output.items() if k not in _STRIP_KEYS}
+
         return OrchestratorStatusResponse(
             session_id=raw["session_id"],
             project_uid=raw["project_uid"],
@@ -169,7 +176,7 @@ class OrchestratorSessionManager:
     async def set_running(self, session_id: str, agent_name: str) -> None:
         """Mark session as running, record which agent is active."""
         await self._update(session_id, {
-            "state": PipelineStateEnum.RUNNING.value,
+            "state": PipelineStateEnum.PLANNING.value,
             "current_agent": agent_name,
         })
 
@@ -219,51 +226,15 @@ class OrchestratorSessionManager:
         logger.info(f"Orchestrator session finalized: {session_id} -> {state.value} ({duration}ms)")
 
     # ------------------------------------------------------------------
-    # Checkpoint Management (for human-in-the-loop and retry)
+    # Checkpoint Management (now handled by LangGraph PostgresSaver)
     # ------------------------------------------------------------------
+    # NOTE: save_checkpoint() and get_checkpoint() have been REMOVED.
+    # LangGraph's AsyncPostgresSaver handles durable state persistence.
+    # See engine/checkpointer.py for the PostgreSQL-backed checkpointer.
 
-    async def save_checkpoint(
-        self,
-        session_id: str,
-        agent_name: str,
-        checkpoint_data: Dict[str, Any],
-    ) -> None:
-        """
-        Save a checkpoint for an agent.
-        
-        Checkpoints allow resuming from specific points and enable human review.
-        
-        Args:
-            session_id: Session identifier
-            agent_name: Name of the agent
-            checkpoint_data: Intermediate state to save
-        """
-        raw = await self.get_session(session_id)
-        if raw is None:
-            logger.warning(f"Cannot save checkpoint; session {session_id} not found")
-            return
-        
-        checkpoints = json.loads(raw.get("checkpoints", "{}"))
-        checkpoints[agent_name] = checkpoint_data
-        
-        await self._update(session_id, {
-            "checkpoints": json.dumps(checkpoints),
-        })
-        logger.info(f"Checkpoint saved for agent '{agent_name}' in session {session_id}")
-
-    async def get_checkpoint(self, session_id: str, agent_name: str) -> Dict[str, Any] | None:
-        """
-        Retrieve checkpoint data for an agent.
-        
-        Returns:
-            Checkpoint data dict, or None if no checkpoint exists
-        """
-        raw = await self.get_session(session_id)
-        if raw is None:
-            return None
-        
-        checkpoints = json.loads(raw.get("checkpoints", "{}"))
-        return checkpoints.get(agent_name)
+    # ------------------------------------------------------------------
+    # Retry Management (kept — LangGraph doesn't handle retries)
+    # ------------------------------------------------------------------
 
     async def increment_retry_count(self, session_id: str, agent_name: str) -> int:
         """

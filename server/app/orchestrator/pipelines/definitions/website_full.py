@@ -128,10 +128,10 @@ class WebsiteFullPipeline(BasePipeline):
         # We define the graph structure here, routing logic is in conditions.py
         
         return PipelineConfig(
-            pipeline_id=pipeline_id,
+            name=pipeline_id,
             steps=[
                 # Phase 1: Intent classification
-                PipelineStep(agent_names=["intent"]),
+                PipelineStep(agents=["intent"]),
                 
                 # Phase 2: Pre-code parallel (design, seo, content, integration)
                 # These run in parallel via route_precode_fanout
@@ -141,16 +141,16 @@ class WebsiteFullPipeline(BasePipeline):
                 # GraphBuilder will handle fan-out via route_codegen_fanout
                 
                 # Phase 4: Review
-                PipelineStep(agent_names=["review"]),
+                PipelineStep(agents=["review"]),
                 
                 # Phase 5: Testing
                 # (Would be hooked up to actual testing framework)
                 
                 # Phase 6: Audit
-                PipelineStep(agent_names=["audit"]),
+                PipelineStep(agents=["audit"]),
                 
                 # Phase 7: Deployment
-                PipelineStep(agent_names=["deploy"])
+                PipelineStep(agents=["deploy"])
             ]
         )
     
