@@ -21,6 +21,7 @@ import logging
 from typing import Dict, Any, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.core.security import verify_token
@@ -30,6 +31,8 @@ from app.orchestrator.engine.session_manager import (
 )
 from app.orchestrator.engine.checkpointer import get_checkpoint_status
 from app.orchestrator.hitl import human_loop_manager
+from app.orchestrator.services.session_service import OrchestratorService
+from app.orchestrator.services.orchestration_streaming_service import OrchestrationStreamingService
 from app.workers.orchestrator_worker import run_pipeline, resume_pipeline
 
 logger = logging.getLogger(__name__)
@@ -62,7 +65,7 @@ ALL_AGENTS = [
 
 class RunPipelineRequest(BaseModel):
     """Request body for POST /orchestrator/run"""
-    prompt: str = Field(..., description="User prompt describing what to build")
+    prompt: str = Field(default="", description="User prompt describing what to build (required for new runs)")
     project_uid: str = Field(..., description="Project UID to run the pipeline for")
     user_id: int = Field(..., description="User ID who triggered the run")
     agent_names: Optional[List[str]] = Field(
@@ -72,6 +75,15 @@ class RunPipelineRequest(BaseModel):
     pipeline_name: str = Field(default="full_pipeline", description="Pipeline name")
     stop_on_failure: bool = Field(default=True, description="Stop pipeline if an agent fails")
     metadata: Optional[Dict[str, Any]] = Field(default=None, description="Extra metadata")
+    # Resume / reconnect fields
+    session_id: Optional[str] = Field(
+        default=None,
+        description="Existing session ID to reconnect to (skip pipeline creation)",
+    )
+    last_event_id: Optional[str] = Field(
+        default=None,
+        description="Last received Redis Stream event ID — replays from here then goes live",
+    )
 
 
 class RunPipelineResponse(BaseModel):
@@ -119,24 +131,82 @@ class RetryCountResponse(BaseModel):
 # POST /orchestrator/run — Trigger full pipeline
 # ------------------------------------------------------------------
 
-@router.post("/run", response_model=RunPipelineResponse)
+@router.post("/run")
 async def trigger_pipeline(
     body: RunPipelineRequest,
     user_info: dict = Depends(verify_token),
 ):
     """
-    Trigger the orchestrator pipeline via a **Celery task**.
+    Trigger the orchestrator pipeline **or reconnect** — returns an SSE stream.
 
-    1. Create a Redis session (instant)
-    2. Enqueue ``run_pipeline`` Celery task
-    3. Return ``session_id`` immediately
+    **New run** (no ``session_id``):
+        1. Create a Redis session
+        2. Enqueue ``run_pipeline`` Celery task
+        3. Return SSE stream from the start
 
-    Track progress via:
+    **Reconnect / resume** (``session_id`` + optional ``last_event_id``):
+        1. Skip session creation & task enqueue
+        2. Replay missed events from Redis Stream (if ``last_event_id`` provided)
+        3. Subscribe to live events
 
-    - ``GET /orchestrator/sessions/{session_id}``
-    - ``GET /orchestrator/sessions/{session_id}/agents``
+    First SSE event is always ``connected`` containing session metadata.
     """
+
+    # ── Reconnect to existing session ─────────────────────────────
+    if body.session_id:
+        logger.info(
+            f"♻️ POST /orchestrator/run — reconnect session={body.session_id} "
+            f"last_event_id={body.last_event_id}"
+        )
+
+        # Verify session exists
+        session = await OrchestratorSessionManager.get_session(body.session_id)
+        if not session:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Session {body.session_id} not found",
+            )
+
+        return StreamingResponse(
+            OrchestrationStreamingService.stream_events(
+                session_id=body.session_id,
+                user_id=body.user_id,
+                last_event_id=body.last_event_id,
+            ),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+                "Access-Control-Allow-Origin": "*",
+                "X-Session-ID": body.session_id,
+            },
+        )
+
+    # ── New pipeline run ──────────────────────────────────────────
+    if not body.prompt:
+        raise HTTPException(
+            status_code=422,
+            detail="'prompt' is required when starting a new pipeline run.",
+        )
+
     agents = body.agent_names or ALL_AGENTS
+
+    # ── Duplicate run protection ──────────────────────────────────
+    # Scan for an active pipeline on this project to prevent duplicates.
+    # Active = any state that is not terminal (done, failed, cancelled).
+    _TERMINAL_STATES = {"done", "failed", "cancelled"}
+    existing_sessions = await OrchestratorService.get_project_sessions(body.project_uid)
+    for s in existing_sessions:
+        if s.get("state") and s["state"] not in _TERMINAL_STATES:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Pipeline already {s['state']} for project {body.project_uid} "
+                    f"(session {s['session_id']}). Wait for completion or reconnect "
+                    f"with session_id={s['session_id']}."
+                ),
+            )
 
     logger.info(
         f"🚀 POST /orchestrator/run — prompt={body.prompt[:80]!r} "
@@ -175,15 +245,22 @@ async def trigger_pipeline(
             detail="Task queue unavailable. Please retry shortly.",
         )
 
-    return RunPipelineResponse(
-        session_id=session_id,
-        pipeline_name=body.pipeline_name,
-        agents=agents,
-        status="started",
-        message=(
-            f"Pipeline '{body.pipeline_name}' started with {len(agents)} agents. "
-            f"Track progress at GET /orchestrator/sessions/{session_id}"
+    # Return SSE stream — first event carries session metadata,
+    # then live pipeline events from Redis.
+    return StreamingResponse(
+        OrchestrationStreamingService.stream_events(
+            session_id=session_id,
+            user_id=body.user_id,
+            last_event_id=None,
         ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+            "Access-Control-Allow-Origin": "*",
+            "X-Session-ID": session_id,
+        },
     )
 
 
