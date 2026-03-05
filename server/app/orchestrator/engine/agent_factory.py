@@ -88,18 +88,18 @@ class AgentFactory:
         
         return instance
 
-    def resolve_pipeline(self, agent_names: List[str]) -> List["BaseAgent"]:
+    def validate_agents(self, agent_names: List[str]) -> List["BaseAgent"]:
         """
-        Resolve a list of agent names to agent instances.
+        Validate that all named agents exist and return their instances.
         
         Args:
-            agent_names: List of agent names
+            agent_names: List of agent names to validate and instantiate
             
         Returns:
             List of agent instances in same order
             
         Raises:
-            ValueError: If any agent not found
+            ValueError: If any agent not found in the registry
         """
         agents = []
         for name in agent_names:

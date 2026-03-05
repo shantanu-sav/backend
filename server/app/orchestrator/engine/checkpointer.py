@@ -37,6 +37,7 @@ Usage::
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from typing import Any, AsyncIterator, Optional, Sequence, Tuple
@@ -51,32 +52,151 @@ from langgraph.checkpoint.base import (
 )
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
+from app.core.redis_client import redis_client as _app_redis_client
+from app.core.config import settings
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Try to import Redis saver (optional but expected)
+# Redis saver: always use AppRedisCheckpointSaver (works with plain Redis).
+# The official langgraph-checkpoint-redis requires Redis Stack (RediSearch +
+# RedisJSON modules) which plain redis:7-alpine does not include.
 # ---------------------------------------------------------------------------
-_REDIS_SAVER_AVAILABLE = False
-AsyncRedisSaver = None
 
-try:
-    from langgraph.checkpoint.redis.aio import AsyncRedisSaver as _AsyncRedisSaver
 
-    AsyncRedisSaver = _AsyncRedisSaver
-    _REDIS_SAVER_AVAILABLE = True
-except ImportError:
-    try:
-        # Some versions export from the top-level package
-        from langgraph.checkpoint.redis import AsyncRedisSaver as _AsyncRedisSaver
+# ---------------------------------------------------------------------------
+# Lightweight Redis Checkpoint Saver using existing redis_client
+# ---------------------------------------------------------------------------
 
-        AsyncRedisSaver = _AsyncRedisSaver
-        _REDIS_SAVER_AVAILABLE = True
-    except ImportError:
-        logger.warning(
-            "langgraph-checkpoint-redis not installed — "
-            "falling back to PostgreSQL-only checkpointer. "
-            "Install with: pip install langgraph-checkpoint-redis"
-        )
+_CHECKPOINT_TTL = 3600  # 1 hour TTL for cached checkpoints
+_KEY_PREFIX = "lg_checkpoint"
+
+
+class AppRedisCheckpointSaver(BaseCheckpointSaver):
+    """
+    Lightweight Redis checkpoint saver backed by the app's existing ``redis_client``.
+
+    Used as the L1 (hot cache) layer when ``langgraph-checkpoint-redis`` is not
+    installed.  PostgreSQL remains the authoritative (L2) store, so data loss
+    from Redis eviction / TTL expiry is non-critical.
+
+    Stores checkpoint data as JSON strings with a configurable TTL.
+    """
+
+    def __init__(self, redis_conn, *, ttl: int = _CHECKPOINT_TTL) -> None:
+        super().__init__()
+        self._redis = redis_conn  # redis.asyncio.Redis (from redis_client.redis)
+        self._ttl = ttl
+
+    # -- key helpers --------------------------------------------------------
+
+    @staticmethod
+    def _ck_key(thread_id: str, checkpoint_ns: str = "") -> str:
+        ns = checkpoint_ns or "default"
+        return f"{_KEY_PREFIX}:{thread_id}:{ns}"
+
+    @staticmethod
+    def _writes_key(thread_id: str, checkpoint_id: str, checkpoint_ns: str = "") -> str:
+        ns = checkpoint_ns or "default"
+        return f"{_KEY_PREFIX}:writes:{thread_id}:{ns}:{checkpoint_id}"
+
+    # -- read ---------------------------------------------------------------
+
+    async def aget_tuple(self, config: RunnableConfig) -> Optional[CheckpointTuple]:
+        thread_id = config["configurable"]["thread_id"]
+        checkpoint_ns = config["configurable"].get("checkpoint_ns", "")
+
+        key = self._ck_key(thread_id, checkpoint_ns)
+        raw = await self._redis.get(key)
+        if raw is None:
+            return None
+
+        try:
+            record = json.loads(raw)
+            return CheckpointTuple(
+                config=config,
+                checkpoint=record["checkpoint"],
+                metadata=record.get("metadata", {}),
+                parent_config=record.get("parent_config"),
+            )
+        except Exception as e:
+            logger.warning(f"Failed to deserialize Redis checkpoint: {e}")
+            return None
+
+    async def alist(
+        self,
+        config: Optional[RunnableConfig],
+        *,
+        filter: Optional[dict[str, Any]] = None,
+        before: Optional[RunnableConfig] = None,
+        limit: Optional[int] = None,
+    ) -> AsyncIterator[CheckpointTuple]:
+        """Redis cache does not track history; PG handles listing."""
+        return
+        yield  # noqa: makes this an async generator
+
+    # -- write --------------------------------------------------------------
+
+    async def aput(
+        self,
+        config: RunnableConfig,
+        checkpoint: Checkpoint,
+        metadata: CheckpointMetadata,
+        new_versions: ChannelVersions,
+    ) -> RunnableConfig:
+        thread_id = config["configurable"]["thread_id"]
+        checkpoint_ns = config["configurable"].get("checkpoint_ns", "")
+        checkpoint_id = checkpoint["id"]
+
+        key = self._ck_key(thread_id, checkpoint_ns)
+
+        parent_config = {
+            "configurable": {
+                "thread_id": thread_id,
+                "checkpoint_ns": checkpoint_ns,
+                "checkpoint_id": config["configurable"].get("checkpoint_id", ""),
+            }
+        }
+
+        record = {
+            "checkpoint": checkpoint,
+            "metadata": metadata,
+            "parent_config": parent_config,
+        }
+
+        await self._redis.set(key, json.dumps(record, default=str), ex=self._ttl)
+
+        return {
+            "configurable": {
+                "thread_id": thread_id,
+                "checkpoint_ns": checkpoint_ns,
+                "checkpoint_id": checkpoint_id,
+            }
+        }
+
+    async def aput_writes(
+        self,
+        config: RunnableConfig,
+        writes: Sequence[Tuple[str, Any]],
+        task_id: str,
+    ) -> None:
+        thread_id = config["configurable"]["thread_id"]
+        checkpoint_ns = config["configurable"].get("checkpoint_ns", "")
+        checkpoint_id = config["configurable"].get("checkpoint_id", "")
+
+        key = self._writes_key(thread_id, checkpoint_id, checkpoint_ns)
+
+        serialized = [
+            {"channel": ch, "value": val, "task_id": task_id}
+            for ch, val in writes
+        ]
+        await self._redis.set(key, json.dumps(serialized, default=str), ex=self._ttl)
+
+    # -- setup / diagnostics ------------------------------------------------
+
+    async def asetup(self) -> None:
+        """No-op — the app redis_client is already initialized."""
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -389,7 +509,6 @@ class DualLayerCheckpointer(BaseCheckpointSaver):
 
 _checkpointer: Optional[DualLayerCheckpointer] = None
 _pg_cm = None  # PostgreSQL async context manager
-_redis_cm = None  # Redis async context manager
 _lock = asyncio.Lock()
 
 
@@ -426,22 +545,12 @@ def _build_pg_conninfo() -> str:
     return url
 
 
-def _get_redis_url() -> str:
-    """Get Redis URL from environment."""
-    url = os.environ.get("REDIS_URL", "")
-    if not url:
-        raise RuntimeError(
-            "REDIS_URL environment variable is not set. "
-            "Cannot initialize Redis checkpointer."
-        )
-    return url
-
-
 async def get_checkpointer() -> DualLayerCheckpointer:
     """
     Return the singleton ``DualLayerCheckpointer``, creating it on first call.
 
     Initializes both Redis (L1) and PostgreSQL (L2) savers.
+    Redis L1 uses the existing ``redis_client`` from ``app.core.redis_client``.
     If Redis is unavailable, falls back to PostgreSQL-only mode.
 
     Uses an async lock to prevent race conditions when multiple coroutines
@@ -466,29 +575,24 @@ async def get_checkpointer() -> DualLayerCheckpointer:
         await pg_saver.setup()
         logger.info("✅ PostgreSQL checkpointer ready (L2)")
 
-        # ── Layer 1: Redis (best-effort) ──
+        # ── Layer 1: Redis (best-effort) using existing redis_client ──
         redis_saver = None
-        if _REDIS_SAVER_AVAILABLE:
-            try:
-                redis_url = _get_redis_url()
-                logger.info("Initializing Redis checkpointer (L1 — fast cache)...")
+        try:
+            # Ensure the app's Redis connection is initialized
+            await _app_redis_client.initialize()
+            redis_conn = _app_redis_client.redis
 
-                global _redis_cm
-                _redis_cm = AsyncRedisSaver.from_conn_string(redis_url)
-                redis_saver = await _redis_cm.__aenter__()
-                await redis_saver.asetup()
-                logger.info("✅ Redis checkpointer ready (L1)")
-            except Exception as e:
-                logger.warning(
-                    f"⚠️  Redis checkpointer init failed — running PG-only mode: {e}"
-                )
-                redis_saver = None
-                _redis_cm = None
-        else:
-            logger.info(
-                "ℹ️  langgraph-checkpoint-redis not installed — "
-                "running PostgreSQL-only checkpointer"
+            # Use lightweight saver backed by the existing redis_client
+            # (works with plain Redis — no Redis Stack modules needed)
+            logger.info("Initializing AppRedisCheckpointSaver (L1 — fast cache)...")
+            redis_saver = AppRedisCheckpointSaver(redis_conn)
+            await redis_saver.asetup()
+            logger.info("✅ AppRedisCheckpointSaver ready (L1)")
+        except Exception as e:
+            logger.warning(
+                f"⚠️  Redis checkpointer init failed — running PG-only mode: {e}"
             )
+            redis_saver = None
 
         # ── Compose dual-layer ──
         _checkpointer = DualLayerCheckpointer(
@@ -503,16 +607,10 @@ async def get_checkpointer() -> DualLayerCheckpointer:
 
 async def close_checkpointer() -> None:
     """Close both checkpoint backend connections. Call on app shutdown."""
-    global _checkpointer, _pg_cm, _redis_cm
+    global _checkpointer, _pg_cm
 
-    # Close Redis (L1)
-    if _redis_cm is not None:
-        try:
-            await _redis_cm.__aexit__(None, None, None)
-            logger.info("Redis checkpointer (L1) closed")
-        except Exception as e:
-            logger.warning(f"Error closing Redis checkpointer: {e}")
-        _redis_cm = None
+    # Note: Redis (L1) uses AppRedisCheckpointSaver backed by the shared
+    # redis_client singleton — no separate connection to close here.
 
     # Close PostgreSQL (L2)
     if _pg_cm is not None:

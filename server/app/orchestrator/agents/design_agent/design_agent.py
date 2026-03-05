@@ -72,19 +72,10 @@ class DesignAgent(BaseAgent):
             layouts: list
 
         async def generate_design(state: dict) -> dict:
-            logger.info(f"🎨 [design_agent] ── STARTED ── project={state.get('project_uid')}")
+            logger.info(f"🎨 [design_agent] ── STARTED ── session={state.get('session_id')}")
             # TODO: Replace stub with real LLM design generation
-            result = {
-                "design_system": {
-                    "colors": {"primary": "#3B82F6", "secondary": "#10B981"},
-                    "typography": {"heading": "Inter", "body": "Inter"},
-                    "spacing": {"unit": 4}
-                },
-                "components": ["Header", "Footer", "Card", "Button"],
-                "layouts": ["dashboard", "landing"],
-            }
-            logger.info(f"🎨 [design_agent] ── COMPLETED ── components={result['components']}")
-            return result
+            logger.info("🎨 [design_agent] ── COMPLETED")
+            return {"status": "ok"}
 
         workflow = StateGraph(DesignState)
         workflow.add_node("generate_design", generate_design)

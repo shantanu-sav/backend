@@ -78,18 +78,10 @@ class SEOAgent(BaseAgent):
             twitter_tags: dict
 
         async def generate_seo(state: dict) -> dict:
-            logger.info(f"🔍 [seo_agent] ── STARTED ── project={state.get('project_uid')}")
+            logger.info(f"🔍 [seo_agent] ── STARTED ── session={state.get('session_id')}")
             # TODO: Replace stub with real SEO generation
-            result = {
-                "meta_tags": {"title": "Stub Title", "description": "Stub desc", "keywords": []},
-                "sitemap": "<sitemap>stub</sitemap>",
-                "robots_txt": "User-agent: *\nAllow: /",
-                "structured_data": {},
-                "og_tags": {},
-                "twitter_tags": {},
-            }
-            logger.info(f"🔍 [seo_agent] ── COMPLETED ── meta_title={result['meta_tags']['title']}")
-            return result
+            logger.info("🔍 [seo_agent] ── COMPLETED")
+            return {"status": "ok"}
 
         workflow = StateGraph(SEOState)
         workflow.add_node("generate_seo", generate_seo)

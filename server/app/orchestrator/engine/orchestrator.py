@@ -107,8 +107,7 @@ class Orchestrator:
         project_uid: str,
         user_id: int,
         metadata: Dict[str, Any] | None = None,
-        project_id: int | None = None,
-        trace_id: str | None = None,  # NEW: Accept optional trace_id
+        trace_id: str | None = None,
     ) -> PipelineResult:
         """
         Execute a pipeline end-to-end using LangGraph.
@@ -123,7 +122,6 @@ class Orchestrator:
             project_uid: Project being worked on
             user_id: User who initiated the pipeline
             metadata: Optional metadata dict
-            project_id: Optional database project ID
             trace_id: Optional trace ID (generated if not provided)
         
         Returns:
@@ -146,7 +144,7 @@ class Orchestrator:
         )
         
         return await self._run_inner(
-            session_id, pipeline, prompt, project_uid, user_id, metadata, project_id, trace_id,
+            session_id, pipeline, prompt, project_uid, user_id, metadata, trace_id,
         )
 
     async def _run_inner(
@@ -157,7 +155,6 @@ class Orchestrator:
         project_uid: str,
         user_id: int,
         metadata: Dict[str, Any] | None = None,
-        project_id: int | None = None,
         trace_id: str | None = None,
     ) -> PipelineResult:
         """Execute pipeline using LangGraph."""
@@ -166,10 +163,10 @@ class Orchestrator:
             session_id=session_id,
             trace_id=trace_id,
             pipeline_name=pipeline.name,
-            state=PipelineStateEnum.CREATED,
+            state=PipelineStateEnum.INIT,
         )
 
-        all_names = pipeline.all_agent_names()
+        agent_names = pipeline.all_agent_names()
         
         # --- CREATE JOB RECORD IN DATABASE (dual tracking like context_worker) ---
         db = None
@@ -183,7 +180,6 @@ class Orchestrator:
                 description=f"Orchestrator pipeline: {pipeline.name}",
                 user_id=user_id,
                 workspace_id=None,  # Orchestrator jobs aren't workspace-scoped
-                project_id=project_id,
                 input_data={
                     "session_id": session_id,
                     "trace_id": trace_id,
@@ -193,16 +189,17 @@ class Orchestrator:
             job_id = job.id
             logger.info(f"✅ Created job {job_id} for orchestrator", extra={"job_id": job_id})
         except Exception as e:
-            logger.warning(f"⚠️  Failed to create job for orchestrator: {e}")
+            logger.error(f"⚠️  Failed to create job for orchestrator: {e}")
             # Continue without database tracking
 
         # Validate agents exist
         try:
-            self._factory.resolve_pipeline(all_names)
+            self._factory.validate_agents(agent_names)
         except ValueError as exc:
             pipeline_result.finalize(PipelineStateEnum.FAILED, error=str(exc))
             await self._emit_pipeline_failed(session_id, pipeline.name, str(exc))
             await self._session.finalize(session_id, PipelineStateEnum.FAILED, str(exc))
+            await self._emitter.close_session(session_id)
             
             # Fail job if created
             if job_id and db:
@@ -234,6 +231,7 @@ class Orchestrator:
             pipeline_result.finalize(PipelineStateEnum.FAILED, error=error_msg)
             await self._emit_pipeline_failed(session_id, pipeline.name, error_msg)
             await self._session.finalize(session_id, PipelineStateEnum.FAILED, error_msg)
+            await self._emitter.close_session(session_id)
             
             # Fail job if created
             if job_id and db:
@@ -258,10 +256,10 @@ class Orchestrator:
         }
 
         # --- Pipeline started ---
-        pipeline_state.transition(PipelineStateEnum.RUNNING)
-        pipeline_result.state = PipelineStateEnum.RUNNING
-        await self._session.set_running(session_id, all_names[0] if all_names else "")
-        await self._emit_pipeline_started(session_id, pipeline.name, all_names)
+        pipeline_state.transition(PipelineStateEnum.PLANNING)
+        pipeline_result.state = PipelineStateEnum.PLANNING
+        await self._session.set_running(session_id, agent_names[0] if agent_names else "")
+        await self._emit_pipeline_started(session_id, pipeline.name, agent_names)
         
         # Start job tracking
         if job_id and db:
@@ -312,7 +310,7 @@ class Orchestrator:
             errors = final_state.get("errors", [])
             
             # Build agent results from outputs
-            for agent_name in all_names:
+            for agent_name in agent_names:
                 output = agent_outputs.get(agent_name, {})
                 # Check if this agent had an error
                 agent_errors = [e for e in errors if e.startswith(f"{agent_name}:")]
@@ -343,9 +341,9 @@ class Orchestrator:
             if errors and pipeline.stop_on_failure:
                 final_state_enum = PipelineStateEnum.FAILED
             elif errors:
-                final_state_enum = PipelineStateEnum.COMPLETED  # completed with errors
+                final_state_enum = PipelineStateEnum.DONE  # done with errors
             else:
-                final_state_enum = PipelineStateEnum.COMPLETED
+                final_state_enum = PipelineStateEnum.DONE
             
             pipeline_state.transition(final_state_enum)
             pipeline_result.finalize(final_state_enum, error=errors[0] if errors else None)
@@ -367,14 +365,14 @@ class Orchestrator:
         # --- FINALIZE JOB IN DATABASE (dual tracking like context_worker) ---
         if job_id and db:
             try:
-                if final_state_enum == PipelineStateEnum.COMPLETED:
+                if final_state_enum == PipelineStateEnum.DONE:
                     JobService.complete_job(
                         db=db,
                         job_id=job_id,
                         output_data={
                             "session_id": session_id,
                             "pipeline": pipeline.name,
-                            "agents_completed": len(all_names)
+                            "agents_completed": len(agent_names)
                         }
                     )
                     logger.info(f"✅ Job {job_id} completed successfully")
@@ -388,7 +386,7 @@ class Orchestrator:
             except Exception as e:
                 logger.warning(f"⚠️  Failed to finalize job {job_id}: {e}")
 
-        if final_state_enum == PipelineStateEnum.COMPLETED:
+        if final_state_enum == PipelineStateEnum.DONE:
             await self._emit_pipeline_completed(
                 session_id, pipeline.name, pipeline_result.duration_ms
             )
@@ -418,7 +416,6 @@ class Orchestrator:
         project_uid: str = "",
         user_id: int = 0,
         metadata: Dict[str, Any] | None = None,
-        project_id: int | None = None,
     ) -> PipelineResult:
         """
         Resume a pipeline that was paused by a LangGraph ``interrupt()``.
@@ -435,7 +432,6 @@ class Orchestrator:
             project_uid:  Project UID.
             user_id:      User ID.
             metadata:     Optional metadata.
-            project_id:   Optional DB project ID.
 
         Returns:
             PipelineResult with execution status after resumption.
@@ -498,9 +494,9 @@ class Orchestrator:
             # Process results (same as normal run)
             agent_outputs = final_state.get("agent_outputs", {})
             errors = final_state.get("errors", [])
-            all_names = pipeline.all_agent_names()
+            agent_names = pipeline.all_agent_names()
 
-            for agent_name in all_names:
+            for agent_name in agent_names:
                 output = agent_outputs.get(agent_name, {})
                 agent_errors = [e for e in errors if e.startswith(f"{agent_name}:")]
 
@@ -529,9 +525,9 @@ class Orchestrator:
             if errors and pipeline.stop_on_failure:
                 final_state_enum = PipelineStateEnum.FAILED
             elif errors:
-                final_state_enum = PipelineStateEnum.COMPLETED
+                final_state_enum = PipelineStateEnum.DONE
             else:
-                final_state_enum = PipelineStateEnum.COMPLETED
+                final_state_enum = PipelineStateEnum.DONE
 
             pipeline_result.finalize(final_state_enum, error=errors[0] if errors else None)
 
@@ -544,10 +540,12 @@ class Orchestrator:
 
         await self._session.finalize(session_id, final_state_enum, pipeline_result.error)
 
-        if final_state_enum == PipelineStateEnum.COMPLETED:
+        if final_state_enum == PipelineStateEnum.DONE:
             await self._emit_pipeline_completed(session_id, pipeline.name, pipeline_result.duration_ms)
         else:
             await self._emit_pipeline_failed(session_id, pipeline.name, pipeline_result.error or "Unknown")
+
+        await self._emitter.close_session(session_id)
 
         logger.info(
             f"Pipeline resumed: {final_state_enum.value} "

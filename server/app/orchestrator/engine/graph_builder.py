@@ -87,7 +87,7 @@ class GraphBuilder:
         all_names = pipeline.all_agent_names()
         
         # Validate all agents exist
-        self.factory.resolve_pipeline(all_names)
+        self.factory.validate_agents(all_names)
         
         # Add a node for each unique agent
         for agent_name in all_names:
@@ -182,7 +182,7 @@ class GraphBuilder:
         all_names = pipeline.all_agent_names()
         
         # Validate all agents exist
-        self.factory.resolve_pipeline(all_names)
+        self.factory.validate_agents(all_names)
         
         # Add agent nodes
         for agent_name in all_names:
@@ -584,10 +584,16 @@ class GraphBuilder:
         
         # Extract output from final state
         if isinstance(final_state, dict):
-            # Return the final state as the agent output
-            # Remove internal keys that shouldn't be in output
-            output = {k: v for k, v in final_state.items() 
-                     if k not in {"session_id", "project_uid", "user_id", "metadata"}}
+            # Return only the agent's own output, stripping all pipeline-level
+            # and accumulated state keys.  These are either LangGraph internal,
+            # pipeline context passed as initial_state, or the accumulated
+            # outputs of previous agents — none belong in this agent's result.
+            _STRIP_KEYS = {
+                "session_id", "project_uid", "user_id", "metadata",
+                "prompt", "agent_outputs", "errors", "current_agent",
+                "trace_id",
+            }
+            output = {k: v for k, v in final_state.items() if k not in _STRIP_KEYS}
             logger.info(
                 f"📦 [{agent_name}] Output keys: {list(output.keys())}"
             )

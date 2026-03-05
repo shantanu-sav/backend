@@ -116,28 +116,28 @@ class FeatureAddPipeline(BasePipeline):
         pipeline_id = context.get("pipeline_id", "feature_add")
         
         return PipelineConfig(
-            pipeline_id=pipeline_id,
+            name=pipeline_id,
             steps=[
                 # Phase 1: Intent classification
-                PipelineStep(agent_names=["intent"]),
+                PipelineStep(agents=["intent"]),
                 
                 # Phase 2: Integration analysis
-                PipelineStep(agent_names=["integration"]),
+                PipelineStep(agents=["integration"]),
                 
                 # Phase 3: Design
-                PipelineStep(agent_names=["design"]),
+                PipelineStep(agents=["design"]),
                 
                 # Phase 4: Code generation (frontend + backend)
                 # Handled by routing function
                 
                 # Phase 5: Review
-                PipelineStep(agent_names=["review"]),
+                PipelineStep(agents=["review"]),
                 
                 # Phase 6: Testing
                 # (Would be hooked up to actual testing framework)
                 
                 # Phase 7: Deployment
-                PipelineStep(agent_names=["deploy"])
+                PipelineStep(agents=["deploy"])
             ]
         )
     

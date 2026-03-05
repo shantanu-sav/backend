@@ -76,23 +76,10 @@ class AuditAgent(BaseAgent):
             recommendations: list
 
         async def run_audit(state: dict) -> dict:
-            logger.info(f"🛡️  [audit_agent] ── STARTED ── project={state.get('project_uid')}")
-            prev_outputs = state.get("agent_outputs", {})
-            logger.info(f"🛡️  [audit_agent] Auditing outputs from: {list(prev_outputs.keys())}")
+            logger.info(f"🛡️  [audit_agent] ── STARTED ── session={state.get('session_id')}")
             # TODO: Replace stub with real audit/test
-            result = {
-                "test_results": {
-                    "unit_tests": {"passed": 0, "failed": 0},
-                    "integration_tests": {"passed": 0, "failed": 0},
-                    "security_scan": {"issues": 0},
-                    "performance_metrics": {},
-                },
-                "overall_score": 0.95,
-                "issues_found": [],
-                "recommendations": [],
-            }
-            logger.info(f"🛡️  [audit_agent] ── COMPLETED ── score={result['overall_score']}, issues={len(result['issues_found'])}")
-            return result
+            logger.info("🛡️  [audit_agent] ── COMPLETED")
+            return {"status": "ok"}
 
         workflow = StateGraph(AuditState)
         workflow.add_node("run_audit", run_audit)

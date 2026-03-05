@@ -74,15 +74,10 @@ class RepairAgent(BaseAgent):
             validation_status: str
 
         async def repair_code(state: dict) -> dict:
-            logger.info(f"🔨 [repair_agent] ── STARTED ── project={state.get('project_uid')}")
+            logger.info(f"🔨 [repair_agent] ── STARTED ── session={state.get('session_id')}")
             # TODO: Replace stub with real repair logic
-            result = {
-                "modified_files": [],
-                "changes_summary": "No modifications applied (stub)",
-                "validation_status": "success",
-            }
-            logger.info(f"🔨 [repair_agent] ── COMPLETED ── modified={len(result['modified_files'])} files, status={result['validation_status']}")
-            return result
+            logger.info("🔨 [repair_agent] ── COMPLETED")
+            return {"status": "ok"}
 
         workflow = StateGraph(RepairState)
         workflow.add_node("repair_code", repair_code)
