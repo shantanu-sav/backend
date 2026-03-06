@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional
 
 from app.core.redis_client import get_redis
 
-from ..schemas.orchestrator_schemas import (
+from ..schemas import (
     AgentResult,
     AgentStateEnum,
     OrchestratorStatusResponse,
@@ -81,7 +81,7 @@ class OrchestratorSessionManager:
             "project_uid": project_uid,
             "user_id": str(user_id),
             "pipeline_name": pipeline_name,
-            "state": PipelineStateEnum.CREATED.value,
+            "state": PipelineStateEnum.INIT.value,
             "prompt": prompt,
             "agent_names": json.dumps(agent_names),
             "current_agent": "",
@@ -93,6 +93,10 @@ class OrchestratorSessionManager:
             "finished_at": "",
             "duration_ms": "",
             "metadata": json.dumps(metadata or {}),
+            # Retry tracking (checkpoints now handled by LangGraph PostgresSaver)
+            "retry_counts": json.dumps({}),  # Dict[agent_name, int]
+            "paused": "false",  # Human-in-the-loop pause flag
+            "paused_at_agent": "",  # Which agent triggered pause
         }
 
         await redis.hset(key, mapping=session_data)
@@ -164,7 +168,7 @@ class OrchestratorSessionManager:
     async def set_running(self, session_id: str, agent_name: str) -> None:
         """Mark session as running, record which agent is active."""
         await self._update(session_id, {
-            "state": PipelineStateEnum.RUNNING.value,
+            "state": PipelineStateEnum.PLANNING.value,
             "current_agent": agent_name,
         })
 
@@ -212,6 +216,78 @@ class OrchestratorSessionManager:
             fields["error"] = error
         await self._update(session_id, fields)
         logger.info(f"Orchestrator session finalized: {session_id} -> {state.value} ({duration}ms)")
+
+    # ------------------------------------------------------------------
+    # Checkpoint Management (now handled by LangGraph PostgresSaver)
+    # ------------------------------------------------------------------
+    # NOTE: save_checkpoint() and get_checkpoint() have been REMOVED.
+    # LangGraph's AsyncPostgresSaver handles durable state persistence.
+    # See engine/checkpointer.py for the PostgreSQL-backed checkpointer.
+
+    # ------------------------------------------------------------------
+    # Retry Management (kept — LangGraph doesn't handle retries)
+    # ------------------------------------------------------------------
+
+    async def increment_retry_count(self, session_id: str, agent_name: str) -> int:
+        """
+        Increment and return retry count for an agent.
+        
+        Returns:
+            New retry count (1 = first retry, 2 = second retry, etc.)
+        """
+        raw = await self.get_session(session_id)
+        if raw is None:
+            logger.warning(f"Cannot increment retry; session {session_id} not found")
+            return 0
+        
+        retry_counts = json.loads(raw.get("retry_counts", "{}"))
+        current = retry_counts.get(agent_name, 0)
+        new_count = current + 1
+        retry_counts[agent_name] = new_count
+        
+        await self._update(session_id, {
+            "retry_counts": json.dumps(retry_counts),
+        })
+        logger.info(f"Agent '{agent_name}' retry count: {new_count} in session {session_id}")
+        return new_count
+
+    async def get_retry_count(self, session_id: str, agent_name: str) -> int:
+        """Get current retry count for an agent."""
+        raw = await self.get_session(session_id)
+        if raw is None:
+            return 0
+        
+        retry_counts = json.loads(raw.get("retry_counts", "{}"))
+        return retry_counts.get(agent_name, 0)
+
+    async def pause_session(self, session_id: str, agent_name: str) -> None:
+        """
+        Pause session for human-in-the-loop intervention.
+        
+        Args:
+            session_id: Session to pause
+            agent_name: Agent that triggered the pause
+        """
+        await self._update(session_id, {
+            "paused": "true",
+            "paused_at_agent": agent_name,
+        })
+        logger.info(f"Session {session_id} paused at agent '{agent_name}'")
+
+    async def resume_session(self, session_id: str) -> None:
+        """Resume a paused session."""
+        await self._update(session_id, {
+            "paused": "false",
+            "paused_at_agent": "",
+        })
+        logger.info(f"Session {session_id} resumed")
+
+    async def is_paused(self, session_id: str) -> bool:
+        """Check if session is paused."""
+        raw = await self.get_session(session_id)
+        if raw is None:
+            return False
+        return raw.get("paused", "false") == "true"
 
     # ------------------------------------------------------------------
     # Cleanup

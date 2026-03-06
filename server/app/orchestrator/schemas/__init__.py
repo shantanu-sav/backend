@@ -1,23 +1,50 @@
-"""Pydantic schemas for the orchestrator domain."""
+"""
+Pydantic Schemas for the Orchestrator Domain
+=============================================
 
-from .orchestrator_schemas import (
-    PipelineConfig,
-    PipelineStep,
-    AgentRegistration,
-    AgentResult,
-    PipelineResult,
+Organized schema package with clear separation:
+    - common/            - Shared enums and core agent schemas
+    - pipeline/          - Pipeline configuration and results
+    - session/           - Session/API schemas
+    - agents/            - Agent-specific input/output schemas (one file per agent)
+"""
+
+# Common schemas (enums + core agent wrappers)
+from .common import AgentStateEnum, PipelineStateEnum, AgentRegistration, AgentResult
+
+# Pipeline schemas
+from .pipeline import PipelineStep, PipelineConfig, PipelineResult
+
+# Session/API schemas
+from .session import (
     OrchestratorSessionCreate,
     OrchestratorSessionResponse,
     OrchestratorStatusResponse,
 )
 
+# Agent-specific schemas (base classes available, specific agents added as implemented)
+from .agents import AgentInputBase, AgentOutputBase
+
 __all__ = [
-    "PipelineConfig",
-    "PipelineStep",
+    # Enums
+    "AgentStateEnum",
+    "PipelineStateEnum",
+    
+    # Core agent schemas
     "AgentRegistration",
     "AgentResult",
+    
+    # Pipeline
+    "PipelineStep",
+    "PipelineConfig",
     "PipelineResult",
+    
+    # Session
     "OrchestratorSessionCreate",
     "OrchestratorSessionResponse",
     "OrchestratorStatusResponse",
+    
+    # Agent-specific base classes
+    "AgentInputBase",
+    "AgentOutputBase",
 ]

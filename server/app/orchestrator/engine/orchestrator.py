@@ -2,55 +2,57 @@
 Core Orchestrator Engine
 ========================
 
-Executes a pipeline of agents, enforcing per-agent timeouts, emitting SSE
-events at every state transition, and persisting session state in Redis.
+Executes a pipeline of agents using LangGraph for orchestration.
 
-Supports both **sequential** and **parallel** execution:
-
-    Sequential step  [A] → [B] → [C]
-        Each agent waits for the previous to finish.
-
-    Parallel step    [B, C] (parallel=True)
-        Agents B and C run concurrently via asyncio.gather.
-
-    Mixed pipeline   [A] → [B, C] (parallel) → [D]
-        A runs first, then B & C in parallel, then D.
+LangGraph manages the execution flow, state updates, and concurrent
+agent execution. The orchestrator wraps LangGraph and provides:
+    - Session management (Redis persistence)
+    - SSE event emission
+    - Progress tracking
+    - Error aggregation
 
 Concurrency:
-    - 100+ users can run pipelines simultaneously — each pipeline is an
-      independent asyncio task with its own session_id.
-    - A global semaphore caps concurrent pipeline executions to prevent
-      resource exhaustion (configurable via MAX_CONCURRENT_PIPELINES).
-    - Each agent is stateless — agent *instances* are singletons but
-      ``execute()`` receives all state via the context dict, so they are
-      safe for concurrent use.
+    - Each orchestration runs as an independent Celery task (1 worker = 1 pipeline).
+    - Concurrency is controlled at the Celery worker pool level (--concurrency=N),
+      NOT via in-process semaphores.
+    - LangGraph handles parallel agent execution via StateGraph nodes.
+    - During HITL pauses, the Celery worker is released. A new worker picks
+      up the resume task from the queue.
 
 SSE events fire within 100ms of each state change (acceptance criterion).
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import time
-import traceback
 from typing import Any, Dict, List, Optional
 
-from ..agents.base_agent import AgentContext, BaseAgent
 from ..events.emitter import SSEEmitter, sse_emitter
 from ..events.models import AgentEvent, EventType
-from .agent_registry import AgentRegistry, agent_registry
-from ..schemas.orchestrator_schemas import (
+from .agent_factory import AgentFactory, agent_factory
+from .graph_builder import GraphBuilder
+from ..schemas import (
     AgentResult,
     AgentStateEnum,
     PipelineConfig,
     PipelineResult,
     PipelineStateEnum,
-    PipelineStep,
 )
 from .session_manager import OrchestratorSessionManager, orchestrator_session_manager
-from .state import AgentState, PipelineState
-from .timeout import TimeoutEnforcer
+from .state import PipelineState
+from .checkpointer import get_checkpointer, close_checkpointer
+from app.services.v1.job_service import JobService
+from app.models.job import JobType, JobStatus
+from app.models.database import get_db
+
+# Trace ID support for request tracking
+from ..utils.trace import (
+    generate_trace_id,
+    set_trace_context,
+    get_trace_context,
+    TraceContextLogger,
+)
 
 # Lazy import to avoid circular dependency at module level
 _model_manager = None
@@ -64,18 +66,12 @@ def _get_model_manager():
         _model_manager = ModelManager()
     return _model_manager
 
-logger = logging.getLogger(__name__)
-
-# ---------------------------------------------------------------------------
-# Concurrency control  (handles 100+ parallel users)
-# ---------------------------------------------------------------------------
-MAX_CONCURRENT_PIPELINES = 100
-_pipeline_semaphore = asyncio.Semaphore(MAX_CONCURRENT_PIPELINES)
+logger = TraceContextLogger(__name__)  # Auto-includes trace_id in all logs
 
 
 class Orchestrator:
     """
-    The central execution engine.
+    The central execution engine powered by LangGraph.
 
     Usage::
 
@@ -91,11 +87,11 @@ class Orchestrator:
 
     def __init__(
         self,
-        registry: AgentRegistry | None = None,
+        factory: AgentFactory | None = None,
         emitter: SSEEmitter | None = None,
         session_mgr: OrchestratorSessionManager | None = None,
     ) -> None:
-        self._registry = registry or agent_registry
+        self._factory = factory or agent_factory
         self._emitter = emitter or sse_emitter
         self._session = session_mgr or orchestrator_session_manager
 
@@ -111,17 +107,45 @@ class Orchestrator:
         project_uid: str,
         user_id: int,
         metadata: Dict[str, Any] | None = None,
+        trace_id: str | None = None,
     ) -> PipelineResult:
         """
-        Execute a pipeline end-to-end (sequential + parallel steps).
+        Execute a pipeline end-to-end using LangGraph.
 
-        Respects the global concurrency semaphore so 100+ users can run
-        pipelines simultaneously without resource exhaustion.
+        Concurrency is managed at the Celery worker pool level — each
+        pipeline runs in its own worker. No in-process semaphore needed.
+        
+        Args:
+            session_id: Unique orchestrator session identifier
+            pipeline: Pipeline configuration with agents to execute
+            prompt: User's original prompt
+            project_uid: Project being worked on
+            user_id: User who initiated the pipeline
+            metadata: Optional metadata dict
+            trace_id: Optional trace ID (generated if not provided)
+        
+        Returns:
+            PipelineResult with execution status and outputs
         """
-        async with _pipeline_semaphore:
-            return await self._run_inner(
-                session_id, pipeline, prompt, project_uid, user_id, metadata,
-            )
+        # Generate trace ID if not provided
+        if not trace_id:
+            trace_id = generate_trace_id(prefix="trc")
+        
+        # Set trace context for this async execution
+        set_trace_context(trace_id=trace_id, session_id=session_id)
+        
+        logger.info(
+            f"Starting orchestration for pipeline '{pipeline.name}'",
+            extra={
+                "pipeline": pipeline.name,
+                "user_id": user_id,
+                "project_uid": project_uid,
+            }
+        )
+        
+        return await self._run_inner(
+            session_id, pipeline, prompt, project_uid, user_id, metadata, trace_id,
+        )
 
     async def _run_inner(
         self,
@@ -131,313 +155,408 @@ class Orchestrator:
         project_uid: str,
         user_id: int,
         metadata: Dict[str, Any] | None = None,
+        trace_id: str | None = None,
     ) -> PipelineResult:
+        """Execute pipeline using LangGraph."""
         pipeline_state = PipelineState()
         pipeline_result = PipelineResult(
             session_id=session_id,
+            trace_id=trace_id,
             pipeline_name=pipeline.name,
-            state=PipelineStateEnum.CREATED,
+            state=PipelineStateEnum.INIT,
         )
 
-        # Resolve steps (converts flat agent_names → steps if needed)
-        steps = pipeline.resolve_steps()
-        all_names = pipeline.all_agent_names()
-
-        # Validate every agent exists + is enabled
+        agent_names = pipeline.all_agent_names()
+        
+        # --- CREATE JOB RECORD IN DATABASE (dual tracking like context_worker) ---
+        db = None
+        job_id = None
         try:
-            self._registry.resolve_pipeline(all_names)
+            db = next(get_db())
+            job = JobService.create_job(
+                db=db,
+                job_type=JobType.GENERATION,
+                job_name=f"orchestrator_{pipeline.name}",
+                description=f"Orchestrator pipeline: {pipeline.name}",
+                user_id=user_id,
+                workspace_id=None,  # Orchestrator jobs aren't workspace-scoped
+                input_data={
+                    "session_id": session_id,
+                    "trace_id": trace_id,
+                    "pipeline": pipeline.name,
+                },
+            )
+            job_id = job.id
+            logger.info(f"✅ Created job {job_id} for orchestrator", extra={"job_id": job_id})
+        except Exception as e:
+            logger.error(f"⚠️  Failed to create job for orchestrator: {e}")
+            # Continue without database tracking
+
+        # Validate agents exist
+        try:
+            self._factory.validate_agents(agent_names)
         except ValueError as exc:
             pipeline_result.finalize(PipelineStateEnum.FAILED, error=str(exc))
             await self._emit_pipeline_failed(session_id, pipeline.name, str(exc))
             await self._session.finalize(session_id, PipelineStateEnum.FAILED, str(exc))
+            
+            # Fail job if created
+            if job_id and db:
+                try:
+                    JobService.fail_job(db, job_id, str(exc))
+                except Exception as e:
+                    logger.warning(f"⚠️  Failed to mark job as failed: {e}")
+            
             return pipeline_result
 
-        # Shared context — flows through all agents
-        agent_outputs: Dict[str, Dict[str, Any]] = {}
-        context = AgentContext({
+        # Build LangGraph
+        try:
+            # Get dual-layer checkpointer (Redis L1 + PostgreSQL L2)
+            checkpointer = await get_checkpointer()
+            
+            builder = GraphBuilder(
+                factory=self._factory,
+                emitter=self._emitter,
+                session_mgr=self._session,
+                model_manager=_get_model_manager(),
+                db=db,
+                job_id=job_id,
+                checkpointer=checkpointer,
+            )
+            graph = builder.build(pipeline)
+        except Exception as exc:
+            error_msg = f"Failed to build graph: {exc}"
+            logger.error(error_msg)
+            pipeline_result.finalize(PipelineStateEnum.FAILED, error=error_msg)
+            await self._emit_pipeline_failed(session_id, pipeline.name, error_msg)
+            await self._session.finalize(session_id, PipelineStateEnum.FAILED, error_msg)
+            
+            # Fail job if created
+            if job_id and db:
+                try:
+                    JobService.fail_job(db, job_id, error_msg)
+                except Exception as e:
+                    logger.warning(f"⚠️  Failed to mark job as failed: {e}")
+            
+            return pipeline_result
+
+        # Initial state for LangGraph
+        initial_state = {
             "session_id": session_id,
+            "trace_id": trace_id,
             "project_uid": project_uid,
             "user_id": user_id,
             "prompt": prompt,
-            "agent_outputs": agent_outputs,
-            "emitter": self._emitter,
-            "model_manager": _get_model_manager(),
+            "agent_outputs": {},
             "metadata": metadata or {},
-        })
+            "errors": [],
+            "current_agent": "",
+        }
 
         # --- Pipeline started ---
-        pipeline_state.transition(PipelineStateEnum.RUNNING)
-        pipeline_result.state = PipelineStateEnum.RUNNING
-        first_agent = all_names[0] if all_names else ""
-        await self._session.set_running(session_id, first_agent)
-        await self._emit_pipeline_started(session_id, pipeline.name, all_names)
+        pipeline_state.transition(PipelineStateEnum.PLANNING)
+        pipeline_result.state = PipelineStateEnum.PLANNING
+        await self._session.set_running(session_id, agent_names[0] if agent_names else "")
+        await self._emit_pipeline_started(session_id, pipeline.name, agent_names)
+        
+        # Start job tracking
+        if job_id and db:
+            try:
+                JobService.start_job(db, job_id)
+                logger.info(f"▶️  Job {job_id} started")
+            except Exception as e:
+                logger.warning(f"⚠️  Failed to start job: {e}")
 
-        total_agents = len(all_names)
-        agents_done = 0
-        should_stop = False
+        # --- Execute via LangGraph ---
+        try:
+            # thread_id enables LangGraph checkpointer to persist/resume state
+            lg_config = {"configurable": {"thread_id": session_id}}
+            final_state = await graph.ainvoke(initial_state, config=lg_config)
 
-        # --- Step-by-step execution ---
-        for step in steps:
-            if should_stop:
-                # Skip entire step
-                for name in step.agents:
-                    skip_result = AgentResult(agent_name=name, state=AgentStateEnum.SKIPPED)
-                    skip_result.finalize(AgentStateEnum.SKIPPED, error="Skipped due to prior failure")
-                    pipeline_result.agent_results.append(skip_result)
-                    await self._session.append_agent_result(session_id, skip_result)
-                agents_done += len(step.agents)
-                continue
-
-            if step.parallel and len(step.agents) > 1:
-                # ── Parallel execution ──────────────────────────────
-                results = await self._run_parallel_step(
-                    step, context, session_id, agents_done, total_agents,
+            # ── Check if graph was interrupted (HITL pause) ──
+            # When interrupt() is called in a node, ainvoke() returns the
+            # partial state.  graph.aget_state().next is non-empty when the
+            # graph still has pending nodes (i.e. it was interrupted).
+            state_snapshot = await graph.aget_state(lg_config)
+            if state_snapshot.next:
+                # Graph is paused — waiting for user input
+                paused_at = state_snapshot.next[0] if state_snapshot.next else ""
+                logger.info(
+                    f"Pipeline paused for HITL: session={session_id} "
+                    f"paused_at={paused_at}"
                 )
-            else:
-                # ── Sequential execution (single-agent step) ────────
-                results = []
-                for agent_name in step.agents:
-                    r = await self._run_single_agent(
-                        agent_name, context, session_id, agents_done, total_agents,
+                pipeline_state.transition(PipelineStateEnum.PAUSED)
+                pipeline_result.state = PipelineStateEnum.PAUSED
+                await self._session.pause_session(session_id, paused_at)
+
+                # Emit SSE so the client knows the pipeline is paused
+                await self._emitter.emit(AgentEvent(
+                    event_type=EventType.PIPELINE_STARTED,
+                    session_id=session_id,
+                    data={
+                        "pipeline_name": pipeline.name,
+                        "state": "paused",
+                        "paused_at_agent": paused_at,
+                    },
+                ))
+
+                # Do NOT finalize session or close emitter — pipeline will resume
+                return pipeline_result
+
+            # Extract results from final state
+            agent_outputs = final_state.get("agent_outputs", {})
+            errors = final_state.get("errors", [])
+            
+            # Build agent results from outputs
+            for agent_name in agent_names:
+                output = agent_outputs.get(agent_name, {})
+                # Check if this agent had an error
+                agent_errors = [e for e in errors if e.startswith(f"{agent_name}:")]
+                
+                if agent_errors:
+                    result = AgentResult(
+                        agent_name=agent_name,
+                        trace_id=trace_id,
+                        state=AgentStateEnum.FAILED,
+                        output=output,
+                        error=agent_errors[0],
+                        has_checkpoint=True,  # LangGraph auto-checkpoints after each node
                     )
-                    results.append(r)
-                    agents_done += 1
+                else:
+                    result = AgentResult(
+                        agent_name=agent_name,
+                        trace_id=trace_id,
+                        state=AgentStateEnum.COMPLETED,
+                        output=output,
+                        has_checkpoint=True,  # LangGraph auto-checkpoints after each node
+                    )
+                
+                result.finalize(result.state, output=output, error=result.error)
+                pipeline_result.agent_results.append(result)
+                await self._session.append_agent_result(session_id, result)
+            
+            # Determine final state
+            if errors and pipeline.stop_on_failure:
+                final_state_enum = PipelineStateEnum.FAILED
+            elif errors:
+                final_state_enum = PipelineStateEnum.DONE  # done with errors
+            else:
+                final_state_enum = PipelineStateEnum.DONE
+            
+            pipeline_state.transition(final_state_enum)
+            pipeline_result.finalize(final_state_enum, error=errors[0] if errors else None)
+            
+        except Exception as exc:
+            # Graph execution failed
+            import traceback
+            tb = traceback.format_exc()
+            error_msg = f"Graph execution failed: {type(exc).__name__}: {exc}"
+            logger.error(f"{error_msg}\n{tb}")
+            
+            pipeline_state.transition(PipelineStateEnum.FAILED)
+            pipeline_result.finalize(PipelineStateEnum.FAILED, error=error_msg)
+            final_state_enum = PipelineStateEnum.FAILED
 
-                    progress = int((agents_done / total_agents) * 100)
-                    await self._session.update_progress(session_id, progress)
+        # --- Finalize ---
+        await self._session.finalize(session_id, final_state_enum, pipeline_result.error)
+        
+        # --- FINALIZE JOB IN DATABASE (dual tracking like context_worker) ---
+        if job_id and db:
+            try:
+                if final_state_enum == PipelineStateEnum.DONE:
+                    JobService.complete_job(
+                        db=db,
+                        job_id=job_id,
+                        output_data={
+                            "session_id": session_id,
+                            "pipeline": pipeline.name,
+                            "agents_completed": len(agent_names)
+                        }
+                    )
+                    logger.info(f"✅ Job {job_id} completed successfully")
+                else:
+                    JobService.fail_job(
+                        db=db,
+                        job_id=job_id,
+                        error_message=pipeline_result.error or "Unknown error"
+                    )
+                    logger.info(f"❌ Job {job_id} marked as failed")
+            except Exception as e:
+                logger.warning(f"⚠️  Failed to finalize job {job_id}: {e}")
 
-                    if r.state not in (AgentStateEnum.COMPLETED,) and pipeline.stop_on_failure:
-                        should_stop = True
-                        break
-
-            # Collect results from this step
-            for r in results:
-                pipeline_result.agent_results.append(r)
-                await self._session.append_agent_result(session_id, r)
-
-            # For parallel steps, update progress + check failures
-            if step.parallel and len(step.agents) > 1:
-                agents_done += len(step.agents)
-                progress = int((agents_done / total_agents) * 100)
-                await self._session.update_progress(session_id, progress)
-
-                if pipeline.stop_on_failure and any(
-                    r.state in (AgentStateEnum.FAILED, AgentStateEnum.TIMED_OUT) for r in results
-                ):
-                    should_stop = True
-
-            # Skip remaining steps if we must stop
-            if should_stop and pipeline.stop_on_failure:
-                remaining_steps = steps[steps.index(step) + 1:]
-                for remaining_step in remaining_steps:
-                    for name in remaining_step.agents:
-                        skip_result = AgentResult(agent_name=name, state=AgentStateEnum.SKIPPED)
-                        skip_result.finalize(AgentStateEnum.SKIPPED, error="Skipped due to prior failure")
-                        pipeline_result.agent_results.append(skip_result)
-                        await self._session.append_agent_result(session_id, skip_result)
-                break
-
-        # --- Pipeline finalize ---
-        any_failure = any(
-            r.state in (AgentStateEnum.FAILED, AgentStateEnum.TIMED_OUT)
-            for r in pipeline_result.agent_results
-        )
-        final_state = PipelineStateEnum.FAILED if any_failure else PipelineStateEnum.COMPLETED
-        pipeline_state.transition(final_state)
-        pipeline_result.finalize(final_state)
-        await self._session.finalize(session_id, final_state, pipeline_result.error)
-
-        if final_state == PipelineStateEnum.COMPLETED:
-            await self._emit_pipeline_completed(session_id, pipeline.name, pipeline_result.duration_ms)
-        else:
-            first_error = next(
-                (r.error for r in pipeline_result.agent_results if r.error), None
+        if final_state_enum == PipelineStateEnum.DONE:
+            await self._emit_pipeline_completed(
+                session_id, pipeline.name, pipeline_result.duration_ms
             )
-            await self._emit_pipeline_failed(session_id, pipeline.name, first_error or "Unknown error")
+        else:
+            await self._emit_pipeline_failed(
+                session_id, pipeline.name, pipeline_result.error or "Unknown error"
+            )
 
         await self._emitter.close_session(session_id)
 
         logger.info(
-            f"Pipeline '{pipeline.name}' finished: {final_state.value} "
+            f"Pipeline '{pipeline.name}' finished: {final_state_enum.value} "
             f"({pipeline_result.duration_ms}ms) session={session_id}"
         )
         return pipeline_result
 
     # ------------------------------------------------------------------
-    # Single-agent execution (used for sequential steps)
+    # Resume  (for HITL interrupt resolution via LangGraph Command)
     # ------------------------------------------------------------------
 
-    async def _run_single_agent(
+    async def resume(
         self,
-        agent_name: str,
-        context: AgentContext,
         session_id: str,
-        agents_done: int,
-        total_agents: int,
-    ) -> AgentResult:
-        """Execute one agent with timeout, emitting SSE events."""
-        agent = self._registry.get(agent_name)
-        if agent is None:
-            r = AgentResult(agent_name=agent_name, state=AgentStateEnum.FAILED)
-            r.finalize(AgentStateEnum.FAILED, error=f"Agent '{agent_name}' not found")
-            return r
+        pipeline: PipelineConfig,
+        resume_value: Any,
+        prompt: str = "",
+        project_uid: str = "",
+        user_id: int = 0,
+        metadata: Dict[str, Any] | None = None,
+    ) -> PipelineResult:
+        """
+        Resume a pipeline that was paused by a LangGraph ``interrupt()``.
 
-        agent_state = AgentState(agent.name)
-        result = AgentResult(agent_name=agent.name, state=AgentStateEnum.PENDING)
+        Uses LangGraph's ``Command(resume=value)`` to feed the user's
+        response back into the graph and continue execution from where
+        it paused.
+
+        Args:
+            session_id:   The session_id used as thread_id for the checkpointer.
+            pipeline:     The same PipelineConfig (needed to rebuild the graph).
+            resume_value: The value to send back (e.g. True, "option_a", text).
+            prompt:       Original prompt (for graph rebuild).
+            project_uid:  Project UID.
+            user_id:      User ID.
+            metadata:     Optional metadata.
+
+        Returns:
+            PipelineResult with execution status after resumption.
+        """
+        from langgraph.types import Command
+
+        trace_id = generate_trace_id(prefix="trc_resume")
+        set_trace_context(trace_id=trace_id, session_id=session_id)
+        logger.info(f"Resuming pipeline for session={session_id}")
+
+        # Mark session as running again (was paused)
+        await self._session.resume_session(session_id)
+
+        pipeline_result = PipelineResult(
+            session_id=session_id,
+            trace_id=trace_id,
+            pipeline_name=pipeline.name,
+        )
 
         try:
-            await agent.validate_input(context)
+            checkpointer = await get_checkpointer()
 
-            agent_state.transition(AgentStateEnum.RUNNING)
-            result.state = AgentStateEnum.RUNNING
-            result.started_at = time.time()
+            db = None
+            try:
+                db = next(get_db())
+            except Exception:
+                pass
 
-            progress = int((agents_done / total_agents) * 100)
-            await self._session.set_running(session_id, agent.name)
-            await self._session.update_progress(session_id, progress, agent.name)
-            await self._emit_agent_started(session_id, agent.name, agents_done + 1, total_agents)
+            builder = GraphBuilder(
+                factory=self._factory,
+                emitter=self._emitter,
+                session_mgr=self._session,
+                model_manager=_get_model_manager(),
+                db=db,
+                job_id=None,
+                checkpointer=checkpointer,
+            )
+            graph = builder.build(pipeline)
 
-            # Choose execution path based on agent type
-            coro = self._execute_agent(agent, context)
+            lg_config = {"configurable": {"thread_id": session_id}}
 
-            enforcer = TimeoutEnforcer()
-            output = await enforcer.run(
-                coro=coro,
-                timeout_seconds=agent.timeout_seconds,
-                label=agent.name,
+            # Resume the graph from the interrupt with user's value
+            final_state = await graph.ainvoke(
+                Command(resume=resume_value),
+                config=lg_config,
             )
 
-            if enforcer.timed_out:
-                agent_state.transition(AgentStateEnum.TIMED_OUT)
-                result.finalize(
-                    AgentStateEnum.TIMED_OUT,
-                    error=f"Agent '{agent.name}' timed out after {agent.timeout_seconds}s",
+            # ── Check if another interrupt occurred during resume ──
+            state_snapshot = await graph.aget_state(lg_config)
+            if state_snapshot.next:
+                paused_at = state_snapshot.next[0] if state_snapshot.next else ""
+                logger.info(
+                    f"Pipeline re-paused for HITL after resume: "
+                    f"session={session_id} paused_at={paused_at}"
                 )
-                await agent.on_cancel()
-                await self._emit_agent_failed(
-                    session_id, agent.name,
-                    f"Timeout after {agent.timeout_seconds}s",
-                    result.duration_ms,
-                )
-            else:
-                agent_state.transition(AgentStateEnum.COMPLETED)
-                result.finalize(AgentStateEnum.COMPLETED, output=output or {})
-                context["agent_outputs"][agent.name] = output or {}
-                await self._emit_agent_completed(session_id, agent.name, result.duration_ms)
+                pipeline_result.state = PipelineStateEnum.PAUSED
+                await self._session.pause_session(session_id, paused_at)
+                return pipeline_result
 
-        except asyncio.CancelledError:
-            agent_state.transition(AgentStateEnum.FAILED)
-            result.finalize(AgentStateEnum.FAILED, error="Cancelled")
-            await agent.on_cancel()
-            raise
+            # Process results (same as normal run)
+            agent_outputs = final_state.get("agent_outputs", {})
+            errors = final_state.get("errors", [])
+            agent_names = pipeline.all_agent_names()
+
+            for agent_name in agent_names:
+                output = agent_outputs.get(agent_name, {})
+                agent_errors = [e for e in errors if e.startswith(f"{agent_name}:")]
+
+                if agent_errors:
+                    result = AgentResult(
+                        agent_name=agent_name,
+                        trace_id=trace_id,
+                        state=AgentStateEnum.FAILED,
+                        output=output,
+                        error=agent_errors[0],
+                        has_checkpoint=True,
+                    )
+                else:
+                    result = AgentResult(
+                        agent_name=agent_name,
+                        trace_id=trace_id,
+                        state=AgentStateEnum.COMPLETED,
+                        output=output,
+                        has_checkpoint=True,
+                    )
+
+                result.finalize(result.state, output=output, error=result.error)
+                pipeline_result.agent_results.append(result)
+                await self._session.append_agent_result(session_id, result)
+
+            if errors and pipeline.stop_on_failure:
+                final_state_enum = PipelineStateEnum.FAILED
+            elif errors:
+                final_state_enum = PipelineStateEnum.DONE
+            else:
+                final_state_enum = PipelineStateEnum.DONE
+
+            pipeline_result.finalize(final_state_enum, error=errors[0] if errors else None)
 
         except Exception as exc:
-            tb = traceback.format_exc()
-            error_msg = f"{type(exc).__name__}: {exc}"
-            logger.error(f"Agent '{agent.name}' failed: {error_msg}\n{tb}")
-            agent_state.transition(AgentStateEnum.FAILED)
-            result.finalize(AgentStateEnum.FAILED, error=error_msg)
-            await self._emit_agent_failed(session_id, agent.name, error_msg, result.duration_ms)
+            import traceback
+            error_msg = f"Resume failed: {type(exc).__name__}: {exc}"
+            logger.error(f"{error_msg}\n{traceback.format_exc()}")
+            pipeline_result.finalize(PipelineStateEnum.FAILED, error=error_msg)
+            final_state_enum = PipelineStateEnum.FAILED
 
-        return result
+        await self._session.finalize(session_id, final_state_enum, pipeline_result.error)
 
-    # ------------------------------------------------------------------
-    # Agent execution dispatch  (simple vs graph)
-    # ------------------------------------------------------------------
+        if final_state_enum == PipelineStateEnum.DONE:
+            await self._emit_pipeline_completed(session_id, pipeline.name, pipeline_result.duration_ms)
+        else:
+            await self._emit_pipeline_failed(session_id, pipeline.name, pipeline_result.error or "Unknown")
 
-    async def _execute_agent(
-        self, agent: BaseAgent, context: AgentContext,
-    ) -> Dict[str, Any]:
-        """
-        Dispatch execution based on ``agent.agent_type``.
-
-        - ``"simple"``: calls ``agent.execute(context)`` directly.
-        - ``"graph"``:  builds the LangGraph graph, invokes it with
-          initial state derived from context, and returns the final state.
-        """
-        if agent.agent_type == "graph":
-            return await self._execute_graph_agent(agent, context)
-        return await agent.execute(context)
-
-    async def _execute_graph_agent(
-        self, agent: BaseAgent, context: AgentContext,
-    ) -> Dict[str, Any]:
-        """
-        Build and invoke a LangGraph StateGraph.
-
-        The initial state is constructed from the agent context.  The
-        graph's final state dict is returned as the agent output.
-        """
-        graph = agent.build_graph(context)
-
-        # Build initial state for the graph
-        initial_state: Dict[str, Any] = {
-            "prompt": context.prompt,
-            "session_id": context.session_id,
-            "project_uid": context.project_uid,
-            "user_id": context.user_id,
-            "agent_outputs": context.get("agent_outputs", {}),
-            "metadata": context.get("metadata", {}),
-        }
-
-        # Invoke the compiled graph
-        final_state = await graph.ainvoke(initial_state)
-
-        # Return the final state as the agent's output dict
-        if isinstance(final_state, dict):
-            return final_state
-        return {"result": final_state}
+        logger.info(
+            f"Pipeline resumed: {final_state_enum.value} "
+            f"({pipeline_result.duration_ms}ms) session={session_id}"
+        )
+        return pipeline_result
 
     # ------------------------------------------------------------------
-    # Parallel step execution
+    # Shutdown
     # ------------------------------------------------------------------
 
-    async def _run_parallel_step(
-        self,
-        step: PipelineStep,
-        context: AgentContext,
-        session_id: str,
-        agents_done: int,
-        total_agents: int,
-    ) -> List[AgentResult]:
-        """
-        Run all agents in a step concurrently via asyncio.gather.
-
-        Each agent gets its own copy of agent_outputs (snapshot), so
-        parallel agents can't see each other's writes — only outputs
-        from *previous* steps.  After all finish, their outputs are
-        merged into the shared context.
-        """
-        tasks = []
-        for i, agent_name in enumerate(step.agents):
-            tasks.append(
-                self._run_single_agent(
-                    agent_name, context, session_id,
-                    agents_done + i, total_agents,
-                )
-            )
-
-        # return_exceptions=True so one failure doesn't cancel the others
-        raw_results = await asyncio.gather(*tasks, return_exceptions=True)
-
-        results: List[AgentResult] = []
-        for i, raw in enumerate(raw_results):
-            if isinstance(raw, AgentResult):
-                results.append(raw)
-            elif isinstance(raw, asyncio.CancelledError):
-                raise raw  # propagate external cancellation
-            elif isinstance(raw, Exception):
-                error_msg = f"{type(raw).__name__}: {raw}"
-                r = AgentResult(agent_name=step.agents[i], state=AgentStateEnum.FAILED)
-                r.finalize(AgentStateEnum.FAILED, error=error_msg)
-                results.append(r)
-            else:
-                # Should not happen
-                r = AgentResult(agent_name=step.agents[i], state=AgentStateEnum.FAILED)
-                r.finalize(AgentStateEnum.FAILED, error="Unknown error in parallel execution")
-                results.append(r)
-
-        return results
+    async def shutdown(self) -> None:
+        """Close the LangGraph checkpointer connection pool."""
+        await close_checkpointer()
+        logger.info("Orchestrator shutdown complete")
 
     # ------------------------------------------------------------------
     # SSE emission helpers  (fire within 100ms — effectively instant)

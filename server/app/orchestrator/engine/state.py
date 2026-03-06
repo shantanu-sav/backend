@@ -1,7 +1,18 @@
 """
 State definitions and valid transitions for agents and pipelines.
 
-The state machine is intentionally simple — we favour clarity over flexibility.
+Pipeline states follow the HITL State Machine Extension::
+
+    INIT → PLANNING → GENERATING → INTEGRATING → VALIDATING → DONE
+               ↓           ↓                          ↓         ↓
+            PAUSED       PAUSED                     PAUSED    UPDATING → DONE
+               ↓                                      ↓                  ↓
+           RESUMING → PLANNING / GENERATING / INTEGRATING / VALIDATING FAILED
+
+    Any active state → FAILED
+    FAILED / CANCELLED are terminal
+
+Agent states are separate — they track individual agent execution lifecycle.
 If you need branching / conditional flows, compose at the pipeline config level
 rather than adding new states here.
 """
@@ -11,7 +22,7 @@ from __future__ import annotations
 import logging
 from typing import Dict, FrozenSet
 
-from ..schemas.orchestrator_schemas import AgentStateEnum, PipelineStateEnum
+from ..schemas import AgentStateEnum, PipelineStateEnum
 
 logger = logging.getLogger(__name__)
 
@@ -44,11 +55,36 @@ def validate_agent_transition(current: AgentStateEnum, target: AgentStateEnum) -
 # ---------------------------------------------------------------------------
 
 PIPELINE_TRANSITIONS: Dict[PipelineStateEnum, FrozenSet[PipelineStateEnum]] = {
-    PipelineStateEnum.CREATED:   frozenset({PipelineStateEnum.RUNNING, PipelineStateEnum.CANCELLED}),
-    PipelineStateEnum.RUNNING:   frozenset({PipelineStateEnum.COMPLETED, PipelineStateEnum.FAILED, PipelineStateEnum.CANCELLED}),
-    PipelineStateEnum.COMPLETED: frozenset(),  # terminal
-    PipelineStateEnum.FAILED:    frozenset(),  # terminal
-    PipelineStateEnum.CANCELLED: frozenset(),  # terminal
+    # INIT → PLANNING (only forward path)
+    PipelineStateEnum.INIT:         frozenset({PipelineStateEnum.PLANNING}),
+
+    # PLANNING → GENERATING (normal), PAUSED (HITL), FAILED
+    PipelineStateEnum.PLANNING:     frozenset({PipelineStateEnum.GENERATING, PipelineStateEnum.PAUSED, PipelineStateEnum.FAILED}),
+
+    # PAUSED → RESUMING (user responds), FAILED (timeout / cancel)
+    PipelineStateEnum.PAUSED:       frozenset({PipelineStateEnum.RESUMING, PipelineStateEnum.FAILED, PipelineStateEnum.CANCELLED}),
+
+    # RESUMING → any active phase it left off at
+    PipelineStateEnum.RESUMING:     frozenset({PipelineStateEnum.PLANNING, PipelineStateEnum.GENERATING, PipelineStateEnum.INTEGRATING, PipelineStateEnum.VALIDATING}),
+
+    # GENERATING → INTEGRATING (normal), PAUSED (HITL), FAILED
+    PipelineStateEnum.GENERATING:   frozenset({PipelineStateEnum.INTEGRATING, PipelineStateEnum.PAUSED, PipelineStateEnum.FAILED}),
+
+    # INTEGRATING → VALIDATING (normal), FAILED
+    PipelineStateEnum.INTEGRATING:  frozenset({PipelineStateEnum.VALIDATING, PipelineStateEnum.FAILED}),
+
+    # VALIDATING → DONE (normal), PAUSED (HITL), FAILED
+    PipelineStateEnum.VALIDATING:   frozenset({PipelineStateEnum.DONE, PipelineStateEnum.PAUSED, PipelineStateEnum.FAILED}),
+
+    # DONE → UPDATING (user sends conversational change)
+    PipelineStateEnum.DONE:         frozenset({PipelineStateEnum.UPDATING}),
+
+    # UPDATING → DONE (change applied), FAILED
+    PipelineStateEnum.UPDATING:     frozenset({PipelineStateEnum.DONE, PipelineStateEnum.FAILED}),
+
+    # Terminal states
+    PipelineStateEnum.FAILED:       frozenset(),
+    PipelineStateEnum.CANCELLED:    frozenset(),
 }
 
 
@@ -95,7 +131,7 @@ class PipelineState:
     __slots__ = ("state",)
 
     def __init__(self) -> None:
-        self.state = PipelineStateEnum.CREATED
+        self.state = PipelineStateEnum.INIT
 
     def transition(self, target: PipelineStateEnum) -> bool:
         if validate_pipeline_transition(self.state, target):

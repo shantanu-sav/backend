@@ -35,6 +35,7 @@ from typing import AsyncGenerator, Dict, Set
 from contextlib import asynccontextmanager
 
 from .models import AgentEvent, EventType
+from ..utils.trace import get_trace_id
 
 logger = logging.getLogger(__name__)
 
@@ -68,9 +69,14 @@ class SSEEmitter:
         Broadcast an event to every subscriber of the session.
 
         Assigns a monotonic event_id and fans out non-blocking.
+        Auto-populates trace_id from async context if not already set.
         If a subscriber queue is full, the event is dropped for that subscriber
         (logged as warning) — never blocks the orchestrator.
         """
+        # Auto-populate trace_id from context if not set
+        if not event.trace_id:
+            event.trace_id = get_trace_id()
+        
         async with self._lock:
             self._event_counter += 1
             event.event_id = str(self._event_counter)
