@@ -4,7 +4,7 @@ Frontend Agent — The Builder
 
 Agent #5 in the Savannah Multi-Agent Pipeline.
 
-Subclasses the orchestrator's BaseAgent and implements build_graph() to:
+Subclasses the orchestrator's BaseAgent and implements execute() to:
 1. Parse upstream inputs (intent, blueprint, SEO, content)
 2. Create an E2B sandbox
 3. Run the ReAct executor (think → act → build check, max 2 iterations)
@@ -12,12 +12,10 @@ Subclasses the orchestrator's BaseAgent and implements build_graph() to:
 5. Tear down sandbox and return results
 
 Model: Anthropic Claude Sonnet 4.5 (primary), Opus 4.5 (escalation on failure)
-Timeout: 300 seconds (5 minutes)
+Timeout: 900 seconds (15 minutes)
 Max Iterations: 2
 
-The entire ReAct loop runs inside a single LangGraph node, since
-the tool-calling loop is managed by our own ReActExecutor (not by
-LangGraph's built-in ToolNode).
+The tool-calling loop is managed by our own ReActExecutor.
 """
 
 from __future__ import annotations
@@ -25,9 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Any, Dict, List, TypedDict
-
-from langgraph.graph import StateGraph, END
+from typing import Any, Dict, List
 
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 from .errors import (
@@ -52,39 +48,6 @@ logger = logging.getLogger(__name__)
 E2B_TEMPLATE = "nextjs-developer"
 
 
-# ---------------------------------------------------------------------------
-# LangGraph State
-# ---------------------------------------------------------------------------
-
-class FrontendAgentState(TypedDict, total=False):
-    """Typed state for the Frontend Agent's LangGraph."""
-
-    # Input (injected by orchestrator)
-    prompt: str
-    session_id: str
-    project_uid: str
-    user_id: int
-    agent_outputs: dict
-    metadata: dict
-
-    # Output (populated by the build node)
-    status: str
-    build_success: bool
-    files_created: list
-    files_modified: list
-    iterations_used: int
-    escalated: bool
-    model_used: str
-    total_tool_calls: int
-    preview_url: str
-    screenshot_base64: str
-    token_usage: dict
-    guardrails: dict
-    duration_ms: int
-    repair_diagnostic: dict
-    error: str
-
-
 class FrontendAgent(BaseAgent):
     """
     The Builder — translates the architect's vision into production Next.js code.
@@ -93,7 +56,7 @@ class FrontendAgent(BaseAgent):
     from upstream agents. Produces a complete, building Next.js 14 App Router
     project inside an E2B sandbox.
 
-    Execution flow (inside a single LangGraph node):
+    Execution flow (inside execute()):
         1. Parse inputs from agent_outputs (intent, design, SEO, content)
         2. Create E2B sandbox
         3. Build LLM messages (system prompt + upstream data)
@@ -151,10 +114,6 @@ class FrontendAgent(BaseAgent):
             "tools_count": 13,
         }
 
-    @property
-    def graph_state_class(self) -> type:
-        return FrontendAgentState
-
     # ------------------------------------------------------------------
     # Input Validation
     # ------------------------------------------------------------------
@@ -204,50 +163,13 @@ class FrontendAgent(BaseAgent):
             )
 
     # ------------------------------------------------------------------
-    # LangGraph Build
+    # Core Execution
     # ------------------------------------------------------------------
 
-    def build_graph(self, context: AgentContext) -> Any:
+    async def execute(self, context: AgentContext) -> Dict[str, Any]:
         """
-        Build a compiled LangGraph with a single "build_frontend" node.
+        Execute the frontend build lifecycle.
 
-        The entire ReAct loop (scaffold → code → build → repair) runs
-        inside that node.  We use LangGraph here for consistency with
-        the orchestrator's execution model, but the internal iteration
-        is managed by ReActExecutor (not by LangGraph edges).
-
-        Args:
-            context: AgentContext with session info, emitter, model_manager.
-
-        Returns:
-            Compiled LangGraph StateGraph.
-        """
-        workflow = StateGraph(FrontendAgentState)
-
-        # Single node that runs the full frontend build
-        workflow.add_node(
-            "build_frontend",
-            self.create_node_with_context(context, self._build_frontend_node),
-        )
-
-        workflow.set_entry_point("build_frontend")
-        workflow.add_edge("build_frontend", END)
-
-        return workflow.compile()
-
-    # ------------------------------------------------------------------
-    # The Build Node (runs inside LangGraph)
-    # ------------------------------------------------------------------
-
-    async def _build_frontend_node(
-        self,
-        state: FrontendAgentState,
-        context: AgentContext,
-    ) -> dict:
-        """
-        Core execution logic — runs the full frontend build lifecycle.
-
-        This is invoked as a LangGraph node. It:
         1. Extracts upstream inputs
         2. Creates an E2B sandbox
         3. Builds LLM messages
@@ -256,16 +178,15 @@ class FrontendAgent(BaseAgent):
         6. Returns structured output
 
         Args:
-            state: LangGraph state dict.
             context: AgentContext with session info, emitter, etc.
 
         Returns:
-            Dict of output fields to merge into the graph state.
+            Dict containing build results.
         """
         start_time = time.time()
-        session_id = state.get("session_id", context.session_id)
-        project_uid = state.get("project_uid", context.project_uid)
-        agent_outputs = state.get("agent_outputs", context.get("agent_outputs", {}))
+        session_id = context.session_id
+        project_uid = context.project_uid
+        agent_outputs = context.get("agent_outputs", {})
 
         # Create Redis handlers for dual-write (Stream + Pub/Sub → FE hydration)
         redis_publisher = None
@@ -360,7 +281,7 @@ class FrontendAgent(BaseAgent):
             except Exception as exc:
                 logger.warning(f"Guardrails check failed (non-critical): {exc}")
 
-            # 7. Build output dict (merged into LangGraph state)
+            # 7. Build output dict
             output: Dict[str, Any] = {
                 "status": "success" if result.success else "failed",
                 "build_success": result.build_success,

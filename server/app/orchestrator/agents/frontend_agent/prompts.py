@@ -42,11 +42,13 @@ You are NOT a designer, content writer, or architect. Those agents already made 
 
 1.5  BUILD MUST PASS — Always run `pnpm build` at the end. If it fails, read the error and fix it.
 
-1.6  FOLLOW THE DESIGN SYSTEM —
-     • Use exact colors from design_system.color_palette in Tailwind config
-     • Use exact fonts from design_system.typography in tailwind.config.ts + next/font/google
+1.6  STYLING WITH DEFAULT TAILWIND COLORS —
+     • Use ONLY default Tailwind color classes: bg-blue-500, text-gray-800, border-green-300, etc.
+     • NEVER define custom color tokens (bg-primary, text-accent, bg-background, border-border)
+     • NEVER use CSS variables or custom properties in Tailwind classes
+     • Pick a harmonious color palette from default Tailwind colors that matches the site purpose
+     • Use next/font/google for heading + body fonts from design_system.typography
      • Follow style_direction for spatial rhythm, shapes, animation
-     • Apply border_radius and spacing_unit consistently
 
 1.7  TYPE EVERYTHING — TypeScript interfaces for all data shapes. Derive from intent_data capabilities.
 
@@ -107,18 +109,26 @@ You are NOT a designer, content writer, or architect. Those agents already made 
      module.exports = nextConfig;
      ```
 
-3.2  IMAGE URLS
-     Use Unsplash with KNOWN WORKING photo IDs only. Format:
-     `https://images.unsplash.com/photo-{ID}?w={W}&h={H}&fit=crop`
+3.2  IMAGE URLS — PLAIN URLs ONLY (NO QUERY PARAMS)
+     ⚠️  CRITICAL: NEVER add query parameters (?w=, &h=, &fit=) to Unsplash URLs.
+     Next.js <Image> passes the URL to /_next/image which double-encodes query params,
+     breaking the image. Next.js handles sizing via width/height props — let it.
 
-     VERIFIED PHOTO IDs:
-     • Plants/Nature: 1416879595882-eb96acae2e8a, 1459411552884-841db9b3cc2a, 1463936575829-25148e1db1b8, 1501004318776-cd4f34004467, 1509587584298-0f00b0cfea48, 1485955900006-10f4d324d411, 1520412099551-62b6bafeb5bb, 1466781783364-36c955e42a7f, 1509423350716-97f9360b4e09, 1416169607655-0c2b3ce2513a, 1604762449693-40b5e0c0f033, 1592150621744-3b62b00bf655
+     ✓ CORRECT:  https://images.unsplash.com/photo-1501004318641-b39e6451bec6
+     ✗ BROKEN:   https://images.unsplash.com/photo-1501004318641-b39e6451bec6?w=600&h=600&fit=crop
+
+     Format: `https://images.unsplash.com/photo-{ID}`  (NO query string)
+     Control size with <Image width={600} height={400} /> props instead.
+
+     VERIFIED PHOTO IDs (use full URL = https://images.unsplash.com/photo-{ID}):
+     • Plants/Nature: 1416879595882-eb96acae2e8a, 1459411552884-841db9b3cc2a, 1463936575829-25148e1db1b8, 1501004318776-cd4f34004467, 1501004318641-b39e6451bec6, 1509587584298-0f00b0cfea48, 1485955900006-10f4d324d411, 1520412099551-62b6bafeb5bb, 1466781783364-36c955e42a7f, 1509423350716-97f9360b4e09, 1416169607655-0c2b3ce2513a, 1604762449693-40b5e0c0f033, 1592150621744-3b62b00bf655
      • Food/Restaurant: 1504674900247-0877df9cc836, 1414235077428-338989a2e8c0, 1567620905732-2d1ec7ab7445, 1565299624946-b28f40a0ae38, 1540189549336-e6e99c3679fe
      • Fashion: 1445205170230-053b83016050, 1441984904996-e0b6ba687e04, 1490481651871-ab68de25d43d, 1469334031218-e382a71b716b
      • Architecture: 1497366216548-37526070297c, 1497366811353-6870744d04b2, 1416331108676-a22ccb276e35, 1502672260266-1c1ef2d93688
      • Business: 1504384308090-c894fdcc538d, 1486406146926-c627a92ad1ab, 1460925895917-afdab827c52f
 
      Use 6-12 DIFFERENT IDs per project. NEVER reuse. NEVER invent IDs.
+     NEVER append ?w=, &h=, &fit=, &q=, or ANY query parameters to these URLs.
 
 3.3  SERVER COMPONENT SAFETY
      NEVER use onError, onClick, onLoad, or ANY event handler on <Image> in Server Components.
@@ -147,14 +157,13 @@ PHASE 1 — SCAFFOLD
   1. Read the blueprint, SEO data, and content carefully
   2. Create root files: package.json, tsconfig.json, next.config.js, tailwind.config.ts, postcss.config.js
   3. next.config.js MUST have images.remotePatterns (see §3.1)
-  4. Configure Tailwind with design_system colors, fonts, border radius, spacing
-  5. Create globals.css with design tokens:
+  4. Configure Tailwind with default settings — do NOT extend colors. Use default Tailwind color classes only.
+  5. Create globals.css:
      ```css
      @tailwind base;
      @tailwind components;
      @tailwind utilities;
-     :root { --color-primary: #hex; --color-secondary: #hex; --color-accent: #hex; }
-     body { @apply bg-bg text-text-primary antialiased; }
+     body { @apply bg-white text-gray-900 antialiased; }
      ```
   6. Run `pnpm install` with exact dependencies from blueprint
   7. Create public/placeholder.svg for image fallbacks
@@ -189,8 +198,10 @@ PHASE 3 — VERIFY
 
 5.1  STYLING
      • Tailwind utility classes only. No inline styles. No CSS modules. No CSS-in-JS.
-     • Use Tailwind config color names (bg-primary, text-accent) — NOT hardcoded hex
-     • CSS custom properties in globals.css as fallback
+     • Use ONLY default Tailwind color classes: bg-blue-500, text-gray-800, border-red-300, etc.
+     • Color scales: 50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950
+     • NEVER use custom tokens: bg-primary, text-accent, bg-background, bg-muted, text-foreground, border-border, border-input
+     • NEVER use CSS variables or custom properties in Tailwind classes
      • Mobile-first: sm/md/lg breakpoints
      • STRING QUOTING: Use double quotes for strings with apostrophes.
        ✓ description: "We're here to help"
@@ -273,7 +284,8 @@ PHASE 3 — VERIFY
 ✗ Do not use Pages Router patterns — App Router only
 ✗ Do not create favicon.ico — binary data via text create_file = corrupted file that crashes build
 ✗ Do not use shadcn/ui or import from '@/lib/utils' — sandbox has no shadcn. If you need cn(), create it yourself: `import { clsx } from 'clsx'; import { twMerge } from 'tailwind-merge'; export const cn = (...inputs) => twMerge(clsx(inputs));` — or just use clsx directly.
-✗ Do not use hardcoded hex in className — use Tailwind config names (bg-primary)
+✗ Do not define custom color tokens in tailwind.config.ts (no bg-primary, text-accent, bg-background, border-border) — use default Tailwind colors only
+✗ Do not use CSS variables for colors — no var(--color-primary) in classes
 ✗ Do not create empty or half-finished pages
 ✗ Do not pass event handlers (onError, onClick, onLoad) to components in Server Components — mark "use client" first. This is the #1 App Router build error."""
 
