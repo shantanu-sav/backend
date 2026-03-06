@@ -30,7 +30,10 @@ Concurrency:
 
 from __future__ import annotations
 
+import logging
+
 from celery import Celery
+from celery.signals import setup_logging as celery_setup_logging
 from app.core.config import settings
 
 # ---------------------------------------------------------------------------
@@ -85,3 +88,36 @@ celery_app.conf.update(
 # ---------------------------------------------------------------------------
 # Scans app.workers for @shared_task / @celery_app.task decorated functions.
 celery_app.autodiscover_tasks(["app.workers"])
+
+
+# ---------------------------------------------------------------------------
+# Override Celery's default logging
+# ---------------------------------------------------------------------------
+# Connecting to this signal **prevents** Celery from configuring its own
+# logging subsystem.  Our structured formatters (CompactJSONFormatter /
+# HumanReadableFormatter) take over — they include trace_id, session_id,
+# correlation_id fields that Celery's default format lacks.
+
+@celery_setup_logging.connect
+def _configure_celery_logging(**kwargs):                 # noqa: E303
+    from app.core.logging_config import setup_logging as app_setup_logging, reset_logging_configuration
+    from app.middleware.request_id import LoggingContextFilter
+
+    # Reset singleton in case it was already set (e.g. by FastAPI import path)
+    reset_logging_configuration()
+
+    app_setup_logging(
+        log_level=settings.log_level,
+        log_dir=settings.log_path,
+        app_name="vibe_coder",
+        compact=True,
+        dev_mode=settings.debug,
+    )
+
+    # Attach context filter to all root handlers so that every log record
+    # gets trace_id / session_id / correlation_id injected.
+    root = logging.getLogger()
+    ctx_filter = LoggingContextFilter()
+    for handler in root.handlers:
+        if not any(isinstance(f, LoggingContextFilter) for f in handler.filters):
+            handler.addFilter(ctx_filter)

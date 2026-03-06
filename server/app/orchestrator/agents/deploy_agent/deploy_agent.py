@@ -13,12 +13,11 @@ Responsibilities:
 - Configure environment variables
 """
 
-import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+from ...utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 class DeployAgent(BaseAgent):
@@ -55,45 +54,16 @@ class DeployAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return []
     
-    def build_graph(self, context: AgentContext):
+    async def execute(self, context: AgentContext) -> Dict[str, Any]:
         """
-        Build LangGraph for deployment.
-        
+        Deploy to GitHub, Vercel, and Supabase.
+
         TODO: Implement real deployment via GitService, VercelService, etc.
         """
-        from typing import TypedDict
-
-        class DeployState(TypedDict, total=False):
-            prompt: str
-            session_id: str
-            project_uid: str
-            user_id: int
-            agent_outputs: dict
-            metadata: dict
-            github_repo: str
-            vercel_url: str
-            supabase_project_id: str
-            deployment_status: str
-
-        async def deploy(state: dict) -> dict:
-            logger.info(f"🚀 [deploy_agent] ── STARTED ── project={state.get('project_uid')}")
-            prev_outputs = state.get("agent_outputs", {})
-            logger.info(f"🚀 [deploy_agent] Upstream agent outputs: {list(prev_outputs.keys())}")
-            # TODO: Replace stub with real deployment
-            result = {
-                "github_repo": "stub-repo",
-                "vercel_url": "https://stub.vercel.app",
-                "supabase_project_id": "stub-project",
-                "deployment_status": "success",
-            }
-            logger.info(f"🚀 [deploy_agent] ── COMPLETED ── status={result['deployment_status']}")
-            return result
-
-        workflow = StateGraph(DeployState)
-        workflow.add_node("deploy", deploy)
-        workflow.set_entry_point("deploy")
-        workflow.add_edge("deploy", END)
-        return workflow.compile()
+        logger.info(f"🚀 [deploy_agent] ── STARTED ── session={context.session_id}")
+        # TODO: Replace stub with real deployment
+        logger.info("🚀 [deploy_agent] ── COMPLETED")
+        return {"status": "ok"}
     
     async def validate_input(self, context: AgentContext) -> None:
         logger.info(f"🚀 [deploy_agent] Validating input")

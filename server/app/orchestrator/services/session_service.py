@@ -5,7 +5,6 @@ Orchestrator Service Layer
 Clean service for API operations.
 Wraps session_manager and provides API-friendly responses.
 """
-import logging
 from typing import Dict, Any, List, Optional
 
 from ..engine.session_manager import OrchestratorSessionManager
@@ -13,8 +12,9 @@ from ..engine.checkpointer import get_checkpointer, get_checkpoint_status
 from ..schemas import OrchestratorStatusResponse, AgentResult
 from app.services.v1.session_service import SessionService
 from app.core.redis_client import get_redis
+from ..utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 class OrchestratorService:
@@ -33,6 +33,26 @@ class OrchestratorService:
         """
         return await OrchestratorSessionManager.get_status(session_id)
     
+    @staticmethod
+    async def get_agent_result(session_id: str, agent_name: str) -> Optional[Dict[str, Any]]:
+        """
+        Get a single agent's result from a session.
+
+        Returns the agent result dict (sanitised) or None if session/agent not found.
+        """
+        status = await OrchestratorSessionManager.get_status(session_id)
+        if status is None:
+            return None
+        for ar in status.agent_results:
+            if ar.agent_name == agent_name:
+                return ar.model_dump()
+        return None
+
+    @staticmethod
+    async def delete_session(session_id: str) -> None:
+        """Delete a session from Redis."""
+        await OrchestratorSessionManager.delete_session(session_id)
+
     @staticmethod
     async def get_checkpoints(session_id: str, project_uid: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """

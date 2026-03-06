@@ -6,6 +6,11 @@ import logging
 import contextvars
 import time
 
+from app.orchestrator.utils.trace import (
+            generate_trace_id,
+            set_trace_context,
+            clear_trace_context,
+        )
 # Context variable for correlation ID
 correlation_id_var = contextvars.ContextVar("correlation_id", default=None)
 
@@ -14,19 +19,41 @@ api_logger = logging.getLogger("api")
 
 
 class RequestIDMiddleware(BaseHTTPMiddleware):
-    """Lightweight middleware for request tracking"""
+    """Lightweight middleware for request tracking.
+
+    Generates *both* a ``request_id`` (UUID, returned in response header)
+    and a ``trace_id`` (``trc_<ts>_<hex>``, propagated through the orchestrator
+    pipeline via ContextVar).
+
+    Downstream code reads the trace_id with::
+
+        from app.orchestrator.utils.trace import get_trace_id
+        tid = get_trace_id()
+    """
 
     async def dispatch(self, request: Request, call_next):
-        # Generate compact request ID
+        # ---- request_id (UUID) ----
         request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
         request.state.request_id = request_id
         correlation_id_var.set(request_id)
 
+        # ---- trace_id (trc_<ts>_<hex>) ----
+        # Accept from header (useful for cross-service tracing) or generate.
+
+
+        trace_id = request.headers.get("X-Trace-ID") or generate_trace_id()
+        request.state.trace_id = trace_id
+        set_trace_context(trace_id=trace_id)
+
         # Start timer
         start_time = time.time()
 
-        # Process request
-        response = await call_next(request)
+        try:
+            # Process request
+            response = await call_next(request)
+        finally:
+            # Always clear context so it doesn't leak across requests
+            clear_trace_context()
 
         # Calculate duration
         duration_ms = (time.time() - start_time) * 1000
@@ -35,8 +62,6 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
         if not request.url.path.startswith(
             ("/health", "/docs", "/redoc", "/openapi.json")
         ):
-            # Use the module-level logger instead of creating new one
-
             # Log based on status code
             if response.status_code >= 500:
                 log_level = logging.ERROR
@@ -50,6 +75,7 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
                 f"{request.method} {request.url.path} -> {response.status_code}",
                 extra={
                     "correlation_id": request_id,
+                    "trace_id": trace_id,
                     "method": request.method,
                     "path": request.url.path,
                     "status_code": response.status_code,
@@ -57,8 +83,9 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
                 },
             )
 
-        # Add request ID to response
+        # Add tracking IDs to response
         response.headers["X-Request-ID"] = request_id
+        response.headers["X-Trace-ID"] = trace_id
 
         return response
 

@@ -31,7 +31,8 @@ from .api.v1.router.ai_log_router import router as ai_log_router
 from .api.v1.router.fly_deploy_router import router as fly_deploy_router
 from .api.v1.router.third_party_secrets_router import router as third_party_secrets_router
 from .api.v1.router.supabase_data_router import router as supabase_data_router
-from .orchestrator.routes import tracking_router as orchestrator_router
+from .api.v1.router.orchestration_router import router as orchestration_router
+from .api.v1.router.orchestration_session_router import router as orchestration_session_router
 from .core.config import settings, get_docs_config
 from .core.logging_config import setup_logging
 from .core.exceptions import (
@@ -134,7 +135,8 @@ app.include_router(ai_log_router)
 app.include_router(fly_deploy_router)
 app.include_router(third_party_secrets_router)
 app.include_router(supabase_data_router)
-app.include_router(orchestrator_router)
+app.include_router(orchestration_router)
+app.include_router(orchestration_session_router)
 # app.include_router(memory_status_router)  # Add memory status router
 
 

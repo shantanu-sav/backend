@@ -11,12 +11,11 @@ Responsibilities:
 - Set up authentication/authorization logic
 """
 
-import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+from ...utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 class IntegrationAgent(BaseAgent):
@@ -52,43 +51,16 @@ class IntegrationAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return [{"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}]
     
-    def build_graph(self, context: AgentContext):
+    async def execute(self, context: AgentContext) -> Dict[str, Any]:
         """
-        Build LangGraph for integration planning.
-        
+        Plan and implement business logic and integrations.
+
         TODO: Implement full integration logic.
         """
-        from typing import TypedDict
-
-        class IntegrationState(TypedDict, total=False):
-            prompt: str
-            session_id: str
-            project_uid: str
-            user_id: int
-            agent_outputs: dict
-            metadata: dict
-            api_design: dict
-            integrations: list
-            data_models: dict
-            auth_strategy: str
-
-        async def plan_integrations(state: dict) -> dict:
-            logger.info(f"🔗 [integration_agent] ── STARTED ── project={state.get('project_uid')}")
-            # TODO: Replace stub with real integration planning
-            result = {
-                "api_design": {"endpoints": ["/api/health"]},
-                "integrations": [],
-                "data_models": {},
-                "auth_strategy": "jwt",
-            }
-            logger.info(f"🔗 [integration_agent] ── COMPLETED ── integrations={len(result['integrations'])}, auth={result['auth_strategy']}")
-            return result
-
-        workflow = StateGraph(IntegrationState)
-        workflow.add_node("plan_integrations", plan_integrations)
-        workflow.set_entry_point("plan_integrations")
-        workflow.add_edge("plan_integrations", END)
-        return workflow.compile()
+        logger.info(f"🔗 [integration_agent] ── STARTED ── session={context.session_id}")
+        # TODO: Replace stub with real integration planning
+        logger.info("🔗 [integration_agent] ── COMPLETED")
+        return {"status": "ok"}
     
     async def validate_input(self, context: AgentContext) -> None:
         logger.info(f"🔗 [integration_agent] Validating input")

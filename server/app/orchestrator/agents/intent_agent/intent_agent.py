@@ -12,12 +12,11 @@ Responsibilities:
 - Output project blueprint for downstream agents
 """
 
-import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+from ...utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 class IntentAgent(BaseAgent):
@@ -57,10 +56,10 @@ class IntentAgent(BaseAgent):
             {"llm_type": "openai", "model_name": "gpt-4o-mini"}
         ]
     
-    def build_graph(self, context: AgentContext):
+    async def execute(self, context: AgentContext) -> Dict[str, Any]:
         """
-        Build LangGraph for tech stack determination.
-        
+        Analyze user intent and determine project requirements.
+
         TODO: Implement full logic to:
         - Analyze user prompt
         - Determine frontend framework (React, Vue, etc.)
@@ -68,41 +67,10 @@ class IntentAgent(BaseAgent):
         - Identify database needs
         - Set deployment strategy
         """
-        from typing import TypedDict
-
-        class IntentState(TypedDict, total=False):
-            prompt: str
-            session_id: str
-            project_uid: str
-            user_id: int
-            agent_outputs: dict
-            metadata: dict
-            tech_stack: dict
-            capabilities: list
-            constraints: list
-
-        async def analyze_intent(state: dict) -> dict:
-            logger.info(f"🧠 [intent_agent] ── STARTED ── prompt='{state.get('prompt', '')[:80]}...'")
-            logger.info(f"🧠 [intent_agent] session_id={state.get('session_id')}, project_uid={state.get('project_uid')}")
-            # TODO: Replace stub with real LLM analysis
-            result = {
-                "tech_stack": {
-                    "frontend": "react",
-                    "backend": "node",
-                    "database": "postgresql",
-                    "deployment": "vercel"
-                },
-                "capabilities": ["responsive_ui", "rest_api", "auth"],
-                "constraints": [],
-            }
-            logger.info(f"🧠 [intent_agent] ── COMPLETED ── tech_stack={result['tech_stack']}")
-            return result
-
-        workflow = StateGraph(IntentState)
-        workflow.add_node("analyze_intent", analyze_intent)
-        workflow.set_entry_point("analyze_intent")
-        workflow.add_edge("analyze_intent", END)
-        return workflow.compile()
+        logger.info(f"🧠 [intent_agent] ── STARTED ── session={context.session_id}")
+        # TODO: Replace stub with real LLM analysis
+        logger.info("🧠 [intent_agent] ── COMPLETED")
+        return {"status": "ok"}
     
     async def validate_input(self, context: AgentContext) -> None:
         logger.info(f"🧠 [intent_agent] Validating input — prompt present: {bool(context.prompt)}")

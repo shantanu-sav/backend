@@ -199,6 +199,7 @@ class Orchestrator:
             pipeline_result.finalize(PipelineStateEnum.FAILED, error=str(exc))
             await self._emit_pipeline_failed(session_id, pipeline.name, str(exc))
             await self._session.finalize(session_id, PipelineStateEnum.FAILED, str(exc))
+            await self._emitter.close_session(session_id)
             
             # Fail job if created
             if job_id and db:
@@ -230,6 +231,7 @@ class Orchestrator:
             pipeline_result.finalize(PipelineStateEnum.FAILED, error=error_msg)
             await self._emit_pipeline_failed(session_id, pipeline.name, error_msg)
             await self._session.finalize(session_id, PipelineStateEnum.FAILED, error_msg)
+            await self._emitter.close_session(session_id)
             
             # Fail job if created
             if job_id and db:
@@ -414,6 +416,7 @@ class Orchestrator:
         project_uid: str = "",
         user_id: int = 0,
         metadata: Dict[str, Any] | None = None,
+        trace_id: str | None = None,
     ) -> PipelineResult:
         """
         Resume a pipeline that was paused by a LangGraph ``interrupt()``.
@@ -436,7 +439,9 @@ class Orchestrator:
         """
         from langgraph.types import Command
 
-        trace_id = generate_trace_id(prefix="trc_resume")
+        # Use trace_id from middleware/worker; fallback for direct calls.
+        if not trace_id:
+            trace_id = generate_trace_id(prefix="trc_resume")
         set_trace_context(trace_id=trace_id, session_id=session_id)
         logger.info(f"Resuming pipeline for session={session_id}")
 
@@ -542,6 +547,8 @@ class Orchestrator:
             await self._emit_pipeline_completed(session_id, pipeline.name, pipeline_result.duration_ms)
         else:
             await self._emit_pipeline_failed(session_id, pipeline.name, pipeline_result.error or "Unknown")
+
+        await self._emitter.close_session(session_id)
 
         logger.info(
             f"Pipeline resumed: {final_state_enum.value} "

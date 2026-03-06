@@ -45,11 +45,12 @@ from __future__ import annotations
 
 import abc
 import asyncio
-import logging
 from enum import StrEnum
 from typing import Any, Dict, Iterator, List, Optional, Tuple, TypedDict
 
-logger = logging.getLogger(__name__)
+from ..utils.trace import TraceContextLogger
+
+logger = TraceContextLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -451,6 +452,165 @@ class AgentContext(dict):
             )
         return self["_ask_human_helper"]
 
+    @property
+    def ctx(self):
+        """
+        Return a helper for dual-layer context access (Redis L1 + Postgres L2).
+
+        This is the recommended way for agents to read upstream context
+        and write their own output. Reads are sub-millisecond from Redis;
+        writes are durable to both Redis and Postgres.
+
+        Usage::
+
+            # Read single upstream phase
+            design = await context.ctx.read("design")
+
+            # Read current phase + all upstream dependencies
+            upstream = await context.ctx.read_deps("frontend")
+
+            # Write current agent's output (auto-called by graph_builder,
+            # but agents can call explicitly for intermediate results)
+            await context.ctx.write("frontend", result_data)
+
+            # Read all available phases
+            all_phases = await context.ctx.read_all()
+
+            # Get full snapshot with metadata
+            snapshot = await context.ctx.snapshot()
+        """
+        if "_ctx_helper" not in self:
+            from app.orchestrator.context import context_service
+            from app.orchestrator.utils.trace import TraceContextLogger
+
+            _ctx_logger = TraceContextLogger(__name__ + ".ContextHelper")
+
+            class ContextHelper:
+                """Pre-fills project/user context for OrchestratorContextService calls."""
+
+                def __init__(self, agent_context: AgentContext):
+                    self._context = agent_context
+                    self._service = context_service
+
+                @property
+                def _workspace_id(self) -> Optional[int]:
+                    return self._context.get("metadata", {}).get("workspace_id")
+
+                async def read(self, phase: str) -> Dict[str, Any]:
+                    """Read a single phase context (Redis L1 → Postgres L2 fallback)."""
+                    try:
+                        return await self._service.read_phase(
+                            project_uid=self._context.project_uid,
+                            phase=phase,
+                            user_id=self._context.user_id,
+                            workspace_id=self._workspace_id,
+                        )
+                    except Exception as exc:
+                        _ctx_logger.error(
+                            f"ctx.read({phase!r}) failed: {exc}",
+                            extra={
+                                "phase": phase,
+                                "project_uid": self._context.project_uid,
+                                "error_type": type(exc).__name__,
+                            },
+                        )
+                        return {}
+
+                async def read_deps(
+                    self, phase: str, include_current: bool = False,
+                ) -> Dict[str, Dict[str, Any]]:
+                    """Read phase + all upstream dependency contexts."""
+                    try:
+                        return await self._service.read_with_dependencies(
+                            project_uid=self._context.project_uid,
+                            phase=phase,
+                            user_id=self._context.user_id,
+                            workspace_id=self._workspace_id,
+                            include_current=include_current,
+                        )
+                    except Exception as exc:
+                        _ctx_logger.error(
+                            f"ctx.read_deps({phase!r}) failed: {exc}",
+                            extra={
+                                "phase": phase,
+                                "project_uid": self._context.project_uid,
+                                "error_type": type(exc).__name__,
+                            },
+                        )
+                        return {}
+
+                async def write(
+                    self,
+                    phase: str,
+                    data: Dict[str, Any],
+                    agent_name: Optional[str] = None,
+                ) -> bool:
+                    """Write phase context to Redis L1 + Postgres L2."""
+                    resolved_agent = agent_name or self._context.get("current_agent", "unknown")
+                    try:
+                        return await self._service.write_phase(
+                            project_uid=self._context.project_uid,
+                            phase=phase,
+                            data=data,
+                            agent_name=resolved_agent,
+                            user_id=self._context.user_id,
+                            workspace_id=self._workspace_id,
+                            session_id=self._context.session_id,
+                        )
+                    except Exception as exc:
+                        _ctx_logger.error(
+                            f"ctx.write({phase!r}) failed: {exc}",
+                            extra={
+                                "phase": phase,
+                                "project_uid": self._context.project_uid,
+                                "agent": resolved_agent,
+                                "error_type": type(exc).__name__,
+                            },
+                        )
+                        return False
+
+                async def read_all(self) -> Dict[str, Dict[str, Any]]:
+                    """Read all phase contexts for this project."""
+                    try:
+                        return await self._service.read_all(
+                            project_uid=self._context.project_uid,
+                            user_id=self._context.user_id,
+                            workspace_id=self._workspace_id,
+                        )
+                    except Exception as exc:
+                        _ctx_logger.error(
+                            f"ctx.read_all() failed: {exc}",
+                            extra={
+                                "project_uid": self._context.project_uid,
+                                "error_type": type(exc).__name__,
+                            },
+                        )
+                        return {}
+
+                async def snapshot(self):
+                    """Get full AgentContextSnapshot with metadata."""
+                    try:
+                        return await self._service.get_snapshot(
+                            project_uid=self._context.project_uid,
+                            user_id=self._context.user_id,
+                            workspace_id=self._workspace_id,
+                        )
+                    except Exception as exc:
+                        _ctx_logger.error(
+                            f"ctx.snapshot() failed: {exc}",
+                            extra={
+                                "project_uid": self._context.project_uid,
+                                "error_type": type(exc).__name__,
+                            },
+                        )
+                        from app.orchestrator.context.models import AgentContextSnapshot
+                        return AgentContextSnapshot(
+                            project_uid=self._context.project_uid,
+                        )
+
+            self["_ctx_helper"] = ContextHelper(self)
+        return self["_ctx_helper"]
+
     def get_agent_output(self, agent_name: str) -> Dict[str, Any]:
         """Get the output of a previously executed agent."""
         return self.get("agent_outputs", {}).get(agent_name, {})
@@ -462,21 +622,19 @@ class AgentContext(dict):
 
 class BaseAgent(abc.ABC):
     """
-    Abstract base class for all orchestrator agents (LangGraph-based).
+    Abstract base class for all orchestrator agents.
 
-    Subclass, implement ``build_graph()``, and register in ``agents/__init__.py``
+    Subclass, implement ``execute()``, and register in ``agents/__init__.py``
     using ``agent_factory.register("agent_name", MyAgent)``.
 
-    LangGraph Integration:
-        ALL agents must implement ``build_graph()`` to return a compiled
-        LangGraph StateGraph. The orchestrator invokes your graph with
-        initial state containing session info, and extracts the final
-        state as your agent's output.
+    Execution:
+        Implement ``async execute(context) -> Dict[str, Any]`` with your
+        agent logic.  The orchestrator calls it directly — no graph needed.
 
     Multi-Model:
-        Override ``preferred_model`` and ``fallback_models`` to control
+        Override ``preferred_llm`` and ``fallback_llms`` to control
         which LLM providers your agent uses. Then call the helper
-        methods ``call_llm()`` or ``stream_llm()`` inside your graph nodes.
+        methods ``call_llm()`` / ``stream_llm()`` inside ``execute()``.
     """
 
     # ------------------------------------------------------------------
@@ -526,78 +684,44 @@ class BaseAgent(abc.ABC):
         return AgentType.SINGLE_PASS
 
     # ------------------------------------------------------------------
-    # LangGraph State & Graph Building
+    # Core execution
     # ------------------------------------------------------------------
 
-    @property
-    def graph_state_class(self) -> Optional[type]:
-        """
-        Return the TypedDict / Pydantic model that represents your
-        LangGraph state.
-
-        Override this to provide type safety for your graph state.
-        Returns ``None`` if you're using a plain dict state.
-
-        Example::
-
-            from typing import TypedDict
-
-            class MyAgentState(TypedDict):
-                prompt: str
-                analysis: str
-                result: dict
-
-            @property
-            def graph_state_class(self):
-                return MyAgentState
-        """
-        return None
-
     @abc.abstractmethod
-    def build_graph(self, context: "AgentContext") -> Any:
+    async def execute(self, context: "AgentContext") -> Dict[str, Any]:
         """
-        Build and return a **compiled** LangGraph StateGraph.
+        Execute the agent and return the result dict.
 
-        This is the core method every agent must implement. The orchestrator
-        calls this once, then invokes the graph::
+        This is the **only** method a concrete agent must implement.
+        The orchestrator calls it directly::
 
-            graph = agent.build_graph(context)
-            result = await graph.ainvoke(initial_state)
+            output = await agent.execute(context)
 
-        Your graph receives initial state containing::
+        The context provides everything the agent needs::
 
-            {
-                "prompt": str,
-                "session_id": str,
-                "project_uid": str,
-                "user_id": int,
-                "agent_outputs": dict,  # outputs from previous agents
-                "metadata": dict,
-            }
-
-        Your graph's final state is returned as the agent output.
+            context.prompt          # user prompt
+            context.project_uid     # project identifier
+            context.session_id      # session identifier
+            context.user_id         # user identifier
+            context.emitter         # SSEEmitter for progress events
+            context.model_manager   # ModelManager for LLM calls
+            context.memory          # conversation memory
+            context.ctx             # dual-layer context (Redis L1 + Postgres L2)
+            context.get_agent_output(name)  # output of a previous agent
 
         Args:
-            context: The agent context (for accessing emitter, model_manager,
-                     memory, etc. when building your graph nodes).
+            context: The agent context.
 
         Returns:
-            A compiled LangGraph ``StateGraph`` (the result of
-            ``StateGraph(...).compile()``).
+            A dict containing the agent's output.  The orchestrator
+            persists it automatically and passes it to downstream agents.
 
         Example::
 
-            def build_graph(self, context):
-                from langgraph.graph import StateGraph, END
-
-                workflow = StateGraph(MyAgentState)
-                workflow.add_node("analyze", self._analyze_node)
-                workflow.add_node("generate", self._generate_node)
-                workflow.set_entry_point("analyze")
-                workflow.add_edge("analyze", "generate")
-                workflow.add_edge("generate", END)
-
-                return workflow.compile()
+            async def execute(self, context):
+                prompt = context.prompt
+                content, model_used, meta = await self.acall_llm(context, prompt)
+                return {"analysis": content, "model": model_used}
         """
         ...
 
@@ -730,46 +854,6 @@ class BaseAgent(abc.ABC):
         (temp files, open connections, child processes, etc.).
         """
         pass
-
-    # ------------------------------------------------------------------
-    # Helper: Create graph nodes that can access context
-    # ------------------------------------------------------------------
-
-    def create_node_with_context(
-        self,
-        context: AgentContext,
-        node_fn: callable,
-    ) -> callable:
-        """
-        Wrap a node function to inject agent context.
-
-        LangGraph nodes receive only the state dict. Use this helper to
-        create nodes that can also access the agent context (for emitter,
-        model_manager, memory, etc.).
-
-        Args:
-            context: The agent context.
-            node_fn: A function ``async def node(state, context) -> dict``.
-
-        Returns:
-            A wrapped function ``async def node(state) -> dict`` that
-            LangGraph can call.
-
-        Example::
-
-            async def my_node(state, context):
-                # Can access both state and context
-                prompt = state["prompt"]
-                await context.emitter.emit_progress(...)
-                result = await self.acall_llm(context, prompt)
-                return {"result": result}
-
-            workflow.add_node("process",
-                self.create_node_with_context(context, my_node))
-        """
-        async def wrapper(state):
-            return await node_fn(state, context)
-        return wrapper
 
     # ------------------------------------------------------------------
     # Dunder

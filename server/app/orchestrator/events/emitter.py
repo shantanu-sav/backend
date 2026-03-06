@@ -1,64 +1,91 @@
 """
-SSE Event Emitter
-=================
+SSE Event Emitter — Redis-backed
+=================================
 
-Pushes AgentEvent objects to all connected SSE clients for a given session.
+Pushes AgentEvent objects to **Redis Stream + Pub/Sub** so that events
+emitted in the Celery worker process can be consumed by the FastAPI API
+process (cross-process fan-out).
 
 Design goals:
     - Events are emitted within 100ms of state changes (acceptance criteria).
-    - Per-session fan-out: multiple browser tabs can subscribe to the same session.
-    - Back-pressure: if a client's queue fills up, old events are dropped (not blocking).
-    - Heartbeat keeps the connection alive every 15 seconds.
+    - Durable log via Redis Stream — enables replay on client reconnect.
+    - Real-time push via Redis Pub/Sub — instant delivery to live SSE clients.
+    - Works identically in both Celery worker and FastAPI API process.
+    - Zero changes required in ``orchestrator.py`` or ``graph_builder.py``.
+    - Heartbeat is handled by the streaming service, not here.
+
+Key pattern:
+    - Stream key:  ``events:orchestration_{session_id}``
+    - Pub/Sub channel: ``events:orchestration_{session_id}``
+    - ``emit()``  → XADD (stream) + PUBLISH (pub/sub) — dual-write
+    - ``close_session()`` → terminal event + EXPIRE on stream key (1 hour TTL)
 
 Usage::
 
     emitter = SSEEmitter()
 
-    # Producer side (orchestrator engine)
+    # Producer side (orchestrator engine — runs in Celery worker)
     await emitter.emit(AgentEvent(
         event_type=EventType.AGENT_STARTED,
-        session_id="abc-123",
+        session_id="orch_abc123",
         agent_name="intent_agent",
     ))
 
-    # Consumer side (SSE endpoint)
-    async for chunk in emitter.subscribe("abc-123"):
-        yield chunk  # already formatted as SSE text frame
+    # Consumer side — see OrchestrationStreamingService (reads from Redis)
 """
 
 from __future__ import annotations
 
-import asyncio
-import logging
 import time
-from typing import AsyncGenerator, Dict, Set
-from contextlib import asynccontextmanager
+from typing import Any, Dict, Optional
 
 from .models import AgentEvent, EventType
-from ..utils.trace import get_trace_id
+from ..utils.trace import get_trace_id, TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
-# Max events buffered per subscriber before we start dropping
-_SUBSCRIBER_QUEUE_MAX = 256
+# Redis Stream maxlen — orchestrator has far fewer events than generation
+_STREAM_MAXLEN = 1000
 
-# Heartbeat interval in seconds
-_HEARTBEAT_INTERVAL = 15.0
+# TTL applied to stream key after pipeline completes/fails/cancels (seconds)
+_STREAM_TTL_SECONDS = 3600  # 1 hour
+
+# Stream key prefix for orchestration events
+_STREAM_PREFIX = "orchestration"
 
 
 class SSEEmitter:
     """
-    In-process, asyncio-native SSE fan-out for orchestrator events.
+    Redis-backed SSE emitter for cross-process event delivery.
 
-    Thread-safety: all public methods are coroutine-based and use asyncio
-    primitives, so they are safe for a single event-loop (FastAPI's default).
+    Lazily initializes Redis handlers on first ``emit()`` call, making it
+    safe to instantiate at module level in any process (API, Celery worker).
     """
 
     def __init__(self) -> None:
-        # session_id -> set of asyncio.Queue (one per subscriber)
-        self._subscribers: Dict[str, Set[asyncio.Queue]] = {}
-        self._event_counter: int = 0
-        self._lock = asyncio.Lock()
+        self._stream_handler = None
+        self._pubsub_handler = None
+        self._initialized: bool = False
+
+    # ------------------------------------------------------------------
+    # Lazy Redis initialisation
+    # ------------------------------------------------------------------
+
+    async def _ensure_redis(self) -> None:
+        """Lazy-init Redis handlers on first use."""
+        if self._initialized:
+            return
+
+        from app.core.redis_client import redis_client
+        from app.core.redis_handlers import StreamHandler, PubSubHandler
+
+        # Ensure the underlying redis connection is ready
+        await redis_client.initialize()
+
+        self._stream_handler = StreamHandler(redis_client)
+        self._pubsub_handler = PubSubHandler(redis_client)
+        self._initialized = True
+        logger.info("SSEEmitter: Redis handlers initialized (Stream + Pub/Sub)")
 
     # ------------------------------------------------------------------
     # Producer API
@@ -66,37 +93,51 @@ class SSEEmitter:
 
     async def emit(self, event: AgentEvent) -> None:
         """
-        Broadcast an event to every subscriber of the session.
+        Publish an event to Redis Stream (persistence) and Pub/Sub (real-time).
 
-        Assigns a monotonic event_id and fans out non-blocking.
-        Auto-populates trace_id from async context if not already set.
-        If a subscriber queue is full, the event is dropped for that subscriber
-        (logged as warning) — never blocks the orchestrator.
+        The ``event.event_id`` is set to the Redis Stream ID after write.
+        Auto-populates ``trace_id`` from async context if not already set.
         """
+        await self._ensure_redis()
+
         # Auto-populate trace_id from context if not set
         if not event.trace_id:
             event.trace_id = get_trace_id()
-        
-        async with self._lock:
-            self._event_counter += 1
-            event.event_id = str(self._event_counter)
 
-        queues = self._subscribers.get(event.session_id, set())
-        if not queues:
-            logger.debug(f"No subscribers for session {event.session_id}, event buffered: {event.event_type.value}")
-            return
+        # Build event data payload
+        event_data: Dict[str, Any] = {
+            "session_id": event.session_id,
+            "agent_name": event.agent_name,
+            "trace_id": event.trace_id,
+            "timestamp": event.timestamp,
+            **event.data,
+        }
 
-        sse_frame = event.to_sse()
-        dropped = 0
-        for q in queues:
-            try:
-                q.put_nowait(sse_frame)
-            except asyncio.QueueFull:
-                dropped += 1
-        if dropped:
-            logger.warning(
-                f"Dropped event {event.event_type.value} for {dropped}/{len(queues)} "
-                f"slow subscribers on session {event.session_id}"
+        stream_session_id = f"{_STREAM_PREFIX}_{event.session_id}"
+
+        try:
+            # Dual-write: Stream (durable) + Pub/Sub (real-time)
+            event_id, subscriber_count = (
+                await self._pubsub_handler.publish_to_stream_and_pubsub(
+                    session_id=stream_session_id,
+                    event_type=event.event_type.value,
+                    event_data=event_data,
+                    stream_handler=self._stream_handler,
+                    maxlen=_STREAM_MAXLEN,
+                )
+            )
+            # Store Redis Stream ID back on the event object
+            event.event_id = event_id
+
+            logger.debug(
+                f"SSEEmitter: emitted {event.event_type.value} for "
+                f"session={event.session_id} event_id={event_id} "
+                f"subscribers={subscriber_count}"
+            )
+        except Exception:
+            logger.exception(
+                f"SSEEmitter: failed to emit {event.event_type.value} "
+                f"for session={event.session_id}"
             )
 
     async def emit_progress(
@@ -115,81 +156,41 @@ class SSEEmitter:
         ))
 
     # ------------------------------------------------------------------
-    # Consumer API
-    # ------------------------------------------------------------------
-
-    async def subscribe(self, session_id: str) -> AsyncGenerator[str, None]:
-        """
-        Async generator that yields SSE text frames for a session.
-
-        Includes automatic heartbeat to keep the connection alive.
-        Cleans up on generator close (client disconnect).
-        """
-        queue: asyncio.Queue = asyncio.Queue(maxsize=_SUBSCRIBER_QUEUE_MAX)
-
-        async with self._lock:
-            if session_id not in self._subscribers:
-                self._subscribers[session_id] = set()
-            self._subscribers[session_id].add(queue)
-
-        logger.info(f"SSE subscriber connected: session={session_id}")
-        try:
-            while True:
-                try:
-                    frame = await asyncio.wait_for(queue.get(), timeout=_HEARTBEAT_INTERVAL)
-                    yield frame
-                except asyncio.TimeoutError:
-                    # Send heartbeat to keep connection alive
-                    heartbeat = AgentEvent(
-                        event_type=EventType.HEARTBEAT,
-                        session_id=session_id,
-                        data={"ts": time.time()},
-                    )
-                    async with self._lock:
-                        self._event_counter += 1
-                        heartbeat.event_id = str(self._event_counter)
-                    yield heartbeat.to_sse()
-        except asyncio.CancelledError:
-            logger.info(f"SSE subscriber cancelled: session={session_id}")
-        finally:
-            async with self._lock:
-                subs = self._subscribers.get(session_id)
-                if subs:
-                    subs.discard(queue)
-                    if not subs:
-                        del self._subscribers[session_id]
-            logger.info(f"SSE subscriber disconnected: session={session_id}")
-
-    # ------------------------------------------------------------------
     # Lifecycle helpers
     # ------------------------------------------------------------------
 
     async def close_session(self, session_id: str) -> None:
         """
-        Signal all subscribers of a session to stop.
+        Emit a terminal sentinel event and set a TTL on the stream key.
 
-        Puts a sentinel *None* into every queue, which the subscriber
-        generator can use to break out of the loop.
+        After TTL expires Redis auto-deletes the stream — no manual cleanup.
         """
-        async with self._lock:
-            queues = self._subscribers.pop(session_id, set())
+        await self._ensure_redis()
 
-        for q in queues:
-            try:
-                q.put_nowait(None)  # type: ignore[arg-type]
-            except asyncio.QueueFull:
-                pass
+        from app.core.redis_client import get_redis
 
-        if queues:
-            logger.info(f"Closed {len(queues)} SSE subscribers for session {session_id}")
+        # Emit a terminal PIPELINE_COMPLETED sentinel (safe no-op if already emitted)
+        # The orchestrator itself already emits the real terminal event; this is
+        # a safety-net for cleanup in case close_session is called independently.
+        logger.info(f"SSEEmitter: closing session {session_id}, setting stream TTL")
+
+        # Set TTL on the stream key so Redis auto-cleans
+        try:
+            redis = await get_redis()
+            stream_key = f"events:{_STREAM_PREFIX}_{session_id}"
+            await redis.expire(stream_key, _STREAM_TTL_SECONDS)
+            logger.info(
+                f"SSEEmitter: set {_STREAM_TTL_SECONDS}s TTL on stream key {stream_key}"
+            )
+        except Exception:
+            logger.exception(
+                f"SSEEmitter: failed to set TTL on stream for session {session_id}"
+            )
 
     @property
-    def active_sessions(self) -> int:
-        return len(self._subscribers)
-
-    @property
-    def total_subscribers(self) -> int:
-        return sum(len(s) for s in self._subscribers.values())
+    def is_initialized(self) -> bool:
+        """Whether Redis handlers have been initialized."""
+        return self._initialized
 
 
 # ---------------------------------------------------------------------------

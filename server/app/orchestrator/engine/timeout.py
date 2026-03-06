@@ -22,10 +22,11 @@ Design notes:
 from __future__ import annotations
 
 import asyncio
-import logging
 from typing import Any, Dict, Optional
 
-logger = logging.getLogger(__name__)
+from ..utils.trace import TraceContextLogger
+
+logger = TraceContextLogger(__name__)
 
 
 class TimeoutEnforcer:
