@@ -134,11 +134,11 @@ class ArchitectureAgent(BaseAgent):
             {"llm_type": "openai", "model_name": "gpt-4o"},
         ]
 
-    # ── §2 build_graph — 3-node sub-graph ────────────────────────────────
+    # ── §2 execute — 3-node sub-graph ────────────────────────────────
 
-    def build_graph(self, context: AgentContext):
+    def execute(self, context: AgentContext):
         """
-        Build the Architecture Agent's internal LangGraph:
+        Execute the Architecture Agent's internal LangGraph:
 
             __start__ → prepare_context
                       → generate_blueprint

@@ -268,7 +268,7 @@ async def run_live_test(
     print("[1/2] Calling LLM for blueprint generation... (this may take 15-40s)")
 
     start = time.time()
-    graph = agent.build_graph(context)
+    graph = agent.execute(context)
     result = await graph.ainvoke(initial_state)
     elapsed = time.time() - start
 
