@@ -36,14 +36,13 @@ Usage::
 
 from __future__ import annotations
 
-import logging
 import time
 from typing import Any, Dict, Optional
 
 from .models import AgentEvent, EventType
-from ..utils.trace import get_trace_id
+from ..utils.trace import get_trace_id, TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 # Redis Stream maxlen — orchestrator has far fewer events than generation
 _STREAM_MAXLEN = 1000

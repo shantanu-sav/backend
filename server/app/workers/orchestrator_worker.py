@@ -38,6 +38,7 @@ from typing import Any
 
 from celery import shared_task
 from celery.signals import worker_process_init, worker_process_shutdown
+from app.orchestrator.utils.trace import generate_trace_id, set_trace_context, TraceContextLogger
 # Deferred imports avoid heavy module loading at fork time.
 from app.orchestrator.schemas.pipeline.models import PipelineConfig
 from app.orchestrator.engine.orchestrator import orchestrator
@@ -45,7 +46,7 @@ from app.orchestrator.engine.orchestrator import orchestrator
 # (without this, Celery creates a default app pointing at localhost).
 from app.core.celery_app import celery_app  # noqa: F401
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -66,10 +67,49 @@ def _on_child_init(**kwargs):
     Creates the long-lived event loop that all tasks in this child
     will share, and registers orchestrator agents (normally done in
     FastAPI startup, which doesn't run in Celery workers).
+
+    Also initialises structured logging + attaches the LoggingContextFilter
+    so that every log record in the worker process includes trace_id,
+    session_id, and correlation_id (the same setup that main.py does for
+    the FastAPI process).
     """
     global _child_loop
     _child_loop = asyncio.new_event_loop()
     asyncio.set_event_loop(_child_loop)
+
+    # ── Logging setup ─────────────────────────────────────────────────
+    # The main Celery process already configured our structured formatters
+    # via the setup_logging signal in celery_app.py.  Forked children
+    # inherit those handlers + filter, but file-based handlers may hold
+    # stale file descriptors, so we reset and re-initialise logging here
+    # to get fresh handles.  The LoggingContextFilter is re-attached so
+    # that trace_id / session_id are injected from the child's ContextVars.
+    try:
+        from app.core.logging_config import (
+            setup_logging,
+            reset_logging_configuration,
+        )
+        from app.core.config import settings
+        from app.middleware.request_id import LoggingContextFilter
+
+        reset_logging_configuration()          # clear the singleton flag
+        setup_logging(
+            log_level=settings.log_level,
+            log_dir=settings.log_path,
+            app_name="vibe_coder",
+            compact=True,
+            dev_mode=settings.debug,
+        )
+
+        root = logging.getLogger()
+        ctx_filter = LoggingContextFilter()
+        for handler in root.handlers:
+            if not any(isinstance(f, LoggingContextFilter) for f in handler.filters):
+                handler.addFilter(ctx_filter)
+
+        logger.info(f"[Celery] Child PID {os.getpid()}: logging + context filter initialised")
+    except Exception as e:
+        logger.warning(f"[Celery] Child PID {os.getpid()}: logging setup failed: {e}")
 
     # Register agents — the factory is empty in worker processes because
     # setup_agents() is only called in FastAPI's on_event("startup").
@@ -130,6 +170,7 @@ def run_pipeline(
     user_id: int,
     stop_on_failure: bool = True,
     metadata: dict[str, Any] | None = None,
+    trace_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute an orchestrator pipeline end-to-end.
 
@@ -157,6 +198,13 @@ def run_pipeline(
         f"pipeline={pipeline_name} agents={agent_names}"
     )
 
+    # Propagate trace_id into the worker's ContextVar so all downstream
+    # logging / context writes use the same trace.
+
+    if not trace_id:
+        trace_id = generate_trace_id(prefix="trc")
+    set_trace_context(trace_id=trace_id, session_id=session_id)
+
     loop = _get_loop()
     try:
         pipeline = PipelineConfig(
@@ -174,6 +222,7 @@ def run_pipeline(
                 project_uid=project_uid,
                 user_id=user_id,
                 metadata=metadata,
+                trace_id=trace_id,
             )
         )
 
@@ -215,6 +264,7 @@ def resume_pipeline(
     project_uid: str = "",
     user_id: int = 0,
     metadata: dict[str, Any] | None = None,
+    trace_id: str | None = None,
 ) -> dict[str, Any]:
     """Resume a HITL-paused pipeline from its LangGraph checkpoint.
 
@@ -242,6 +292,11 @@ def resume_pipeline(
     """
     logger.info(f"[Celery] resume_pipeline: session={session_id}")
 
+    # Propagate trace_id into the worker's ContextVar
+    if not trace_id:
+        trace_id = generate_trace_id(prefix="trc_resume")
+    set_trace_context(trace_id=trace_id, session_id=session_id)
+
     loop = _get_loop()
     try:
         pipeline = PipelineConfig(
@@ -258,6 +313,7 @@ def resume_pipeline(
                 project_uid=project_uid,
                 user_id=user_id,
                 metadata=metadata,
+                trace_id=trace_id,
             )
         )
 

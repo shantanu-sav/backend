@@ -38,7 +38,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import os
 from typing import Any, AsyncIterator, Optional, Sequence, Tuple
 
@@ -54,8 +53,9 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 from app.core.redis_client import redis_client as _app_redis_client
 from app.core.config import settings
+from ..utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Redis saver: always use AppRedisCheckpointSaver (works with plain Redis).

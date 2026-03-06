@@ -12,12 +12,11 @@ Responsibilities:
 - Set up middleware and utilities
 """
 
-import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+from ...utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 class BackendAgent(BaseAgent):
@@ -54,37 +53,16 @@ class BackendAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return [{"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}]
     
-    def build_graph(self, context: AgentContext):
+    async def execute(self, context: AgentContext) -> Dict[str, Any]:
         """
-        Build LangGraph for backend generation.
-        
+        Generate backend API and database code.
+
         TODO: Implement full backend code generation logic.
         """
-        from typing import TypedDict
-
-        class BackendState(TypedDict, total=False):
-            prompt: str
-            session_id: str
-            project_uid: str
-            user_id: int
-            agent_outputs: dict
-            metadata: dict
-            backend_files: dict
-            api_routes: list
-            database_schema: dict
-            migrations: list
-
-        async def generate_backend(state: dict) -> dict:
-            logger.info(f"🔧 [backend_agent] ── STARTED ── session={state.get('session_id')}")
-            # TODO: Replace stub with real backend generation
-            logger.info("🔧 [backend_agent] ── COMPLETED")
-            return {"status": "ok"}
-
-        workflow = StateGraph(BackendState)
-        workflow.add_node("generate_backend", generate_backend)
-        workflow.set_entry_point("generate_backend")
-        workflow.add_edge("generate_backend", END)
-        return workflow.compile()
+        logger.info(f"🔧 [backend_agent] ── STARTED ── session={context.session_id}")
+        # TODO: Replace stub with real backend generation
+        logger.info("🔧 [backend_agent] ── COMPLETED")
+        return {"status": "ok"}
     
     async def validate_input(self, context: AgentContext) -> None:
         logger.info(f"🔧 [backend_agent] Validating input")

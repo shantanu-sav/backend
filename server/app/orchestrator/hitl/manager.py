@@ -25,7 +25,6 @@ has been replaced by LangGraph's built-in interrupt mechanism.
 
 from __future__ import annotations
 
-import logging
 import time
 from typing import Any, Dict, List, Optional
 
@@ -45,8 +44,9 @@ from .models import (
     InterruptState,
     InterruptStatus,
 )
+from ..utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 class HumanLoopManager:
