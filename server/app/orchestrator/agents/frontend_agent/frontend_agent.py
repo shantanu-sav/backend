@@ -579,10 +579,16 @@ class FrontendAgent(BaseAgent):
 
         async def call_haiku(prompt: str) -> str:
             try:
-                content, _, _ = await self.acall_llm(
-                    context, prompt, model=self.preferred_llm["llm_type"]
+                import anthropic
+                from app.core.config import settings
+
+                client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+                response = await client.messages.create(
+                    model="claude-haiku-3-5-20241022",
+                    max_tokens=4096,
+                    messages=[{"role": "user", "content": prompt}],
                 )
-                return content
+                return response.content[0].text if response.content else ""
             except Exception as exc:
                 logger.warning(f"Haiku compression call failed: {exc}")
                 return "Compression unavailable."
