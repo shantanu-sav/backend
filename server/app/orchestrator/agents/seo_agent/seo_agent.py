@@ -86,12 +86,12 @@ class SEOAgent(BaseAgent):
 
     @property
     def preferred_llm(self) -> LLMConfig:
-        return {"llm_type": "claude", "model_name": "claude-haiku-4-5-20251001"}
+        return {"llm_type": "openai", "model_name": "gpt-4o"}
 
     @property
     def fallback_llms(self) -> list[LLMConfig]:
         return [
-            {"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"},
+            {"llm_type": "openai", "model_name": "gpt-4o-mini"},
         ]
 
     # ── Graph State Class ───────────────────────────────────────────
