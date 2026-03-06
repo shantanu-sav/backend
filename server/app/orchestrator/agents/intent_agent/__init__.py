@@ -6,8 +6,8 @@ Registration with AgentRegistry happens here so importing this
 package is sufficient for the orchestrator to discover the agent.
 """
 
-from .agent import IntentAgent
-from .router import IntentRouter, intent_router
+from .intent_agent import IntentAgent
+from .route import IntentRouter, intent_router
 from .schema import DiscussionOutput, IntentOutput, ValidationResult
 from .validator import validate_intent_input, validate_intent_output
 

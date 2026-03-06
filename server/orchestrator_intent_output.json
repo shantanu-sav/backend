@@ -1,0 +1,148 @@
+{
+  "schema_version": "2.1",
+  "vocab_version": "1.0",
+  "request_mode": "build",
+  "attempt_number": 2,
+  "input_fingerprint": "00ec52c15e318055",
+  "classification_id": "8b020c93-1ddf-4521-8211-41676812c42d",
+  "debug_mode": false,
+  "reasoning_trace": null,
+  "intent": "new_project",
+  "is_modification": false,
+  "is_bug_fix": false,
+  "is_resume_intent": false,
+  "multi_intent_detected": false,
+  "multi_intent_detail": null,
+  "business_type": "ecommerce",
+  "business_type_raw": null,
+  "business_name": null,
+  "business_description": "Netflix clone streaming platform with video catalog, user accounts, and subscription functionality.",
+  "brand_maturity": "none",
+  "project_complexity": "complex",
+  "task_complexity": "complex",
+  "upgrade_triggers": [
+    "subscription + auth \u2192 complexity=complex",
+    "video catalog + user accounts \u2192 multi-role system",
+    "streaming platform \u2192 backend + database mandatory"
+  ],
+  "scope": {
+    "pages": [
+      "home",
+      "login",
+      "signup",
+      "browse",
+      "watch",
+      "search",
+      "my-list",
+      "account",
+      "settings"
+    ],
+    "features": [
+      "auth",
+      "subscriptions",
+      "product-catalog",
+      "search",
+      "filters",
+      "wishlist",
+      "user-profiles",
+      "video-streaming"
+    ],
+    "has_backend": true,
+    "has_database": true,
+    "has_auth": true
+  },
+  "scope_completeness": "medium",
+  "negative_constraints": [],
+  "resolved_dependencies": [
+    "auth \u2192 has_auth=true",
+    "subscriptions \u2192 has_backend=true, has_database=true, add stripe to confirmed hints",
+    "video-streaming \u2192 has_backend=true, has_database=true"
+  ],
+  "expected_artifacts": [
+    "nextjs-app",
+    "supabase-schema",
+    "stripe-config",
+    "video-streaming-config"
+  ],
+  "capability_gaps": [
+    "video-streaming-infrastructure-at-scale",
+    "real-time-adaptive-bitrate-streaming"
+  ],
+  "needs_backend": true,
+  "needs_database": true,
+  "third_party_hints": {
+    "confirmed": [
+      "stripe"
+    ],
+    "uncertain": [
+      "cloudinary"
+    ]
+  },
+  "dead_end_detected": false,
+  "dead_end_reason": null,
+  "migration_detected": false,
+  "migration_source": null,
+  "has_existing_data": false,
+  "data_migration_hint": null,
+  "content_scale": "large",
+  "external_system_integrations": [],
+  "locale": {
+    "language_code": "en",
+    "country_code": null,
+    "currency": null,
+    "jurisdiction": "unknown",
+    "rtl": false
+  },
+  "compliance_flags": [
+    "pci-dss"
+  ],
+  "accessibility_required": false,
+  "temporal_context": null,
+  "is_team_project": false,
+  "tone": null,
+  "target_audience": null,
+  "color_preferences": null,
+  "reference_sites": [],
+  "framework_preference": null,
+  "urgency": "standard",
+  "user_technical_level": "beginner",
+  "deployment_preference": null,
+  "environment_target": "production",
+  "modification_scope": null,
+  "affected_files_hint": [],
+  "conflict_detected": false,
+  "conflict_resolution": null,
+  "rollback_risk": null,
+  "rollback_reason": null,
+  "estimated_total_files": 45,
+  "estimated_files_touched": 45,
+  "confidence": 0.82,
+  "low_confidence_fields": [
+    "scope_completeness"
+  ],
+  "ambiguity_reason": "A Netflix clone is ambitious but you haven't specified which core features matter most\u2014video quality settings, multiple user profiles, offline downloads, or personalized recommendations. We'll start with the essentials and can expand from there.",
+  "self_consistency_passed": true,
+  "self_consistency_issues": [],
+  "prompt_enrichment_applied": false,
+  "prompt_enrichment_detail": null,
+  "relative_language_resolved": false,
+  "research_agent": {
+    "should_call": true,
+    "tier": 2,
+    "reason": "Complex video streaming platform; research recommended for competitive analysis and feature prioritization"
+  },
+  "reclassification_allowed": true,
+  "metadata": {
+    "used_project_memory": false,
+    "project_memory_age_days": null,
+    "used_conversation_history": false,
+    "history_turns_considered": 0,
+    "is_returning_user": false,
+    "is_onboarding": true,
+    "is_high_frequency_session": false,
+    "session_risk_flag": "normal",
+    "classification_delta": false,
+    "vocab_version": "1.0",
+    "processing_hints": []
+  }
+}

@@ -31,7 +31,7 @@ class LocaleBlock(BaseModel):
     language_code: str = "en"
     country_code: Optional[str] = None
     currency: Optional[str] = None
-    jurisdiction: Literal["gdpr", "hipaa", "ccpa", "lgpd", "pipeda", "none", "unknown"] = "unknown"
+    jurisdiction: str = "unknown"
     rtl: bool = False
 
 
@@ -42,7 +42,7 @@ class ThirdPartyHints(BaseModel):
 
 class ResearchAgentBlock(BaseModel):
     should_call: bool
-    tier: Literal[1, 2, 3]
+    tier: int
     reason: str
 
 
@@ -54,7 +54,7 @@ class MetadataBlock(BaseModel):
     is_returning_user: bool = False
     is_onboarding: bool = True
     is_high_frequency_session: bool = False
-    session_risk_flag: Literal["normal", "elevated", "high"] = "normal"
+    session_risk_flag: str = "normal"
     classification_delta: bool = False
     vocab_version: str = "1.0"
     processing_hints: List[str] = Field(default_factory=list)
@@ -66,9 +66,9 @@ class MetadataBlock(BaseModel):
 
 class IntentOutput(BaseModel):
     # ── Meta ──────────────────────────────────────────────────────────────
-    schema_version: Literal["2.1"] = "2.1"
-    vocab_version: Literal["1.0"] = "1.0"
-    request_mode: Literal["build", "explore", "chitchat", "meta"] = "build"
+    schema_version: str = "2.1"
+    vocab_version: str = "1.0"
+    request_mode: str = "build"
     attempt_number: int = 1
     input_fingerprint: str = ""
     classification_id: str = ""
@@ -76,7 +76,7 @@ class IntentOutput(BaseModel):
     reasoning_trace: Optional[str] = None
 
     # ── Core Classification ────────────────────────────────────────────────
-    intent: Optional[Literal["new_project", "modification", "bug_fix"]] = None
+    intent: Optional[str] = None
     is_modification: bool = False
     is_bug_fix: bool = False
     is_resume_intent: bool = False
@@ -84,24 +84,20 @@ class IntentOutput(BaseModel):
     multi_intent_detail: Optional[str] = None
 
     # ── Business Context ──────────────────────────────────────────────────
-    business_type: Literal[
-        "ecommerce", "saas", "portfolio", "restaurant", "blog", "agency",
-        "nonprofit", "event", "directory", "marketplace", "landing",
-        "education", "healthcare", "realestate", "fitness", "other"
-    ] = "other"
+    business_type: str = "other"
     business_type_raw: Optional[str] = None
     business_name: Optional[str] = None
     business_description: str = ""
-    brand_maturity: Literal["none", "partial", "established"] = "none"
+    brand_maturity: str = "none"
 
     # ── Complexity ────────────────────────────────────────────────────────
-    project_complexity: Literal["simple", "standard", "complex"] = "simple"
-    task_complexity: Literal["simple", "standard", "complex"] = "simple"
+    project_complexity: str = "simple"
+    task_complexity: str = "simple"
     upgrade_triggers: List[str] = Field(default_factory=list)
 
     # ── Scope ─────────────────────────────────────────────────────────────
     scope: ScopeBlock = Field(default_factory=lambda: ScopeBlock(pages=["home"]))
-    scope_completeness: Literal["low", "medium", "high"] = "medium"
+    scope_completeness: str = "medium"
     negative_constraints: List[str] = Field(default_factory=list)
     resolved_dependencies: List[str] = Field(default_factory=list)
     expected_artifacts: List[str] = Field(default_factory=list)
@@ -119,7 +115,7 @@ class IntentOutput(BaseModel):
     migration_source: Optional[str] = None
     has_existing_data: bool = False
     data_migration_hint: Optional[str] = None
-    content_scale: Optional[Literal["small", "medium", "large"]] = None
+    content_scale: Optional[str] = None
     external_system_integrations: List[str] = Field(default_factory=list)
 
     # ── Locale & Market ───────────────────────────────────────────────────
@@ -137,19 +133,19 @@ class IntentOutput(BaseModel):
     color_preferences: Optional[str] = None
     reference_sites: List[str] = Field(default_factory=list)
     framework_preference: Optional[str] = None
-    urgency: Optional[Literal["standard", "urgent"]] = None
-    user_technical_level: Literal["beginner", "intermediate", "technical"] = "beginner"
+    urgency: Optional[str] = None
+    user_technical_level: str = "beginner"
 
     # ── Deployment ────────────────────────────────────────────────────────
     deployment_preference: Optional[str] = None
-    environment_target: Literal["production", "staging", "prototype"] = "production"
+    environment_target: str = "production"
 
     # ── Modification-Specific ─────────────────────────────────────────────
-    modification_scope: Optional[Literal["frontend", "backend", "fullstack"]] = None
+    modification_scope: Optional[str] = None
     affected_files_hint: List[str] = Field(default_factory=list)
     conflict_detected: bool = False
     conflict_resolution: Optional[str] = None
-    rollback_risk: Optional[Literal["low", "medium", "high"]] = None
+    rollback_risk: Optional[str] = None
     rollback_reason: Optional[str] = None
 
     # ── File Estimates ────────────────────────────────────────────────────
@@ -192,8 +188,8 @@ class IntentOutput(BaseModel):
 
 class DiscussionOutput(BaseModel):
     discussion_id: str
-    mode: Literal["discuss"] = "discuss"
-    intent_type: Literal["q_and_a", "idea_validation", "advice", "planning", "general"]
+    mode: str = "discuss"
+    intent_type: str
     response: str
     follow_up: Optional[str] = None
 
