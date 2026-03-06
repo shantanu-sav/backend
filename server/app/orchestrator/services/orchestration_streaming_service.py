@@ -59,6 +59,19 @@ def _sse_error(message: str, code: str = "STREAM_ERROR") -> str:
     return f"event: error\ndata: {payload}\n\n"
 
 
+def _parse_stream_id(stream_id: str) -> tuple[int, int]:
+    """Parse a Redis Stream ID (e.g. ``"1700000000000-1"``) into an ``(ms, seq)`` tuple.
+
+    This enables correct **numeric** comparison instead of lexicographic string
+    comparison (where ``"9-0" > "10-0"`` would be wrong).
+    """
+    try:
+        ms_str, seq_str = stream_id.split("-", 1)
+        return (int(ms_str), int(seq_str))
+    except (ValueError, AttributeError):
+        return (0, 0)
+
+
 class OrchestrationStreamingService:
     """
     Stateless service that streams orchestration events to a client via SSE.
@@ -303,7 +316,7 @@ class OrchestrationStreamingService:
                         payload = event.get("data", {})
 
                         # Dedup: skip events already sent during replay
-                        if last_replayed_id and event_id <= last_replayed_id:
+                        if last_replayed_id and _parse_stream_id(event_id) <= _parse_stream_id(last_replayed_id):
                             continue
 
                         last_event_time = time.monotonic()
