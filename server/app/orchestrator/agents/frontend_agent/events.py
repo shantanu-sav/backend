@@ -177,6 +177,30 @@ class FrontendEventEmitter:
             "thought_summary": thought_summary[:500],
         })
 
+    async def thought(self, content: str, is_done: bool = False) -> None:
+        """Emitted with the agent's implementation plan (<savthought>). Streamed incrementally."""
+        await self._emit("thought", {
+            "message_id": f"fe_{self._session_id}",
+            "content": content,
+            "is_done": is_done,
+        })
+
+    async def reasoning(self, content: str, is_done: bool = False) -> None:
+        """Emitted with the agent's design reasoning (<savreasoning>). Streamed incrementally."""
+        await self._emit("reasoning", {
+            "message_id": f"fe_{self._session_id}",
+            "content": content,
+            "is_done": is_done,
+        })
+
+    async def suggestions(self, content: str, is_done: bool = False) -> None:
+        """Emitted with improvement suggestions (<savsuggestions>). Streamed incrementally."""
+        await self._emit("suggestions", {
+            "message_id": f"fe_{self._session_id}",
+            "content": content,
+            "is_done": is_done,
+        })
+
     async def tool_call(self, tool: str, args: Dict[str, Any]) -> None:
         """Emitted when the agent invokes a tool."""
         # Sanitize args — don't send full file contents over SSE

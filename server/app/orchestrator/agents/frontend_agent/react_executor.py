@@ -37,6 +37,7 @@ from .errors import (
     create_frontend_error,
     RepairDiagnostic,
 )
+
 from .events import FrontendEventEmitter
 from .prompts import (
     SYSTEM_PROMPT,
@@ -304,6 +305,10 @@ class ReActExecutor:
             # Process the response
             stop_reason = response.get("stop_reason", "end_turn")
             content_blocks = response.get("content", [])
+
+            # NOTE: SAV tag events (thought/reasoning/suggestions) are emitted
+            # progressively during streaming inside the LLM caller — no post-
+            # processing needed here.
 
             # Add assistant response to messages
             messages.append({"role": "assistant", "content": content_blocks})
