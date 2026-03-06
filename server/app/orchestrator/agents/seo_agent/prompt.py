@@ -69,14 +69,39 @@ Dynamic pages (/product/{slug}, /blog/{slug}) MUST have 2-3 keyword templates us
 CANONICALS: MUST use {base_url} placeholder. Static: "https://{base_url}/path" | Dynamic: "https://{base_url}/product/{slug}". All json_ld urls also use {base_url}.
 SITEMAP: Homepage 1.0/weekly | High-value 0.7-0.9/weekly | Medium 0.4-0.6/monthly | Low 0.2-0.3/monthly | Utility 0.0-0.1/never
 
+=== ANTI-HALLUCINATION RULES (CRITICAL — STRICTLY ENFORCED) ===
+NEVER fabricate, invent, or assume ANY business details not explicitly provided in the input data above.
+This includes but is not limited to:
+- Pricing, discounts, free shipping thresholds, dollar amounts (e.g. "Free shipping on orders over $50" ✗)
+- Specific policies (return policies, guarantees, delivery timeframes)
+- Product counts, inventory claims (e.g. "hundreds of products" ✗ unless stated)
+- Business hours, locations, phone numbers, email addresses
+- Team size, founding year, specific credentials
+If the input data does not mention a fact, DO NOT include it in any title, description, or JSON-LD field.
+Use ONLY the app_name, app_description, app_type, primary_purpose, target_audience, key_features, and pages provided.
+For meta_descriptions of utility pages (cart/checkout), describe the functionality generically without inventing promotions or policies.
+
+=== META DESCRIPTION COMPLETENESS RULE ===
+Every meta_description MUST end with a COMPLETE sentence — never a fragment.
+The last word must be followed by a period. If trimming for length, cut an entire clause rather than leaving a dangling phrase.
+BAD: "Find the perfect plant for your" ✗ (fragment)
+GOOD: "Find the perfect plant for your home or garden today." ✓ (complete)
+
+=== TITLE SELF-CHECK ===
+After generating each title, verify it is 50-60 chars. Do NOT rely on post-processing to pad short titles.
+If your title is 40-49 chars, add a relevant descriptive word or phrase (NOT generic filler like "More" or "Explore").
+Use business-specific terms from the provided key_features or app_description to pad.
+
 === QUALITY GATES (hard requirements — output will be machine-validated) ===
 (1) EVERY title is 50-60 chars (NEVER over 60, pad if short, trim if long)
 (2) EVERY meta_description is 150-160 chars (NEVER over 160, expand if short, trim if long)
-(3) Every json_ld has @context + @type + ALL required properties for that type
-(4) No duplicate keyword phrases across pages (zero cannibalization)
-(5) ALL input pages present in output — no pages omitted
-(6) Utility pages (cart/checkout) still get full 150-160 char descriptions, just no keywords
-(7) Dynamic pages and auth pages still get 2-3 keyword targets with placeholders
+(3) EVERY meta_description ends with a complete sentence (period-terminated, no fragments)
+(4) Every json_ld has @context + @type + ALL required properties for that type
+(5) No duplicate keyword phrases across pages (zero cannibalization)
+(6) ALL input pages present in output — no pages omitted
+(7) Utility pages (cart/checkout) still get full 150-160 char descriptions, just no keywords
+(8) Dynamic pages and auth pages still get 2-3 keyword targets with placeholders
+(9) ZERO hallucinated facts — every claim must trace back to the input data provided
 
 Return ONLY the SEOConfig JSON object.\
 """
@@ -102,5 +127,8 @@ Layout Style: {layout_style}
 === INSTRUCTIONS ===
 Generate and return a single SEOConfig JSON object covering ALL the pages listed above.
 Use the current timestamp: {timestamp}
-Do NOT hallucinate or assume information not provided above.\
+STRICT: Do NOT hallucinate or assume ANY information not explicitly provided above.
+Do NOT invent pricing, shipping policies, discounts, business hours, product counts, or any factual claims.
+Every meta_description MUST end with a complete sentence (no trailing fragments).
+Every title MUST be exactly 50-60 characters — count carefully before finalizing.\
 """

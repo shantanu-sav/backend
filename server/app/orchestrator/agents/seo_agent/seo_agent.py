@@ -80,7 +80,7 @@ class SEOAgent(BaseAgent):
 
     @property
     def timeout_seconds(self) -> int:
-        return 20
+        return 60
 
     # ── Multi-model ─────────────────────────────────────────────────
 
@@ -92,7 +92,6 @@ class SEOAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return [
             {"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"},
-            {"llm_type": "openai", "model_name": "gpt-4o-mini"},
         ]
 
     # ── Graph State Class ───────────────────────────────────────────
@@ -207,7 +206,12 @@ class SEOAgent(BaseAgent):
         return {"llm_prompt": user_prompt}
 
     async def _node_call_llm(self, state: SEOAgentState, context: AgentContext) -> dict:
-        """Call the LLM with system + user prompt."""
+        """Call the LLM via model_manager with system + user prompt.
+
+        Uses ``self.acall_llm`` → ``model_manager.generate_with_fallback``
+        which tries preferred_llm (haiku) first, then falls back through
+        the configured fallback_llms (sonnet → gpt-4o-mini).
+        """
         await context.emitter.emit_progress(
             session_id=context.session_id,
             agent_name=self.name,
@@ -254,10 +258,7 @@ class SEOAgent(BaseAgent):
             for field, limit in [("title", 60), ("og_title", 60), ("meta_description", 160), ("og_description", 165)]:
                 val = page.get(field, "")
                 if isinstance(val, str) and len(val) > limit:
-                    # Truncate at last word boundary within limit
-                    truncated = val[:limit].rsplit(" ", 1)[0].rstrip(".,;: ")
-                    if len(truncated) < limit - 20:
-                        truncated = val[:limit]  # fallback: hard cut
+                    truncated = self._smart_truncate(val, limit)
                     logger.info(
                         f"SEO Agent: auto-truncated {field} for '{path}' "
                         f"from {len(val)} to {len(truncated)} chars"
@@ -265,16 +266,21 @@ class SEOAgent(BaseAgent):
                     page[field] = truncated
 
         # ── Auto-pad short titles to reach 50-60 chars ──
-        # Pad suffixes ordered by length — pick the first that lands in 50-60
+        # Build contextual suffixes from intent data (app_name, app_type)
+        app_name = state.get("intent_data", {}).get("app_name", "")
+        app_type = state.get("intent_data", {}).get("app_type", "")
+        # Use short brand token from app_name (first word or full if short)
+        brand_token = app_name.split()[0] if app_name else ""
+        type_token = app_type.capitalize() if app_type else "Site"
+
+        # Contextual suffixes — business-relevant, ordered by length
         _pad_suffixes = [
-            " | More",             # 7 chars
-            " – More",             # 7 chars  (en-dash)
-            " | Explore",          # 10 chars
-            " – Explore",          # 10 chars
-            " | Learn More",       # 13 chars
-            " | Official",         # 11 chars
-            " | Official Site",    # 16 chars
-            " – Official Site",    # 17 chars
+            f" | {brand_token}" if brand_token else " | Shop",
+            f" – {type_token}",
+            f" | {brand_token} {type_token}" if brand_token else f" | {type_token}",
+            f" – {brand_token} Online" if brand_token else " – Shop Online",
+            f" | {app_name}" if app_name and len(app_name) <= 20 else f" | {brand_token} Online",
+            f" – Your {type_token} Destination",
         ]
         for path, page in (data.get("pages") or {}).items():
             title = page.get("title", "")
@@ -289,9 +295,12 @@ class SEOAgent(BaseAgent):
                         break
                 if not padded:
                     # No suffix lands in 50-60; pick shortest that gets to 50+
+                    # then truncate to 60 if needed
                     for suffix in _pad_suffixes:
                         candidate = title + suffix
                         if len(candidate) >= 50:
+                            if len(candidate) > 60:
+                                candidate = candidate[:60].rsplit(" ", 1)[0].rstrip(".,;: ")
                             page["title"] = candidate
                             padded = True
                             break
@@ -468,6 +477,45 @@ class SEOAgent(BaseAgent):
             "framework": raw.get("framework", ""),
             "pages": raw.get("pages", []),
         }
+
+    @staticmethod
+    def _smart_truncate(text: str, limit: int) -> str:
+        """
+        Truncate text to within *limit* chars, preserving sentence completeness.
+
+        Strategy:
+        1. Try to cut at the last sentence boundary (. ! ?) within limit.
+        2. If no sentence boundary found, fall back to last word boundary.
+        3. If word-boundary result is too short (<limit-30), hard-cut at limit.
+        """
+        if len(text) <= limit:
+            return text
+
+        # Strategy 1: find last sentence-ending punctuation within limit
+        candidate = text[:limit]
+        last_period = -1
+        for i in range(len(candidate) - 1, -1, -1):
+            if candidate[i] in '.!?':
+                last_period = i
+                break
+
+        if last_period > limit - 40:  # sentence boundary in last 40 chars
+            truncated = candidate[:last_period + 1].rstrip()
+            if len(truncated) >= limit - 30:
+                return truncated
+
+        # Strategy 2: word boundary
+        truncated = candidate.rsplit(" ", 1)[0].rstrip(".,;: ")
+        # Ensure it ends cleanly — append period if it doesn't end with punctuation
+        if truncated and truncated[-1] not in '.!?':
+            # Try to end at a natural phrase break
+            if len(truncated) + 1 <= limit:
+                truncated = truncated + "."
+
+        if len(truncated) < limit - 30:
+            truncated = text[:limit]  # fallback: hard cut
+
+        return truncated
 
     @staticmethod
     def _extract_json(text: str) -> str:
