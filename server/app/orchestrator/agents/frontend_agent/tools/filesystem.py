@@ -196,12 +196,38 @@ async def execute_filesystem_tool(
             path = tool_input["path"]
             old_str = tool_input["old_str"]
             new_str = tool_input["new_str"]
-            result = await sandbox.edit_file(path, old_str, new_str)
-            return {
-                "status": "success",
-                "path": path,
-                "message": f"Edited {path}",
-            }
+            try:
+                result = await sandbox.edit_file(path, old_str, new_str)
+                return {
+                    "status": "success",
+                    "path": path,
+                    "message": f"Edited {path}",
+                }
+            except Exception as edit_exc:
+                # old_str not found — return the current file content so the
+                # LLM can immediately retry with the correct old_str instead
+                # of wasting a separate read_file call.
+                try:
+                    current = await sandbox.read_file(path)
+                    # Truncate to ~6000 chars to stay within context budget
+                    if len(current) > 6000:
+                        current = current[:6000] + "\n... (truncated)"
+                    return {
+                        "status": "error",
+                        "path": path,
+                        "message": (
+                            f"edit_file failed: old_str not found in {path}. "
+                            f"The current file content is provided below — use it to "
+                            f"construct the correct old_str for your next edit_file call."
+                        ),
+                        "current_content": current,
+                    }
+                except Exception:
+                    return {
+                        "status": "error",
+                        "path": path,
+                        "message": str(edit_exc),
+                    }
 
         elif tool_name == "read_file":
             path = tool_input["path"]

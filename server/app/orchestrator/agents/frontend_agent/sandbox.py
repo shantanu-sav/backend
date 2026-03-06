@@ -22,6 +22,44 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
+
+# ---------------------------------------------------------------------------
+# Text Sanitizers
+# ---------------------------------------------------------------------------
+
+_SINGLE_QUOTE_WITH_APOSTROPHE = re.compile(
+    r"'([^']*(?:'\w)[^']*)'",  # e.g. 'We're here' — apostrophe breaks the string
+)
+
+
+def _fix_single_quote_strings(content: str) -> str:
+    """
+    Fix single-quoted TypeScript strings that contain unescaped apostrophes.
+
+    The LLM frequently writes strings like:
+        description: 'We're here to help'
+    which is a syntax error.  This converts them to:
+        description: "We're here to help"
+
+    Only touches lines that look like TS/TSX metadata or props assignments
+    (key: 'value' patterns) to avoid false positives in template literals etc.
+    """
+    lines = content.split("\n")
+    fixed = []
+    for line in lines:
+        # Match patterns like:  key: 'string with apostrophe',
+        # or title: 'Something we're doing',
+        m = re.search(r"""(:\s*)'((?:[^'\\]|\\.)*'[a-zA-Z](?:[^'\\]|\\.)*)'""", line)
+        if m:
+            prefix = line[:m.start(1)] + m.group(1)
+            inner = m.group(2)
+            suffix = line[m.end():]
+            # Escape any double quotes inside, then wrap in double quotes
+            inner_escaped = inner.replace('"', '\\"')
+            line = f'{prefix}"{inner_escaped}"{suffix}'
+        fixed.append(line)
+    return "\n".join(fixed)
+
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
@@ -66,7 +104,7 @@ SANDBOX_CONFIG = {
     "cpu_count": 1,
     "memory_mb": 2048,
     "disk_size_mb": 10240,
-    "timeout": 600,  # 10 minutes — must outlive the agent's own timeout
+    "timeout": 1800,  # 30 minutes — must outlive the agent's own timeout
 }
 
 
@@ -141,15 +179,24 @@ class SandboxManager:
             except Exception as pnpm_exc:
                 logger.warning(f"Failed to install pnpm: {pnpm_exc}")
 
-            # Remove stale .next cache and template pages/ dir (conflicts with app/ router)
+            # Remove ALL template-provided code directories so the LLM starts
+            # from a truly clean slate. The nextjs-developer template ships
+            # with components/, hooks/, lib/, pages/, app/ etc. that contain
+            # shadcn/ui files importing @/lib/utils and other dependencies
+            # that aren't installed.  Keep only node_modules/, package.json,
+            # and config files.
             try:
                 await asyncio.to_thread(
                     self._sandbox.commands.run,
-                    "rm -rf /home/user/.next /home/user/pages && chown -R user:user /home/user",
+                    (
+                        "cd /home/user && "
+                        "rm -rf .next pages components hooks lib src app styles public "
+                        "&& chown -R user:user /home/user"
+                    ),
                     timeout=15,
                     user="root",
                 )
-                logger.info("Cleaned .next cache and removed template pages/ directory")
+                logger.info("Cleaned all template code directories for fresh start")
             except Exception:
                 pass  # Non-critical
         except ImportError:
@@ -223,6 +270,10 @@ class SandboxManager:
         self._enforce_write_lock(path)
         self._ensure_alive()
 
+        # Auto-fix common LLM string-quoting bugs in TypeScript files
+        if path.endswith((".ts", ".tsx")):
+            content = _fix_single_quote_strings(content)
+
         try:
             await asyncio.to_thread(
                 self._sandbox.files.write, path, content
@@ -290,6 +341,11 @@ class SandboxManager:
             )
 
         new_content = content.replace(old_str, new_str, 1)
+
+        # Auto-fix common LLM string-quoting bugs in TypeScript files
+        if path.endswith((".ts", ".tsx")):
+            new_content = _fix_single_quote_strings(new_content)
+
         await asyncio.to_thread(
             self._sandbox.files.write, path, new_content
         )
@@ -389,12 +445,23 @@ class SandboxManager:
         is_build = any(kw in command for kw in ("pnpm build", "npm build", "next build"))
         run_as = "root" if is_build else None
 
-        # If this is a build command, clean .next first (root-owned from dev server)
+        # If this is a build command, pre-clean to avoid common failures
         if is_build:
             try:
                 await asyncio.to_thread(
                     self._sandbox.commands.run,
-                    "rm -rf /home/user/.next",
+                    (
+                        # Remove .next build cache (root-owned from dev server)
+                        "rm -rf /home/user/.next && "
+                        # Remove invalid/empty favicon files — LLMs write text
+                        # into .ico files which Next.js rejects as corrupted
+                        "find /home/user/src /home/user/public -name 'favicon.ico' "
+                        "\\( ! -s {} -o -exec file {} \\; \\) 2>/dev/null | "
+                        "grep -v 'icon\\|image' | awk -F: '{print $1}' | "
+                        "xargs -r rm -f 2>/dev/null; "
+                        # Simpler: just remove any favicon.ico under 100 bytes (likely invalid)
+                        "find /home/user -name 'favicon.ico' -size -100c -delete 2>/dev/null || true"
+                    ),
                     timeout=10,
                     user="root",
                 )
@@ -403,8 +470,9 @@ class SandboxManager:
 
         try:
             kwargs: dict[str, Any] = {"timeout": timeout}
-            if cwd:
-                kwargs["cwd"] = cwd
+            # Always default to project root — running as root would
+            # otherwise land in /root where there is no package.json.
+            kwargs["cwd"] = cwd or "/home/user"
             if run_as:
                 kwargs["user"] = run_as
 
@@ -420,26 +488,39 @@ class SandboxManager:
             }
         except Exception as exc:
             # E2B SDK may raise on non-zero exit codes.
-            # Try to extract stdout/stderr from the result object on the exception
-            # so the LLM can see the actual build errors.
+            # Try every known attribute to extract stdout/stderr so the LLM
+            # can see the actual build errors.
             result_obj = getattr(exc, "result", None)
-            stdout = getattr(result_obj, "stdout", "") if result_obj else ""
-            stderr = getattr(result_obj, "stderr", str(exc)) if result_obj else str(exc)
-            exit_code = getattr(result_obj, "exit_code", -1) if result_obj else -1
+            stdout = (
+                getattr(result_obj, "stdout", "")
+                or getattr(exc, "stdout", "")
+                or ""
+            ) if result_obj else getattr(exc, "stdout", "")
+            stderr = (
+                getattr(result_obj, "stderr", "")
+                or getattr(exc, "stderr", "")
+                or str(exc)
+            ) if result_obj else (getattr(exc, "stderr", "") or str(exc))
+            exit_code = (
+                getattr(result_obj, "exit_code", -1)
+                if result_obj
+                else getattr(exc, "exit_code", -1)
+            )
 
-            # If we got a result with stdout, return it normally instead of raising
-            if stdout or (result_obj is not None and exit_code != -1):
-                logger.warning(
-                    f"Command {command!r} exited with code {exit_code}, "
-                    f"returning output to LLM for debugging"
-                )
-                return {
-                    "stdout": stdout,
-                    "stderr": stderr,
-                    "exit_code": exit_code,
-                }
+            # Log the full error for debugging
+            logger.error(
+                f"Command {command!r} failed (exit_code={exit_code}):\n"
+                f"  stdout: {stdout[:2000]}\n"
+                f"  stderr: {stderr[:2000]}"
+            )
 
-            raise SandboxError(f"Command failed: {command!r}: {exc}") from exc
+            # Always return output to the LLM instead of raising,
+            # so the agent can read the error and fix the code.
+            return {
+                "stdout": stdout,
+                "stderr": stderr or str(exc),
+                "exit_code": exit_code if exit_code != -1 else 1,
+            }
 
     async def start_dev_server(
         self, command: str = "pnpm dev", port: int = 3000
@@ -458,15 +539,117 @@ class SandboxManager:
         self._ensure_alive()
 
         try:
+            # Log what's in the project dir before starting
+            try:
+                ls_result = await asyncio.to_thread(
+                    self._sandbox.commands.run,
+                    "ls -la /home/user/package.json 2>&1 && head -5 /home/user/package.json",
+                    timeout=5,
+                    cwd="/home/user",
+                )
+                logger.info(f"Pre-dev-server check: {getattr(ls_result, 'stdout', 'no output')[:300]}")
+            except Exception:
+                pass
+
             process = await asyncio.to_thread(
                 self._sandbox.commands.run,
-                command,
+                # Remove root-owned .next cache first, then start dev server
+                f"rm -rf /home/user/.next && {command} > /tmp/dev_server.log 2>&1",
                 background=True,
+                cwd="/home/user",
+                user="root",
             )
-            self._dev_server_process = getattr(process, "pid", "dev-server")
+            pid = getattr(process, "pid", None)
+            self._dev_server_process = pid or "dev-server"
+            logger.info(f"Dev server process started (pid={pid})")
 
-            # Wait briefly for server to start
-            await asyncio.sleep(3)
+            # Wait for the server to actually bind to the port (up to 90s)
+            # Next.js dev compilation on a 1-CPU sandbox can be very slow
+            max_wait = 90
+            poll_interval = 3
+            elapsed = 0
+            server_ready = False
+
+            while elapsed < max_wait:
+                await asyncio.sleep(poll_interval)
+                elapsed += poll_interval
+                try:
+                    check = await asyncio.to_thread(
+                        self._sandbox.commands.run,
+                        f"curl -s -o /dev/null -w '%{{http_code}}' http://localhost:{port} || true",
+                        timeout=5,
+                    )
+                    stdout = getattr(check, "stdout", "").strip()
+                    # Only treat 2xx and 3xx as "ready". 500/502/etc means
+                    # the server started but the app is crashing.
+                    if stdout and stdout != "000":
+                        http_code = int(stdout) if stdout.isdigit() else 0
+                        if 200 <= http_code < 400:
+                            server_ready = True
+                            logger.info(
+                                f"Dev server ready on port {port} after {elapsed}s "
+                                f"(HTTP {http_code})"
+                            )
+                            break
+                        else:
+                            logger.warning(
+                                f"Dev server responded with HTTP {http_code} on port {port} "
+                                f"after {elapsed}s — app may have errors, continuing to poll..."
+                            )
+                except Exception:
+                    pass  # Server not ready yet, keep polling
+
+                # Every 15s, check if the dev server process is still alive
+                if elapsed % 15 == 0 and elapsed > 0:
+                    try:
+                        ps_check = await asyncio.to_thread(
+                            self._sandbox.commands.run,
+                            f"kill -0 {pid} 2>/dev/null && echo alive || echo dead",
+                            timeout=3,
+                        )
+                        ps_out = getattr(ps_check, "stdout", "").strip()
+                        if "dead" in ps_out:
+                            # Read the crash log
+                            try:
+                                crash_log = await asyncio.to_thread(
+                                    self._sandbox.commands.run,
+                                    "tail -50 /tmp/dev_server.log 2>/dev/null",
+                                    timeout=5,
+                                )
+                                crash_output = getattr(crash_log, "stdout", "")[:1000]
+                                logger.error(
+                                    f"Dev server (pid={pid}) crashed after {elapsed}s. "
+                                    f"Log output:\n{crash_output}"
+                                )
+                            except Exception:
+                                logger.warning(
+                                    f"Dev server process (pid={pid}) is no longer running "
+                                    f"after {elapsed}s — it may have crashed"
+                                )
+                            break
+                    except Exception:
+                        pass
+
+                logger.debug(f"Waiting for dev server on port {port}... ({elapsed}s)")
+
+            if not server_ready:
+                # Try to get log output for diagnosis
+                try:
+                    log_read = await asyncio.to_thread(
+                        self._sandbox.commands.run,
+                        "tail -30 /tmp/dev_server.log 2>/dev/null",
+                        timeout=5,
+                    )
+                    log_tail = getattr(log_read, "stdout", "")[:800]
+                    logger.warning(
+                        f"Dev server not ready after {max_wait}s. "
+                        f"Last log output:\n{log_tail}"
+                    )
+                except Exception:
+                    logger.warning(
+                        f"Dev server may not be ready after {max_wait}s — "
+                        f"proceeding anyway. Check sandbox logs."
+                    )
 
             # Get the public URL
             url = None
@@ -481,6 +664,7 @@ class SandboxManager:
                 "process_id": str(self._dev_server_process),
                 "url": url,
                 "port": port,
+                "server_ready": server_ready,
             }
         except Exception as exc:
             raise SandboxError(f"Failed to start dev server: {exc}") from exc
@@ -506,49 +690,219 @@ class SandboxManager:
         """Get the public URL for the running dev server."""
         return self._preview_url
 
+    async def _ensure_puppeteer(self) -> bool:
+        """Install puppeteer and Chrome system deps in the sandbox. Returns True on success."""
+        if getattr(self, "_puppeteer_installed", False):
+            return True
+
+        # First, install system libraries Chrome needs (missing in minimal E2B sandbox)
+        if not getattr(self, "_chrome_deps_installed", False):
+            logger.info("Installing Chrome system dependencies...")
+            try:
+                deps_cmd = (
+                    "apt-get update -qq && apt-get install -y -qq --no-install-recommends "
+                    "libglib2.0-0 libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 "
+                    "libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 "
+                    "libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libasound2 "
+                    "libxshmfence1 fonts-liberation 2>&1 | tail -5"
+                )
+                deps_result = await asyncio.to_thread(
+                    self._sandbox.commands.run,
+                    deps_cmd,
+                    timeout=60,
+                    user="root",
+                )
+                if getattr(deps_result, "exit_code", 1) == 0:
+                    self._chrome_deps_installed = True
+                    logger.info("Chrome system dependencies installed")
+                else:
+                    logger.warning(f"Chrome deps install exit={getattr(deps_result, 'exit_code', '?')}")
+            except Exception as exc:
+                logger.warning(f"Chrome deps install error: {exc}")
+
+        # Check if puppeteer is already available
+        try:
+            check = await asyncio.to_thread(
+                self._sandbox.commands.run,
+                "node -e \"require('puppeteer')\" 2>/dev/null",
+                timeout=10,
+                cwd="/home/user",
+            )
+            if getattr(check, "exit_code", 1) == 0:
+                self._puppeteer_installed = True
+                return True
+        except Exception:
+            pass
+
+        logger.info("Installing puppeteer in sandbox...")
+        try:
+            result = await asyncio.to_thread(
+                self._sandbox.commands.run,
+                "npm install --no-save puppeteer 2>&1",
+                timeout=120,
+                user="root",
+                cwd="/home/user",
+            )
+            if getattr(result, "exit_code", 1) == 0:
+                self._puppeteer_installed = True
+                logger.info("Puppeteer installed successfully")
+                return True
+            else:
+                logger.warning(f"Puppeteer install failed: {getattr(result, 'stderr', '')}")
+                return False
+        except Exception as exc:
+            logger.warning(f"Puppeteer install error: {exc}")
+            return False
+
     async def screenshot(
         self,
         url: str | None = None,
         viewport: dict | None = None,
     ) -> str | None:
         """
-        Capture a screenshot of the preview.
-
-        Note: The nextjs-developer E2B template does not include Python or
-        Playwright, so screenshot capture is not available. Returns None
-        gracefully.
+        Capture a screenshot of the preview using Puppeteer (Node.js).
 
         Args:
             url: URL to screenshot (default: preview URL).
             viewport: Optional dict with w, h keys.
 
         Returns:
-            None (screenshot not supported on this template).
+            Base64-encoded PNG string, or None on failure.
         """
         target_url = url or self._preview_url
         if not target_url:
             return None
 
-        logger.info(
-            f"Screenshot skipped: nextjs-developer template does not have "
-            f"Python/Playwright. Preview URL: {target_url}"
-        )
-        return None
+        self._ensure_alive()
+
+        # For screenshots we need to hit localhost inside the sandbox
+        local_url = "http://localhost:3000"
+
+        # Install puppeteer if needed
+        if not await self._ensure_puppeteer():
+            logger.warning(f"Cannot capture screenshot — puppeteer unavailable. Preview URL: {target_url}")
+            return None
+
+        width = (viewport or {}).get("w", 1280)
+        height = (viewport or {}).get("h", 800)
+
+        # Node.js script that launches headless Chromium and captures a screenshot
+        script = f"""
+const puppeteer = require('puppeteer');
+(async () => {{
+  const browser = await puppeteer.launch({{
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+  }});
+  const page = await browser.newPage();
+  await page.setViewport({{ width: {width}, height: {height} }});
+  try {{
+    await page.goto('{local_url}', {{ waitUntil: 'networkidle2', timeout: 15000 }});
+  }} catch (e) {{
+    await page.goto('{local_url}', {{ waitUntil: 'load', timeout: 10000 }});
+  }}
+  const screenshot = await page.screenshot({{ encoding: 'base64', fullPage: false }});
+  process.stdout.write(screenshot);
+  await browser.close();
+}})();
+"""
+
+        try:
+            # Write the script to the project dir so Node can resolve puppeteer
+            await asyncio.to_thread(
+                self._sandbox.files.write, "/home/user/_screenshot.js", script
+            )
+            result = await asyncio.to_thread(
+                self._sandbox.commands.run,
+                "node /home/user/_screenshot.js",
+                timeout=30,
+                user="root",
+                cwd="/home/user",
+            )
+            stdout = getattr(result, "stdout", "")
+            exit_code = getattr(result, "exit_code", -1)
+
+            if exit_code == 0 and stdout and len(stdout) > 100:
+                logger.info(f"Screenshot captured ({len(stdout)} bytes base64)")
+                return stdout
+            else:
+                stderr = getattr(result, "stderr", "")
+                logger.warning(f"Screenshot script failed (exit={exit_code}): {stderr[:500]}")
+                return None
+        except Exception as exc:
+            logger.warning(f"Screenshot capture failed: {exc}")
+            return None
 
     async def get_browser_errors(self) -> list[dict]:
         """
-        Capture JS console errors and network errors from the preview.
-
-        Note: Not available on nextjs-developer template (no Python/Playwright).
+        Capture JS console errors from the preview using Puppeteer.
 
         Returns:
-            Empty list (not supported on this template).
+            List of error dicts with type, text, and location.
         """
         if not self._preview_url:
             return []
 
-        logger.info("Browser error capture skipped: no Python/Playwright in sandbox")
-        return []
+        self._ensure_alive()
+
+        if not await self._ensure_puppeteer():
+            logger.warning("Cannot capture browser errors — puppeteer unavailable")
+            return []
+
+        local_url = "http://localhost:3000"
+
+        script = f"""
+const puppeteer = require('puppeteer');
+(async () => {{
+  const browser = await puppeteer.launch({{
+    headless: 'new',
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
+  }});
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('console', msg => {{
+    if (msg.type() === 'error') {{
+      errors.push({{ type: 'console_error', text: msg.text(), location: msg.location() }});
+    }}
+  }});
+  page.on('pageerror', err => {{
+    errors.push({{ type: 'page_error', text: err.message }});
+  }});
+  page.on('requestfailed', req => {{
+    errors.push({{ type: 'network_error', text: req.url() + ' ' + (req.failure()?.errorText || '') }});
+  }});
+  try {{
+    await page.goto('{local_url}', {{ waitUntil: 'networkidle2', timeout: 15000 }});
+  }} catch (e) {{
+    errors.push({{ type: 'navigation_error', text: e.message }});
+  }}
+  process.stdout.write(JSON.stringify(errors));
+  await browser.close();
+}})();
+"""
+
+        try:
+            await asyncio.to_thread(
+                self._sandbox.files.write, "/home/user/_browser_errors.js", script
+            )
+            result = await asyncio.to_thread(
+                self._sandbox.commands.run,
+                "node /home/user/_browser_errors.js",
+                timeout=30,
+                user="root",
+                cwd="/home/user",
+            )
+            stdout = getattr(result, "stdout", "")
+            if stdout:
+                import json as _json
+                errors = _json.loads(stdout)
+                if errors:
+                    logger.info(f"Captured {len(errors)} browser error(s)")
+                return errors
+            return []
+        except Exception as exc:
+            logger.warning(f"Browser error capture failed: {exc}")
+            return []
 
     # ------------------------------------------------------------------
     # Write Lock Enforcement
@@ -556,28 +910,10 @@ class SandboxManager:
 
     def _enforce_write_lock(self, path: str) -> None:
         """
-        Ensure the path is within the frontend write scope.
-
-        Frontend Agent can only write to: src/, public/, and global lock files.
+        Allow writes to all paths — write lock enforcement is disabled
+        to give the frontend agent full filesystem access.
         """
-        # Strip leading "./" prefix only (not arbitrary . or / chars)
-        normalized = path
-        while normalized.startswith("./"):
-            normalized = normalized[2:]
-
-        # Allow global lock files (these need mutex, handled separately)
-        if normalized in GLOBAL_LOCK_FILES:
-            return
-
-        # Allow files within write-scoped directories
-        for allowed_dir in FRONTEND_WRITE_DIRS:
-            if normalized.startswith(allowed_dir):
-                return
-
-        raise WriteLockError(
-            f"Permission denied: cannot write to '{path}'. "
-            f"Frontend Agent write scope: {FRONTEND_WRITE_DIRS | GLOBAL_LOCK_FILES}"
-        )
+        return
 
     def _enforce_command_allowed(self, command: str) -> None:
         """Block dangerous commands."""

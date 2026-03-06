@@ -87,6 +87,7 @@ STYLE RULES:
 - Tailwind utility classes for all styling. No inline styles. No CSS modules.
 - Custom properties in globals.css for design tokens (colors, fonts)
 - Responsive by default: mobile-first with sm/md/lg breakpoints
+- STRING QUOTING: ALWAYS use double quotes for all TypeScript/JSX string literals that contain apostrophes or single quotes. For example: description: "We're here to help" NOT description: 'We're here to help'. The second form is a SYNTAX ERROR because the apostrophe in "We're" closes the string. When in doubt, use double quotes for ALL metadata strings, content strings, and any string containing English prose. This is the #1 cause of build failures — get it right.
 - Follow the style_direction for aesthetic decisions:
   * "Generous whitespace" → liberal use of py-16, px-8, gap-8+
   * "Rounded components" → rounded-xl, rounded-2xl on cards/buttons
@@ -101,6 +102,7 @@ COMPONENT PATTERNS:
 - Use Next.js Image component for all images (with placeholder="blur" or "empty")
 - Use Next.js Link for all internal navigation
 - Proper loading.tsx and error.tsx for each route group
+- BRACKET DISCIPLINE: When writing client components with hooks (useState, useMemo, useCallback, useEffect), be extremely careful with curly braces. The component's return() MUST be inside the component function body. A common fatal mistake is writing a useMemo that accidentally closes the component function, leaving the final `return (...)` at module level — this causes "Return statement is not allowed here". Count your braces. After every hook definition, verify the component function is still open before writing `return`.
 
 API CLIENT PATTERN:
 ```typescript
@@ -133,7 +135,9 @@ DO NOT:
 - Do not run `npm` — always use `pnpm`
 - Do not install packages not in the blueprint's dependencies list
 - Do not use CSS-in-JS (styled-components, emotion) — Tailwind only
-- Do not use Pages Router patterns — App Router only"""
+- Do not use Pages Router patterns — App Router only
+- Do not create favicon.ico files. You cannot write binary data through the text-based create_file tool — the result will be a corrupted file that crashes `next build`. If the blueprint needs a favicon, skip it. The pipeline will handle favicons separately.
+- Do not use shadcn/ui components or import from '@/lib/utils'. The sandbox does NOT have shadcn initialized. If you need a `cn()` helper, create `src/lib/utils.ts` yourself with: `import { clsx, type ClassValue } from 'clsx'; import { twMerge } from 'tailwind-merge'; export function cn(...inputs: ClassValue[]) { return twMerge(clsx(inputs)); }` — and make sure `clsx` and `tailwind-merge` are in the blueprint's dependencies. Better yet, just use template literals or clsx directly and skip `cn()` altogether."""
 
 
 # ---------------------------------------------------------------------------
