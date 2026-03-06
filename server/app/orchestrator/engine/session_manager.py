@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import json
 import time
-import uuid
 from typing import Any, Dict, List, Optional
 
 from app.core.redis_client import get_redis
@@ -69,9 +68,11 @@ class OrchestratorSessionManager:
         Create a new pipeline session in Redis.
 
         Returns:
-            session_id (str): globally unique session identifier.
+            session_id (str): deterministic session identifier (== project_uid).
         """
-        session_id = f"orch_{uuid.uuid4().hex[:16]}"
+        # Use project_uid as the session_id so that lookups are O(1)
+        # and the frontend never needs a separate session identifier.
+        session_id = project_uid
         redis = await get_redis()
         key = f"{_SESSION_PREFIX}:{session_id}"
 
