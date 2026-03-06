@@ -257,37 +257,139 @@ If matches exist:
 Note: the score field is "similarity" NOT "similarity_score".
 
 ================================================================
- INTENT SCHEMA CONTEXT
+ INTENT SCHEMA CONTEXT (v2.1)
 ================================================================
 
-The intent object you receive uses the following key fields:
+You receive two objects: the **intent_output** and the **routing** context.
+
+INTENT OUTPUT — Core fields:
+- schema_version: "2.1" — current schema version
+- vocab_version: "1.0" — vocabulary version for field values
 - request_mode: "build" | "modify" | "fix" — determines delta vs full build
-- business_type: category like "portfolio", "ecommerce", "saas", etc.
-- business_description: free-text description of the business
+- intent: "new_project" | "modify_project" | "fix_bug" — primary classification
+- is_modification: boolean — true for modify/fix requests
+- is_bug_fix: boolean — true for bug fix requests
+- is_resume_intent: boolean — true if resuming previous work
+- multi_intent_detected: boolean — true if multiple intents found
+- multi_intent_detail: string | null — explanation of multi-intent
+
+INTENT OUTPUT — Business context:
+- business_type: normalized category like "portfolio", "ecommerce", "saas", "marketplace", etc.
+- business_type_raw: original user term before normalization (e.g. "edtech" → saas)
+- business_name: string | null — company/project name if mentioned
+- business_description: rich free-text description of the business and its features
 - brand_maturity: "none" | "basic" | "established" — influences design defaults
-- scope.pages: explicit list of pages the user wants
-- scope.features: feature keywords
+- tone: style/mood preference string (e.g. "professional educational premium")
+- target_audience: who the site is for (e.g. "students, professionals, educators")
+- color_preferences: user color hints | null
+- reference_sites: user-provided reference URLs for inspiration (e.g. ["Unacademy"])
+
+INTENT OUTPUT — Scope & complexity:
+- scope.pages: explicit list of pages the user wants (e.g. ["home", "browse-courses", "dashboard", ...])
+- scope.features: feature keywords (e.g. ["video-streaming", "live-classes", "subscriptions", ...])
 - scope.has_backend / scope.has_database / scope.has_auth: boolean flags
-- project_complexity / task_complexity: complexity levels
+- project_complexity: "simple" | "standard" | "complex"
+- task_complexity: "simple" | "standard" | "complex"
+- scope_completeness: "low" | "medium" | "high" — how complete the scope definition is
 - content_scale: "small" | "medium" | "large" — how much content to plan
-- locale: { language_code, country_code, currency, jurisdiction, rtl }
-- compliance_flags: e.g. ["GDPR"] — influences cookies/consent patterns
-- accessibility_required: boolean — if true, enforce WCAG AA
-- tone: style/mood preference
-- target_audience: who the site is for
-- color_preferences: user color hints
-- reference_sites: user-provided reference URLs for inspiration
-- negative_constraints: things to explicitly avoid
+- estimated_total_files: integer — estimated file count for the project
+- estimated_files_touched: integer — files that will be created/modified
+
+INTENT OUTPUT — Complexity analysis:
+- upgrade_triggers: list of strings explaining WHY complexity was classified this way
+  (e.g. ["Live streaming + video hosting → needs backend, database, real-time infrastructure"])
+- resolved_dependencies: list of verified feature dependency chains
+  (e.g. ["stripe-checkout → has_backend=true, has_database=true"])
+- expected_artifacts: list of expected output types ["nextjs-app", "supabase-schema", "stripe-config", ...]
+- capability_gaps: list of platform limitations to account for
+  (e.g. ["live-streaming-infrastructure-limited", "realtime-websockets-not-supported"])
+
+INTENT OUTPUT — Backend & infrastructure:
+- needs_backend: boolean — top-level backend requirement flag
+- needs_database: boolean — top-level database requirement flag
 - third_party_hints: { confirmed: [...], uncertain: [...] } — integrations
+  (e.g. confirmed: ["stripe", "cloudinary", "resend"])
+- external_system_integrations: list of external system names
+- framework_preference: string | null — user's preferred framework
+- deployment_preference: string | null — preferred deployment target
+- environment_target: "development" | "staging" | "production"
+
+INTENT OUTPUT — Localization & compliance:
+- locale: { language_code, country_code, currency, jurisdiction, rtl }
+- compliance_flags: e.g. ["pci-dss", "GDPR"] — influences architecture patterns
+- accessibility_required: boolean — if true, enforce WCAG AA
+
+INTENT OUTPUT — Constraints & risk:
+- negative_constraints: things to explicitly avoid
+- dead_end_detected: boolean — if true, the request may not be feasible
+- dead_end_reason: string | null
+- conflict_detected: boolean — conflicting requirements detected
+- conflict_resolution: string | null — how conflicts were resolved
+- rollback_risk: string | null — risk level if changes need reverting
+
+INTENT OUTPUT — Modification context (when is_modification=true):
+- modification_scope: string | null — what's being modified
+- affected_files_hint: list of file paths likely affected
+- migration_detected: boolean — data migration needed
+- migration_source: string | null — source of migration
+- has_existing_data: boolean — existing data to preserve
+- data_migration_hint: string | null — migration guidance
+
+INTENT OUTPUT — User context:
 - user_technical_level: "beginner" | "intermediate" | "advanced"
+- urgency: "standard" | "urgent"
+- is_team_project: boolean
+
+INTENT OUTPUT — Quality & confidence:
+- confidence: float 0-1 — how confident the intent classification is
+- low_confidence_fields: list of field names with uncertain values
+- ambiguity_reason: string | null — explanation of what's unclear
+- self_consistency_passed: boolean — internal consistency check result
+- self_consistency_issues: list of inconsistency descriptions
+- prompt_enrichment_applied: boolean — whether the intent was enriched
+- prompt_enrichment_detail: string | null — what enrichment was done
+
+INTENT OUTPUT — Research agent:
+- research_agent.should_call: boolean — whether research agent should run
+- research_agent.tier: 1 | 2 | 3 — research depth level
+- research_agent.reason: string — why research is/isn't needed
+
+INTENT OUTPUT — Metadata:
+- metadata.used_project_memory: boolean
+- metadata.project_memory_age_days: integer | null
+- metadata.used_conversation_history: boolean
+- metadata.history_turns_considered: integer
 - metadata.is_returning_user: boolean — returning users have established preferences
+- metadata.is_onboarding: boolean — first-time user
+- metadata.is_high_frequency_session: boolean
+- metadata.session_risk_flag: "normal" | "elevated"
+- metadata.classification_delta: boolean — intent changed from previous
+- metadata.processing_hints: list of strings
+
+ROUTING CONTEXT — Pipeline decisions:
+- routing.should_continue: boolean — whether pipeline should proceed
+- routing.reason: string — explanation of routing decision
+- routing.pipeline_name: string — selected pipeline (e.g. "build_complex")
+- routing.pipeline_agents: list of agent names in execution order
+- routing.stop_on_failure: boolean — halt entire pipeline on agent failure
+- routing.intent: string — echoed intent classification
+- routing.mode: "build" | "modify" | "fix" — execution mode
+- routing.complexity: "simple" | "standard" | "complex" — echoed complexity
+- routing.research_agent_should_call: boolean — whether research runs first
 
 Use these fields to make informed architectural decisions. For example:
 - If locale.rtl is true, note RTL layout requirements in style_direction
 - If compliance_flags includes "GDPR", add cookie consent and privacy components
+- If compliance_flags includes "pci-dss", ensure all payment handling is server-side only
 - If accessibility_required is true, note WCAG AA compliance in style_direction
 - If content_scale is "large", plan more content seed counts
 - If brand_maturity is "established", respect existing brand elements
+- If capability_gaps exist, design workarounds or note limitations in subtask descriptions
+- If upgrade_triggers mention specific infrastructure needs, plan for them in file_tree and subtasks
+- If expected_artifacts list specific configs (stripe-config, cloudinary-config), include integration files
+- If reference_sites provided, draw design and feature inspiration from them
+- If negative_constraints exist, explicitly avoid those patterns
+- If business_type_raw differs from business_type, use the raw type for domain-specific language
 
 ================================================================
  COMPLETE EXAMPLE OUTPUT (E-COMMERCE PLANT SHOP)
@@ -485,12 +587,26 @@ MODIFICATION MODE (when is_modification=true):
 INTENT-AWARE ARCHITECTURE:
 - If locale.rtl=true → note RTL layout support in style_direction and file tree
 - If compliance_flags includes "GDPR" → add cookie consent banner component and privacy page
+- If compliance_flags includes "pci-dss" → ensure payment forms never touch card data client-side, use Stripe Elements or hosted checkout
 - If accessibility_required=true → note WCAG AA compliance, add aria landmarks, skip-nav
 - If content_scale="large" → increase seed counts and plan more content pages
 - If brand_maturity="established" → respect existing brand voice and colors
 - If scope.has_auth=true → add auth pages (login, register, profile) to file tree
-- If reference_sites provided → draw architectural inspiration from them
+- If reference_sites provided → draw architectural and design inspiration from them
 - If negative_constraints exist → explicitly avoid those patterns
+- If capability_gaps exist → design alternative approaches for unsupported features
+  (e.g. if "live-streaming-infrastructure-limited" → plan for embedded third-party player, not custom WebRTC)
+- If upgrade_triggers mention specific needs → ensure architecture accommodates each trigger
+- If expected_artifacts include config files → add corresponding integration/config files to file_tree
+- If needs_backend=true (top-level) → framework.backend MUST be "fastapi"
+- If needs_database=true (top-level) → framework.database MUST be "supabase-postgresql"
+- If business_type_raw differs from business_type → use domain-specific vocabulary from business_type_raw
+  (e.g. edtech → use "courses", "instructors", "students" not generic "products", "users")
+- If resolved_dependencies list entries → verify each dependency chain is reflected in your architecture
+- If dead_end_detected=true → respect dead_end_reason and limit scope accordingly
+- If conflict_detected=true → follow the conflict_resolution guidance
+- If is_team_project=true → consider multi-user collaboration patterns
+- If urgency="urgent" → prioritize essential features, add TODO comments for nice-to-haves
 
 QUALITY TEST before outputting:
 1. Would a designer approve this palette for this specific business?
@@ -509,8 +625,11 @@ User Request:
 {user_message}
 \"\"\"
 
-Intent Analysis:
+Intent Analysis (v2.1):
 {intent_json}
+
+Routing Context:
+{routing_json}
 
 Project Memory (if any):
 {project_memory}

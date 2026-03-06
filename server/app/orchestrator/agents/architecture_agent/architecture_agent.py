@@ -60,6 +60,7 @@ class ArchitectureState(TypedDict, total=False):
 
     # Architecture-specific
     intent: dict                        # Parsed IntentOutput from upstream
+    routing: dict                       # Routing context from intent wrapper
     project_memory: dict                # Structured recall for returning users
     raw_llm_output: str                 # Raw blueprint JSON string from LLM
     validation_result: dict             # Serialised ValidationResult
@@ -148,8 +149,8 @@ class ArchitectureAgent(BaseAgent):
 
         # ── Node 1: Prepare Context (§3, §5) ────────────────────────────
         async def prepare_context(state: dict) -> dict:
-            """Extract intent, assemble project memory, and set up delta mode."""
-            intent = _extract_intent(state)
+            """Extract intent, routing, assemble project memory, and set up delta mode."""
+            intent, routing = _extract_intent_and_routing(state)
             is_mod = intent.get("is_modification", False)
 
             # §3 — Project memory (prune to ~1K tokens)
@@ -165,6 +166,7 @@ class ArchitectureAgent(BaseAgent):
 
             return {
                 "intent": intent,
+                "routing": routing,
                 "project_memory": project_memory,
                 "is_modification": is_mod,
                 "existing_file_paths": existing_file_paths,
@@ -176,6 +178,7 @@ class ArchitectureAgent(BaseAgent):
             """Call LLM to produce the blueprint JSON, with retry on failure."""
             intent = state.get("intent", {})
             project_memory = state.get("project_memory", {})
+            routing = state.get("routing", {})
             is_mod = state.get("is_modification", False)
             existing_file_paths = state.get("existing_file_paths", [])
             attempt = state.get("attempt", 1)
@@ -187,11 +190,13 @@ class ArchitectureAgent(BaseAgent):
 
             # Build the user message
             intent_json = json.dumps(intent, indent=2, default=str)
+            routing_json = json.dumps(routing, indent=2, default=str) if routing else "No routing context."
             memory_json = json.dumps(project_memory, indent=2, default=str) if project_memory else "None"
 
             user_msg = USER_TEMPLATE.format(
                 user_message=state.get("prompt", ""),
                 intent_json=intent_json,
+                routing_json=routing_json,
                 project_memory=memory_json,
                 similarity_matches="No similar projects found.",
             )
@@ -440,15 +445,30 @@ class ArchitectureAgent(BaseAgent):
 # Helper functions (module-level for testability)
 # ---------------------------------------------------------------------------
 
-def _extract_intent(state: dict) -> dict:
-    """Extract intent from upstream agent output or state metadata."""
-    # Try agent_outputs first (normal pipeline flow)
-    intent = state.get("agent_outputs", {}).get("intent_agent", {})
-    if intent:
-        return intent
+def _extract_intent_and_routing(state: dict) -> tuple[dict, dict]:
+    """
+    Extract intent and routing from upstream agent output or state metadata.
+
+    Handles both the new wrapped format (v2.1):
+        { success, session_id, duration_ms, intent_output: {...}, routing: {...} }
+    and the legacy flat format where the intent dict is stored directly.
+    """
+    raw = state.get("agent_outputs", {}).get("intent_agent", {})
+
+    if raw:
+        # New wrapped format: has 'intent_output' key
+        if "intent_output" in raw:
+            intent = raw.get("intent_output", {})
+            routing = raw.get("routing", {})
+            return intent, routing
+        # Legacy flat format: the dict IS the intent
+        return raw, {}
 
     # Fallback: maybe stored in metadata
-    return state.get("metadata", {}).get("intent", {})
+    meta_intent = state.get("metadata", {}).get("intent", {})
+    if isinstance(meta_intent, dict) and "intent_output" in meta_intent:
+        return meta_intent.get("intent_output", {}), meta_intent.get("routing", {})
+    return meta_intent, state.get("metadata", {}).get("routing", {})
 
 
 def _prune_project_memory(memory: dict) -> dict:
@@ -512,8 +532,11 @@ async def _maybe_hitl_interrupt(
         return False
     if intent.get("is_modification") or intent.get("is_bug_fix"):
         return False
-    # Skip for returning users (new intent schema field)
+    # Skip for returning users (v2.1 metadata field)
     if intent.get("metadata", {}).get("is_returning_user", False):
+        return False
+    # Skip if dead_end_detected — no point asking more questions
+    if intent.get("dead_end_detected", False):
         return False
 
     ask_human = context.ask_human
@@ -544,7 +567,7 @@ async def _maybe_hitl_interrupt(
             logger.warning(f"[architecture] HITL vibe question failed (using default): {e}")
             intent["tone"] = "Warm & inviting"
 
-    # Check: e-commerce but no payment hint
+    # Check: e-commerce/saas but no payment hint
     btype = intent.get("business_type", "")
     third_party = intent.get("third_party_hints", {})
     confirmed_integrations = third_party.get("confirmed", []) if isinstance(third_party, dict) else []
@@ -552,7 +575,7 @@ async def _maybe_hitl_interrupt(
         p in str(confirmed_integrations).lower()
         for p in ["stripe", "paypal", "square", "payment"]
     )
-    if btype == "ecommerce" and not has_payment_hint:
+    if btype in ("ecommerce", "saas", "marketplace") and not has_payment_hint:
         try:
             response = await ask_human.choose(
                 "How should customers pay?",
@@ -624,12 +647,21 @@ def _build_observability(
         "complexity": intent.get("project_complexity", "unknown"),
         "task_complexity": intent.get("task_complexity", "unknown"),
         "business_type": intent.get("business_type", "unknown"),
+        "business_type_raw": intent.get("business_type_raw", "unknown"),
         "brand_maturity": intent.get("brand_maturity", "unknown"),
         "content_scale": intent.get("content_scale", "unknown"),
         "is_modification": state.get("is_modification", False),
         "hitl_triggered": hitl_triggered,
         "validation_errors": validation_errors,
         "retry_count": max(0, attempt - 1),
+        # v2.1 fields
+        "confidence": intent.get("confidence", 0),
+        "scope_completeness": intent.get("scope_completeness", "unknown"),
+        "capability_gaps": intent.get("capability_gaps", []),
+        "needs_backend": intent.get("needs_backend", False),
+        "needs_database": intent.get("needs_database", False),
+        "intent_classification": intent.get("intent", "unknown"),
+        "request_mode": intent.get("request_mode", "unknown"),
     }
 
     if blueprint:
