@@ -29,7 +29,6 @@ Each method is a one-liner in agent code::
 
 from __future__ import annotations
 
-import logging
 from typing import Any, Dict, List, Optional
 
 from langgraph.types import interrupt
@@ -37,8 +36,9 @@ from langgraph.types import interrupt
 from .manager import human_loop_manager
 from .models import InterruptKind, InterruptPriority, InterruptResponse
 from ..events.models import AgentEvent, EventType
+from ..utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 class HumanLoopHelper:

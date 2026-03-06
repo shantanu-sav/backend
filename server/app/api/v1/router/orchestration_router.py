@@ -17,82 +17,52 @@ Read-only session inspection lives in ``orchestration_session_router``.
 """
 
 import json
-import logging
 from typing import Dict, Any, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 from app.core.security import verify_token
+from app.models.database import get_db
+from app.services.v1.user_service import UserService
+from app.orchestrator.engine.agent_factory import agent_factory
 from app.orchestrator.engine.session_manager import (
     OrchestratorSessionManager,
     orchestrator_session_manager,
 )
 from app.orchestrator.engine.checkpointer import get_checkpoint_status
 from app.orchestrator.hitl import human_loop_manager
-from app.orchestrator.services.session_service import OrchestratorService
 from app.orchestrator.services.orchestration_streaming_service import OrchestrationStreamingService
+from app.orchestrator.schemas import PipelineStateEnum
 from app.workers.orchestrator_worker import run_pipeline, resume_pipeline
+from app.orchestrator.utils.trace import get_trace_id as _get_trace_id, TraceContextLogger
+from app.core.redis_client import redis_client
+from app.core.redis_handlers import StreamHandler
+from app.schemas.v1.generate import GenerateRequest
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 router = APIRouter(prefix="/orchestrator", tags=["Orchestrator"])
 
 
-# ------------------------------------------------------------------
-# All registered agents (in pipeline execution order)
-# ------------------------------------------------------------------
+def _get_all_agents() -> List[str]:
+    """Return the ordered list of registered agent names from the factory.
 
-ALL_AGENTS = [
-    "intent_agent",
-    "architecture_agent",
-    "integration_agent",
-    "content_agent",
-    "seo_agent",
-    "frontend_agent",
-    "backend_agent",
-    "review_agent",
-    "deploy_agent",
-    "audit_agent",
-    "repair_agent",
-]
+    This replaces the old hardcoded ``ALL_AGENTS`` list so that adding or
+    removing an agent only requires a change in ``setup_agents()``.
+    """
+    return agent_factory.list_available()
 
 
 # ------------------------------------------------------------------
 # Request / Response models
 # ------------------------------------------------------------------
 
-class RunPipelineRequest(BaseModel):
-    """Request body for POST /orchestrator/run"""
-    prompt: str = Field(default="", description="User prompt describing what to build (required for new runs)")
-    project_uid: str = Field(..., description="Project UID to run the pipeline for")
-    user_id: int = Field(..., description="User ID who triggered the run")
-    agent_names: Optional[List[str]] = Field(
-        default=None,
-        description="Agents to run (defaults to ALL agents). Order matters.",
-    )
-    pipeline_name: str = Field(default="full_pipeline", description="Pipeline name")
-    stop_on_failure: bool = Field(default=True, description="Stop pipeline if an agent fails")
-    metadata: Optional[Dict[str, Any]] = Field(default=None, description="Extra metadata")
-    # Resume / reconnect fields
-    session_id: Optional[str] = Field(
-        default=None,
-        description="Existing session ID to reconnect to (skip pipeline creation)",
-    )
-    last_event_id: Optional[str] = Field(
-        default=None,
-        description="Last received Redis Stream event ID — replays from here then goes live",
-    )
-
-
-class RunPipelineResponse(BaseModel):
-    """Response for POST /orchestrator/run"""
-    session_id: str
-    pipeline_name: str
-    agents: List[str]
-    status: str = "started"
-    message: str
+# GenerateRequest is imported from app.schemas.v1.generate — shared with /vibe/generate/stream.
+# Orchestration-specific fields (agent_names, pipeline_name, stop_on_failure, metadata,
+# last_event_id) are optional on GenerateRequest so both endpoints use one schema.
 
 
 class PauseSessionRequest(BaseModel):
@@ -133,45 +103,103 @@ class RetryCountResponse(BaseModel):
 
 @router.post("/run")
 async def trigger_pipeline(
-    body: RunPipelineRequest,
+    request: GenerateRequest,
+    db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token),
 ):
     """
-    Trigger the orchestrator pipeline **or reconnect** — returns an SSE stream.
+    Trigger the orchestrator pipeline or reconnect — returns an SSE stream.
 
-    **New run** (no ``session_id``):
-        1. Create a Redis session
-        2. Enqueue ``run_pipeline`` Celery task
-        3. Return SSE stream from the start
+    Behaviour is auto-detected from session state and ``last_event_id``:
 
-    **Reconnect / resume** (``session_id`` + optional ``last_event_id``):
-        1. Skip session creation & task enqueue
-        2. Replay missed events from Redis Stream (if ``last_event_id`` provided)
-        3. Subscribe to live events
+    - **No session** → create session + enqueue Celery task (new run).
+    - **Active session + last_event_id** → reconnect and stream live events.
+    - **Active session, no last_event_id** → 409 duplicate request rejected.
+    - **Terminal session + last_event_id** → replay completed session events.
+    - **Terminal session, no last_event_id** → clear old stream + new run.
 
     First SSE event is always ``connected`` containing session metadata.
     """
 
-    # ── Reconnect to existing session ─────────────────────────────
-    if body.session_id:
-        logger.info(
-            f"♻️ POST /orchestrator/run — reconnect session={body.session_id} "
-            f"last_event_id={body.last_event_id}"
-        )
+    # ── Validate project_uid (required for orchestration) ─────────
+    if not request.project_uid:
+        raise HTTPException(status_code=422, detail="'project_uid' is required.")
 
-        # Verify session exists
-        session = await OrchestratorSessionManager.get_session(body.session_id)
-        if not session:
+    # ── Authenticate ──────────────────────────────────────────────
+    try:
+        authenticated_user = UserService(db).get_user_from_user_info(user_info)
+        authenticated_uid = authenticated_user.id
+        logger.info(f"✅ Verified user {authenticated_uid} for project {request.project_uid}")
+    except Exception as exc:
+        logger.error(f"❌ User verification failed: {exc}", exc_info=True)
+        raise HTTPException(status_code=401, detail="User verification failed")
+
+    session_id = request.project_uid  # session_id == project_uid
+
+    # Terminal states — pipeline is finished (no longer running)
+    _TERMINAL_STATES = {
+        PipelineStateEnum.DONE.value,
+        PipelineStateEnum.FAILED.value,
+        PipelineStateEnum.CANCELLED.value,
+    }
+
+    # ── Check existing session ────────────────────────────────────
+    existing_session = await OrchestratorSessionManager.get_session(session_id)
+    should_enqueue = False
+    is_reconnecting = False
+
+    if existing_session is None:
+        # No session exists — always start a new pipeline
+        should_enqueue = True
+        logger.info(f"🆕 No existing session for project {request.project_uid}, creating new")
+
+    elif existing_session.get("state") not in _TERMINAL_STATES:
+        # Active pipeline (init / planning / generating / paused / etc.)
+        if request.last_event_id:
+            # Legitimate reconnect — stream from where client left off
+            is_reconnecting = True
+            logger.info(
+                f"♻️ Client reconnecting to active session "
+                f"(state={existing_session['state']}, last_event_id={request.last_event_id})"
+            )
+        else:
+            # Duplicate concurrent request — reject
             raise HTTPException(
-                status_code=404,
-                detail=f"Session {body.session_id} not found",
+                status_code=409,
+                detail=(
+                    f"Pipeline already {existing_session['state']} for project {request.project_uid}. "
+                    f"Wait for completion or reconnect with last_event_id."
+                ),
             )
 
+    else:
+        # Terminal state (done / failed / cancelled)
+        if request.last_event_id:
+            # Replay finished session
+            is_reconnecting = True
+            logger.info(
+                f"📼 Replaying terminal session (state={existing_session['state']}, "
+                f"last_event_id={request.last_event_id})"
+            )
+        else:
+            # New run on a completed/failed project — start fresh
+            should_enqueue = True
+            logger.info(
+                f"🆕 Terminal session found (state={existing_session['state']}), "
+                f"starting new pipeline for project {request.project_uid}"
+            )
+
+    # ── Reconnect path (stream only, no enqueue) ─────────────────
+    if is_reconnecting:
+        logger.info(
+            f"♻️ POST /orchestrator/run — reconnect project={request.project_uid} "
+            f"last_event_id={request.last_event_id} user={authenticated_uid}"
+        )
         return StreamingResponse(
             OrchestrationStreamingService.stream_events(
-                session_id=body.session_id,
-                user_id=body.user_id,
-                last_event_id=body.last_event_id,
+                session_id=session_id,
+                user_id=authenticated_uid,
+                last_event_id=request.last_event_id,
             ),
             media_type="text/event-stream",
             headers={
@@ -179,61 +207,71 @@ async def trigger_pipeline(
                 "Connection": "keep-alive",
                 "X-Accel-Buffering": "no",
                 "Access-Control-Allow-Origin": "*",
-                "X-Session-ID": body.session_id,
+                "X-Session-ID": session_id,
+                "X-Is-Reconnect": "true",
             },
         )
 
     # ── New pipeline run ──────────────────────────────────────────
-    if not body.prompt:
+    if not should_enqueue:
+        # Should never reach here — defensive guard
+        raise HTTPException(status_code=500, detail="Unexpected state: no action resolved")
+
+    if not request.prompt:
         raise HTTPException(
             status_code=422,
             detail="'prompt' is required when starting a new pipeline run.",
         )
 
-    agents = body.agent_names or ALL_AGENTS
+    agents = request.agent_names or _get_all_agents()
+    pipeline_name = request.pipeline_name or "full_pipeline"
+    stop_on_failure = request.stop_on_failure if request.stop_on_failure is not None else True
 
-    # ── Duplicate run protection ──────────────────────────────────
-    # Scan for an active pipeline on this project to prevent duplicates.
-    # Active = any state that is not terminal (done, failed, cancelled).
-    _TERMINAL_STATES = {"done", "failed", "cancelled"}
-    existing_sessions = await OrchestratorService.get_project_sessions(body.project_uid)
-    for s in existing_sessions:
-        if s.get("state") and s["state"] not in _TERMINAL_STATES:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"Pipeline already {s['state']} for project {body.project_uid} "
-                    f"(session {s['session_id']}). Wait for completion or reconnect "
-                    f"with session_id={s['session_id']}."
-                ),
-            )
+    # ── Clear old event stream before new run ─────────────────────
+    # Prevents stale events from a previous run leaking into the new stream.
+    if existing_session is not None:
+        stream_handler = StreamHandler(redis_client)
+        stream_key = f"orchestration_{session_id}"
+        try:
+            cleared = await stream_handler.clear_stream(stream_key, stream_prefix="events")
+            if cleared:
+                logger.info(f"🗑️ Cleared old orchestration stream for {request.project_uid}")
+            else:
+                logger.info(f"ℹ️ No old stream to clear for {request.project_uid}")
+        except Exception as exc:
+            logger.warning(f"⚠️ Failed to clear old stream for {request.project_uid}: {exc}")
 
     logger.info(
-        f"🚀 POST /orchestrator/run — prompt={body.prompt[:80]!r} "
-        f"project={body.project_uid} user={body.user_id} agents={agents}"
+        f"🚀 POST /orchestrator/run — prompt={request.prompt[:80]!r} "
+        f"project={request.project_uid} user={authenticated_uid} agents={agents}"
     )
 
     # Create session in Redis
     session_id = await OrchestratorSessionManager.create_session(
-        project_uid=body.project_uid,
-        user_id=body.user_id,
-        pipeline_name=body.pipeline_name,
-        prompt=body.prompt,
+        project_uid=request.project_uid,
+        user_id=authenticated_uid,
+        pipeline_name=pipeline_name,
+        prompt=request.prompt,
         agent_names=agents,
-        metadata=body.metadata,
+        metadata=request.metadata,
     )
+
+    # Propagate trace_id generated by the middleware so the Celery
+    # worker uses the same trace across the full request lifecycle.
+    _trace_id = _get_trace_id()
 
     # Enqueue the pipeline as a Celery task
     try:
         task = run_pipeline.delay(
             session_id=session_id,
-            pipeline_name=body.pipeline_name,
+            pipeline_name=pipeline_name,
             agent_names=agents,
-            prompt=body.prompt,
-            project_uid=body.project_uid,
-            user_id=body.user_id,
-            stop_on_failure=body.stop_on_failure,
-            metadata=body.metadata,
+            prompt=request.prompt,
+            project_uid=request.project_uid,
+            user_id=authenticated_uid,
+            stop_on_failure=stop_on_failure,
+            metadata=request.metadata,
+            trace_id=_trace_id,
         )
         logger.info(
             f"✅ Session {session_id} created — Celery task {task.id} enqueued"
@@ -250,7 +288,7 @@ async def trigger_pipeline(
     return StreamingResponse(
         OrchestrationStreamingService.stream_events(
             session_id=session_id,
-            user_id=body.user_id,
+            user_id=authenticated_uid,
             last_event_id=None,
         ),
         media_type="text/event-stream",
@@ -300,6 +338,8 @@ async def resume_session_hitl(
     user_id = int(session_data.get("user_id", 0))
 
     # 3. Enqueue the resume as a Celery task
+    _trace_id = _get_trace_id()
+
     try:
         task = resume_pipeline.delay(
             session_id=session_id,
@@ -309,6 +349,7 @@ async def resume_session_hitl(
             prompt=prompt,
             project_uid=project_uid,
             user_id=user_id,
+            trace_id=_trace_id,
         )
         logger.info(f"✅ Resume enqueued: session={session_id} task={task.id}")
     except Exception as exc:

@@ -416,6 +416,7 @@ class Orchestrator:
         project_uid: str = "",
         user_id: int = 0,
         metadata: Dict[str, Any] | None = None,
+        trace_id: str | None = None,
     ) -> PipelineResult:
         """
         Resume a pipeline that was paused by a LangGraph ``interrupt()``.
@@ -438,7 +439,9 @@ class Orchestrator:
         """
         from langgraph.types import Command
 
-        trace_id = generate_trace_id(prefix="trc_resume")
+        # Use trace_id from middleware/worker; fallback for direct calls.
+        if not trace_id:
+            trace_id = generate_trace_id(prefix="trc_resume")
         set_trace_context(trace_id=trace_id, session_id=session_id)
         logger.info(f"Resuming pipeline for session={session_id}")
 

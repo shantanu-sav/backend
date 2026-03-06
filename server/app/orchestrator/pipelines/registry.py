@@ -24,12 +24,12 @@ Example::
     all_pipelines = PipelineRegistry.list_all()
 """
 
-import logging
 import threading
 from typing import Dict, List, Optional
 from .base import BasePipeline
+from ..utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 class PipelineRegistry:

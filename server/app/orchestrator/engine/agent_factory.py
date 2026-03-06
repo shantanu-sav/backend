@@ -23,13 +23,14 @@ Usage::
 
 from __future__ import annotations
 
-import logging
 from typing import Dict, List, Type, TYPE_CHECKING
+
+from ..utils.trace import TraceContextLogger
 
 if TYPE_CHECKING:
     from ..agents.base_agent import BaseAgent
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 class AgentFactory:

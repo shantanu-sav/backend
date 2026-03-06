@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import time
 from typing import AsyncGenerator, Optional, Set
 
@@ -28,8 +27,9 @@ from redis.exceptions import ConnectionError as RedisConnectionError, RedisError
 
 from app.core.redis_client import redis_client, get_redis
 from app.core.redis_handlers import StreamHandler, HeartbeatHandler
+from ..utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 # Stream key prefix — must match the one used by SSEEmitter
 _STREAM_PREFIX = "orchestration"
@@ -57,6 +57,19 @@ def _sse_error(message: str, code: str = "STREAM_ERROR") -> str:
     """Build a formatted SSE error frame."""
     payload = json.dumps({"message": message, "error": True, "code": code})
     return f"event: error\ndata: {payload}\n\n"
+
+
+def _parse_stream_id(stream_id: str) -> tuple[int, int]:
+    """Parse a Redis Stream ID (e.g. ``"1700000000000-1"``) into an ``(ms, seq)`` tuple.
+
+    This enables correct **numeric** comparison instead of lexicographic string
+    comparison (where ``"9-0" > "10-0"`` would be wrong).
+    """
+    try:
+        ms_str, seq_str = stream_id.split("-", 1)
+        return (int(ms_str), int(seq_str))
+    except (ValueError, AttributeError):
+        return (0, 0)
 
 
 class OrchestrationStreamingService:
@@ -303,7 +316,7 @@ class OrchestrationStreamingService:
                         payload = event.get("data", {})
 
                         # Dedup: skip events already sent during replay
-                        if last_replayed_id and event_id <= last_replayed_id:
+                        if last_replayed_id and _parse_stream_id(event_id) <= _parse_stream_id(last_replayed_id):
                             continue
 
                         last_event_time = time.monotonic()

@@ -120,6 +120,7 @@ jobs:
             HASHICORP_ROLE_ID="${{ secrets.HASHICORP_ROLE_ID }}" \
             HASHICORP_SECRET_ID="${{ secrets.HASHICORP_SECRET_ID }}" \
             ENVIRONMENT="PROD" \
+            SERVICE_ENV="prod" \
             CLOUDINARY_CLOUD_NAME="${{ secrets.CLOUDINARY_CLOUD_NAME }}" \
             CLOUDINARY_API_KEY="${{ secrets.CLOUDINARY_API_KEY }}" \
             CLOUDINARY_API_SECRET="${{ secrets.CLOUDINARY_API_SECRET }}" \
@@ -148,6 +149,7 @@ jobs:
             HASHICORP_ROLE_ID="${{ secrets.DEV_HASHICORP_ROLE_ID }}" \
             HASHICORP_SECRET_ID="${{ secrets.DEV_HASHICORP_SECRET_ID }}" \
             ENVIRONMENT="DEV" \
+            SERVICE_ENV="staging" \
             CLOUDINARY_CLOUD_NAME="${{ secrets.DEV_CLOUDINARY_CLOUD_NAME }}" \
             CLOUDINARY_API_KEY="${{ secrets.DEV_CLOUDINARY_API_KEY }}" \
             CLOUDINARY_API_SECRET="${{ secrets.DEV_CLOUDINARY_API_SECRET }}" \
@@ -176,6 +178,7 @@ jobs:
             HASHICORP_ROLE_ID="${{ secrets.DEV_HASHICORP_ROLE_ID }}" \
             HASHICORP_SECRET_ID="${{ secrets.DEV_HASHICORP_SECRET_ID }}" \
             ENVIRONMENT="DEV" \
+            SERVICE_ENV="dev" \
             CLOUDINARY_CLOUD_NAME="${{ secrets.DEV_CLOUDINARY_CLOUD_NAME }}" \
             CLOUDINARY_API_KEY="${{ secrets.DEV_CLOUDINARY_API_KEY }}" \
             CLOUDINARY_API_SECRET="${{ secrets.DEV_CLOUDINARY_API_SECRET }}" \

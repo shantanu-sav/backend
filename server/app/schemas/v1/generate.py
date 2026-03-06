@@ -12,7 +12,7 @@ class ModelType(str, Enum):
 
 
 class GenerateRequest(BaseModel):
-    """Request schema for website generation."""
+    """Request schema for website generation and orchestration pipeline."""
     
     class Config:
         extra = "forbid"  # Strictly forbid any extra fields not defined in the schema
@@ -42,6 +42,28 @@ class GenerateRequest(BaseModel):
 
     errors: Optional[dict] = Field(
         None, description="Error dict: {'message': str, 'retry_count': int}"
+    )
+
+    # ── Orchestration-specific fields (optional, ignored by /vibe/generate) ──
+    agent_names: Optional[List[str]] = Field(
+        default=None,
+        description="Agents to run in orchestration pipeline. Order matters. Defaults to all.",
+    )
+    pipeline_name: Optional[str] = Field(
+        default="full_pipeline",
+        description="Orchestration pipeline name",
+    )
+    stop_on_failure: Optional[bool] = Field(
+        default=True,
+        description="Stop orchestration pipeline if an agent fails",
+    )
+    metadata: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Extra metadata for orchestration pipeline",
+    )
+    last_event_id: Optional[str] = Field(
+        default=None,
+        description="Last received Redis Stream event ID for reconnect/resume.",
     )
 
 

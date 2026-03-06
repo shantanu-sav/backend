@@ -19,12 +19,12 @@ rather than adding new states here.
 
 from __future__ import annotations
 
-import logging
 from typing import Dict, FrozenSet
 
 from ..schemas import AgentStateEnum, PipelineStateEnum
+from ..utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Agent state transitions

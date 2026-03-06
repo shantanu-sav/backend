@@ -17,7 +17,7 @@ primary_region = 'iad'
   force_https = true
   auto_stop_machines = true
   auto_start_machines = true
-  min_machines_running = 1
+  min_machines_running = 0
   processes = ['app']
 
 [[http_service.checks]]
@@ -28,9 +28,9 @@ primary_region = 'iad'
   path = '/health'
 
 [vm]
-  memory = '8gb'
+  memory = '4gb'
   cpu_kind = 'performance'
-  cpus = 4
+  cpus = 2
 
 [[mounts]]
   source = 'logs_volume_staging'

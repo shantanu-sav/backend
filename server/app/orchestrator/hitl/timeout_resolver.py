@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import time
 from typing import Optional
 
@@ -40,8 +39,9 @@ from app.core.redis_client import get_redis
 
 from .constants import REDIS_PENDING_SET_KEY, TIMEOUT_POLL_INTERVAL
 from .manager import human_loop_manager
+from ..utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 # Module-level handle so callers can cancel the background task
 _resolver_task: Optional[asyncio.Task] = None

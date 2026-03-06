@@ -42,8 +42,11 @@ from typing import Any, Dict, List, Optional
 
 from .phase_definitions import AgentPhase
 from .phase_metadata import PhaseMetadata
+from ..context import context_service
+# Trace-aware logger for consistent trace_id inclusion
+from ..utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 class PhaseContextManager:
@@ -99,15 +102,14 @@ class PhaseContextManager:
             True if storage succeeded
         """
         try:
-            svc = self._get_context_history_service()
-            
-            # Store in context history service
-            success = await svc.save_context_phase(
+            # Delegate to dual-layer context service (Redis L1 + Postgres L2)
+            success = await context_service.write_phase(
                 project_uid=project_uid,
-                user_id=user_id,
-                workspace_id=workspace_id,
                 phase=phase,
                 data=context_data,
+                agent_name=agent_name,
+                user_id=user_id,
+                workspace_id=workspace_id,
             )
             
             if success:
@@ -158,15 +160,14 @@ class PhaseContextManager:
             Phase context data or empty dict if not found
         """
         try:
-            svc = self._get_context_history_service()
+            # Delegate to dual-layer context service (Redis L1 → Postgres L2 fallback)
             
-            data = await svc.get_context_phase(
+            data = await context_service.read_phase(
                 project_uid=project_uid,
+                phase=phase,
                 user_id=user_id,
                 workspace_id=workspace_id,
-                phase=phase,
             )
-            
             return data or {}
             
         except Exception as exc:
@@ -258,14 +259,12 @@ class PhaseContextManager:
             Dict mapping all phase names to their context data
         """
         try:
-            svc = self._get_context_history_service()
-            
-            full_context = await svc.get_context_history(
+            # Delegate to dual-layer context service (Redis L1 → Postgres L2 fallback)
+            full_context = await context_service.read_all(
                 project_uid=project_uid,
                 user_id=user_id,
                 workspace_id=workspace_id,
             )
-            
             return full_context or {}
             
         except Exception as exc:
