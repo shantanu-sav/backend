@@ -147,6 +147,8 @@ class ReActExecutor:
         self._total_input_tokens = 0
         self._total_output_tokens = 0
         self._build_attempted = False
+        self._last_build_output: str = ""
+        self._files_changed_since_build = False
 
     async def run(self, initial_messages: List[Dict[str, Any]]) -> ExecutionResult:
         """
@@ -273,6 +275,8 @@ class ReActExecutor:
             (build_success, build_output) tuple
         """
         self._build_attempted = False
+        self._last_build_output = ""
+        self._files_changed_since_build = False
 
         # Continue calling the LLM until it stops requesting tools or we
         # detect a build check has been performed
@@ -335,6 +339,7 @@ class ReActExecutor:
                     tool_input.get("command", "")
                 ):
                     self._build_attempted = True
+                    self._files_changed_since_build = False  # Reset — we just built
                     build_output = result.get("stdout", "") + "\n" + result.get("stderr", "")
                     build_success = result.get("exit_code", -1) == 0
 
@@ -348,7 +353,10 @@ class ReActExecutor:
                         # Build passed — return immediately
                         return True, build_output.strip()
 
-                    # Build failed — let the LLM see the error and try to fix
+                    # Build failed — save output for iteration 2 handoff
+                    self._last_build_output = build_output.strip()
+
+                    # Let the LLM see the error and try to fix
                     # (inline repair, still same iteration)
                     fix_desc = f"Iteration {iteration}: build failed, attempting inline repair"
                     self._attempted_fixes.append(fix_desc)
@@ -366,16 +374,31 @@ class ReActExecutor:
             # Add tool results to messages
             messages.append({"role": "user", "content": tool_results})
 
-        # If we got here without a build check, force one
-        if not self._build_attempted:
+        # Force a (re)build if:
+        # 1. No build was attempted at all, OR
+        # 2. Build failed and the LLM modified files afterwards (inline repair)
+        #    but didn't run another build explicitly
+        needs_build = (
+            not self._build_attempted
+            or (self._build_attempted and self._files_changed_since_build)
+        )
+
+        if needs_build:
+            logger.info(
+                f"Frontend Agent: forcing final build "
+                f"(attempted={self._build_attempted}, "
+                f"files_changed_since={self._files_changed_since_build})"
+            )
             await self._events.build_started()
             build_result = await self._execute_tool_safe(
-                "run_terminal", {"command": "pnpm build", "timeout": 120}
+                "run_terminal", {"command": "pnpm build"}
             )
             build_output = (
                 build_result.get("stdout", "") + "\n" + build_result.get("stderr", "")
             )
             build_success = build_result.get("exit_code", -1) == 0
+
+            self._last_build_output = build_output.strip()
 
             await self._events.build_result(
                 success=build_success,
@@ -383,8 +406,8 @@ class ReActExecutor:
             )
             return build_success, build_output.strip()
 
-        # Build was attempted but didn't pass — return last build output
-        return False, getattr(self, "_last_build_output", "Build failed (no output captured)")
+        # Build was attempted, failed, and LLM made no further changes
+        return False, self._last_build_output or "Build failed (no output captured)"
 
     # ------------------------------------------------------------------
     # LLM Calling
@@ -447,12 +470,15 @@ class ReActExecutor:
         if tool_name == "create_file":
             if path not in self._files_created:
                 self._files_created.append(path)
+            self._files_changed_since_build = True
         elif tool_name == "edit_file":
             if path not in self._files_modified:
                 self._files_modified.append(path)
+            self._files_changed_since_build = True
         elif tool_name == "delete_file":
             if path in self._files_created:
                 self._files_created.remove(path)
+            self._files_changed_since_build = True
 
     # ------------------------------------------------------------------
     # Build Detection

@@ -98,7 +98,7 @@ async def execute_knowledge_tool(
             name = tool_input["name"]
             result = await sandbox.run_command(
                 f"npm view {name} version description --json 2>/dev/null",
-                timeout=15,
+                timeout=0,
             )
             stdout = result.get("stdout", "").strip()
             if result.get("exit_code") == 0 and stdout:

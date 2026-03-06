@@ -124,7 +124,7 @@ class FrontendAgent(BaseAgent):
 
     @property
     def timeout_seconds(self) -> float:
-        return 600.0  # 10 minutes — Claude tool-calling loop + pnpm install/build
+        return 900.0  # 15 minutes — Claude tool-calling loop + pnpm install/build
 
     @property
     def agent_type(self) -> AgentType:

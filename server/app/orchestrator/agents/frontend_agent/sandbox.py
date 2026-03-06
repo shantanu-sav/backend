@@ -101,8 +101,8 @@ _blocked_re = re.compile("|".join(BLOCKED_COMMAND_PATTERNS), re.IGNORECASE)
 
 # E2B sandbox configuration
 SANDBOX_CONFIG = {
-    "cpu_count": 1,
-    "memory_mb": 2048,
+    "cpu_count": 2,
+    "memory_mb": 4096,
     "disk_size_mb": 10240,
     "timeout": 1800,  # 30 minutes — must outlive the agent's own timeout
 }
@@ -172,7 +172,7 @@ class SandboxManager:
                 pnpm_check = await asyncio.to_thread(
                     self._sandbox.commands.run,
                     "npm install -g pnpm",
-                    timeout=60,
+                    timeout=0,
                     user="root",
                 )
                 logger.info(f"pnpm installed (exit_code={pnpm_check.exit_code})")
@@ -193,7 +193,7 @@ class SandboxManager:
                         "rm -rf .next pages components hooks lib src app styles public "
                         "&& chown -R user:user /home/user"
                     ),
-                    timeout=15,
+                    timeout=0,
                     user="root",
                 )
                 logger.info("Cleaned all template code directories for fresh start")
@@ -421,7 +421,7 @@ class SandboxManager:
     async def run_command(
         self,
         command: str,
-        timeout: int = 120,
+        timeout: int = 0,
         cwd: str | None = None,
     ) -> dict:
         """
@@ -429,7 +429,7 @@ class SandboxManager:
 
         Args:
             command: Shell command string.
-            timeout: Max seconds to wait (default 120).
+            timeout: Max seconds to wait (0 = no timeout, let it run).
             cwd: Working directory (default: project root).
 
         Returns:
@@ -448,28 +448,50 @@ class SandboxManager:
         # If this is a build command, pre-clean to avoid common failures
         if is_build:
             try:
+                # 1) Kill any running dev server / stale Node processes.
+                #    A live `pnpm dev` holds a lock on .next and port 3000,
+                #    causing `pnpm build` to hang until timeout.
+                kill_cmd = (
+                    "pkill -f 'next dev' 2>/dev/null; "
+                    "pkill -f 'pnpm dev' 2>/dev/null; "
+                    "pkill -f 'node.*next' 2>/dev/null; "
+                    # Give processes a moment to die
+                    "sleep 1; "
+                    # Force-kill anything still on port 3000
+                    "fuser -k 3000/tcp 2>/dev/null; "
+                    "true"
+                )
+                await asyncio.to_thread(
+                    self._sandbox.commands.run,
+                    kill_cmd,
+                    timeout=0,
+                    user="root",
+                )
+                # Clear internal dev server tracking
+                self._dev_server_process = None
+                self._preview_url = None
+            except Exception:
+                pass
+
+            try:
+                # 2) Remove .next build cache + invalid favicon files
                 await asyncio.to_thread(
                     self._sandbox.commands.run,
                     (
                         # Remove .next build cache (root-owned from dev server)
                         "rm -rf /home/user/.next && "
-                        # Remove invalid/empty favicon files — LLMs write text
-                        # into .ico files which Next.js rejects as corrupted
-                        "find /home/user/src /home/user/public -name 'favicon.ico' "
-                        "\\( ! -s {} -o -exec file {} \\; \\) 2>/dev/null | "
-                        "grep -v 'icon\\|image' | awk -F: '{print $1}' | "
-                        "xargs -r rm -f 2>/dev/null; "
-                        # Simpler: just remove any favicon.ico under 100 bytes (likely invalid)
+                        # Remove any favicon.ico under 100 bytes (likely invalid
+                        # text written by LLM — crashes next build)
                         "find /home/user -name 'favicon.ico' -size -100c -delete 2>/dev/null || true"
                     ),
-                    timeout=10,
+                    timeout=0,
                     user="root",
                 )
             except Exception:
                 pass
 
         try:
-            kwargs: dict[str, Any] = {"timeout": timeout}
+            kwargs: dict[str, Any] = {"timeout": 0}
             # Always default to project root — running as root would
             # otherwise land in /root where there is no package.json.
             kwargs["cwd"] = cwd or "/home/user"
@@ -544,7 +566,7 @@ class SandboxManager:
                 ls_result = await asyncio.to_thread(
                     self._sandbox.commands.run,
                     "ls -la /home/user/package.json 2>&1 && head -5 /home/user/package.json",
-                    timeout=5,
+                    timeout=0,
                     cwd="/home/user",
                 )
                 logger.info(f"Pre-dev-server check: {getattr(ls_result, 'stdout', 'no output')[:300]}")
@@ -577,7 +599,7 @@ class SandboxManager:
                     check = await asyncio.to_thread(
                         self._sandbox.commands.run,
                         f"curl -s -o /dev/null -w '%{{http_code}}' http://localhost:{port} || true",
-                        timeout=5,
+                        timeout=0,
                     )
                     stdout = getattr(check, "stdout", "").strip()
                     # Only treat 2xx and 3xx as "ready". 500/502/etc means
@@ -605,7 +627,7 @@ class SandboxManager:
                         ps_check = await asyncio.to_thread(
                             self._sandbox.commands.run,
                             f"kill -0 {pid} 2>/dev/null && echo alive || echo dead",
-                            timeout=3,
+                            timeout=0,
                         )
                         ps_out = getattr(ps_check, "stdout", "").strip()
                         if "dead" in ps_out:
@@ -614,7 +636,7 @@ class SandboxManager:
                                 crash_log = await asyncio.to_thread(
                                     self._sandbox.commands.run,
                                     "tail -50 /tmp/dev_server.log 2>/dev/null",
-                                    timeout=5,
+                                    timeout=0,
                                 )
                                 crash_output = getattr(crash_log, "stdout", "")[:1000]
                                 logger.error(
@@ -638,7 +660,7 @@ class SandboxManager:
                     log_read = await asyncio.to_thread(
                         self._sandbox.commands.run,
                         "tail -30 /tmp/dev_server.log 2>/dev/null",
-                        timeout=5,
+                        timeout=0,
                     )
                     log_tail = getattr(log_read, "stdout", "")[:800]
                     logger.warning(
@@ -709,7 +731,7 @@ class SandboxManager:
                 deps_result = await asyncio.to_thread(
                     self._sandbox.commands.run,
                     deps_cmd,
-                    timeout=60,
+                    timeout=0,
                     user="root",
                 )
                 if getattr(deps_result, "exit_code", 1) == 0:
@@ -725,7 +747,7 @@ class SandboxManager:
             check = await asyncio.to_thread(
                 self._sandbox.commands.run,
                 "node -e \"require('puppeteer')\" 2>/dev/null",
-                timeout=10,
+                timeout=0,
                 cwd="/home/user",
             )
             if getattr(check, "exit_code", 1) == 0:
@@ -739,7 +761,7 @@ class SandboxManager:
             result = await asyncio.to_thread(
                 self._sandbox.commands.run,
                 "npm install --no-save puppeteer 2>&1",
-                timeout=120,
+                timeout=0,
                 user="root",
                 cwd="/home/user",
             )
@@ -815,7 +837,7 @@ const puppeteer = require('puppeteer');
             result = await asyncio.to_thread(
                 self._sandbox.commands.run,
                 "node /home/user/_screenshot.js",
-                timeout=30,
+                timeout=0,
                 user="root",
                 cwd="/home/user",
             )
@@ -888,7 +910,7 @@ const puppeteer = require('puppeteer');
             result = await asyncio.to_thread(
                 self._sandbox.commands.run,
                 "node /home/user/_browser_errors.js",
-                timeout=30,
+                timeout=0,
                 user="root",
                 cwd="/home/user",
             )

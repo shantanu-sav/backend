@@ -26,8 +26,8 @@ TERMINAL_TOOLS: List[Dict[str, Any]] = [
             "Execute a shell command in the sandbox. Use for: pnpm install, "
             "pnpm build, mkdir, etc. ALWAYS use 'pnpm' (never npm/npx). "
             "Do NOT prefix with 'cd .' or 'cd /home/user'. The working "
-            "directory is already the project root (/home/user). Default "
-            "timeout is 120 seconds."
+            "directory is already the project root (/home/user). "
+            "Commands run without a timeout — they complete naturally."
         ),
         "input_schema": {
             "type": "object",
@@ -35,11 +35,6 @@ TERMINAL_TOOLS: List[Dict[str, Any]] = [
                 "command": {
                     "type": "string",
                     "description": "Shell command to execute (e.g. 'pnpm install', 'pnpm build'). Always use pnpm, never npm or npx.",
-                },
-                "timeout": {
-                    "type": "integer",
-                    "description": "Max seconds to wait (default: 120)",
-                    "default": 120,
                 },
             },
             "required": ["command"],
@@ -109,8 +104,7 @@ async def execute_terminal_tool(
     try:
         if tool_name == "run_terminal":
             command = tool_input["command"]
-            timeout = tool_input.get("timeout", 120)
-            result = await sandbox.run_command(command, timeout=timeout)
+            result = await sandbox.run_command(command, timeout=0)
             return {
                 "status": "success" if result.get("exit_code") == 0 else "error",
                 "stdout": result.get("stdout", ""),
