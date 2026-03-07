@@ -80,7 +80,7 @@ class FrontendAgent(BaseAgent):
 
     @property
     def timeout_seconds(self) -> float:
-        return 900.0  # 15 minutes — Claude tool-calling loop + pnpm install/build
+        return 900.0  # 5 minutes — aggressive budget for fast builds
 
     @property
     def agent_type(self) -> AgentType:
@@ -354,7 +354,7 @@ class FrontendAgent(BaseAgent):
 
                 async with client.messages.stream(
                     model=model,
-                    max_tokens=16000,
+                    max_tokens=8192,
                     system=system_content,
                     messages=api_messages,
                     tools=tools,

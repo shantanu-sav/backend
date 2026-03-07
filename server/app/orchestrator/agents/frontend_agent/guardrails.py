@@ -304,12 +304,20 @@ async def run_all_guardrails(
     except Exception as exc:
         results["file_count"] = {"error": str(exc)}
 
-    # Async checks
-    for key, coro in checks:
+    # Run all async checks in parallel for speed
+    import asyncio
+
+    async def _safe_check(key: str, coro) -> tuple:
         try:
-            results[key] = await coro
+            return key, await coro
         except Exception as exc:
-            results[key] = {"error": str(exc)}
+            return key, {"error": str(exc)}
+
+    parallel_results = await asyncio.gather(
+        *[_safe_check(key, coro) for key, coro in checks]
+    )
+    for key, value in parallel_results:
+        results[key] = value
 
     passed = sum(1 for v in results.values() if isinstance(v, dict) and "error" not in v)
     results["summary"] = {

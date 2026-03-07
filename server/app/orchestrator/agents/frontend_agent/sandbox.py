@@ -351,9 +351,7 @@ class SandboxManager:
                     "pkill -f 'next dev' 2>/dev/null; "
                     "pkill -f 'pnpm dev' 2>/dev/null; "
                     "pkill -f 'node.*next' 2>/dev/null; "
-                    # Give processes a moment to die
-                    "sleep 1; "
-                    # Force-kill anything still on port 3000
+                    # Force-kill anything still on port 3000 (no sleep — speed)
                     "fuser -k 3000/tcp 2>/dev/null; "
                     "true"
                 )
@@ -454,10 +452,10 @@ class SandboxManager:
             self._dev_server_process = pid or "dev-server"
             logger.info(f"Dev server process started (pid={pid})")
 
-            # Wait for the server to actually bind to the port (up to 90s)
-            # Next.js dev compilation on a 1-CPU sandbox can be very slow
-            max_wait = 90
-            poll_interval = 3
+            # Wait for the server to actually bind to the port (up to 30s)
+            # Keep this short — preview is optional, build success is what matters
+            max_wait = 30
+            poll_interval = 2
             elapsed = 0
             server_ready = False
 
@@ -490,8 +488,8 @@ class SandboxManager:
                 except Exception:
                     pass  # Server not ready yet, keep polling
 
-                # Every 15s, check if the dev server process is still alive
-                if elapsed % 15 == 0 and elapsed > 0:
+                # Every 10s, check if the dev server process is still alive
+                if elapsed % 10 == 0 and elapsed > 0:
                     try:
                         ps_check = await asyncio.to_thread(
                             self._sandbox.commands.run,
