@@ -1,19 +1,7 @@
 """
 Frontend Agent — Error Handling & Repair Handoff
-=================================================
 
-Error taxonomy:
-- FE_TIMEOUT:           Agent exceeded 5 minutes
-- FE_BUILD_FAIL:        pnpm build fails after max iterations
-- FE_INSTALL_FAIL:      pnpm install failed
-- FE_TOOL_ERROR:        Sandbox tool execution failed
-- FE_MODEL_ERROR:       LLM API error (429, 500)
-- FE_LOCK_CONTENTION:   Backend Agent holds write lock too long
-- FE_CONTEXT_OVERFLOW:  Context window exceeded
-
-Also provides:
-- Build error pattern matching and fix strategies
-- Structured diagnostic for Repair Agent handoff
+7 error codes, 12 build error patterns, structured diagnostic for Repair Agent.
 """
 
 from __future__ import annotations
@@ -96,20 +84,7 @@ def build_repair_diagnostic(
     attempted_fixes: List[str],
     time_remaining_ms: int = 0,
 ) -> RepairDiagnostic:
-    """
-    Build a structured diagnostic for the Repair Agent.
-
-    Args:
-        iterations_used: How many iterations were consumed.
-        escalated: Whether model escalation was used.
-        build_error_output: Raw pnpm build error output.
-        files_created: All files created during execution.
-        attempted_fixes: Descriptions of repair attempts.
-        time_remaining_ms: Time left in the overall pipeline.
-
-    Returns:
-        RepairDiagnostic instance ready for serialization.
-    """
+    """Build a structured diagnostic for the Repair Agent."""
     # Extract files mentioned in errors
     files_with_errors = _extract_error_files(build_error_output)
 
@@ -140,91 +115,45 @@ class BuildErrorPattern(BaseModel):
     file_extraction_regex: Optional[str] = None
 
 
-# Known error patterns and their fix strategies
+# Known error patterns: (regex, type, fix_strategy, file_extraction_regex|None)
+_PATTERN_DEFS: List[tuple] = [
+    (r"Cannot find module '([^']+)'", "import_error",
+     "Check import path. Fix case sensitivity. Verify file exists.", r"in (.+?\.tsx?):"),
+    (r"Type '([^']+)' is not assignable to type '([^']+)'", "type_error",
+     "Read both types. Fix the assignment or add type assertion.", r"(.+?\.tsx?)\(\d+,\d+\)"),
+    (r"Property '([^']+)' does not exist on type '([^']+)'", "type_error",
+     "Add the property to the interface or fix the property name.", r"(.+?\.tsx?)\(\d+,\d+\)"),
+    (r"Module '\"([^\"]+)\"' has no exported member '([^']+)'", "import_error",
+     "Check import syntax. Use `import { X } from 'module'`.", r"(.+?\.tsx?)\(\d+,\d+\)"),
+    (r"'([^']+)' is defined but never used", "unused_import",
+     "Remove unused import/variable or add // @ts-ignore as last resort.", r"(.+?\.tsx?)\(\d+,\d+\)"),
+    (r"Unexpected token", "syntax_error",
+     "Syntax error. Read the file around the line number. Fix JSX/TSX syntax.", r"(.+?\.tsx?)\(\d+,\d+\)"),
+    (r"Cannot find name '([^']+)'", "missing_import",
+     "Missing import. Add the import statement.", r"(.+?\.tsx?)\(\d+,\d+\)"),
+    (r"pnpm: command not found", "missing_tool",
+     "Run `npm install -g pnpm` first.", None),
+    (r"ERESOLVE unable to resolve", "dependency_error",
+     "Add --legacy-peer-deps flag or use --no-strict-peer-dependencies.", None),
+    (r"error TS\d+:", "typescript_error",
+     "Read the TypeScript error, fix the type issue, and rebuild.", r"(.+?\.tsx?)\(\d+,\d+\)"),
+    (r"SyntaxError: (.+)", "syntax_error",
+     "Fix the syntax error in the indicated file and line.", r"(.+?\.tsx?)"),
+    (r"Error: ENOENT: no such file or directory", "missing_file",
+     "Create the missing file or fix the import path.", r"'([^']+)'"),
+]
+
 BUILD_ERROR_PATTERNS: List[BuildErrorPattern] = [
     BuildErrorPattern(
-        pattern=r"Cannot find module '([^']+)'",
-        error_type="import_error",
-        fix_strategy="Check import path. Fix case sensitivity. Verify file exists.",
-        file_extraction_regex=r"in (.+?\.tsx?):",
-    ),
-    BuildErrorPattern(
-        pattern=r"Type '([^']+)' is not assignable to type '([^']+)'",
-        error_type="type_error",
-        fix_strategy="Read both types. Fix the assignment or add type assertion.",
-        file_extraction_regex=r"(.+?\.tsx?)\(\d+,\d+\)",
-    ),
-    BuildErrorPattern(
-        pattern=r"Property '([^']+)' does not exist on type '([^']+)'",
-        error_type="type_error",
-        fix_strategy="Add the property to the interface or fix the property name.",
-        file_extraction_regex=r"(.+?\.tsx?)\(\d+,\d+\)",
-    ),
-    BuildErrorPattern(
-        pattern=r"Module '\"([^\"]+)\"' has no exported member '([^']+)'",
-        error_type="import_error",
-        fix_strategy="Check import syntax. Use `import { X } from 'module'`.",
-        file_extraction_regex=r"(.+?\.tsx?)\(\d+,\d+\)",
-    ),
-    BuildErrorPattern(
-        pattern=r"'([^']+)' is defined but never used",
-        error_type="unused_import",
-        fix_strategy="Remove unused import/variable or add // @ts-ignore as last resort.",
-        file_extraction_regex=r"(.+?\.tsx?)\(\d+,\d+\)",
-    ),
-    BuildErrorPattern(
-        pattern=r"Unexpected token",
-        error_type="syntax_error",
-        fix_strategy="Syntax error. Read the file around the line number. Fix JSX/TSX syntax.",
-        file_extraction_regex=r"(.+?\.tsx?)\(\d+,\d+\)",
-    ),
-    BuildErrorPattern(
-        pattern=r"Cannot find name '([^']+)'",
-        error_type="missing_import",
-        fix_strategy="Missing import. Add the import statement.",
-        file_extraction_regex=r"(.+?\.tsx?)\(\d+,\d+\)",
-    ),
-    BuildErrorPattern(
-        pattern=r"pnpm: command not found",
-        error_type="missing_tool",
-        fix_strategy="Run `npm install -g pnpm` first.",
-    ),
-    BuildErrorPattern(
-        pattern=r"ERESOLVE unable to resolve",
-        error_type="dependency_error",
-        fix_strategy="Add --legacy-peer-deps flag or use --no-strict-peer-dependencies.",
-    ),
-    BuildErrorPattern(
-        pattern=r"error TS\d+:",
-        error_type="typescript_error",
-        fix_strategy="Read the TypeScript error, fix the type issue, and rebuild.",
-        file_extraction_regex=r"(.+?\.tsx?)\(\d+,\d+\)",
-    ),
-    BuildErrorPattern(
-        pattern=r"SyntaxError: (.+)",
-        error_type="syntax_error",
-        fix_strategy="Fix the syntax error in the indicated file and line.",
-        file_extraction_regex=r"(.+?\.tsx?)",
-    ),
-    BuildErrorPattern(
-        pattern=r"Error: ENOENT: no such file or directory",
-        error_type="missing_file",
-        fix_strategy="Create the missing file or fix the import path.",
-        file_extraction_regex=r"'([^']+)'",
-    ),
+        pattern=p, error_type=t, fix_strategy=f,
+        file_extraction_regex=r,
+    )
+    for p, t, f, r in _PATTERN_DEFS
 ]
 
 
 def analyze_build_errors(build_output: str) -> List[Dict[str, Any]]:
-    """
-    Analyze build error output and return structured error information.
-
-    Args:
-        build_output: Raw stderr/stdout from pnpm build.
-
-    Returns:
-        List of dicts with error_type, message, file, fix_strategy.
-    """
+    """Analyze build output and return structured error info (max 10)."""
     errors = []
     for pattern in BUILD_ERROR_PATTERNS:
         matches = re.finditer(pattern.pattern, build_output, re.MULTILINE)

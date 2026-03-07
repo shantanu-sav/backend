@@ -1,16 +1,7 @@
 """
-E2B Sandbox Manager
-===================
-
-Lifecycle management for the E2B Firecracker microVM used by the
-Frontend Agent (and shared with the Backend Agent in parallel mode).
-
-Responsibilities:
-- Spin up / tear down E2B sandbox
-- Enforce directory-scoped write locks
-- Enforce command blocklist
-- Global mutex for shared files (package.json, .env)
-- Health checking
+E2B Sandbox Manager — Lifecycle management for the E2B Firecracker microVM.
+Handles sandbox creation/teardown, filesystem ops, command execution,
+write-lock enforcement, and preview capture.
 """
 
 from __future__ import annotations
@@ -33,17 +24,7 @@ _SINGLE_QUOTE_WITH_APOSTROPHE = re.compile(
 
 
 def _fix_single_quote_strings(content: str) -> str:
-    """
-    Fix single-quoted TypeScript strings that contain unescaped apostrophes.
-
-    The LLM frequently writes strings like:
-        description: 'We're here to help'
-    which is a syntax error.  This converts them to:
-        description: "We're here to help"
-
-    Only touches lines that look like TS/TSX metadata or props assignments
-    (key: 'value' patterns) to avoid false positives in template literals etc.
-    """
+    """Fix single-quoted TS strings with unescaped apostrophes by converting to double quotes."""
     lines = content.split("\n")
     fixed = []
     for line in lines:
@@ -109,19 +90,7 @@ SANDBOX_CONFIG = {
 
 
 class SandboxManager:
-    """
-    Manages the E2B Firecracker microVM sandbox lifecycle.
-
-    The sandbox provides an isolated Linux environment for:
-    - Writing Next.js project files
-    - Running pnpm install / pnpm build
-    - Starting a dev server for preview capture
-    - Running Playwright for screenshots
-
-    Thread-safety: This class is used by a single async agent execution
-    and is NOT designed for concurrent access from multiple agents.
-    Lock coordination for shared files is handled via Redis.
-    """
+    """Manages the E2B Firecracker microVM sandbox lifecycle."""
 
     def __init__(self, sandbox_id: str | None = None) -> None:
         self._sandbox = None
@@ -136,13 +105,7 @@ class SandboxManager:
     # ------------------------------------------------------------------
 
     async def create(self, template: str = "nextjs-developer") -> None:
-        """
-        Spin up an E2B sandbox with the specified template.
-
-        Args:
-            template: E2B sandbox template name. Default uses a
-                      pre-configured Next.js development environment.
-        """
+        """Spin up an E2B sandbox with the specified template."""
         try:
             from e2b_code_interpreter import Sandbox
             from app.core.config import settings
@@ -254,19 +217,7 @@ class SandboxManager:
     # ------------------------------------------------------------------
 
     async def write_file(self, path: str, content: str) -> dict:
-        """
-        Write a file to the sandbox filesystem.
-
-        Args:
-            path: File path relative to project root.
-            content: File content.
-
-        Returns:
-            Dict with path and size info.
-
-        Raises:
-            WriteLockError: If path is outside frontend write scope.
-        """
+        """Write a file to the sandbox filesystem."""
         self._enforce_write_lock(path)
         self._ensure_alive()
 
@@ -288,17 +239,7 @@ class SandboxManager:
     async def read_file(
         self, path: str, start_line: int | None = None, end_line: int | None = None
     ) -> str:
-        """
-        Read a file from the sandbox filesystem.
-
-        Args:
-            path: File path relative to project root.
-            start_line: Optional 1-based start line.
-            end_line: Optional 1-based end line (inclusive).
-
-        Returns:
-            File content string.
-        """
+        """Read a file from the sandbox (optionally a line range)."""
         self._ensure_alive()
 
         try:
@@ -315,21 +256,7 @@ class SandboxManager:
             raise SandboxError(f"Failed to read file {path}: {exc}") from exc
 
     async def edit_file(self, path: str, old_str: str, new_str: str) -> dict:
-        """
-        Edit a file using string replacement.
-
-        Args:
-            path: File path relative to project root.
-            old_str: Exact string to find and replace.
-            new_str: Replacement string.
-
-        Returns:
-            Dict with edit status.
-
-        Raises:
-            WriteLockError: If path is outside frontend write scope.
-            SandboxError: If old_str not found in file.
-        """
+        """Edit a file using exact string replacement."""
         self._enforce_write_lock(path)
         self._ensure_alive()
 
@@ -363,16 +290,7 @@ class SandboxManager:
             raise SandboxError(f"Failed to delete file {path}: {exc}") from exc
 
     async def list_directory(self, path: str = ".", depth: int = 3) -> list[dict]:
-        """
-        List directory contents.
-
-        Args:
-            path: Directory path (default: project root).
-            depth: Max directory depth to recurse.
-
-        Returns:
-            List of dicts with name, type, size info.
-        """
+        """List directory contents (excludes node_modules/.next)."""
         self._ensure_alive()
 
         try:
@@ -389,16 +307,7 @@ class SandboxManager:
             raise SandboxError(f"Failed to list directory {path}: {exc}") from exc
 
     async def search_files(self, query: str, glob: str = "**/*.{ts,tsx,js,jsx,css}") -> list[dict]:
-        """
-        Search files using ripgrep.
-
-        Args:
-            query: Search pattern.
-            glob: File glob pattern to search within.
-
-        Returns:
-            List of match dicts with file, line, content.
-        """
+        """Search files using ripgrep."""
         self._ensure_alive()
 
         try:
@@ -424,20 +333,7 @@ class SandboxManager:
         timeout: int = 0,
         cwd: str | None = None,
     ) -> dict:
-        """
-        Execute a shell command in the sandbox.
-
-        Args:
-            command: Shell command string.
-            timeout: Max seconds to wait (0 = no timeout, let it run).
-            cwd: Working directory (default: project root).
-
-        Returns:
-            Dict with stdout, stderr, exit_code.
-
-        Raises:
-            BlockedCommandError: If command matches blocked patterns.
-        """
+        """Execute a shell command. Returns dict with stdout, stderr, exit_code."""
         self._enforce_command_allowed(command)
         self._ensure_alive()
 
@@ -509,54 +405,27 @@ class SandboxManager:
                 "exit_code": getattr(result, "exit_code", -1),
             }
         except Exception as exc:
-            # E2B SDK may raise on non-zero exit codes.
-            # Try every known attribute to extract stdout/stderr so the LLM
-            # can see the actual build errors.
+            # Extract output from the exception (E2B SDK may raise on non-zero exit)
             result_obj = getattr(exc, "result", None)
-            stdout = (
-                getattr(result_obj, "stdout", "")
-                or getattr(exc, "stdout", "")
-                or ""
-            ) if result_obj else getattr(exc, "stdout", "")
-            stderr = (
-                getattr(result_obj, "stderr", "")
-                or getattr(exc, "stderr", "")
-                or str(exc)
-            ) if result_obj else (getattr(exc, "stderr", "") or str(exc))
-            exit_code = (
-                getattr(result_obj, "exit_code", -1)
-                if result_obj
-                else getattr(exc, "exit_code", -1)
-            )
+            stdout = getattr(result_obj, "stdout", None) or getattr(exc, "stdout", "") or ""
+            stderr = getattr(result_obj, "stderr", None) or getattr(exc, "stderr", "") or str(exc)
+            exit_code = getattr(result_obj, "exit_code", None) or getattr(exc, "exit_code", -1)
 
-            # Log the full error for debugging
             logger.error(
                 f"Command {command!r} failed (exit_code={exit_code}):\n"
-                f"  stdout: {stdout[:2000]}\n"
-                f"  stderr: {stderr[:2000]}"
+                f"  stdout: {stdout[:2000]}\n  stderr: {stderr[:2000]}"
             )
 
-            # Always return output to the LLM instead of raising,
-            # so the agent can read the error and fix the code.
             return {
                 "stdout": stdout,
-                "stderr": stderr or str(exc),
+                "stderr": stderr,
                 "exit_code": exit_code if exit_code != -1 else 1,
             }
 
     async def start_dev_server(
         self, command: str = "pnpm dev", port: int = 3000
     ) -> dict:
-        """
-        Start a long-running dev server process.
-
-        Args:
-            command: Server start command.
-            port: Port the server listens on.
-
-        Returns:
-            Dict with process_id and preview URL.
-        """
+        """Start a long-running dev server, wait for it to bind, return preview URL."""
         self._enforce_command_allowed(command)
         self._ensure_alive()
 
@@ -713,7 +582,7 @@ class SandboxManager:
         return self._preview_url
 
     async def _ensure_puppeteer(self) -> bool:
-        """Install puppeteer and Chrome system deps in the sandbox. Returns True on success."""
+        """Install puppeteer and Chrome deps if needed. Returns True on success."""
         if getattr(self, "_puppeteer_installed", False):
             return True
 
@@ -781,16 +650,7 @@ class SandboxManager:
         url: str | None = None,
         viewport: dict | None = None,
     ) -> str | None:
-        """
-        Capture a screenshot of the preview using Puppeteer (Node.js).
-
-        Args:
-            url: URL to screenshot (default: preview URL).
-            viewport: Optional dict with w, h keys.
-
-        Returns:
-            Base64-encoded PNG string, or None on failure.
-        """
+        """Capture a screenshot using Puppeteer. Returns base64 PNG or None."""
         target_url = url or self._preview_url
         if not target_url:
             return None
@@ -856,12 +716,7 @@ const puppeteer = require('puppeteer');
             return None
 
     async def get_browser_errors(self) -> list[dict]:
-        """
-        Capture JS console errors from the preview using Puppeteer.
-
-        Returns:
-            List of error dicts with type, text, and location.
-        """
+        """Capture JS console errors from the preview using Puppeteer."""
         if not self._preview_url:
             return []
 
@@ -931,93 +786,66 @@ const puppeteer = require('puppeteer');
     # ------------------------------------------------------------------
 
     def _enforce_write_lock(self, path: str) -> None:
-        """
-        Allow writes to all paths — write lock enforcement is disabled
-        to give the frontend agent full filesystem access.
-        """
+        """Write lock enforcement disabled — full filesystem access."""
         return
 
     def _enforce_command_allowed(self, command: str) -> None:
         """Block dangerous commands."""
         if _blocked_re.search(command):
-            raise BlockedCommandError(
-                f"Command blocked for security reasons: {command!r}"
-            )
+            raise BlockedCommandError(f"Command blocked: {command!r}")
 
     def _ensure_alive(self) -> None:
-        """Verify the sandbox is still running."""
         if not self.is_alive:
             raise SandboxError("Sandbox is not running. Call create() first.")
 
 
 # ---------------------------------------------------------------------------
-# Mock Sandbox (for development / testing without E2B)
+# Mock Sandbox (development / testing without E2B)
 # ---------------------------------------------------------------------------
 
 class MockSandbox:
-    """
-    In-memory mock of the E2B sandbox for local development and testing.
-
-    Stores files in a dict and simulates command execution.
-    """
+    """In-memory mock of the E2B sandbox for local dev/testing."""
 
     def __init__(self) -> None:
-        self.filesystem = MockFilesystem()
-        self.process = MockProcess()
+        self.filesystem = self._MockFS()
+        self.process = self._MockProc()
         self.id = "mock-sandbox-001"
 
-    def kill(self) -> None:
-        pass
+    def kill(self) -> None: pass
+    def close(self) -> None: pass
+    def get_hostname(self, port: int) -> str: return f"localhost:{port}"
 
-    def close(self) -> None:
-        pass
+    class _MockFS:
+        def __init__(self) -> None: self._files: dict[str, str] = {}
+        def write(self, path: str, content: str) -> None: self._files[path] = content
+        def read(self, path: str) -> str:
+            if path not in self._files:
+                raise FileNotFoundError(f"File not found: {path}")
+            return self._files[path]
+        def list(self, path: str = ".") -> list[str]:
+            return [p for p in self._files if p.startswith(path.rstrip("/"))]
 
-    def get_hostname(self, port: int) -> str:
-        return f"localhost:{port}"
+    class _MockProc:
+        class _Result:
+            def __init__(self, stdout="", stderr="", exit_code=0):
+                self.stdout, self.stderr, self.exit_code = stdout, stderr, exit_code
 
+        _RESPONSES = {
+            "pnpm build": ("Build completed successfully.", 0),
+            "pnpm install": ("Dependencies installed.", 0),
+            "pnpm dev": ("Dev server started on port 3000", 0),
+        }
 
-class MockFilesystem:
-    """In-memory filesystem for mock sandbox."""
+        def start_and_wait(self, command: str, **kwargs) -> "_MockProc._Result":
+            for key, (out, code) in self._RESPONSES.items():
+                if key in command:
+                    return self._Result(stdout=out, exit_code=code)
+            if command.startswith("find "):
+                return self._Result(stdout=".\n./src\n./public\n")
+            return self._Result()
 
-    def __init__(self) -> None:
-        self._files: dict[str, str] = {}
-
-    def write(self, path: str, content: str) -> None:
-        self._files[path] = content
-
-    def read(self, path: str) -> str:
-        if path not in self._files:
-            raise FileNotFoundError(f"File not found in mock sandbox: {path}")
-        return self._files[path]
-
-    def list(self, path: str = ".") -> list[str]:
-        return [p for p in self._files if p.startswith(path.rstrip("/"))]
-
-
-class MockProcess:
-    """Mock process execution for mock sandbox."""
-
-    class MockResult:
-        def __init__(self, stdout: str = "", stderr: str = "", exit_code: int = 0):
-            self.stdout = stdout
-            self.stderr = stderr
-            self.exit_code = exit_code
-
-    def start_and_wait(
-        self, command: str, timeout: int = 120, cwd: str | None = None
-    ) -> "MockProcess.MockResult":
-        if "pnpm build" in command:
-            return self.MockResult(stdout="Build completed successfully.", exit_code=0)
-        if "pnpm install" in command:
-            return self.MockResult(stdout="Dependencies installed.", exit_code=0)
-        if "pnpm dev" in command:
-            return self.MockResult(stdout="Dev server started on port 3000", exit_code=0)
-        if command.startswith("find "):
-            return self.MockResult(stdout=".\n./src\n./public\n", exit_code=0)
-        return self.MockResult(stdout="", exit_code=0)
-
-    def start(self, command: str) -> "MockProcess.MockResult":
-        return self.MockResult(stdout="Process started", exit_code=0)
+        def start(self, command: str) -> "_MockProc._Result":
+            return self._Result(stdout="Process started")
 
 
 # ---------------------------------------------------------------------------

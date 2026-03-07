@@ -1,25 +1,7 @@
 """
-ReAct Executor — The Core Loop Engine
-======================================
-
-Implements the Shallow ReAct execution loop for the Frontend Agent:
-
-    ITERATION 1 (Sonnet 4.5):
-        think → act (tool calls) → observe → build check
-        If build fails → inline repair (1 attempt)
-        If still fails → ESCALATE to iteration 2
-
-    ITERATION 2 (Opus 4.5 if escalated):
-        think → act (targeted fixes) → build check
-        If build passes → DONE
-        If build fails → EXIT (hand to Repair Agent)
-
-Key constraints:
-- Max 2 iterations
-- Max 1 model escalation (Sonnet → Opus)
-- 5-minute hard timeout (enforced by orchestrator)
-- Build check mandatory per iteration
-- Context compression when tool history exceeds budget
+ReAct Executor — Shallow ReAct loop for the Frontend Agent.
+Iteration 1 (Sonnet) → build check → optional escalation to Iteration 2 (Opus).
+Max 2 iterations, context compression when tool history exceeds 72K tokens.
 """
 
 from __future__ import annotations
@@ -30,17 +12,12 @@ import time
 from typing import Any, Callable, Coroutine, Dict, List, Optional, Tuple
 
 from .errors import (
-    BuildErrorPattern,
-    FrontendErrorCode,
-    analyze_build_errors,
     build_repair_diagnostic,
-    create_frontend_error,
     RepairDiagnostic,
 )
 
 from .events import FrontendEventEmitter
 from .prompts import (
-    SYSTEM_PROMPT,
     build_iteration2_context,
     compress_tool_history,
 )
@@ -96,27 +73,7 @@ class ExecutionResult:
 # ---------------------------------------------------------------------------
 
 class ReActExecutor:
-    """
-    Executes the Frontend Agent's Shallow ReAct loop.
-
-    Orchestrates:
-    - LLM calls with tool use (via Anthropic Messages API)
-    - Tool execution in the E2B sandbox
-    - Build verification (pnpm build)
-    - Inline repair attempts
-    - Model escalation (Sonnet → Opus)
-    - Context compression
-    - SSE event emission
-
-    Usage::
-
-        executor = ReActExecutor(
-            sandbox=sandbox_manager,
-            llm_caller=my_llm_function,
-            event_emitter=frontend_events,
-        )
-        result = await executor.run(messages)
-    """
+    """Executes the Frontend Agent's Shallow ReAct loop."""
 
     def __init__(
         self,
@@ -125,13 +82,6 @@ class ReActExecutor:
         event_emitter: FrontendEventEmitter,
         haiku_caller: Optional[Callable[..., Coroutine]] = None,
     ) -> None:
-        """
-        Args:
-            sandbox: SandboxManager instance for file/terminal/preview ops.
-            llm_caller: Async function(messages, tools, model) → LLM response dict.
-            event_emitter: FrontendEventEmitter for SSE events.
-            haiku_caller: Optional async function for context compression (Haiku).
-        """
         self._sandbox = sandbox
         self._llm_caller = llm_caller
         self._events = event_emitter
@@ -152,15 +102,7 @@ class ReActExecutor:
         self._files_changed_since_build = False
 
     async def run(self, initial_messages: List[Dict[str, Any]]) -> ExecutionResult:
-        """
-        Execute the full ReAct loop.
-
-        Args:
-            initial_messages: System prompt + user message with blueprint/SEO/content.
-
-        Returns:
-            ExecutionResult with all execution details.
-        """
+        """Execute the full ReAct loop and return ExecutionResult."""
         start_time = time.time()
         result = ExecutionResult()
         messages = list(initial_messages)
@@ -269,12 +211,7 @@ class ReActExecutor:
         tools: List[Dict[str, Any]],
         iteration: int,
     ) -> Tuple[bool, str]:
-        """
-        Run one complete iteration: think → act (multi-step) → build check.
-
-        Returns:
-            (build_success, build_output) tuple
-        """
+        """Run one iteration: think → act → build check. Returns (success, output)."""
         self._build_attempted = False
         self._last_build_output = ""
         self._files_changed_since_build = False
@@ -423,15 +360,7 @@ class ReActExecutor:
         messages: List[Dict[str, Any]],
         tools: List[Dict[str, Any]],
     ) -> Optional[Dict[str, Any]]:
-        """
-        Call the LLM with messages and tools.
-
-        Uses the injected llm_caller function which handles the actual
-        Anthropic API call.
-
-        Returns:
-            LLM response dict with content, stop_reason, usage.
-        """
+        """Call the LLM via injected llm_caller."""
         try:
             response = await self._llm_caller(
                 messages=messages,
@@ -500,14 +429,6 @@ class ReActExecutor:
         ]
         return any(p in command for p in build_patterns)
 
-    @staticmethod
-    def _is_install_command(command: str) -> bool:
-        """Check if a command is an install command."""
-        return any(
-            p in command
-            for p in ["pnpm install", "pnpm add", "pnpm i ", "npm install"]
-        )
-
     # ------------------------------------------------------------------
     # Context Compression
     # ------------------------------------------------------------------
@@ -515,7 +436,7 @@ class ReActExecutor:
     async def _maybe_compress(
         self, messages: List[Dict[str, Any]]
     ) -> List[Dict[str, Any]]:
-        """Compress tool history if context is getting too large."""
+        """Compress tool history if context exceeds ~72K tokens."""
         # Estimate total tokens from message lengths
         total_chars = sum(
             len(json.dumps(m, default=str)) for m in messages

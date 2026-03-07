@@ -1,11 +1,5 @@
 """
-Terminal Tools
-==============
-
-3 tools for command execution in the E2B sandbox:
-- run_terminal: Execute shell commands (pnpm install, pnpm build, etc.)
-- start_dev_server: Start a long-running dev server process
-- stop_process: Stop a background process
+Terminal Tools — 3 tools for command execution in the E2B sandbox.
 """
 
 from __future__ import annotations
@@ -90,17 +84,7 @@ async def execute_terminal_tool(
     tool_input: Dict[str, Any],
     sandbox,
 ) -> Dict[str, Any]:
-    """
-    Execute a terminal tool against the sandbox.
-
-    Args:
-        tool_name: One of the 3 terminal tool names.
-        tool_input: Parameters from the LLM.
-        sandbox: SandboxManager instance.
-
-    Returns:
-        Tool result dict.
-    """
+    """Execute a terminal tool against the sandbox."""
     try:
         if tool_name == "run_terminal":
             command = tool_input["command"]

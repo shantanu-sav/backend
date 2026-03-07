@@ -1,10 +1,5 @@
 """
-Knowledge Tools
-===============
-
-2 tools for documentation and package lookups:
-- search_docs: Search Next.js, Tailwind, and React documentation
-- check_npm_package: Check if a package exists, latest version, and size
+Knowledge Tools — 2 tools for documentation and package lookups.
 """
 
 from __future__ import annotations
@@ -67,20 +62,7 @@ async def execute_knowledge_tool(
     tool_input: Dict[str, Any],
     sandbox,
 ) -> Dict[str, Any]:
-    """
-    Execute a knowledge tool.
-
-    These tools use the sandbox terminal to make network requests to
-    allowed endpoints (npm registry, documentation CDNs).
-
-    Args:
-        tool_name: One of the 2 knowledge tool names.
-        tool_input: Parameters from the LLM.
-        sandbox: SandboxManager instance.
-
-    Returns:
-        Tool result dict.
-    """
+    """Execute a knowledge tool (docs search or npm package check)."""
     try:
         if tool_name == "search_docs":
             query = tool_input["query"]
@@ -205,12 +187,7 @@ _DOCS_HINTS: Dict[str, str] = {
 
 
 def _search_docs_offline(query: str) -> List[Dict[str, str]]:
-    """
-    Simple keyword-based documentation lookup.
-
-    In production, this would use a vector store indexed with
-    framework documentation. For now, matches against known patterns.
-    """
+    """Keyword-based documentation lookup against known patterns."""
     query_lower = query.lower()
     results = []
     for keyword, hint in _DOCS_HINTS.items():

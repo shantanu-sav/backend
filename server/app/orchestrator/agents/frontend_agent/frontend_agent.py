@@ -1,21 +1,7 @@
 """
-Frontend Agent — The Builder
-=============================
-
-Agent #5 in the Savannah Multi-Agent Pipeline.
-
-Subclasses the orchestrator's BaseAgent and implements execute() to:
-1. Parse upstream inputs (intent, blueprint, SEO, content)
-2. Create an E2B sandbox
-3. Run the ReAct executor (think → act → build check, max 2 iterations)
-4. Collect output (files, build status, preview, diagnostics)
-5. Tear down sandbox and return results
-
-Model: Anthropic Claude Sonnet 4.5 (primary), Opus 4.5 (escalation on failure)
-Timeout: 900 seconds (15 minutes)
-Max Iterations: 2
-
-The tool-calling loop is managed by our own ReActExecutor.
+Frontend Agent — Agent #5 in the Savannah Multi-Agent Pipeline.
+Subclasses BaseAgent. Creates an E2B sandbox → runs ReAct executor
+(max 2 iterations, model escalation) → collects output.
 """
 
 from __future__ import annotations
@@ -320,46 +306,35 @@ class FrontendAgent(BaseAgent):
     # LLM Caller Factory
     # ------------------------------------------------------------------
 
+    # SAV tag definitions: (tag_name, emitter_method_name)
+    _SAV_TAGS = ("thought", "reasoning", "suggestions")
+
     def _make_llm_caller(self, context: AgentContext, event_emitter=None):
         """
-        Create an async function that calls the LLM with streaming.
-
-        Uses the Anthropic Python SDK with streaming to emit
-        thought/reasoning/suggestions events progressively as text
-        deltas arrive — matching the fullstack StreamingContentParser flow.
-        Tool-use blocks are accumulated and returned in the final dict.
+        Create an async function that streams the Anthropic Claude API,
+        emitting SAV thought/reasoning/suggestions events progressively.
         """
         import re
 
-        # Lightweight SAV tag patterns (same tags as StreamingContentParser)
-        _re_thought_start = re.compile(r'<savthought>', re.IGNORECASE)
-        _re_thought_end = re.compile(r'</savthought>', re.IGNORECASE)
-        _re_reasoning_start = re.compile(r'<savreasoning>', re.IGNORECASE)
-        _re_reasoning_end = re.compile(r'</savreasoning>', re.IGNORECASE)
-        _re_suggestions_start = re.compile(r'<savsuggestions>', re.IGNORECASE)
-        _re_suggestions_end = re.compile(r'</savsuggestions>', re.IGNORECASE)
+        # Compiled SAV tag patterns: {name: (start_re, end_re)}
+        sav_patterns = {
+            tag: (
+                re.compile(rf'<sav{tag}>', re.IGNORECASE),
+                re.compile(rf'</sav{tag}>', re.IGNORECASE),
+            )
+            for tag in self._SAV_TAGS
+        }
 
         async def call_llm(
             messages: List[Dict[str, Any]],
             tools: List[Dict[str, Any]],
             model: str = "claude-sonnet-4-5-20250929",
         ) -> Dict[str, Any]:
-            """
-            Stream the Anthropic Claude API, emitting SAV events in real-time.
-
-            Text deltas are scanned for <savthought>/<savreasoning>/<savsuggestions>
-            tags. As soon as content inside a tag is detected, it is emitted via
-            the FrontendEventEmitter (dual Redis + SSE) — giving the frontend
-            the same progressive thought/reasoning/suggestions as the fullstack
-            streaming parser.
-
-            Returns the complete response dict (same shape as before).
-            """
             try:
                 import anthropic
                 from app.core.config import settings
 
-                # Extract system prompt from messages
+                # Separate system prompt from conversation messages
                 system_content = ""
                 api_messages: List[Dict[str, Any]] = []
                 for msg in messages:
@@ -370,19 +345,13 @@ class FrontendAgent(BaseAgent):
 
                 client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
 
-                # --- Stream the response (async) ---
                 content_blocks: List[Dict[str, Any]] = []
-                current_text_buffer = ""  # Buffer for the current text block
-                current_tool_input_json = ""  # Buffer for tool input JSON deltas
-                current_tool_block: Optional[Dict[str, Any]] = None
-                input_tokens = 0
-                output_tokens = 0
+                text_buf = ""
+                tool_json_buf = ""
+                tool_block: Optional[Dict[str, Any]] = None
+                input_tokens = output_tokens = 0
                 stop_reason = "end_turn"
-
-                # SAV tag streaming state
-                sav_last_emitted_thought = ""
-                sav_last_emitted_reasoning = ""
-                sav_last_emitted_suggestions = ""
+                sav_last = {tag: "" for tag in self._SAV_TAGS}
 
                 async with client.messages.stream(
                     model=model,
@@ -392,71 +361,43 @@ class FrontendAgent(BaseAgent):
                     tools=tools,
                 ) as stream:
                     async for event in stream:
-                        # --- Handle different stream event types ---
-
                         if event.type == "content_block_start":
                             block = event.content_block
                             if block.type == "text":
-                                current_text_buffer = ""
+                                text_buf = ""
                             elif block.type == "tool_use":
-                                current_tool_block = {
-                                    "type": "tool_use",
-                                    "id": block.id,
-                                    "name": block.name,
-                                    "input": {},
+                                tool_block = {
+                                    "type": "tool_use", "id": block.id,
+                                    "name": block.name, "input": {},
                                 }
-                                current_tool_input_json = ""
+                                tool_json_buf = ""
 
                         elif event.type == "content_block_delta":
                             delta = event.delta
                             if delta.type == "text_delta":
-                                current_text_buffer += delta.text
-
-                                # --- Progressive SAV tag parsing ---
+                                text_buf += delta.text
                                 if event_emitter:
-                                    await self._emit_sav_deltas(
-                                        current_text_buffer,
-                                        event_emitter,
-                                        _re_thought_start, _re_thought_end,
-                                        _re_reasoning_start, _re_reasoning_end,
-                                        _re_suggestions_start, _re_suggestions_end,
-                                        sav_last_emitted_thought,
-                                        sav_last_emitted_reasoning,
-                                        sav_last_emitted_suggestions,
+                                    sav_last = await self._emit_sav_deltas(
+                                        text_buf, event_emitter, sav_patterns, sav_last,
                                     )
-                                    # Update tracking (need mutable state)
-                                    sav_last_emitted_thought = self._extract_sav_content(
-                                        current_text_buffer, _re_thought_start, _re_thought_end
-                                    ) or sav_last_emitted_thought
-                                    sav_last_emitted_reasoning = self._extract_sav_content(
-                                        current_text_buffer, _re_reasoning_start, _re_reasoning_end
-                                    ) or sav_last_emitted_reasoning
-                                    sav_last_emitted_suggestions = self._extract_sav_content(
-                                        current_text_buffer, _re_suggestions_start, _re_suggestions_end
-                                    ) or sav_last_emitted_suggestions
-
                             elif delta.type == "input_json_delta":
-                                current_tool_input_json += delta.partial_json
+                                tool_json_buf += delta.partial_json
 
                         elif event.type == "content_block_stop":
-                            if current_text_buffer:
-                                content_blocks.append({
-                                    "type": "text",
-                                    "text": current_text_buffer,
-                                })
-                                current_text_buffer = ""
-                            elif current_tool_block is not None:
-                                # Parse accumulated JSON for tool input
+                            if text_buf:
+                                content_blocks.append({"type": "text", "text": text_buf})
+                                text_buf = ""
+                            elif tool_block is not None:
                                 try:
                                     import json as _json
-                                    current_tool_block["input"] = _json.loads(
-                                        current_tool_input_json
-                                    ) if current_tool_input_json else {}
+                                    tool_block["input"] = (
+                                        _json.loads(tool_json_buf) if tool_json_buf else {}
+                                    )
                                 except Exception:
-                                    current_tool_block["input"] = {}
-                                content_blocks.append(current_tool_block)
-                                current_tool_block = None
-                                current_tool_input_json = ""
+                                    tool_block["input"] = {}
+                                content_blocks.append(tool_block)
+                                tool_block = None
+                                tool_json_buf = ""
 
                         elif event.type == "message_delta":
                             stop_reason = getattr(event.delta, "stop_reason", "end_turn") or "end_turn"
@@ -466,39 +407,24 @@ class FrontendAgent(BaseAgent):
                             if usage:
                                 input_tokens = getattr(usage, "input_tokens", 0)
 
-                    # Get final usage from the stream
                     final_message = await stream.get_final_message()
                     if final_message and final_message.usage:
                         input_tokens = final_message.usage.input_tokens
                         output_tokens = final_message.usage.output_tokens
 
-                # Log full SAV tag content for debugging
+                # Log final SAV content
                 full_text = " ".join(
                     b["text"] for b in content_blocks if b.get("type") == "text"
                 )
-                final_thought = self._extract_sav_content(
-                    full_text, _re_thought_start, _re_thought_end
-                )
-                final_reasoning = self._extract_sav_content(
-                    full_text, _re_reasoning_start, _re_reasoning_end
-                )
-                final_suggestions = self._extract_sav_content(
-                    full_text, _re_suggestions_start, _re_suggestions_end
-                )
-                if final_thought:
-                    logger.info(f"[SAV THOUGHT]\n{final_thought}")
-                if final_reasoning:
-                    logger.info(f"[SAV REASONING]\n{final_reasoning}")
-                if final_suggestions:
-                    logger.info(f"[SAV SUGGESTIONS]\n{final_suggestions}")
+                for tag, (start_re, end_re) in sav_patterns.items():
+                    content = self._extract_sav_content(full_text, start_re, end_re)
+                    if content:
+                        logger.info(f"[SAV {tag.upper()}]\n{content}")
 
                 return {
                     "content": content_blocks,
                     "stop_reason": stop_reason,
-                    "usage": {
-                        "input_tokens": input_tokens,
-                        "output_tokens": output_tokens,
-                    },
+                    "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens},
                 }
 
             except Exception as exc:
@@ -515,64 +441,34 @@ class FrontendAgent(BaseAgent):
             return ""
         after = buffer[start_m.end():]
         end_m = end_re.search(after)
-        if end_m:
-            return after[:end_m.start()].strip()
-        return after.strip()
+        return (after[:end_m.start()] if end_m else after).strip()
 
     @staticmethod
     async def _emit_sav_deltas(
         buffer: str,
         emitter,
-        thought_start, thought_end,
-        reasoning_start, reasoning_end,
-        suggestions_start, suggestions_end,
-        last_thought: str,
-        last_reasoning: str,
-        last_suggestions: str,
-    ) -> None:
+        sav_patterns: Dict,
+        sav_last: Dict[str, str],
+    ) -> Dict[str, str]:
         """
-        Emit incremental thought/reasoning/suggestions events
-        as text deltas arrive from the streaming LLM response.
-
-        Uses the same event names as StreamingContentParser so the
-        frontend client gets identical event shapes.
+        Emit incremental SAV tag events as text deltas arrive.
+        Returns updated sav_last tracking dict.
         """
-
-        # --- THOUGHT ---
-        if thought_start.search(buffer):
-            start_m = thought_start.search(buffer)
+        updated = dict(sav_last)
+        for tag, (start_re, end_re) in sav_patterns.items():
+            start_m = start_re.search(buffer)
+            if not start_m:
+                continue
             after = buffer[start_m.end():]
-            end_m = thought_end.search(after)
-            content = after[:end_m.start()].strip() if end_m else after.strip()
-            if content and content != last_thought:
-                new_delta = content[len(last_thought):]
+            end_m = end_re.search(after)
+            content = (after[:end_m.start()] if end_m else after).strip()
+            if content and content != sav_last[tag]:
+                new_delta = content[len(sav_last[tag]):]
                 if new_delta.strip():
-                    is_done = end_m is not None
-                    await emitter.thought(new_delta, is_done=is_done)
-
-        # --- REASONING ---
-        if reasoning_start.search(buffer):
-            start_m = reasoning_start.search(buffer)
-            after = buffer[start_m.end():]
-            end_m = reasoning_end.search(after)
-            content = after[:end_m.start()].strip() if end_m else after.strip()
-            if content and content != last_reasoning:
-                new_delta = content[len(last_reasoning):]
-                if new_delta.strip():
-                    is_done = end_m is not None
-                    await emitter.reasoning(new_delta, is_done=is_done)
-
-        # --- SUGGESTIONS ---
-        if suggestions_start.search(buffer):
-            start_m = suggestions_start.search(buffer)
-            after = buffer[start_m.end():]
-            end_m = suggestions_end.search(after)
-            content = after[:end_m.start()].strip() if end_m else after.strip()
-            if content and content != last_suggestions:
-                new_delta = content[len(last_suggestions):]
-                if new_delta.strip():
-                    is_done = end_m is not None
-                    await emitter.suggestions(new_delta, is_done=is_done)
+                    emit_fn = getattr(emitter, tag)
+                    await emit_fn(new_delta, is_done=end_m is not None)
+                updated[tag] = content
+        return updated
 
     def _make_haiku_caller(self, context: AgentContext):
         """Create an async function for Haiku calls (context compression)."""
@@ -602,53 +498,3 @@ class FrontendAgent(BaseAgent):
     async def on_cancel(self) -> None:
         """Clean up resources on cancellation."""
         logger.info("Frontend Agent: cancellation requested, cleaning up sandbox")
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _content_block_to_dict(block: Any) -> Dict[str, Any]:
-    """Convert an Anthropic content block to a dict."""
-    if hasattr(block, "type"):
-        if block.type == "text":
-            return {"type": "text", "text": block.text}
-        elif block.type == "tool_use":
-            return {
-                "type": "tool_use",
-                "id": block.id,
-                "name": block.name,
-                "input": block.input,
-            }
-    return {"type": "text", "text": str(block)}
-
-
-def _flatten_messages_to_prompt(system: str, messages: List[Dict]) -> str:
-    """
-    Flatten structured messages into a single prompt string.
-
-    Used as a fallback when the Anthropic client is not directly available
-    and we must go through the model_manager's simpler interface.
-    """
-    parts: List[str] = []
-    if system:
-        parts.append(f"System: {system}\n")
-    for msg in messages:
-        role = msg.get("role", "user")
-        content = msg.get("content", "")
-        if isinstance(content, list):
-            text_parts = []
-            for block in content:
-                if isinstance(block, dict):
-                    if block.get("type") == "text":
-                        text_parts.append(block["text"])
-                    elif block.get("type") == "tool_result":
-                        text_parts.append(
-                            f"[Tool Result: {block.get('content', '')}]"
-                        )
-                elif isinstance(block, str):
-                    text_parts.append(block)
-            content = "\n".join(text_parts)
-        parts.append(f"{role.capitalize()}: {content}\n")
-    return "\n".join(parts)

@@ -1,11 +1,5 @@
 """
-Preview Tools
-=============
-
-3 tools for visual verification of the generated site:
-- get_preview_url: Get the public URL for the running dev server
-- screenshot_preview: Capture a screenshot via headless Playwright
-- get_browser_errors: Capture JS console errors and network errors
+Preview Tools — 3 tools for visual verification of the generated site.
 """
 
 from __future__ import annotations
@@ -84,17 +78,7 @@ async def execute_preview_tool(
     tool_input: Dict[str, Any],
     sandbox,
 ) -> Dict[str, Any]:
-    """
-    Execute a preview tool against the sandbox.
-
-    Args:
-        tool_name: One of the 3 preview tool names.
-        tool_input: Parameters from the LLM.
-        sandbox: SandboxManager instance.
-
-    Returns:
-        Tool result dict.
-    """
+    """Execute a preview tool against the sandbox."""
     try:
         if tool_name == "get_preview_url":
             url = await sandbox.get_preview_url()

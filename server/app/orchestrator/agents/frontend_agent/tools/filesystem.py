@@ -1,14 +1,5 @@
 """
-Filesystem Tools
-================
-
-6 tools for file operations in the E2B sandbox:
-- create_file: Create a new file
-- edit_file: Edit an existing file (string replacement)
-- read_file: Read file contents
-- delete_file: Delete a file
-- list_directory: List directory contents
-- search_files: Ripgrep search across files
+Filesystem Tools — 6 tools for file operations in the E2B sandbox.
 """
 
 from __future__ import annotations
@@ -165,17 +156,7 @@ async def execute_filesystem_tool(
     tool_input: Dict[str, Any],
     sandbox,
 ) -> Dict[str, Any]:
-    """
-    Execute a filesystem tool against the sandbox.
-
-    Args:
-        tool_name: One of the 6 filesystem tool names.
-        tool_input: Parameters from the LLM.
-        sandbox: SandboxManager instance.
-
-    Returns:
-        Tool result dict.
-    """
+    """Execute a filesystem tool against the sandbox."""
     try:
         if tool_name == "create_file":
             path = tool_input["path"]

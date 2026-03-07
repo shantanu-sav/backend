@@ -1,29 +1,8 @@
 """
 Frontend Agent — SSE Event Emitters
-====================================
 
-Frontend-specific event payloads emitted through the orchestrator's
-existing SSEEmitter AND Redis pub/sub for FE hydration.
-
-Dual-write strategy:
-- In-memory SSEEmitter: For orchestrator-internal subscribers (asyncio queues)
-- Redis Stream + Pub/Sub: For frontend clients via stream_from_redis() SSE endpoint
-
-All events use EventType.AGENT_PROGRESS with typed data payloads for
-the "Polaroid UX" — showing the site being built element by element.
-
-16 event sub-types:
-- frontend_started
-- thinking
-- tool_call
-- file_created / file_updated
-- install_started / install_complete
-- build_started / build_result
-- repair_attempt
-- model_escalated
-- preview_ready
-- screenshot_captured
-- frontend_complete / frontend_failed
+Dual-write: in-memory SSEEmitter + Redis Stream/Pub/Sub.
+16 event sub-types for the "Polaroid UX" build experience.
 """
 
 from __future__ import annotations
@@ -46,17 +25,7 @@ _REDIS_STREAM_MAXLEN = 5000
 
 
 class FrontendEventEmitter:
-    """
-    Wrapper around the orchestrator SSEEmitter that provides
-    convenience methods for all 16 frontend-specific event types.
-
-    Dual-write: every event goes to both:
-    1. In-memory SSEEmitter (orchestrator internal fan-out)
-    2. Redis Stream + Pub/Sub (frontend client hydration via SSE)
-
-    Redis is optional — if redis_publisher is not provided, events
-    only go to the in-memory emitter (backwards-compatible).
-    """
+    """Dual-write event emitter: in-memory SSEEmitter + Redis Stream/Pub/Sub."""
 
     def __init__(
         self,
@@ -67,15 +36,6 @@ class FrontendEventEmitter:
         redis_stream: "StreamHandler | None" = None,
         project_uid: str = "",
     ) -> None:
-        """
-        Args:
-            emitter: The SSEEmitter instance from context['emitter'].
-            session_id: The orchestrator session ID.
-            redis_publisher: PubSubHandler for Redis Pub/Sub + Stream dual-write.
-            redis_stream: StreamHandler for Redis Stream persistence.
-            project_uid: Project UID used as Redis channel key
-                         (channel: events:generation_{project_uid}).
-        """
         self._emitter = emitter
         self._session_id = session_id
         self._redis_publisher = redis_publisher
@@ -85,13 +45,7 @@ class FrontendEventEmitter:
         self._start_time = time.time()
 
     async def _emit(self, frontend_event: str, data: Dict[str, Any]) -> None:
-        """
-        Emit a frontend-specific progress event.
-
-        Dual-writes to:
-        1. In-memory SSEEmitter (always)
-        2. Redis Stream + Pub/Sub (if redis_publisher is available)
-        """
+        """Emit to in-memory SSE + Redis (if available)."""
         payload = {
             "frontend_event": frontend_event,
             "agent_name": AGENT_NAME,

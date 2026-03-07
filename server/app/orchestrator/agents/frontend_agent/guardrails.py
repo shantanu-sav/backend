@@ -1,16 +1,8 @@
 """
 Frontend Agent — Guardrails
-============================
 
-Soft validation checks that run AFTER the build succeeds.
-These are logged and reported but do NOT block the agent from succeeding.
-
-Checks:
-1. Placeholder text scanner — regex for "Lorem ipsum", "placeholder", etc.
-2. Content embedding verifier — check Content Agent strings appear in output
-3. File count validator — compare created files vs blueprint file_tree
-4. SEO metadata checker — verify export const metadata in page files
-5. Tailwind config validator — compare colors/fonts vs design_system
+Soft post-build validation checks (logged, not blocking):
+placeholder scan, content embedding, file count, SEO metadata, Tailwind config.
 """
 
 from __future__ import annotations
@@ -45,16 +37,7 @@ _placeholder_re = re.compile(
 
 
 async def scan_for_placeholders(sandbox, files: List[str]) -> List[Dict[str, Any]]:
-    """
-    Scan generated files for placeholder text.
-
-    Args:
-        sandbox: SandboxManager instance.
-        files: List of file paths to scan.
-
-    Returns:
-        List of dicts with file, line, match for each placeholder found.
-    """
+    """Scan generated files for placeholder text patterns."""
     violations = []
 
     for filepath in files:
@@ -90,19 +73,7 @@ async def verify_content_embedding(
     content_data: Dict[str, Any],
     files: List[str],
 ) -> Dict[str, Any]:
-    """
-    Verify that Content Agent strings appear in the generated files.
-
-    Samples key content strings and checks if they're found in the output.
-
-    Args:
-        sandbox: SandboxManager instance.
-        content_data: Content Agent output.
-        files: List of generated file paths.
-
-    Returns:
-        Dict with total_strings, found_count, missing_strings, percentage.
-    """
+    """Verify that Content Agent strings appear in the generated files."""
     # Extract sample strings from content data
     sample_strings = _extract_content_strings(content_data, max_samples=20)
 
@@ -150,16 +121,7 @@ def verify_file_count(
     blueprint: Dict[str, Any],
     files_created: List[str],
 ) -> Dict[str, Any]:
-    """
-    Compare created files vs blueprint's file_tree.
-
-    Args:
-        blueprint: Design Agent blueprint.
-        files_created: Files actually created.
-
-    Returns:
-        Dict with expected, actual, missing, extra counts.
-    """
+    """Compare created files vs blueprint's file_tree."""
     file_tree = blueprint.get("file_tree", [])
 
     # Extract expected frontend files from file_tree
@@ -200,19 +162,7 @@ async def verify_seo_metadata(
     sandbox,
     files: List[str],
 ) -> Dict[str, Any]:
-    """
-    Check that page files have metadata exports.
-
-    Scans page.tsx files for `export const metadata` or
-    `export async function generateMetadata`.
-
-    Args:
-        sandbox: SandboxManager instance.
-        files: List of generated file paths.
-
-    Returns:
-        Dict with total_pages, pages_with_metadata, percentage.
-    """
+    """Check that page.tsx files have metadata exports."""
     page_files = [f for f in files if f.endswith("page.tsx") or f.endswith("page.ts")]
     pages_with_metadata = 0
     pages_missing = []
@@ -255,20 +205,7 @@ async def validate_tailwind_config(
     blueprint: Dict[str, Any],
     files: List[str],
 ) -> Dict[str, Any]:
-    """
-    Validate that Tailwind config matches the design system.
-
-    Checks that colors and fonts from design_system appear in
-    tailwind.config.ts or tailwind.config.js.
-
-    Args:
-        sandbox: SandboxManager instance.
-        blueprint: Design Agent blueprint.
-        files: List of generated file paths.
-
-    Returns:
-        Dict with colors_matched, fonts_matched, mismatches.
-    """
+    """Validate that Tailwind config matches design system colors/fonts."""
     design_system = blueprint.get("design_system", {})
     color_palette = design_system.get("color_palette", {})
     typography = design_system.get("typography", {})
@@ -350,64 +287,36 @@ async def run_all_guardrails(
     content_data: Dict[str, Any],
     files_created: List[str],
 ) -> Dict[str, Any]:
-    """
-    Execute all guardrail checks and return combined results.
+    """Execute all guardrail checks (soft — log warnings, never raise)."""
+    # Each check: (key, coroutine)
+    checks = [
+        ("placeholder_scan", scan_for_placeholders(sandbox, files_created)),
+        ("content_embedding", verify_content_embedding(sandbox, content_data, files_created)),
+        ("seo_metadata", verify_seo_metadata(sandbox, files_created)),
+        ("tailwind_config", validate_tailwind_config(sandbox, blueprint, files_created)),
+    ]
 
-    All checks are soft — they log warnings but never raise.
-
-    Args:
-        sandbox: SandboxManager instance.
-        blueprint: Design Agent blueprint.
-        seo_data: SEO Agent output.
-        content_data: Content Agent output.
-        files_created: Files created by the agent.
-
-    Returns:
-        Dict with results from each guardrail check.
-    """
     results: Dict[str, Any] = {}
 
-    try:
-        results["placeholder_scan"] = await scan_for_placeholders(sandbox, files_created)
-    except Exception as exc:
-        results["placeholder_scan"] = {"error": str(exc)}
-
-    try:
-        results["content_embedding"] = await verify_content_embedding(
-            sandbox, content_data, files_created
-        )
-    except Exception as exc:
-        results["content_embedding"] = {"error": str(exc)}
-
+    # Sync check first
     try:
         results["file_count"] = verify_file_count(blueprint, files_created)
     except Exception as exc:
         results["file_count"] = {"error": str(exc)}
 
-    try:
-        results["seo_metadata"] = await verify_seo_metadata(sandbox, files_created)
-    except Exception as exc:
-        results["seo_metadata"] = {"error": str(exc)}
+    # Async checks
+    for key, coro in checks:
+        try:
+            results[key] = await coro
+        except Exception as exc:
+            results[key] = {"error": str(exc)}
 
-    try:
-        results["tailwind_config"] = await validate_tailwind_config(
-            sandbox, blueprint, files_created
-        )
-    except Exception as exc:
-        results["tailwind_config"] = {"error": str(exc)}
-
-    # Overall pass/fail summary
-    total_checks = len(results)
-    passed_checks = sum(
-        1 for v in results.values()
-        if isinstance(v, dict) and "error" not in v
-    )
+    passed = sum(1 for v in results.values() if isinstance(v, dict) and "error" not in v)
     results["summary"] = {
-        "total_checks": total_checks,
-        "passed_checks": passed_checks,
-        "status": "pass" if passed_checks == total_checks else "warnings",
+        "total_checks": len(results),
+        "passed_checks": passed,
+        "status": "pass" if passed == len(results) else "warnings",
     }
-
     return results
 
 
@@ -419,12 +328,7 @@ def _extract_content_strings(
     content_data: Dict[str, Any],
     max_samples: int = 20,
 ) -> List[str]:
-    """
-    Extract sample content strings from Content Agent output for verification.
-
-    Recursively walks the content data and collects non-trivial strings
-    (longer than 10 chars, not URLs or technical values).
-    """
+    """Extract sample content strings from Content Agent output for verification."""
     strings: List[str] = []
 
     def _walk(obj, depth=0):
