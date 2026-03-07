@@ -7,10 +7,17 @@ Subclasses BaseAgent. Creates an E2B sandbox → runs ReAct executor
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
 import time
 from typing import Any, Dict, List, Optional
 
+import anthropic
+
+from app.core.config import settings
+from app.core.redis_client import redis_client as _redis_singleton
+from app.core.redis_handlers import PubSubHandler, StreamHandler
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 from .errors import (
     FrontendErrorCode,
@@ -178,9 +185,6 @@ class FrontendAgent(BaseAgent):
         redis_publisher = None
         redis_stream = None
         try:
-            from app.core.redis_client import redis_client as _redis_singleton
-            from app.core.redis_handlers import PubSubHandler, StreamHandler
-
             await _redis_singleton.initialize()
             redis_publisher = PubSubHandler(_redis_singleton)
             redis_stream = StreamHandler(_redis_singleton)
@@ -314,8 +318,6 @@ class FrontendAgent(BaseAgent):
         Create an async function that streams the Anthropic Claude API,
         emitting SAV thought/reasoning/suggestions events progressively.
         """
-        import re
-
         # Compiled SAV tag patterns: {name: (start_re, end_re)}
         sav_patterns = {
             tag: (
@@ -331,9 +333,6 @@ class FrontendAgent(BaseAgent):
             model: str = "claude-sonnet-4-5-20250929",
         ) -> Dict[str, Any]:
             try:
-                import anthropic
-                from app.core.config import settings
-
                 # Separate system prompt from conversation messages
                 system_content = ""
                 api_messages: List[Dict[str, Any]] = []
@@ -389,9 +388,8 @@ class FrontendAgent(BaseAgent):
                                 text_buf = ""
                             elif tool_block is not None:
                                 try:
-                                    import json as _json
                                     tool_block["input"] = (
-                                        _json.loads(tool_json_buf) if tool_json_buf else {}
+                                        json.loads(tool_json_buf) if tool_json_buf else {}
                                     )
                                 except Exception:
                                     tool_block["input"] = {}
@@ -475,9 +473,6 @@ class FrontendAgent(BaseAgent):
 
         async def call_haiku(prompt: str) -> str:
             try:
-                import anthropic
-                from app.core.config import settings
-
                 client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
                 response = await client.messages.create(
                     model="claude-haiku-3-5-20241022",
