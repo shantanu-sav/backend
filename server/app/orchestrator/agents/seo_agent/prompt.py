@@ -120,7 +120,6 @@ Pages: {pages}
 
 === DESIGN DATA ===
 Framework: {framework}
-Brand Personality / Style Direction: {brand_personality}
 Color Scheme: {color_scheme}
 Layout Style: {layout_style}
 
