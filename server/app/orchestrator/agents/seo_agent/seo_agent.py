@@ -16,39 +16,11 @@ import json
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List
-from typing_extensions import TypedDict
 
-from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
-
-
 from .prompt import SYSTEM_PROMPT, USER_TEMPLATE
 
 logger = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# LangGraph State for SEO Agent
-# ---------------------------------------------------------------------------
-
-class SEOAgentState(TypedDict, total=False):
-    """State flowing through the SEO agent graph."""
-    # Inherited from pipeline initial state
-    prompt: str
-    session_id: str
-    project_uid: str
-    user_id: int
-    agent_outputs: Dict[str, Any]
-    metadata: Dict[str, Any]
-    # SEO-specific fields
-    intent_data: Dict[str, Any]
-    design_data: Dict[str, Any]
-    llm_prompt: str
-    llm_response: str
-    model_used: str
-    seo_config: Dict[str, Any]
-    page_count: int
-    error: str
 
 
 class SEOAgent(BaseAgent):
@@ -80,25 +52,19 @@ class SEOAgent(BaseAgent):
 
     @property
     def timeout_seconds(self) -> int:
-        return 60
+        return 30
 
     # ── Multi-model ─────────────────────────────────────────────────
 
     @property
     def preferred_llm(self) -> LLMConfig:
-        return {"llm_type": "openai", "model_name": "gpt-4o"}
+        return {"llm_type": "claude", "model_name": "claude-haiku-4-5-20251001"}
 
     @property
     def fallback_llms(self) -> list[LLMConfig]:
         return [
-            {"llm_type": "openai", "model_name": "gpt-4o-mini"},
+            {"llm_type": "openai", "model_name": "gpt-4o"},
         ]
-
-    # ── Graph State Class ───────────────────────────────────────────
-
-    @property
-    def graph_state_class(self) -> type:
-        return SEOAgentState
 
     # ── Validation ──────────────────────────────────────────────────
 
@@ -116,38 +82,17 @@ class SEOAgent(BaseAgent):
                 "At least one page must be defined."
             )
 
-    # ── Build Graph ─────────────────────────────────────────────────
+    # ── Core Execution ──────────────────────────────────────────────
 
-    def build_graph(self, context: AgentContext) -> Any:
+    async def execute(self, context: AgentContext) -> Dict[str, Any]:
         """
-        Build LangGraph for SEO generation.
+        Execute SEO generation pipeline.
 
-        Graph flow:
-            extract_inputs → build_prompt → call_llm → parse_validate → persist
+        Flow: extract inputs → build prompt → call LLM → parse/validate → persist.
         """
-        workflow = StateGraph(SEOAgentState)
+        logger.info(f"[seo_agent] ── STARTED ── session={context.session_id}")
 
-        # Add nodes using create_node_with_context to inject AgentContext
-        workflow.add_node("extract_inputs", self.create_node_with_context(context, self._node_extract_inputs))
-        workflow.add_node("build_prompt", self.create_node_with_context(context, self._node_build_prompt))
-        workflow.add_node("call_llm", self.create_node_with_context(context, self._node_call_llm))
-        workflow.add_node("parse_validate", self.create_node_with_context(context, self._node_parse_validate))
-        workflow.add_node("persist", self.create_node_with_context(context, self._node_persist))
-
-        # Wire edges
-        workflow.set_entry_point("extract_inputs")
-        workflow.add_edge("extract_inputs", "build_prompt")
-        workflow.add_edge("build_prompt", "call_llm")
-        workflow.add_edge("call_llm", "parse_validate")
-        workflow.add_edge("parse_validate", "persist")
-        workflow.add_edge("persist", END)
-
-        return workflow.compile()
-
-    # ── Graph Nodes ─────────────────────────────────────────────────
-
-    async def _node_extract_inputs(self, state: SEOAgentState, context: AgentContext) -> dict:
-        """Extract intent and design data from pipeline state."""
+        # Step 1: Extract intent and design data
         await context.emitter.emit_progress(
             session_id=context.session_id,
             agent_name=self.name,
@@ -163,13 +108,7 @@ class SEOAgent(BaseAgent):
             f"pages={len(intent_data.get('pages', []))})"
         )
 
-        return {
-            "intent_data": intent_data,
-            "design_data": design_data,
-        }
-
-    async def _node_build_prompt(self, state: SEOAgentState, context: AgentContext) -> dict:
-        """Build the user prompt from extracted data."""
+        # Step 2: Build the LLM prompt
         await context.emitter.emit_progress(
             session_id=context.session_id,
             agent_name=self.name,
@@ -177,41 +116,30 @@ class SEOAgent(BaseAgent):
             message="Building SEO generation prompt...",
         )
 
-        intent = state.get("intent_data", {})
-        design = state.get("design_data", {})
-
         # Use design pages if richer than intent pages
-        pages = intent.get("pages", ["/"])
-        design_pages = design.get("pages")
+        pages = intent_data.get("pages", ["/"])
+        design_pages = design_data.get("pages")
         if design_pages and isinstance(design_pages, list) and len(design_pages) > len(pages):
             pages = design_pages
 
         timestamp = datetime.now(timezone.utc).isoformat()
 
         user_prompt = USER_TEMPLATE.format(
-            app_name=intent.get("app_name", ""),
-            app_description=intent.get("app_description", ""),
-            app_type=intent.get("app_type", ""),
-            primary_purpose=intent.get("primary_purpose", ""),
-            target_audience=intent.get("target_audience", ""),
-            key_features=json.dumps(intent.get("key_features", []), indent=2),
+            app_name=intent_data.get("app_name", ""),
+            app_description=intent_data.get("app_description", ""),
+            app_type=intent_data.get("app_type", ""),
+            primary_purpose=intent_data.get("primary_purpose", ""),
+            target_audience=intent_data.get("target_audience", ""),
+            key_features=json.dumps(intent_data.get("key_features", []), indent=2),
             pages=json.dumps(pages, indent=2),
-            framework=design.get("framework", ""),
-            brand_personality=design.get("brand_personality", ""),
-            color_scheme=design.get("color_scheme", ""),
-            layout_style=design.get("layout_style", ""),
+            framework=design_data.get("framework", ""),
+            brand_personality=design_data.get("brand_personality", ""),
+            color_scheme=design_data.get("color_scheme", ""),
+            layout_style=design_data.get("layout_style", ""),
             timestamp=timestamp,
         )
 
-        return {"llm_prompt": user_prompt}
-
-    async def _node_call_llm(self, state: SEOAgentState, context: AgentContext) -> dict:
-        """Call the LLM via model_manager with system + user prompt.
-
-        Uses ``self.acall_llm`` → ``model_manager.generate_with_fallback``
-        which tries preferred_llm (haiku) first, then falls back through
-        the configured fallback_llms (sonnet → gpt-4o-mini).
-        """
+        # Step 3: Call the LLM
         await context.emitter.emit_progress(
             session_id=context.session_id,
             agent_name=self.name,
@@ -219,20 +147,12 @@ class SEOAgent(BaseAgent):
             message="Calling LLM to generate SEO configuration...",
         )
 
-        user_prompt = state.get("llm_prompt", "")
         full_prompt = f"{SYSTEM_PROMPT}\n\n{user_prompt}"
-
         content, model_used, _meta = await self.acall_llm(context, full_prompt)
 
         logger.info(f"SEO Agent: LLM responded, model_used={model_used}")
 
-        return {
-            "llm_response": content,
-            "model_used": model_used,
-        }
-
-    async def _node_parse_validate(self, state: SEOAgentState, context: AgentContext) -> dict:
-        """Parse JSON from LLM response and validate against SEOConfig schema."""
+        # Step 4: Parse and validate
         await context.emitter.emit_progress(
             session_id=context.session_id,
             agent_name=self.name,
@@ -240,7 +160,48 @@ class SEOAgent(BaseAgent):
             message="Parsing and validating SEO configuration...",
         )
 
-        raw_content = state.get("llm_response", "")
+        seo_config, page_count = self._parse_and_validate(content, intent_data)
+
+        # Step 5: Persist to context memory
+        await context.emitter.emit_progress(
+            session_id=context.session_id,
+            agent_name=self.name,
+            progress_pct=90,
+            message="Persisting SEO configuration...",
+        )
+
+        try:
+            await context.memory.save_context_phase("seo", seo_config)
+        except Exception as exc:
+            logger.warning(f"SEO Agent: failed to persist SEO context: {exc}")
+
+        await context.emitter.emit_progress(
+            session_id=context.session_id,
+            agent_name=self.name,
+            progress_pct=100,
+            message="SEO configuration complete.",
+        )
+
+        logger.info(f"[seo_agent] ── COMPLETED ── pages={page_count}")
+
+        return {
+            "seo_config": seo_config,
+            "model_used": model_used,
+            "page_count": page_count,
+        }
+
+    # ── Parse & Validate ────────────────────────────────────────────
+
+    def _parse_and_validate(
+        self, raw_content: str, intent_data: Dict[str, Any]
+    ) -> tuple[Dict[str, Any], int]:
+        """
+        Parse JSON from LLM response, auto-fix field lengths, and
+        validate against SEOConfig schema.
+
+        Returns:
+            (seo_config_dict, page_count)
+        """
         cleaned = self._extract_json(raw_content)
 
         try:
@@ -253,7 +214,6 @@ class SEOAgent(BaseAgent):
             ) from exc
 
         # ── Auto-truncate overlong fields before schema validation ──
-        # meta_description capped at 160 (SEO sweet spot), schema allows 200
         for path, page in (data.get("pages") or {}).items():
             for field, limit in [("title", 60), ("og_title", 60), ("meta_description", 160), ("og_description", 165)]:
                 val = page.get(field, "")
@@ -266,14 +226,11 @@ class SEOAgent(BaseAgent):
                     page[field] = truncated
 
         # ── Auto-pad short titles to reach 50-60 chars ──
-        # Build contextual suffixes from intent data (app_name, app_type)
-        app_name = state.get("intent_data", {}).get("app_name", "")
-        app_type = state.get("intent_data", {}).get("app_type", "")
-        # Use short brand token from app_name (first word or full if short)
+        app_name = intent_data.get("app_name", "")
+        app_type = intent_data.get("app_type", "")
         brand_token = app_name.split()[0] if app_name else ""
         type_token = app_type.capitalize() if app_type else "Site"
 
-        # Contextual suffixes — business-relevant, ordered by length
         _pad_suffixes = [
             f" | {brand_token}" if brand_token else " | Shop",
             f" – {type_token}",
@@ -294,8 +251,6 @@ class SEOAgent(BaseAgent):
                         padded = True
                         break
                 if not padded:
-                    # No suffix lands in 50-60; pick shortest that gets to 50+
-                    # then truncate to 60 if needed
                     for suffix in _pad_suffixes:
                         candidate = title + suffix
                         if len(candidate) >= 50:
@@ -350,7 +305,6 @@ class SEOAgent(BaseAgent):
                     f"(hard limit 165): {meta[:80]!r}..."
                 )
 
-            # Non-utility pages should have keywords
             utility_paths = {"/cart", "/checkout", "/error", "/404", "/500"}
             if path not in utility_paths and len(keywords) < 2:
                 logger.warning(
@@ -358,39 +312,7 @@ class SEOAgent(BaseAgent):
                     f"targets (minimum 2 for non-utility pages)"
                 )
 
-        return {
-            "seo_config": seo_dict,
-            "page_count": len(seo_dict.get("pages", {})),
-        }
-
-    async def _node_persist(self, state: SEOAgentState, context: AgentContext) -> dict:
-        """Save SEO config to project context memory."""
-        await context.emitter.emit_progress(
-            session_id=context.session_id,
-            agent_name=self.name,
-            progress_pct=90,
-            message="Persisting SEO configuration...",
-        )
-
-        seo_config = state.get("seo_config", {})
-
-        try:
-            await context.memory.save_context_phase("seo", seo_config)
-        except Exception as exc:
-            logger.warning(f"SEO Agent: failed to persist SEO context: {exc}")
-
-        await context.emitter.emit_progress(
-            session_id=context.session_id,
-            agent_name=self.name,
-            progress_pct=100,
-            message="SEO configuration complete.",
-        )
-
-        return {
-            "seo_config": seo_config,
-            "model_used": state.get("model_used", ""),
-            "page_count": state.get("page_count", 0),
-        }
+        return seo_dict, len(seo_dict.get("pages", {}))
 
     # ── Private helpers ─────────────────────────────────────────────
 
