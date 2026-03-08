@@ -1,7 +1,7 @@
 # Agent Development Guide
 
 > **Audience:** Backend developers building new agents for the Vibe Coder orchestrator pipeline.
-> **Last updated:** 2026-02-23
+> **Last updated:** 2026-03-06
 
 ---
 
@@ -22,21 +22,24 @@
 13. [Testing Your Agent](#13-testing-your-agent)
 14. [Registration & Pipeline Config](#14-registration--pipeline-config)
 15. [Pipeline Routing System](#15-pipeline-routing-system)
-16. [Design Patterns & Best Practices](#16-design-patterns--best-practices)
-17. [Anti-Patterns (What NOT to Do)](#17-anti-patterns-what-not-to-do)
-18. [Complete Example](#18-complete-example)
+16. [API Endpoint & Reconnect](#16-api-endpoint--reconnect)
+17. [Design Patterns & Best Practices](#17-design-patterns--best-practices)
+18. [Anti-Patterns (What NOT to Do)](#18-anti-patterns-what-not-to-do)
+19. [Complete Example](#19-complete-example)
 
 ---
 
 ## 1. Architecture Overview
 
-The orchestrator is **internal infrastructure** — called by workers/services, not exposed via its own API.
+The orchestrator runs pipelines via **Celery workers** and exposes a single streaming endpoint at `POST /orchestration/run`. The endpoint uses the shared `GenerateRequest` schema (same as `/vibe/generate/stream`) with optional orchestration fields.
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│     Worker / Service Layer  (calls orchestrator.run())   │
+│  POST /orchestration/run  (GenerateRequest body)         │
+│  → Auto-detects: new run / reconnect / replay            │
+│  → Returns SSE stream                                    │
 └──────────────────┬───────────────────────────────────────┘
-                   │
+                   │  Celery task
                    ▼
 ┌──────────────────────────────────────────────────────────┐
 │               Orchestrator Engine                        │
@@ -78,7 +81,8 @@ The orchestrator is **internal infrastructure** — called by workers/services, 
 - Parallel agents within one step **cannot read each other's** outputs (only prior steps).
 - Each agent has its own **timeout** — the orchestrator kills it if exceeded.
 - **SSE events** fire within 100ms of every state change.
-- A single **session_id** correlates all logs, events, and results.
+- **`session_id == project_uid`** — there is no separate session identifier. The project UID *is* the session ID. This gives O(1) Redis lookups and lets clients reconnect with just `project_uid`.
+- The API uses the shared **`GenerateRequest`** schema (from `app/schemas/v1/generate.py`). Orchestration-specific fields (`agent_names`, `pipeline_name`, `stop_on_failure`, `metadata`, `last_event_id`) are optional on the same model.
 - Agents pick their own **LLM provider** (with automatic fallback).
 - Up to **100 pipelines** run concurrently (semaphore-bounded).
 
@@ -485,8 +489,8 @@ The `context` parameter passed to `execute()` is an `AgentContext` (a dict subcl
 
 | Key | Type | Description |
 |---|---|---|
-| `context.session_id` | `str` | Pipeline session ID (for logging & SSE) |
-| `context.project_uid` | `str` | Project being built |
+| `context.session_id` | `str` | Pipeline session ID — **always equals `project_uid`** (no separate identifier) |
+| `context.project_uid` | `str` | Project being built (same value as `session_id`) |
 | `context.user_id` | `int` | Authenticated user |
 | `context.prompt` | `str` | Original user prompt |
 | `context.emitter` | `SSEEmitter` | For emitting progress events |
@@ -1147,7 +1151,7 @@ def mock_context():
     )
 
     return AgentContext({
-        "session_id": "test_session_001",
+        "session_id": "proj_abc",       # session_id == project_uid
         "project_uid": "proj_abc",
         "user_id": 1,
         "prompt": "Build me a landing page",
@@ -1174,7 +1178,7 @@ async def test_build_graph_and_invoke(agent, mock_context):
     # Prepare initial state
     initial_state = {
         "prompt": "test prompt",
-        "session_id": "test_123",
+        "session_id": "proj_abc",      # session_id == project_uid
         "project_uid": "proj_abc",
         "user_id": 1,
         "agent_outputs": {},
@@ -1443,7 +1447,95 @@ PipelineRegistry.register(MyCustomPipeline())
 
 ---
 
-## 16. Design Patterns & Best Practices
+## 16. API Endpoint & Reconnect
+
+### Unified Request Schema
+
+Both `/vibe/generate/stream` (generation) and `/orchestration/run` (orchestration) use the **same `GenerateRequest`** schema from `app/schemas/v1/generate.py`.
+
+Orchestration-specific fields are optional on `GenerateRequest` and ignored by the generation endpoint:
+
+| Field | Type | Default | Used By |
+|---|---|---|---|
+| `prompt` | `str` | `""` | Both (required for new runs, empty on reconnect) |
+| `project_uid` | `Optional[str]` | `None` | Both (required for orchestration) |
+| `model` | `Optional[ModelType]` | `claude` | Generation only |
+| `isChat` | `Optional[bool]` | `False` | Generation only |
+| `agent_names` | `Optional[List[str]]` | `None` (all agents) | Orchestration only |
+| `pipeline_name` | `Optional[str]` | `"full_pipeline"` | Orchestration only |
+| `stop_on_failure` | `Optional[bool]` | `True` | Orchestration only |
+| `metadata` | `Optional[Dict]` | `None` | Orchestration only |
+| `last_event_id` | `Optional[str]` | `None` | Orchestration only (reconnect) |
+
+> **Note:** `GenerateRequest` has `extra = "forbid"`. Any fields not listed above will be rejected with a 422.
+
+### Session Identity
+
+`session_id == project_uid` everywhere. There is **no separate session identifier**.
+
+- Redis session key: `orch:session:{project_uid}`
+- Event stream key: `events:orchestration_{project_uid}`
+- Clients reconnect by sending the same `project_uid` + `last_event_id`
+
+### Reconnect State Machine
+
+The `POST /orchestration/run` endpoint auto-detects intent from session state and `last_event_id`:
+
+| Existing Session? | `last_event_id`? | Action |
+|---|---|---|
+| No session | — | Create session + enqueue Celery task (new run) |
+| Active (init/planning/generating…) | Provided | Reconnect — stream from where client left off |
+| Active | Not provided | **409** duplicate request rejected |
+| Terminal (done/failed/cancelled) | Provided | Replay — stream completed session events |
+| Terminal | Not provided | Clear old stream + start new run |
+
+**No explicit `reconnect` flag is needed.** The server infers intent automatically.
+
+### Stream Events (Two-Phase)
+
+SSE streaming uses a two-phase approach in `OrchestrationStreamingService`:
+
+1. **Phase A — Replay:** Read missed events from Redis Stream via `XRANGE` (starting after `last_event_id`)
+2. **Phase B — Live:** Subscribe to Redis Pub/Sub channel for real-time events
+
+Deduplication between phases uses numeric tuple comparison of Redis Stream IDs:
+
+```python
+# Stream IDs like "1700000000000-1" are parsed to (int, int) tuples
+# for correct numeric comparison (avoids lexicographic bugs)
+_parse_stream_id("1700000000000-1")  # → (1700000000000, 1)
+_parse_stream_id("9-0") < _parse_stream_id("10-0")  # True (correct)
+# String comparison: "9-0" > "10-0" would be WRONG
+```
+
+### Example: Calling the Orchestration Endpoint
+
+```bash
+# New run
+curl -X POST /orchestration/run \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "prompt": "Build a landing page for my coffee shop",
+    "project_uid": "proj_abc123",
+    "agent_names": ["intent_agent", "frontend_agent"],
+    "pipeline_name": "landing_page",
+    "stop_on_failure": true
+  }'
+
+# Reconnect (after disconnect)
+curl -X POST /orchestration/run \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "project_uid": "proj_abc123",
+    "last_event_id": "1700000000000-5"
+  }'
+```
+
+---
+
+## 17. Design Patterns & Best Practices
 
 ### ✅ DO
 
@@ -1476,7 +1568,7 @@ PipelineRegistry.register(MyCustomPipeline())
 
 ---
 
-## 17. Anti-Patterns (What NOT to Do)
+## 18. Anti-Patterns (What NOT to Do)
 
 ### ❌ Don't block the event loop
 
@@ -1544,7 +1636,7 @@ class MyAgent(BaseAgent):
 
 ---
 
-## 18. Complete Example
+## 19. Complete Example
 
 Here's a minimal complete agent showing best practices:
 
