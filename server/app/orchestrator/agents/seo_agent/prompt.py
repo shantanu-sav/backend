@@ -78,7 +78,7 @@ This includes but is not limited to:
 - Business hours, locations, phone numbers, email addresses
 - Team size, founding year, specific credentials
 If the input data does not mention a fact, DO NOT include it in any title, description, or JSON-LD field.
-Use ONLY the app_name, app_description, app_type, primary_purpose, target_audience, key_features, and pages provided.
+Use ONLY the business_name, business_description, business_type, tone, target_audience, features, and pages provided.
 For meta_descriptions of utility pages (cart/checkout), describe the functionality generically without inventing promotions or policies.
 
 === META DESCRIPTION COMPLETENESS RULE ===
@@ -90,7 +90,7 @@ GOOD: "Find the perfect plant for your home or garden today." ✓ (complete)
 === TITLE SELF-CHECK ===
 After generating each title, verify it is 50-60 chars. Do NOT rely on post-processing to pad short titles.
 If your title is 40-49 chars, add a relevant descriptive word or phrase (NOT generic filler like "More" or "Explore").
-Use business-specific terms from the provided key_features or app_description to pad.
+Use business-specific terms from the provided features or business_description to pad.
 
 === QUALITY GATES (hard requirements — output will be machine-validated) ===
 (1) EVERY title is 50-60 chars (NEVER over 60, pad if short, trim if long)
@@ -110,12 +110,12 @@ USER_TEMPLATE = """\
 Generate the complete SEO configuration for the following website project.
 
 === INTENT DATA ===
-App Name: {app_name}
-App Description: {app_description}
-App Type: {app_type}
-Primary Purpose: {primary_purpose}
+Business Name: {business_name}
+Business Description: {business_description}
+Business Type: {business_type}
+Tone: {tone}
 Target Audience: {target_audience}
-Key Features: {key_features}
+Features: {features}
 Pages: {pages}
 
 === DESIGN DATA ===
