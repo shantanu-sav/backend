@@ -15,9 +15,6 @@ from typing import Any, Dict, List, Optional
 
 import anthropic
 
-from app.core.config import settings
-from app.core.redis_client import redis_client as _redis_singleton
-from app.core.redis_handlers import PubSubHandler, StreamHandler
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 from .errors import (
     FrontendErrorCode,
@@ -181,26 +178,9 @@ class FrontendAgent(BaseAgent):
         project_uid = context.project_uid
         agent_outputs = context.get("agent_outputs", {})
 
-        # Create Redis handlers for dual-write (Stream + Pub/Sub → FE hydration)
-        redis_publisher = None
-        redis_stream = None
-        try:
-            await _redis_singleton.initialize()
-            redis_publisher = PubSubHandler(_redis_singleton)
-            redis_stream = StreamHandler(_redis_singleton)
-        except Exception as exc:
-            logger.warning(
-                f"Redis unavailable — frontend events will not stream to FE client: {exc}"
-            )
-
-        # Create event emitter (dual-write: in-memory SSE + Redis pub/sub)
-        events = FrontendEventEmitter(
-            context.emitter,
-            session_id,
-            redis_publisher=redis_publisher,
-            redis_stream=redis_stream,
-            project_uid=project_uid,
-        )
+        # Event emitter — delegates to the orchestrator's SSEEmitter
+        # which already handles Redis Stream + Pub/Sub dual-write.
+        events = FrontendEventEmitter(context.emitter, session_id)
 
         # 1. Extract inputs from upstream agents
         intent_data = extract_intent_data(agent_outputs)
@@ -226,7 +206,10 @@ class FrontendAgent(BaseAgent):
         # 2. Create E2B sandbox
         sandbox = SandboxManager()
         try:
+            sandbox_start = time.time()
             await sandbox.create(template=E2B_TEMPLATE)
+            sandbox_creation_ms = int((time.time() - sandbox_start) * 1000)
+            logger.info(f"E2B sandbox created in {sandbox_creation_ms}ms")
         except SandboxError as exc:
             error = create_frontend_error(
                 FrontendErrorCode.FE_TOOL_ERROR,
@@ -342,7 +325,8 @@ class FrontendAgent(BaseAgent):
                     else:
                         api_messages.append(msg)
 
-                client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+                api_key = context.model_manager.providers['claude'].api_key
+                client = anthropic.AsyncAnthropic(api_key=api_key)
 
                 content_blocks: List[Dict[str, Any]] = []
                 text_buf = ""
@@ -469,11 +453,18 @@ class FrontendAgent(BaseAgent):
         return updated
 
     def _make_haiku_caller(self, context: AgentContext):
-        """Create an async function for Haiku calls (context compression)."""
+        """Create an async function for Haiku calls (context compression).
+
+        Uses the raw Anthropic SDK (not ModelManager) because:
+        - Haiku model is not registered in ModelManager providers
+        - Context compression needs no system prompt
+        - Must stay async-native (no thread pool overhead)
+        """
 
         async def call_haiku(prompt: str) -> str:
             try:
-                client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+                api_key = context.model_manager.providers['claude'].api_key
+                client = anthropic.AsyncAnthropic(api_key=api_key)
                 response = await client.messages.create(
                     model="claude-haiku-3-5-20241022",
                     max_tokens=4096,
