@@ -15,15 +15,15 @@ Output            : Strict JSON matching SEOConfig Pydantic schema (seo_schemas.
 """
 
 import json
-import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List
 
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+from ...utils.trace import TraceContextLogger
 from .prompt import SYSTEM_PROMPT, USER_TEMPLATE
 
-# Module-level logger — used throughout the agent for diagnostics.
-logger = logging.getLogger(__name__)
+# Module-level logger — auto-includes trace_id in all log messages.
+logger = TraceContextLogger(__name__)
 
 
 class SEOAgent(BaseAgent):
@@ -144,7 +144,7 @@ class SEOAgent(BaseAgent):
             6. Parse the raw response, extract JSON, auto-fix field lengths.
             7. Validate against SEOConfig Pydantic schema (strict).
             8. Persist to context memory for downstream agents.
-            9. Return strict JSON dict: {seo_config, model_used, page_count}.
+            9. Return strict JSON dict: {seo_config}.
         """
         logger.info(f"[seo_agent] ── STARTED ── session={context.session_id}")
 
@@ -230,9 +230,9 @@ class SEOAgent(BaseAgent):
             message="Parsing and validating SEO configuration...",
         )
 
-        seo_config, page_count = self._parse_and_validate(content, intent_data)
+        seo_config = self._parse_and_validate(content, intent_data)
         logger.info(
-            f"[seo_agent] Validated SEO config — {page_count} pages, "
+            f"[seo_agent] Validated SEO config — {len(seo_config.get('pages', {}))} pages, "
             f"global_keywords={len(seo_config.get('global_keywords', []))}"
         )
 
@@ -260,12 +260,13 @@ class SEOAgent(BaseAgent):
             message="SEO configuration complete.",
         )
 
-        logger.info(f"[seo_agent] ── COMPLETED ── pages={page_count}, model={model_used}")
+        logger.info(
+            f"[seo_agent] ── COMPLETED ── "
+            f"pages={len(seo_config.get('pages', {}))}, model={model_used}"
+        )
 
         return {
             "seo_config": seo_config,
-            "model_used": model_used,
-            "page_count": page_count,
         }
 
     # ── Page Resolution ─────────────────────────────────────────────
@@ -337,7 +338,7 @@ class SEOAgent(BaseAgent):
 
     def _parse_and_validate(
         self, raw_content: str, intent_data: Dict[str, Any]
-    ) -> Tuple[Dict[str, Any], int]:
+    ) -> Dict[str, Any]:
         """
         Parse LLM JSON response, auto-fix SEO field lengths, and validate
         against the SEOConfig Pydantic schema.
@@ -355,7 +356,7 @@ class SEOAgent(BaseAgent):
             intent_data: Extracted intent dict (used for brand padding).
 
         Returns:
-            Tuple of (validated seo_config dict, page_count int).
+            Validated seo_config dict.
 
         Raises:
             ValueError: If JSON parsing or schema validation fails.
@@ -455,7 +456,7 @@ class SEOAgent(BaseAgent):
         # Step 6: Soft validation — log warnings for suboptimal but valid fields
         self._log_quality_warnings(seo_dict)
 
-        return seo_dict, len(seo_dict.get("pages", {}))
+        return seo_dict
 
     # ── Quality Warnings ────────────────────────────────────────────
 

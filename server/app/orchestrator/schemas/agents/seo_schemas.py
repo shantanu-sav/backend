@@ -32,8 +32,8 @@ class PageSEO(BaseModel):
     )
     meta_description: str = Field(
         ...,
-        max_length=200,
-        description="Meta description. Target 150-160 chars. Auto-truncated if over 165.",
+        max_length=160,
+        description="Meta description. Target 150-160 chars. Hard limit 160.",
     )
     og_title: str = Field(
         ...,
@@ -42,8 +42,8 @@ class PageSEO(BaseModel):
     )
     og_description: str = Field(
         ...,
-        max_length=200,
-        description="Open Graph description for social sharing.",
+        max_length=165,
+        description="Open Graph description for social sharing. Hard limit 165.",
     )
     og_type: str = Field(
         default="website",
@@ -149,12 +149,4 @@ class SEOAgentOutput(AgentOutputBase):
     seo_config: Dict[str, Any] = Field(
         ...,
         description="Validated SEOConfig dictionary.",
-    )
-    model_used: str = Field(
-        default="",
-        description="LLM model that generated the SEO config.",
-    )
-    page_count: int = Field(
-        default=0,
-        description="Number of pages in the SEO config.",
     )
