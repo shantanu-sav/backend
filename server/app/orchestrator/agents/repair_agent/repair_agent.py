@@ -12,12 +12,11 @@ Responsibilities:
 - Maintain code consistency
 """
 
-import logging
 from typing import Any, Dict
-from langgraph.graph import StateGraph, END
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+from ...utils.trace import TraceContextLogger
 
-logger = logging.getLogger(__name__)
+logger = TraceContextLogger(__name__)
 
 
 class RepairAgent(BaseAgent):
@@ -54,41 +53,16 @@ class RepairAgent(BaseAgent):
     def fallback_llms(self) -> list[LLMConfig]:
         return [{"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}]
     
-    def build_graph(self, context: AgentContext):
+    async def execute(self, context: AgentContext) -> Dict[str, Any]:
         """
-        Build LangGraph for code repair.
-        
+        Repair or modify existing project code.
+
         TODO: Implement full repair logic.
         """
-        from typing import TypedDict
-
-        class RepairState(TypedDict, total=False):
-            prompt: str
-            session_id: str
-            project_uid: str
-            user_id: int
-            agent_outputs: dict
-            metadata: dict
-            modified_files: list
-            changes_summary: str
-            validation_status: str
-
-        async def repair_code(state: dict) -> dict:
-            logger.info(f"🔨 [repair_agent] ── STARTED ── project={state.get('project_uid')}")
-            # TODO: Replace stub with real repair logic
-            result = {
-                "modified_files": [],
-                "changes_summary": "No modifications applied (stub)",
-                "validation_status": "success",
-            }
-            logger.info(f"🔨 [repair_agent] ── COMPLETED ── modified={len(result['modified_files'])} files, status={result['validation_status']}")
-            return result
-
-        workflow = StateGraph(RepairState)
-        workflow.add_node("repair_code", repair_code)
-        workflow.set_entry_point("repair_code")
-        workflow.add_edge("repair_code", END)
-        return workflow.compile()
+        logger.info(f"🔨 [repair_agent] ── STARTED ── session={context.session_id}")
+        # TODO: Replace stub with real repair logic
+        logger.info("🔨 [repair_agent] ── COMPLETED")
+        return {"status": "ok"}
     
     async def validate_input(self, context: AgentContext) -> None:
         logger.info(f"🔨 [repair_agent] Validating input")

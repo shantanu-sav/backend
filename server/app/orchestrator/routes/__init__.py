@@ -1,6 +1,8 @@
 """
-Orchestrator API Routes
-"""
-from .session_router import router as tracking_router
+Orchestrator Routes (DEPRECATED)
+================================
 
-__all__ = ["tracking_router"]
+All orchestrator API endpoints have moved to:
+  - api/v1/router/orchestration_router.py
+  - api/v1/router/orchestration_session_router.py
+"""

@@ -31,13 +31,14 @@ Usage:
 
 from __future__ import annotations
 
-import logging
 import time
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Dict, Optional
 
-logger = logging.getLogger(__name__)
+from ..utils.trace import TraceContextLogger
+
+logger = TraceContextLogger(__name__)
 
 
 class CircuitState(str, Enum):
