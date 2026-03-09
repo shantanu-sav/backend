@@ -101,7 +101,7 @@ class FrontendAgent(BaseAgent):
             "primary_model": "claude-sonnet-4-5-20250929",
             "escalation_model": "claude-opus-4-6",
             "sandbox_template": E2B_TEMPLATE,
-            "tools_count": 13,
+            "tools_count": 15,
         }
 
     # ------------------------------------------------------------------
@@ -230,7 +230,9 @@ class FrontendAgent(BaseAgent):
 
             # 4. Create LLM caller function (streaming — emits thought/reasoning/suggestions events)
             llm_caller = self._make_llm_caller(context, events)
+            logger.info(f"llm_caller : {llm_caller}")
             haiku_caller = self._make_haiku_caller(context)
+            logger.info(f"haiku_caller : {haiku_caller}")
 
             # 5. Run ReAct executor
             executor = ReActExecutor(

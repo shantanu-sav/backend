@@ -144,6 +144,75 @@ FILESYSTEM_TOOLS: List[Dict[str, Any]] = [
             "required": ["query"],
         },
     },
+    {
+        "name": "write_files_batch",
+        "description": (
+            "Create multiple files at once. Much faster than calling create_file "
+            "repeatedly. Directories are created automatically. Use this when "
+            "you need to create 2 or more files."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "files": {
+                    "type": "array",
+                    "description": "Array of files to create",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "path": {
+                                "type": "string",
+                                "description": "File path relative to project root",
+                            },
+                            "content": {
+                                "type": "string",
+                                "description": "Complete file content",
+                            },
+                        },
+                        "required": ["path", "content"],
+                    },
+                },
+            },
+            "required": ["files"],
+        },
+    },
+    {
+        "name": "apply_patch_set",
+        "description": (
+            "Apply multiple string-replacement edits across one or more files "
+            "in a single call. Ideal for fixing build errors across several files. "
+            "Each patch does an exact string replacement (like edit_file). "
+            "Use read_file first to get the current content."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "patches": {
+                    "type": "array",
+                    "description": "Array of patches to apply",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "path": {
+                                "type": "string",
+                                "description": "File path relative to project root",
+                            },
+                            "old_str": {
+                                "type": "string",
+                                "description": "Exact string to find",
+                            },
+                            "new_str": {
+                                "type": "string",
+                                "description": "Replacement string",
+                            },
+                        },
+                        "required": ["path", "old_str", "new_str"],
+                    },
+                },
+            },
+            "required": ["patches"],
+        },
+    },
 ]
 
 
@@ -249,6 +318,30 @@ async def execute_filesystem_tool(
                 "status": "success",
                 "matches": matches,
                 "count": len(matches),
+            }
+
+        elif tool_name == "write_files_batch":
+            files = tool_input["files"]
+            result = await sandbox.write_files_batch(files)
+            return result
+
+        elif tool_name == "apply_patch_set":
+            patches = tool_input["patches"]
+            applied = []
+            errors = []
+            for patch in patches:
+                try:
+                    await sandbox.edit_file(
+                        patch["path"], patch["old_str"], patch["new_str"]
+                    )
+                    applied.append(patch["path"])
+                except Exception as patch_exc:
+                    errors.append({"path": patch["path"], "error": str(patch_exc)})
+            return {
+                "status": "success" if not errors else "partial",
+                "files_patched": applied,
+                "count": len(applied),
+                "errors": errors,
             }
 
         else:

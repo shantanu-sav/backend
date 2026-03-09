@@ -7,8 +7,11 @@ write-lock enforcement, and preview capture.
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import logging
 import re
+import time
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -235,6 +238,105 @@ class SandboxManager:
             return {"path": path, "size_bytes": size_bytes, "status": "created"}
         except Exception as exc:
             raise SandboxError(f"Failed to write file {path}: {exc}") from exc
+
+    async def ensure_directories(self, paths: List[str]) -> None:
+        """Create all unique parent directories in a single shell command."""
+        self._ensure_alive()
+        dirs = sorted({"/".join(p.split("/")[:-1]) for p in paths if "/" in p})
+        if dirs:
+            await self.run_command(f"mkdir -p {' '.join(dirs)}")
+
+    async def write_files_batch(
+        self, files: List[Dict[str, str]]
+    ) -> Dict[str, Any]:
+        """Write multiple files in ONE shot inside the sandbox.
+
+        Instead of making N separate E2B API calls (each ~100-300ms),
+        this sends a base64-encoded JSON payload and runs a single
+        Node.js script inside the VM to write all files locally.
+        Total: 2 API calls regardless of file count.
+
+        Args:
+            files: List of {"path": "...", "content": "..."} dicts.
+
+        Returns:
+            Summary dict with files_written list.
+        """
+        self._ensure_alive()
+        paths = [f["path"] for f in files]
+
+        # Enforce write-lock on every path before writing
+        for p in paths:
+            self._enforce_write_lock(p)
+
+        # Pre-process: apply TS string-quoting fix on the host side
+        processed = []
+        for f in files:
+            content = f["content"]
+            if f["path"].endswith((".ts", ".tsx")):
+                content = _fix_single_quote_strings(content)
+            processed.append({"p": f["path"], "c": base64.b64encode(content.encode("utf-8")).decode("ascii")})
+
+        payload_json = json.dumps(processed)
+        t0 = time.time()
+
+        # 1) Upload the payload to the sandbox (single API call)
+        await asyncio.to_thread(
+            self._sandbox.files.write, "/tmp/_batch_payload.json", payload_json
+        )
+
+        # 2) Run a Node script *inside* the sandbox that reads the payload
+        #    and writes all files locally — instant local I/O, zero extra API calls.
+        node_script = (
+            "const fs=require('fs'),path=require('path');"
+            "const files=JSON.parse(fs.readFileSync('/tmp/_batch_payload.json','utf8'));"
+            "const results=[];"
+            "files.forEach(f=>{"
+            "  const dir=path.dirname(f.p);"
+            "  fs.mkdirSync(dir,{recursive:true});"
+            "  const buf=Buffer.from(f.c,'base64');"
+            "  fs.writeFileSync(f.p,buf);"
+            "  results.push({path:f.p,size:buf.length});"
+            "});" 
+            "fs.unlinkSync('/tmp/_batch_payload.json');"
+            "console.log(JSON.stringify({ok:true,count:results.length,files:results}));"
+        )
+
+        result = await asyncio.to_thread(
+            self._sandbox.commands.run,
+            f"node -e \"{node_script}\"",
+            timeout=0,
+            cwd="/home/user",
+        )
+
+        elapsed_ms = int((time.time() - t0) * 1000)
+        stdout = getattr(result, "stdout", "") or ""
+        exit_code = getattr(result, "exit_code", -1)
+
+        written = []
+        errors = []
+
+        if exit_code == 0:
+            try:
+                out = json.loads(stdout.strip())
+                written = [f["path"] for f in out.get("files", [])]
+            except (json.JSONDecodeError, KeyError):
+                written = paths  # Fallback: assume all written
+        else:
+            stderr = getattr(result, "stderr", "") or ""
+            logger.error(f"Batch write script failed (exit {exit_code}): {stderr[:1000]}")
+            errors.append({"error": stderr[:500]})
+
+        # Track created files for the sandbox
+        self._created_files.extend(written)
+        logger.info(f"Batch wrote {len(written)}/{len(files)} files in {elapsed_ms}ms")
+
+        return {
+            "status": "success" if not errors else "partial",
+            "files_written": written,
+            "count": len(written),
+            "errors": errors,
+        }
 
     async def read_file(
         self, path: str, start_line: int | None = None, end_line: int | None = None

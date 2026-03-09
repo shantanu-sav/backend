@@ -1,5 +1,5 @@
 """
-Frontend Agent Tool Registry — 13 tools across 4 categories.
+Frontend Agent Tool Registry — 15 tools across 4 categories.
 """
 
 from __future__ import annotations

@@ -40,6 +40,9 @@ MODEL_OPUS = "claude-opus-4-6"
 MAX_CONTEXT_TOKENS_ESTIMATE = 72000  # Trigger compression above this
 TOKENS_PER_CHAR_ESTIMATE = 0.25  # Rough char→token ratio
 
+# Safety limits
+MAX_TOOL_CALLS = 120  # Hard cap to prevent infinite loops
+
 
 # ---------------------------------------------------------------------------
 # Execution Result
@@ -120,6 +123,7 @@ class ReActExecutor:
                 build_success, build_output = await self._run_iteration(
                     messages, tools, iteration
                 )
+                logger.info(f"build_success={build_success}, build_output={build_output}")
 
                 result.iterations_used = iteration
 
@@ -129,7 +133,7 @@ class ReActExecutor:
                     result.build_success = True
                     result.build_output = build_output
 
-                    # Optionally capture preview
+                    # Optionally capture preview (commented out for speed)
                     await self._try_capture_preview(result)
 
                     await self._events.frontend_complete(
@@ -268,12 +272,20 @@ class ReActExecutor:
                 tool_use_id = tool_block.get("id", "")
 
                 self._tool_call_count += 1
+
+                # Enforce tool call limit
+                if self._tool_call_count > MAX_TOOL_CALLS:
+                    raise RuntimeError(
+                        f"Tool call limit exceeded ({MAX_TOOL_CALLS}). "
+                        f"Stopping to prevent infinite loops."
+                    )
+
                 await self._events.tool_call(tool_name, tool_input)
 
                 # Execute the tool
                 result = await self._execute_tool_safe(tool_name, tool_input)
 
-                # Track file operations
+                # Track file operations (supports single + batch tools)
                 self._track_file_operations(tool_name, tool_input, result)
 
                 # Check if this was a build command
@@ -393,10 +405,22 @@ class ReActExecutor:
     def _track_file_operations(
         self, tool_name: str, tool_input: Dict[str, Any], result: Dict[str, Any]
     ) -> None:
-        """Track which files were created or modified."""
+        """Track which files were created or modified (supports batch tools)."""
         if result.get("status") == "error":
             return
 
+        # Batch tools: write_files_batch, apply_patch_set
+        for path in result.get("files_written", []):
+            if path not in self._files_created:
+                self._files_created.append(path)
+            self._files_changed_since_build = True
+
+        for path in result.get("files_patched", []):
+            if path not in self._files_modified:
+                self._files_modified.append(path)
+            self._files_changed_since_build = True
+
+        # Single-file tools: create_file, edit_file, delete_file
         path = tool_input.get("path", "")
         if not path:
             return
@@ -469,9 +493,9 @@ class ReActExecutor:
                 await self._events.preview_ready(url)
 
                 # Try to capture screenshot
-                screenshot = await self._sandbox.screenshot(url=url)
-                if screenshot:
-                    result.screenshot_base64 = screenshot
-                    await self._events.screenshot_captured(screenshot)
+                # screenshot = await self._sandbox.screenshot(url=url)
+                # if screenshot:
+                #     result.screenshot_base64 = screenshot
+                #     await self._events.screenshot_captured(screenshot)
         except Exception as exc:
             logger.warning(f"Preview capture failed (non-critical): {exc}")
