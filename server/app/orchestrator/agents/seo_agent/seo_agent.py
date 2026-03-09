@@ -108,25 +108,29 @@ class SEOAgent(BaseAgent):
         # -- Validate intent agent output --
         intent = self._extract_intent(context)
         if not intent.get("app_name"):
-            raise ValueError(
-                "SEO Agent requires 'app_name' from intent_agent. "
-                "Ensure the intent agent ran successfully before SEO."
+            # Be tolerant: derive a fallback name instead of hard-failing.
+            logger.warning(
+                "[seo_agent] validate_input: intent missing app_name — using fallback"
             )
-        logger.info(
-            f"[seo_agent] validate_input: intent OK — app_name={intent['app_name']!r}"
-        )
+        else:
+            logger.info(
+                f"[seo_agent] validate_input: intent OK — app_name={intent['app_name']!r}"
+            )
 
-        # -- Validate design agent output (MOST IMPORTANT input) --
+        # -- Validate page sources (design preferred, intent fallback) --
         design = self._extract_design(context)
         design_pages = design.get("pages", [])
-        if not design_pages:
+        intent_pages = intent.get("pages", [])
+
+        if not design_pages and not intent_pages:
             raise ValueError(
-                "SEO Agent requires 'pages' from design_agent output. "
-                "The design agent must produce at least one page with a path. "
-                "Ensure the design agent ran successfully before SEO."
+                "SEO Agent requires at least one page from design_agent or intent_agent output. "
+                "Neither agent provided pages."
             )
+
         logger.info(
-            f"[seo_agent] validate_input: design OK — {len(design_pages)} pages found"
+            f"[seo_agent] validate_input: pages OK — design_pages={len(design_pages)}, "
+            f"intent_pages={len(intent_pages)}"
         )
 
     # ── Core Execution ──────────────────────────────────────────────
@@ -560,14 +564,64 @@ class SEOAgent(BaseAgent):
             }
 
         # Normalise field names (intent_agent may use variant key names)
+        # Business naming in IntentOutput:
+        #   business_name, business_description, business_type, scope.pages
+
+        # App / business name
+        app_name = raw.get("app_name") or raw.get("business_name") or ""
+        if not app_name:
+            # Fallback: derive from original prompt if available
+            prompt_snippet = (context.prompt or "").strip()
+            if prompt_snippet:
+                app_name = prompt_snippet[:50]
+            else:
+                app_name = "Untitled"
+
+        # Description
+        app_description = (
+            raw.get("app_description")
+            or raw.get("business_description")
+            or (context.prompt or "")
+        )
+
+        # Type
+        app_type = raw.get("app_type") or raw.get("business_type", "website")
+
+        # Pages: prefer explicit pages, else derive from intent.scope.pages
+        pages = raw.get("pages")
+        scope = raw.get("scope") if isinstance(raw, dict) else None
+
+        if not pages and scope:
+            scope_pages = None
+            if isinstance(scope, dict):
+                scope_pages = scope.get("pages")
+            else:
+                # Handle Pydantic model-like objects with attribute access
+                scope_pages = getattr(scope, "pages", None)
+
+            if scope_pages:
+                derived_paths: List[str] = []
+                for slug in scope_pages:
+                    if not isinstance(slug, str):
+                        continue
+                    s = slug.strip().lstrip("/")
+                    if not s or s in {"home", "index"}:
+                        derived_paths.append("/")
+                    else:
+                        derived_paths.append("/" + s.replace(" ", "-").lower())
+                pages = derived_paths
+
+        if not pages:
+            pages = ["/"]
+
         return {
-            "app_name": raw.get("app_name") or raw.get("business_name", ""),
-            "app_description": raw.get("app_description") or raw.get("business_description", ""),
-            "app_type": raw.get("app_type") or raw.get("business_type", "website"),
+            "app_name": app_name,
+            "app_description": app_description,
+            "app_type": app_type,
             "primary_purpose": raw.get("primary_purpose", ""),
             "target_audience": raw.get("target_audience", ""),
             "key_features": raw.get("key_features", []),
-            "pages": raw.get("pages", ["/"]),
+            "pages": pages,
         }
 
     # ── Design Extraction ───────────────────────────────────────────
