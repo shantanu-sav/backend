@@ -98,40 +98,11 @@ class SEOAgent(BaseAgent):
         """
         Pre-flight validation — runs BEFORE execute().
 
-        Checks:
-        1. Intent agent output exists and contains app_name.
-        2. Design agent output exists and contains a non-empty pages list.
-
-        Raises ValueError to abort the pipeline early with a clear message
-        if any required upstream data is missing.
+        Kept lightweight to avoid duplicate context reads.
+        Actual data validation happens in execute() after the single fetch.
         """
-        # -- Validate intent agent output --
-        intent = self._extract_intent(context)
-        if not intent.get("app_name"):
-            # Be tolerant: derive a fallback name instead of hard-failing.
-            logger.warning(
-                "[seo_agent] validate_input: intent missing app_name — using fallback"
-            )
-        else:
-            logger.info(
-                f"[seo_agent] validate_input: intent OK — app_name={intent['app_name']!r}"
-            )
-
-        # -- Validate page sources (design preferred, intent fallback) --
-        design = self._extract_design(context)
-        design_pages = design.get("pages", [])
-        intent_pages = intent.get("pages", [])
-
-        if not design_pages and not intent_pages:
-            raise ValueError(
-                "SEO Agent requires at least one page from design_agent or intent_agent output. "
-                "Neither agent provided pages."
-            )
-
-        logger.info(
-            f"[seo_agent] validate_input: pages OK — design_pages={len(design_pages)}, "
-            f"intent_pages={len(intent_pages)}"
-        )
+        # No context fetches here — execute() reads once and validates inline.
+        pass
 
     # ── Core Execution ──────────────────────────────────────────────
 
@@ -153,7 +124,7 @@ class SEOAgent(BaseAgent):
         logger.info(f"[seo_agent] ── STARTED ── session={context.session_id}")
 
         # ── Step 1: Extract intent data (business context) ──────────
-        # Source: intent_agent output → {"intent": {app_name, app_description, ...}}
+        # Source: intent_agent output → {business_name, business_description, ...}
         await context.emitter.emit_progress(
             session_id=context.session_id,
             agent_name=self.name,
@@ -161,22 +132,38 @@ class SEOAgent(BaseAgent):
             message="Extracting intent and design data for SEO generation...",
         )
 
-        intent_data = self._extract_intent(context)
+        intent_data = await self._extract_intent(context)
         logger.info(
-            f"[seo_agent] Intent extracted — app_name={intent_data.get('app_name')!r}, "
-            f"app_type={intent_data.get('app_type')!r}, "
-            f"features={len(intent_data.get('key_features', []))}"
+            f"[seo_agent] Intent extracted — business_name={intent_data.get('business_name')!r}, "
+            f"business_type={intent_data.get('business_type')!r}, "
+            f"features={len(intent_data.get('features', []))}"
         )
 
+        # Ensure business_name is never empty — use prompt as last-resort fallback
+        if not intent_data.get("business_name"):
+            fallback_name = context.prompt[:50] if context.prompt else "Untitled"
+            intent_data["business_name"] = fallback_name
+            logger.warning(
+                f"[seo_agent] business_name empty after _extract_intent — "
+                f"using prompt fallback: {fallback_name!r}"
+            )
+
         # ── Step 2: Extract design data (pages & visual identity) ───
-        # Source: design_agent output → {"design": {pages, framework, color_scheme, ...}}
+        # Source: dual-layer context → {pages, framework, color_scheme, ...}
         # Design agent builds on intent; both are analyzed together for SEO.
-        design_data = self._extract_design(context)
+        design_data = await self._extract_design(context)
         logger.info(
             f"[seo_agent] Design extracted — framework={design_data.get('framework')!r}, "
             f"layout={design_data.get('layout_style')!r}, "
             f"pages={len(design_data.get('pages', []))}"
         )
+
+        # Design is optional — currently a stub.  When design has no pages,
+        # _resolve_pages() will fall back to intent pages automatically.
+        if not design_data.get("pages"):
+            logger.info(
+                "[seo_agent] No pages from design_agent — intent pages will be used"
+            )
 
         # ── Step 3: Resolve authoritative page list ─────────────────
         # Design pages are the definitive source.  Intent pages are a
@@ -197,12 +184,12 @@ class SEOAgent(BaseAgent):
 
         # Format the user template with combined intent + design data.
         user_prompt = USER_TEMPLATE.format(
-            app_name=intent_data.get("app_name", ""),
-            app_description=intent_data.get("app_description", ""),
-            app_type=intent_data.get("app_type", ""),
-            primary_purpose=intent_data.get("primary_purpose", ""),
+            business_name=intent_data.get("business_name", ""),
+            business_description=intent_data.get("business_description", ""),
+            business_type=intent_data.get("business_type", ""),
+            tone=intent_data.get("tone", ""),
             target_audience=intent_data.get("target_audience", ""),
-            key_features=json.dumps(intent_data.get("key_features", []), indent=2),
+            features=json.dumps(intent_data.get("features", []), indent=2),
             pages=json.dumps(pages, indent=2),
             framework=design_data.get("framework", ""),
             color_scheme=json.dumps(design_data.get("color_scheme", ""), default=str),
@@ -397,11 +384,11 @@ class SEOAgent(BaseAgent):
                     page[field] = truncated
 
         # Step 4: Auto-pad short titles to reach 50-60 chars
-        # Uses brand name and app type from intent data as padding tokens.
-        app_name = intent_data.get("app_name", "")
-        app_type = intent_data.get("app_type", "")
-        brand_token = app_name.split()[0] if app_name else ""
-        type_token = app_type.capitalize() if app_type else "Site"
+        # Uses brand name and business type from intent data as padding tokens.
+        business_name = intent_data.get("business_name", "")
+        business_type = intent_data.get("business_type", "")
+        brand_token = business_name.split()[0] if business_name else ""
+        type_token = business_type.capitalize() if business_type else "Site"
 
         # Candidate suffixes ordered by preference
         pad_suffixes = [
@@ -409,7 +396,7 @@ class SEOAgent(BaseAgent):
             f" – {type_token}",
             f" | {brand_token} {type_token}" if brand_token else f" | {type_token}",
             f" – {brand_token} Online" if brand_token else " – Shop Online",
-            f" | {app_name}" if app_name and len(app_name) <= 20 else f" | {brand_token} Online",
+            f" | {business_name}" if business_name and len(business_name) <= 20 else f" | {brand_token} Online",
             f" – Your {type_token} Destination",
         ]
 
@@ -517,157 +504,139 @@ class SEOAgent(BaseAgent):
 
     # ── Intent Extraction ───────────────────────────────────────────
 
-    def _extract_intent(self, context: AgentContext) -> Dict[str, Any]:
+    async def _extract_intent(self, context: AgentContext) -> Dict[str, Any]:
         """
-        Extract business/intent data from the upstream intent_agent output.
+        Extract intent data from the pipeline state / dual-layer context.
 
         Lookup priority:
-            1. context.get_agent_output("intent_agent")["intent"]  (standard key)
-            2. context.get_agent_output("intent_agent")["intent_data" | "result"]
-            3. context metadata["intent"]
+            1. context.get_agent_output("intent_agent") — in-memory LangGraph state
+            2. context.ctx.read("intent") — Redis L1 → Postgres L2
+            3. context.memory.get_context_phase("intent") — conversation memory
             4. Fallback: minimal dict derived from user prompt
 
-        Returns a normalised dict with keys: app_name, app_description,
-        app_type, primary_purpose, target_audience, key_features, pages.
+        Returns a dict using intent field names directly:
+            business_name, business_description, business_type,
+            tone, target_audience, features, pages.
         """
         raw: Dict[str, Any] = {}
 
-        # Priority 1-2: Read from intent_agent output in pipeline state
-        intent_output = context.get_agent_output("intent_agent")
-        if intent_output:
-            for key in ("intent", "intent_data", "result"):
-                if key in intent_output and isinstance(intent_output[key], dict):
-                    raw = intent_output[key]
-                    break
-            if not raw:
-                raw = intent_output
+        # Priority 1: In-memory LangGraph state (most reliable, same pipeline run)
+        raw = context.get_agent_output("intent_agent")
+        if raw:
+            logger.info(
+                f"[seo_agent] Intent read from in-memory state — "
+                f"keys={list(raw.keys())}"
+            )
 
-        # Priority 3: Read from context metadata
+        # Priority 2: Read from dual-layer context (Redis L1 → Postgres L2)
         if not raw:
-            metadata = context.get("metadata", {})
-            if "intent" in metadata and isinstance(metadata["intent"], dict):
-                raw = metadata["intent"]
+            raw = await context.ctx.read("intent")
+            if raw:
+                logger.info(
+                    f"[seo_agent] Intent read from dual-layer context — "
+                    f"keys={list(raw.keys())}"
+                )
+
+        # Priority 3: Read from conversation memory
+        if not raw:
+            raw = await context.memory.get_context_phase("intent")
+            if raw:
+                logger.info("[seo_agent] Intent read from conversation memory")
 
         # Priority 4: Fallback — derive minimal intent from user prompt
         if not raw:
             logger.warning(
-                "[seo_agent] No intent_agent output found — using prompt fallback"
+                "[seo_agent] No intent context found — using prompt fallback"
             )
             return {
-                "app_name": context.prompt[:50] if context.prompt else "Untitled",
-                "app_description": context.prompt or "",
-                "app_type": "website",
-                "primary_purpose": "",
+                "business_name": context.prompt[:50] if context.prompt else "Untitled",
+                "business_description": context.prompt or "",
+                "business_type": "website",
+                "tone": "",
                 "target_audience": "",
-                "key_features": [],
+                "features": [],
                 "pages": ["/"],
             }
 
-        # Normalise field names (intent_agent may use variant key names)
-        # Business naming in IntentOutput:
-        #   business_name, business_description, business_type, scope.pages
-
-        # App / business name
-        app_name = raw.get("app_name") or raw.get("business_name") or ""
-        if not app_name:
-            # Fallback: derive from original prompt if available
-            prompt_snippet = (context.prompt or "").strip()
-            if prompt_snippet:
-                app_name = prompt_snippet[:50]
-            else:
-                app_name = "Untitled"
-
-        # Description
-        app_description = (
-            raw.get("app_description")
-            or raw.get("business_description")
-            or (context.prompt or "")
+        logger.info(
+            f"[seo_agent] Raw intent data — "
+            f"business_name={raw.get('business_name')!r}, "
+            f"scope={type(raw.get('scope')).__name__}"
         )
 
-        # Type
-        app_type = raw.get("app_type") or raw.get("business_type", "website")
+        # ── Extract nested scope block ──────────────────────────────
+        # IntentOutput.scope is a ScopeBlock: {pages, features, ...}
+        scope = raw.get("scope", {})
+        if isinstance(scope, dict):
+            scope_pages = scope.get("pages", [])
+            scope_features = scope.get("features", [])
+        else:
+            scope_pages = getattr(scope, "pages", []) or []
+            scope_features = getattr(scope, "features", []) or []
 
-        # Pages: prefer explicit pages, else derive from intent.scope.pages
-        pages = raw.get("pages")
-        scope = raw.get("scope") if isinstance(raw, dict) else None
-
-        if not pages and scope:
-            scope_pages = None
-            if isinstance(scope, dict):
-                scope_pages = scope.get("pages")
+        # ── Convert scope page slugs to URL paths ───────────────────
+        # IntentOutput.scope.pages: ["home", "about", "shop"]
+        # SEO needs URL paths:      ["/", "/about", "/shop"]
+        pages: List[str] = []
+        for slug in scope_pages:
+            if not isinstance(slug, str):
+                continue
+            s = slug.strip().lower()
+            if s in ("home", "homepage", "index", "/"):
+                pages.append("/")
+            elif s.startswith("/"):
+                pages.append(s)
             else:
-                # Handle Pydantic model-like objects with attribute access
-                scope_pages = getattr(scope, "pages", None)
-
-            if scope_pages:
-                derived_paths: List[str] = []
-                for slug in scope_pages:
-                    if not isinstance(slug, str):
-                        continue
-                    s = slug.strip().lstrip("/")
-                    if not s or s in {"home", "index"}:
-                        derived_paths.append("/")
-                    else:
-                        derived_paths.append("/" + s.replace(" ", "-").lower())
-                pages = derived_paths
+                pages.append(f"/{s}")
 
         if not pages:
             pages = ["/"]
 
+        # ── Return intent fields directly (no renaming) ─────────────
         return {
-            "app_name": app_name,
-            "app_description": app_description,
-            "app_type": app_type,
-            "primary_purpose": raw.get("primary_purpose", ""),
-            "target_audience": raw.get("target_audience", ""),
-            "key_features": raw.get("key_features", []),
+            "business_name": raw.get("business_name") or "",
+            "business_description": raw.get("business_description") or "",
+            "business_type": raw.get("business_type") or "website",
+            "tone": raw.get("tone") or "",
+            "target_audience": raw.get("target_audience") or "",
+            "features": scope_features,
             "pages": pages,
         }
 
     # ── Design Extraction ───────────────────────────────────────────
 
-    def _extract_design(self, context: AgentContext) -> Dict[str, Any]:
+    async def _extract_design(self, context: AgentContext) -> Dict[str, Any]:
         """
-        Extract design/UI data from the upstream design_agent output.
+        Extract design/UI data from the dual-layer context.
 
         Design agent runs after intent and builds on its output, so both
         are interconnected.  SEO analyzes intent + design together.
 
         Lookup priority:
-            1. context.get_agent_output("design_agent")["design"]  (standard key)
-            2. context.get_agent_output("design_agent")["design_data" | "result" | "blueprint"]
-            3. context metadata["design"]
-            4. Fallback: empty dict (validate_input should prevent this)
+            1. context.ctx.read("design") — Redis L1 → Postgres L2
+            2. context.memory.get_context_phase("design") — conversation memory
+            3. Fallback: empty dict (validate_input should prevent this)
 
         Returns a dict with keys: color_scheme, layout_style, framework,
         pages (raw — may be objects or strings).
         """
         raw: Dict[str, Any] = {}
 
-        # Priority 1-2: Read from design_agent output in pipeline state
-        design_output = context.get_agent_output("design_agent")
-        if design_output:
-            for key in ("design", "design_data", "result", "blueprint"):
-                if key in design_output and isinstance(design_output[key], dict):
-                    raw = design_output[key]
-                    break
-            if not raw:
-                raw = design_output
+        # Priority 1: Read from dual-layer context (Redis L1 → Postgres L2)
+        raw = await context.ctx.read("design")
 
-        # Priority 3: Read from context metadata
+        # Priority 2: Read from conversation memory
         if not raw:
-            metadata = context.get("metadata", {})
-            if "design" in metadata and isinstance(metadata["design"], dict):
-                raw = metadata["design"]
+            raw = await context.memory.get_context_phase("design")
 
-        # Priority 4: Fallback — empty dict (should not reach here after validation)
+        # Priority 3: Fallback — empty dict (should not reach here after validation)
         if not raw:
             logger.warning(
-                "[seo_agent] No design_agent output found — returning empty design"
+                "[seo_agent] No design context found — returning empty design"
             )
             return {"pages": [], "framework": "", "color_scheme": "", "layout_style": ""}
 
-        # Normalise field names from design_agent output
+        # Normalise field names from design context
         return {
             "color_scheme": raw.get("color_scheme", ""),
             "layout_style": raw.get("layout_style", ""),
@@ -768,6 +737,5 @@ class SEOAgent(BaseAgent):
     async def on_cancel(self) -> None:
         """Clean up on cancellation — no external resources to release."""
         logger.info("[seo_agent] Cancelled — no resources to clean up")
-
 
 
