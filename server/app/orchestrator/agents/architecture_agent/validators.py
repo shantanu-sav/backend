@@ -210,9 +210,25 @@ def _layer3_business_rules(bp: BlueprintOutput, intent: Optional[Dict[str, Any]]
             field="content_requirements.pages",
         ))
 
+    # 3g. Mandatory config files must be present in file_tree
+    _MANDATORY_CONFIG_FILES = {
+        "postcss.config.js", "tailwind.config.js", "vite.config.js",
+        "vercel.json", "package.json", "README.md",
+    }
+    file_basenames = {f.path.rsplit("/", 1)[-1] for f in bp.file_tree}
+    missing_configs = _MANDATORY_CONFIG_FILES - file_basenames
+    if missing_configs:
+        issues.append(ValidationIssue(
+            layer=3, code="ARCHITECTURE_SCHEMA_INVALID",
+            message=f"file_tree missing mandatory config files: {sorted(missing_configs)}. "
+                    "Must include postcss.config.js, tailwind.config.js, vite.config.js, "
+                    "vercel.json, client/package.json, root package.json, and README.md",
+            field="file_tree",
+        ))
+
     # --- Soft checks (warnings only) ---
 
-    # 3g. Generic palette detection (warning)
+    # 3h. Generic palette detection (warning)
     palette_tuple = (
         bp.design_system.color_palette.primary.upper(),
         bp.design_system.color_palette.secondary.upper(),
@@ -227,7 +243,7 @@ def _layer3_business_rules(bp: BlueprintOutput, intent: Optional[Dict[str, Any]]
             ))
             break
 
-    # 3h. style_direction should not contain banned phrases
+    # 3i. style_direction should not contain banned phrases
     banned = ["clean and modern", "sleek and professional", "minimalist design"]
     sd_lower = bp.design_system.style_direction.lower()
     for phrase in banned:
@@ -239,7 +255,7 @@ def _layer3_business_rules(bp: BlueprintOutput, intent: Optional[Dict[str, Any]]
                 is_warning=True,
             ))
 
-    # 3i. File count ranges (warning)
+    # 3j. File count ranges (warning)
     file_count = len(bp.file_tree)
     if file_count < 5:
         issues.append(ValidationIssue(
