@@ -11,7 +11,7 @@ Pipeline Position : Phase 3 (after Intent + Design, before Frontend).
 Dependencies      : intent_agent (business context), design_agent (pages & visual identity).
 Inputs            : intent_agent and design_agent outputs are interconnected — intent
                     runs first, design builds on intent, and SEO analyzes both together.
-Output            : Strict JSON matching SEOConfig Pydantic schema (seo_schemas.py).
+Output            : Strict JSON matching SEOConfig Pydantic schema.
 """
 
 import json
@@ -441,7 +441,7 @@ class SEOAgent(BaseAgent):
                     )
 
         # Step 5: Validate against Pydantic SEOConfig schema (strict)
-        from app.orchestrator.schemas.agents.seo_schemas import SEOConfig
+        from .schema import SEOConfig
 
         try:
             config = SEOConfig.model_validate(data)
