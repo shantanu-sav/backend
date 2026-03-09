@@ -102,7 +102,7 @@ class ArchitectureAgent(BaseAgent):
 
     @property
     def name(self) -> str:
-        return "architecture_agent"
+        return "architecture"
 
     @property
     def description(self) -> str:

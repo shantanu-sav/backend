@@ -16,9 +16,8 @@ class TranscriptionService:
         """Initialize the transcription service with OpenAI client."""
         if not settings.openai_api_key:
             raise AppException(
-                message="OpenAI API key not configured",
-                code=500,
-                details="OPENAI_API_KEY environment variable is required"
+                status_code=500,
+                detail="OpenAI API key not configured. OPENAI_API_KEY environment variable is required"
             )
         
         self.client = OpenAI(api_key=settings.openai_api_key)
@@ -132,5 +131,9 @@ class TranscriptionService:
         return extension in supported_formats
 
 
-# Global instance
-transcription_service = TranscriptionService()
+# Global instance (lazy - only fails when actually used, not at import time)
+transcription_service = None
+try:
+    transcription_service = TranscriptionService()
+except Exception as e:
+    logger.warning(f"TranscriptionService not initialized: {e}")

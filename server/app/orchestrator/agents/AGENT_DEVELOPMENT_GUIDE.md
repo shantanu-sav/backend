@@ -1,7 +1,7 @@
 # Agent Development Guide
 
 > **Audience:** Backend developers building new agents for the Vibe Coder orchestrator pipeline.
-> **Last updated:** 2026-03-06
+> **Last updated:** 2026-03-09
 
 ---
 
@@ -12,26 +12,23 @@
 3. [Step-by-Step: Creating a New Agent](#3-step-by-step-creating-a-new-agent)
 4. [BaseAgent API Reference](#4-baseagent-api-reference)
 5. [AgentContext Reference](#5-agentcontext-reference)
-6. [Context Management (Memory & Project Context)](#6-context-management-memory--project-context)
-7. [LangGraph Architecture](#7-langgraph-architecture)
-8. [Multi-Model Support](#8-multi-model-support)
-9. [SSE Progress Events](#9-sse-progress-events)
-10. [Reading Previous Agent Outputs](#10-reading-previous-agent-outputs)
-11. [Parallel Execution & Concurrency](#11-parallel-execution--concurrency)
-12. [Timeout & Cancellation](#12-timeout--cancellation)
-13. [Testing Your Agent](#13-testing-your-agent)
-14. [Registration & Pipeline Config](#14-registration--pipeline-config)
-15. [Pipeline Routing System](#15-pipeline-routing-system)
-16. [API Endpoint & Reconnect](#16-api-endpoint--reconnect)
-17. [Design Patterns & Best Practices](#17-design-patterns--best-practices)
-18. [Anti-Patterns (What NOT to Do)](#18-anti-patterns-what-not-to-do)
-19. [Complete Example](#19-complete-example)
+6. [Context Management — Reading Upstream Data](#6-context-management--reading-upstream-data)
+7. [Multi-Model Support](#7-multi-model-support)
+8. [SSE Progress Events](#8-sse-progress-events)
+9. [Parallel Execution & Concurrency](#9-parallel-execution--concurrency)
+10. [Timeout & Cancellation](#10-timeout--cancellation)
+11. [Testing Your Agent](#11-testing-your-agent)
+12. [Registration & Pipeline Config](#12-registration--pipeline-config)
+13. [Design Patterns & Best Practices](#13-design-patterns--best-practices)
+14. [Anti-Patterns](#14-anti-patterns)
+15. [Complete Example](#15-complete-example)
+16. [Checklist Before Merging](#16-checklist-before-merging)
 
 ---
 
 ## 1. Architecture Overview
 
-The orchestrator runs pipelines via **Celery workers** and exposes a single streaming endpoint at `POST /orchestration/run`. The endpoint uses the shared `GenerateRequest` schema (same as `/vibe/generate/stream`) with optional orchestration fields.
+The orchestrator runs pipelines via **Celery workers** and exposes a streaming endpoint at `POST /orchestration/run`. Each agent implements a single `execute()` method — the orchestrator calls it directly.
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -43,30 +40,25 @@ The orchestrator runs pipelines via **Celery workers** and exposes a single stre
                    ▼
 ┌──────────────────────────────────────────────────────────┐
 │               Orchestrator Engine                        │
-│  ┌────────┐  ┌────────────┐  ┌──────────────────────┐   │
-│  │ State  │  │  Timeout   │  │   SSE Emitter        │   │
-│  │Machine │  │  Enforcer  │  │   (real-time events) │   │
-│  └────────┘  └────────────┘  └──────────────────────┘   │
+│  ┌─────────────┐  ┌────────────┐  ┌──────────────────┐  │
+│  │ LangGraph   │  │  Timeout   │  │  SSE Emitter     │  │
+│  │ Pipeline    │  │  Enforcer  │  │  (real-time)     │  │
+│  └─────────────┘  └────────────┘  └──────────────────┘  │
 │                                                          │
-│  Step-based Execution:                                   │
-│    for step in pipeline.steps:                            │
-│      if step.parallel:                                    │
-│        asyncio.gather(agent_a, agent_b, ...)              │
-│      else:                                                │
-│        run(agent) sequentially                            │
-│                                                          │
-│  Concurrency: up to 100 pipelines run simultaneously     │
+│  Pipeline graph wraps each agent as a node:              │
+│    for each agent node:                                  │
+│      → validate_input(context)                           │
+│      → output = agent.execute(context)                   │
+│      → persist output to dual-layer context              │
 └──────────────────┬───────────────────────────────────────┘
-                   │
-         ┌─────────┼─────────┬──────────┐
-         ▼         ▼         ▼          ▼
-    ┌─────────┐ ┌────────┐ ┌────────┐ ┌────────┐
-    │ Intent  │ │ Code   │ │ Deploy │ │ YOUR   │
-    │ Agent   │ │ Gen    │ │ Agent  │ │ AGENT  │
-    │         │ │ Agent  │ │        │ │  HERE  │
-    └─────────┘ └────────┘ └────────┘ └────────┘
-         │         │         │          │
-         ▼         ▼         ▼          ▼
+         ┌─────────┼────────────┬──────────┐
+         ▼         ▼            ▼          ▼
+    ┌─────────┐ ┌──────────┐ ┌────────┐ ┌────────┐
+    │ Intent  │ │ Design   │ │ Deploy │ │  YOUR  │
+    │ Agent   │ │ Agent    │ │ Agent  │ │ AGENT  │
+    └─────────┘ └──────────┘ └────────┘ └────────┘
+         │         │            │          │
+         ▼         ▼            ▼          ▼
     ┌──────────────────────────────────────────┐
     │        ModelManager (Multi-Model)        │
     │   OpenAI  ←→  Claude  ←→  (future)      │
@@ -75,16 +67,13 @@ The orchestrator runs pipelines via **Celery workers** and exposes a single stre
 ```
 
 **Key principles:**
-- Pipelines are built from **steps** — each step can run one or many agents.
-- Steps with `parallel=True` run their agents concurrently via `asyncio.gather()`.
-- Sequential steps can read **all previous** agents' outputs.
-- Parallel agents within one step **cannot read each other's** outputs (only prior steps).
+- Every agent implements `async execute(context) -> Dict[str, Any]`.
+- The orchestrator builds a LangGraph pipeline graph where each agent is a node — **agents themselves do NOT build graphs**.
 - Each agent has its own **timeout** — the orchestrator kills it if exceeded.
 - **SSE events** fire within 100ms of every state change.
-- **`session_id == project_uid`** — there is no separate session identifier. The project UID *is* the session ID. This gives O(1) Redis lookups and lets clients reconnect with just `project_uid`.
-- The API uses the shared **`GenerateRequest`** schema (from `app/schemas/v1/generate.py`). Orchestration-specific fields (`agent_names`, `pipeline_name`, `stop_on_failure`, `metadata`, `last_event_id`) are optional on the same model.
-- Agents pick their own **LLM provider** (with automatic fallback).
-- Up to **100 pipelines** run concurrently (semaphore-bounded).
+- **`session_id == project_uid`** — there is no separate session identifier.
+- Agents read upstream data via `context.ctx` (dual-layer context) or `context.memory` — **not** from graph state fields.
+- Agents pick their own **LLM provider** with automatic fallback.
 
 ---
 
@@ -92,89 +81,75 @@ The orchestrator runs pipelines via **Celery workers** and exposes a single stre
 
 ```
 server/app/orchestrator/
-├── __init__.py                      # Package docstring & overview
-├── engine/
-│   ├── __init__.py
-│   ├── orchestrator.py              # Core execution engine (sequential + parallel)
-│   ├── state.py                     # State machine (agent + pipeline)
-│   ├── graph_state.py               # Enhanced PipelineState with routing fields
-│   ├── graph_builder.py             # Build LangGraph with routing support
-│   ├── timeout.py                   # Per-agent timeout enforcement
-│   ├── agent_factory.py             # Agent factory & registration
-│   └── session_manager.py           # Redis-backed session lifecycle
-├── events/
-│   ├── __init__.py
-│   ├── emitter.py                   # SSE fan-out to connected clients
-│   └── models.py                    # AgentEvent, EventType definitions
 ├── agents/                          # ← YOUR AGENT CODE GOES HERE
-│   ├── __init__.py
+│   ├── __init__.py                  # setup_agents() registers all agents
 │   ├── base_agent.py                # Abstract base class (DO NOT MODIFY)
 │   ├── AGENT_DEVELOPMENT_GUIDE.md   # This file
-│   └── intent_agent/                # Example agent (proof-of-concept)
-│       ├── __init__.py
-│       ├── agent.py
-│       └── prompts.py
-├── pipelines/                       # ← PIPELINE SYSTEM
-│   ├── __init__.py                  # Exports PipelineRegistry, BasePipeline
-│   ├── base.py                      # BasePipeline abstract class
-│   ├── registry.py                  # PipelineRegistry singleton
-│   ├── definitions/                 # Pre-defined pipeline templates
+│   ├── intent_agent/
 │   │   ├── __init__.py
-│   │   ├── website_full.py          # Complete website build pipeline
-│   │   ├── landing_page.py          # Simple landing page pipeline
-│   │   └── feature_add.py           # Feature addition pipeline
-│   └── routing/                     # Routing logic for dynamic execution
-│       ├── __init__.py
-│       └── conditions.py            # Routing functions (fan-out, conditional, sync)
-├── schemas/
-│   ├── __init__.py
-│   └── orchestrator_schemas.py      # Pydantic models
+│   │   ├── intent_agent.py          # Agent class
+│   │   ├── config.py                # Agent-specific constants & configuration
+│   │   ├── schema.py                # Pydantic models for input/output
+│   │   ├── prompts.py               # LLM prompt templates
+│   │   └── validator.py             # Input/output validation rules
+│   ├── design_agent/
+│   │   ├── __init__.py
+│   │   ├── design_agent.py
+│   │   ├── schema.py
+│   │   └── ...
+│   ├── seo_agent/
+│   │   ├── __init__.py
+│   │   ├── seo_agent.py
+│   │   ├── config.py
+│   │   ├── schema.py
+│   │   └── prompt.py
+│   └── ...
+├── engine/
+│   ├── orchestrator.py              # Core execution engine
+│   ├── graph_builder.py             # Builds LangGraph pipeline from config
+│   ├── state.py                     # Pipeline state machine
+│   ├── agent_factory.py             # Agent factory & registration
+│   ├── session_manager.py           # Redis-backed session lifecycle
+│   ├── timeout.py                   # Per-agent timeout enforcement
+│   └── checkpointer.py             # Dual-layer checkpointing
+├── context/
+│   ├── service.py                   # Dual-layer context (Redis L1 + Postgres L2)
+│   ├── keys.py                      # Redis key patterns
+│   └── models.py                    # PhaseContext, AgentContextSnapshot
+├── events/
+│   ├── emitter.py                   # SSE fan-out to clients
+│   └── models.py                    # AgentEvent, EventType
+├── pipelines/                       # Pipeline definitions & routing
+├── phases/                          # Phase-based context management
+├── config/                          # Retry & circuit breaker config
+└── hitl/                            # Human-in-the-loop support
 ```
 
-### Where to put your agent
+### Agent folder structure
+
+Every agent lives in its own folder with these files:
 
 ```
 agents/
 └── your_agent_name/          # snake_case folder name
     ├── __init__.py            # Re-export your agent class
-    ├── agent.py               # Main agent class (subclasses BaseAgent)
-    ├── prompts.py             # All LLM prompts (optional but recommended)
-    ├── utils.py               # Agent-specific helpers (optional)
+    ├── your_agent_name.py     # Main agent class (subclasses BaseAgent)
+    ├── config.py              # Constants, thresholds, feature flags
+    ├── schema.py              # Pydantic models for input/output validation
+    ├── prompts.py             # All LLM prompt templates (optional)
     └── tests/                 # Agent-specific tests (optional)
         └── test_agent.py
 ```
 
-### Agent Factory Pattern
+**File responsibilities:**
 
-The orchestrator uses an **AgentFactory** (located in `engine/agent_factory.py`) to manage agents:
-
-**Key concepts:**
-- Register **agent classes**, not instances
-- Agents are created lazily (on first use) and cached as singletons
-- Type-safe: IDE autocomplete works when registering agents
-- Simple: ~140 lines vs 158 lines for the old registry
-
-**How it works:**
-```python
-# At startup (in agents/__init__.py)
-from ..engine.agent_factory import agent_factory
-from .my_agent import MyAgent
-
-agent_factory.register("my_agent", MyAgent)  # Register class
-```
-
-```python
-# At runtime (orchestrator uses it)
-agent = agent_factory.get("my_agent")  # Creates instance on first call
-# Subsequent calls return the same cached instance
-```
-
-**Benefits:**
-- ✅ Cleaner than the old agent registry
-- ✅ Type-safe registration (pass classes, not strings)
-- ✅ Lazy loading (agents created only when needed)
-- ✅ Singleton pattern (one instance per agent type)
-- ✅ Easy testing (`.reset()` clears instances)
+| File | Purpose |
+|------|---------|
+| `__init__.py` | Re-export agent class: `from .my_agent import MyAgent` |
+| `my_agent.py` | Agent class that subclasses `BaseAgent` and implements `execute()` |
+| `config.py` | Constants, timeouts, retry limits, feature flags — anything configurable |
+| `schema.py` | Pydantic models for structured input/output validation |
+| `prompts.py` | LLM prompt templates (system prompts, user templates, retry prompts) |
 
 ---
 
@@ -192,52 +167,124 @@ mkdir -p server/app/orchestrator/agents/my_cool_agent
 # server/app/orchestrator/agents/my_cool_agent/__init__.py
 """My Cool Agent — does something amazing."""
 
-from .agent import MyCoolAgent
+from .my_cool_agent import MyCoolAgent
 
 __all__ = ["MyCoolAgent"]
 ```
 
-### Step 3 — Create `agent.py`
+### Step 3 — Create `schema.py`
 
-**Important**: All agents are **LangGraph-based** and must implement `build_graph()` to return a compiled StateGraph. The orchestrator invokes your graph automatically.
+Define Pydantic models for your agent's structured output:
 
 ```python
-# server/app/orchestrator/agents/my_cool_agent/agent.py
+# server/app/orchestrator/agents/my_cool_agent/schema.py
+"""
+Pydantic models for MyCoolAgent input/output validation.
+"""
 
-import logging
-from typing import Any, Dict, List, TypedDict
-from langgraph.graph import StateGraph, END
-
-from app.orchestrator.agents.base_agent import BaseAgent, AgentContext, AgentType
-
-logger = logging.getLogger(__name__)
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, Field
 
 
-# 1. Define your graph state
-class MyCoolAgentState(TypedDict):
-    # Required keys (from orchestrator)
-    prompt: str
-    session_id: str
-    project_uid: str
-    user_id: int
-    agent_outputs: Dict[str, Any]
-    metadata: Dict[str, Any]
-    # Your custom keys
-    analysis: str
-    result: Dict[str, Any]
+class CoolAnalysis(BaseModel):
+    """Structured analysis output from MyCoolAgent."""
+    summary: str = Field(..., description="One-line summary")
+    recommendations: List[str] = Field(default_factory=list)
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class CoolOutput(BaseModel):
+    """Full output schema for MyCoolAgent."""
+    analysis: CoolAnalysis
+    raw_content: Optional[str] = None
+    model_used: Optional[str] = None
+```
+
+### Step 4 — Create `config.py`
+
+Store constants, thresholds, and configurable values:
+
+```python
+# server/app/orchestrator/agents/my_cool_agent/config.py
+"""
+Configuration constants for MyCoolAgent.
+"""
+
+# LLM settings
+MAX_RETRIES = 2
+TEMPERATURE = 0.7
+
+# Timeout
+TIMEOUT_SECONDS = 90
+
+# Validation thresholds
+MIN_CONFIDENCE_SCORE = 0.5
+MAX_SUMMARY_LENGTH = 200
+```
+
+### Step 5 — Create `prompts.py`
+
+```python
+# server/app/orchestrator/agents/my_cool_agent/prompts.py
+"""LLM prompt templates for MyCoolAgent."""
+
+SYSTEM_PROMPT = """\
+You are an expert at analysing user requirements.
+Always respond with valid JSON matching the schema provided.
+"""
+
+USER_TEMPLATE = """\
+Analyse the following user request and provide structured recommendations.
+
+User request:
+\"\"\"
+{prompt}
+\"\"\"
+
+Business context:
+- Name: {business_name}
+- Type: {business_type}
+
+Respond with JSON:
+{{
+  "summary": "...",
+  "recommendations": ["..."],
+  "confidence": 0.0-1.0
+}}
+"""
+```
+
+### Step 6 — Create the agent (`my_cool_agent.py`)
+
+```python
+# server/app/orchestrator/agents/my_cool_agent/my_cool_agent.py
+
+import json
+from typing import Any, Dict
+
+from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+from ...utils.trace import TraceContextLogger
+from .config import MAX_RETRIES, TIMEOUT_SECONDS
+from .schema import CoolOutput
+from .prompts import SYSTEM_PROMPT, USER_TEMPLATE
+
+logger = TraceContextLogger(__name__)
 
 
 class MyCoolAgent(BaseAgent):
-    """One-line description of what this agent does."""
+    """
+    Analyses user requirements and produces structured recommendations.
+    """
 
     # ── Identity ────────────────────────────────────────────
     @property
     def name(self) -> str:
-        return "my_cool_agent"                # unique, snake_case
+        return "my_cool_agent"
 
     @property
     def description(self) -> str:
-        return "Generates amazing things from user prompts"
+        return "Analyses requirements and produces recommendations"
 
     @property
     def version(self) -> str:
@@ -245,99 +292,100 @@ class MyCoolAgent(BaseAgent):
 
     # ── Behaviour ───────────────────────────────────────────
     @property
-    def timeout_seconds(self) -> float:
-        return 90.0                           # 1.5 min (default is 60s)
+    def timeout_seconds(self) -> int:
+        return TIMEOUT_SECONDS
 
     @property
     def agent_type(self) -> AgentType:
-        return AgentType.SINGLE_PASS          # one-shot LLM call
+        return AgentType.SINGLE_PASS
 
     # ── Multi-model ─────────────────────────────────────────
     @property
     def preferred_llm(self) -> LLMConfig:
-        return {"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}
+        return {"llm_type": "claude", "model_name": "claude-sonnet-4-5-20250929"}
 
     @property
-    def fallback_llms(self) -> List[LLMConfig]:
+    def fallback_llms(self) -> list[LLMConfig]:
         return [{"llm_type": "openai", "model_name": "gpt-4o"}]
 
-    # ── Graph state ─────────────────────────────────────────
-    @property
-    def graph_state_class(self) -> type:
-        return MyCoolAgentState
-
-    # ── Pre-flight validation (optional) ────────────────────
+    # ── Pre-flight validation ───────────────────────────────
     async def validate_input(self, context: AgentContext) -> None:
         if not context.prompt.strip():
             raise ValueError("Prompt cannot be empty")
 
-    # ── Core logic: build LangGraph ────────────────────────
-    def build_graph(self, context: AgentContext) -> Any:
-        """Build and return compiled StateGraph."""
-        
-        # Define graph nodes
-        async def analyze_node(state: MyCoolAgentState) -> dict:
-            await context.emitter.emit_progress(
-                session_id=state["session_id"],
-                agent_name=self.name,
-                progress_pct=50,
-                message="Calling LLM...",
-            )
-            
-            content, model_used, _ = await self.acall_llm(
-                context,
-                prompt=f"Analyze: {state['prompt']}",
-            )
-            return {"analysis": content}
-        
-        async def generate_node(state: MyCoolAgentState) -> dict:
-            await context.emitter.emit_progress(
-                session_id=state["session_id"],
-                agent_name=self.name,
-                progress_pct=80,
-                message="Processing results...",
-            )
-            
-            result = {
-                "raw": state["analysis"],
-                "project_uid": state["project_uid"],
-            }
-            return {"result": result}
-        
-        # Build graph
-        workflow = StateGraph(MyCoolAgentState)
-        workflow.add_node("analyze", analyze_node)
-        workflow.add_node("generate", generate_node)
-        
-        workflow.set_entry_point("analyze")
-        workflow.add_edge("analyze", "generate")
-        workflow.add_edge("generate", END)
-        
-        return workflow.compile()
+    # ── Core execution ──────────────────────────────────────
+    async def execute(self, context: AgentContext) -> Dict[str, Any]:
+        """
+        Analyse the user prompt and return structured recommendations.
+        """
+        logger.info(f"[my_cool_agent] STARTED session={context.session_id}")
+
+        # ── Read upstream context ─────────────────────────────
+        # Read from dual-layer context (Redis L1 + Postgres L2)
+        intent = await context.ctx.read("intent")
+        business_name = intent.get("business_name", "")
+
+        design = await context.ctx.read("design")
+        colors = design.get("color_scheme", "default")
+
+        # Read from conversation memory (for chat history)
+        history = await context.memory.get_conversation_history(max_messages=5)
+
+        # ── Emit progress ─────────────────────────────────────
+        await context.emitter.emit_progress(
+            session_id=context.session_id,
+            agent_name=self.name,
+            progress_pct=25,
+            message="Analysing requirements...",
+        )
+
+        # ── Build prompt ──────────────────────────────────────
+        user_prompt = USER_TEMPLATE.format(
+            prompt=context.prompt,
+            business_name=business_name,
+            business_type=intent.get("business_type", ""),
+        )
+        full_prompt = f"{SYSTEM_PROMPT}\n\n{user_prompt}"
+
+        # ── Call LLM ──────────────────────────────────────────
+        await context.emitter.emit_progress(
+            session_id=context.session_id,
+            agent_name=self.name,
+            progress_pct=50,
+            message="Calling LLM...",
+        )
+
+        content, model_used, meta = await self.acall_llm(context, full_prompt)
+
+        # ── Parse & validate output ───────────────────────────
+        await context.emitter.emit_progress(
+            session_id=context.session_id,
+            agent_name=self.name,
+            progress_pct=80,
+            message="Validating output...",
+        )
+
+        parsed = json.loads(content)
+        output = CoolOutput(
+            analysis=parsed,
+            raw_content=content,
+            model_used=model_used,
+        )
+
+        # ── Persist to context memory (optional) ─────────────
+        await context.memory.save_context_phase("cool_analysis", output.model_dump())
+
+        # ── Return output dict ────────────────────────────────
+        logger.info(f"[my_cool_agent] COMPLETED")
+        return output.model_dump()
+
+    async def on_cancel(self) -> None:
+        logger.info("[my_cool_agent] Cancelled — cleaning up")
 ```
 
-### Step 4 — Create `prompts.py` (recommended)
+### Step 7 — Register at startup
 
-```python
-# server/app/orchestrator/agents/my_cool_agent/prompts.py
-
-SYSTEM_PROMPT = """\
-You are an expert at ...
-"""
-
-USER_TEMPLATE = """\
-User request:
-\"\"\"
-{prompt}
-\"\"\"
-
-Respond with ...
-"""
-```
-
-### Step 5 — Register at startup
-
-In `orchestrator/agents/__init__.py`, add your agent to `setup_agents()`:
+In `orchestrator/agents/__init__.py`, add your agent:
 
 ```python
 from .my_cool_agent import MyCoolAgent
@@ -345,45 +393,24 @@ from .my_cool_agent import MyCoolAgent
 def setup_agents():
     """Register all agent classes at startup."""
     from ..engine.agent_factory import agent_factory
-    from .my_cool_agent import MyCoolAgent
-    # from .another_agent import AnotherAgent  # Add more as needed
-    
+
+    # ... existing agents ...
     agent_factory.register("my_cool_agent", MyCoolAgent)
-    # agent_factory.register("another_agent", AnotherAgent)
 ```
 
-### Step 6 — Add to a pipeline
-
-Pipelines are built from **steps**. Each step can run one agent (sequential) or multiple agents (parallel):
+### Step 8 — Add to a pipeline
 
 ```python
 from app.orchestrator.schemas import PipelineConfig, PipelineStep
 
-# Sequential-only pipeline
-simple = PipelineConfig(
-    name="simple",
+pipeline = PipelineConfig(
+    name="my_pipeline",
     steps=[
-        PipelineStep(agents=["analysis_agent"]),
-        PipelineStep(agents=["generation_agent"]),
-    ],
-    stop_on_failure=True,
-)
-
-# Pipeline with a parallel step
-fast = PipelineConfig(
-    name="fast",
-    steps=[
-        PipelineStep(agents=["analysis_agent"]),
-        PipelineStep(agents=["code_gen", "style_gen"], parallel=True),  # run together
+        PipelineStep(agents=["intent_agent"]),
+        PipelineStep(agents=["my_cool_agent"]),
         PipelineStep(agents=["deploy_agent"]),
     ],
     stop_on_failure=True,
-)
-
-# Backward-compatible: flat agent_names still works
-legacy = PipelineConfig(
-    name="legacy",
-    agent_names=["analysis_agent", "generation_agent"],
 )
 ```
 
@@ -391,95 +418,43 @@ legacy = PipelineConfig(
 
 ## 4. BaseAgent API Reference
 
-| Property / Method | Required | Default | Description |
+Every agent subclasses `BaseAgent` and implements `execute()`. No graph building required.
+
+### Properties
+
+| Property | Required | Default | Description |
 |---|---|---|---|
 | `name` | **Yes** | — | Unique snake_case identifier |
 | `description` | No | `""` | One-liner for UI/logging |
 | `version` | No | `"1.0.0"` | Semver string |
-| `timeout_seconds` | No | `60.0` | Max execution time in seconds (see [Timeout Configuration](#timeout-configuration)) |
+| `timeout_seconds` | No | `60.0` | Max execution time in seconds |
 | `agent_config` | No | `{}` | Arbitrary config dict |
-| `agent_type` | No | `AgentType.SINGLE_PASS` | Execution strategy: `SINGLE_PASS`, `SHALLOW_REACT`, `TEMPLATE_BACKED`, `DETERMINISTIC`, `DEEPAGENT` |
-| `preferred_llm` | **Yes** | — | Primary LLM config: `{"llm_type": "openai", "model_name": "gpt-4o"}` |
-| `fallback_llms` | No | `[]` | List of fallback LLM configs |
-| `graph_state_class` | No | `None` | TypedDict/Pydantic state class for your graph |
-| `build_graph(ctx)` | **Yes** | — | Return compiled LangGraph StateGraph |
-| `validate_input(ctx)` | No | no-op | Pre-flight check (raise `ValueError` to abort) |
-| `on_cancel()` | No | no-op | Cleanup hook on timeout/cancel |
-| `call_llm(ctx, prompt)` | — | — | Sync LLM call with fallback (use in graph nodes) |
-| `stream_llm(ctx, prompt)` | — | — | Streaming LLM call with fallback |
-| `acall_llm(ctx, prompt)` | — | — | Async LLM call (recommended in graph nodes) |
-| `create_node_with_context(ctx, fn)` | — | — | Wrap node function to inject context |
+| `agent_type` | No | `AgentType.SINGLE_PASS` | Execution strategy metadata |
+| `preferred_llm` | **Yes** | — | Primary LLM config |
+| `fallback_llms` | No | `[]` | Ordered fallback LLM configs |
+
+### Methods
+
+| Method | Required | Description |
+|---|---|---|
+| `execute(context)` | **Yes** | Core logic — returns a `Dict[str, Any]` |
+| `validate_input(context)` | No | Pre-flight check — raise `ValueError` to abort |
+| `on_cancel()` | No | Cleanup hook on timeout/cancel |
+| `call_llm(context, prompt)` | — | Sync LLM call with fallback |
+| `acall_llm(context, prompt)` | — | Async LLM call (recommended) |
+| `stream_llm(context, prompt)` | — | Streaming LLM call with fallback |
 
 ### Agent Types
 
-The `agent_type` property defines the **execution strategy** (not whether the agent uses LangGraph — ALL agents use LangGraph). This is informational metadata about your agent's behavior pattern.
+The `agent_type` property is **metadata** about your agent's pattern — it does not change how the orchestrator calls your agent. All agents are called via `execute()`.
 
-| Type | Use Case | Graph Pattern |
-|---|---|---|
-| `SINGLE_PASS` | One LLM call → structured output | Linear: prompt → LLM → parse → END |
-| `SHALLOW_REACT` | Tool-use loop with iteration limit | Loop with max N iterations, tools per iteration |
-| `TEMPLATE_BACKED` | Template matching with AI fallback | Conditional: try template, if fails → LLM |
-| `DETERMINISTIC` | Pure code execution, no AI | No LLM nodes, only code logic |
-| `DEEPAGENT` | Deep reasoning with multiple iterations | Complex multi-step reasoning graph |
-
-**Example:**
-```python
-from app.orchestrator.agents.base_agent import BaseAgent, AgentType
-
-class MyAgent(BaseAgent):
-    @property
-    def agent_type(self) -> AgentType:
-        return AgentType.SINGLE_PASS  # Default, one-shot pattern
-    
-    def build_graph(self, context):
-        # ALL agents implement build_graph() - agent_type is just metadata
-        # about what pattern your graph uses
-        ...
-```
-
-**Default:** If you don't override `agent_type`, it defaults to `AgentType.SINGLE_PASS`. This property is informational and doesn't affect execution — it's used for logging, monitoring, and documentation.
-
----
-
-### Timeout Configuration
-
-Every agent has a **timeout** — the maximum wall-clock time before the orchestrator kills it. Set this by overriding the `timeout_seconds` property.
-
-**Default:** `60.0` seconds (1 minute)
-
-**How to set a custom timeout:**
-
-```python
-class MyAgent(BaseAgent):
-    @property
-    def timeout_seconds(self) -> float:
-        return 120.0  # 2 minutes
-```
-
-**Choosing the right timeout value:**
-
-| Agent Workload | Recommended Timeout | Example |
-|---|---|---|
-| Single LLM call + simple parsing | 60-90 seconds | Intent analysis, validation |
-| Multiple LLM calls (sequential) | 90-180 seconds | Multi-step reasoning, chain-of-thought |
-| LLM + external API calls | 120-240 seconds | Code generation + compilation check |
-| Heavy processing (file I/O, parsing) | 180-300 seconds | Large codebase analysis |
-| Complex loops or iterations | 300+ seconds | Deep reasoning, extensive tool use |
-
-**Best practices:**
-- Set timeout to **2-3× your expected max execution time** (accounts for slow networks, API delays)
-- Test your agent under load to measure actual execution time
-- Consider worst-case scenarios (slow LLM responses, retries)
-- Too short → false timeouts frustrate users
-- Too long → zombie agents waste server resources
-
-**What happens on timeout:**
-1. The graph invocation is cancelled (`asyncio.TimeoutError`)
-2. Your `on_cancel()` hook is called for cleanup
-3. An `agent_failed` SSE event is emitted
-4. Pipeline stops if `stop_on_failure=True`
-
-See [Section 12: Timeout & Cancellation](#12-timeout--cancellation) for detailed timeout handling.
+| Type | Use Case |
+|---|---|
+| `SINGLE_PASS` | One LLM call → structured output (default) |
+| `SHALLOW_REACT` | Tool-use loop with iteration limit |
+| `TEMPLATE_BACKED` | Template matching with AI fallback |
+| `DETERMINISTIC` | Pure code execution, no AI (e.g. deploy) |
+| `DEEPAGENT` | Deep reasoning with multiple iterations |
 
 ---
 
@@ -487,408 +462,208 @@ See [Section 12: Timeout & Cancellation](#12-timeout--cancellation) for detailed
 
 The `context` parameter passed to `execute()` is an `AgentContext` (a dict subclass with typed accessors):
 
-| Key | Type | Description |
+| Accessor | Type | Description |
 |---|---|---|
-| `context.session_id` | `str` | Pipeline session ID — **always equals `project_uid`** (no separate identifier) |
-| `context.project_uid` | `str` | Project being built (same value as `session_id`) |
+| `context.session_id` | `str` | Session ID (equals `project_uid`) |
+| `context.project_uid` | `str` | Project identifier |
 | `context.user_id` | `int` | Authenticated user |
 | `context.prompt` | `str` | Original user prompt |
-| `context.emitter` | `SSEEmitter` | For emitting progress events |
-| `context.model_manager` | `ModelManager` | For LLM calls (prefer `self.call_llm()`) |
-| `context.memory` | `AgentContextManager` | Read/write conversation memory & project context |
-| `context.phases` | `PhaseHelper` | **NEW:** Orchestrator phase management (fetch/store phase contexts) |
-| `context.get_agent_output("agent_name")` | `dict` | Output from a previous agent |
-| `context["agent_outputs"]` | `Dict[str, dict]` | All previous outputs |
+| `context.emitter` | `SSEEmitter` | Emit progress events to frontend |
+| `context.model_manager` | `ModelManager` | For LLM calls (prefer `self.acall_llm()`) |
+| `context.memory` | `AgentContextManager` | Conversation memory & project context |
+| `context.ctx` | `ContextHelper` | Dual-layer context (Redis L1 + Postgres L2) |
+| `context.phases` | `PhaseHelper` | Phase-based context management |
+| `context.ask_human` | `HumanLoopHelper` | Human-in-the-loop input |
+
 | `context["metadata"]` | `dict` | Extra data from the API request |
 
 ---
 
-## 6. Context Management (Memory & Project Context)
+## 6. Context Management — Reading Upstream Data
 
-Agents can read/write conversation memory and project context via `context.memory`.
-This wraps the existing `ConversationMemoryService` and `ContextHistoryService`.
+Agents read upstream data via **context services**, not from graph state fields. There are two primary ways to access upstream context:
 
-### Reading context
+### Option A: `context.ctx` — Dual-layer context (Redis L1 + Postgres L2) ⭐ Primary
+
+This is the **primary way** to read upstream agent outputs. The orchestrator auto-persists each agent's output here after `execute()` completes. Reads are sub-millisecond from Redis with Postgres fallback.
+
+```python
+async def execute(self, context: AgentContext) -> Dict[str, Any]:
+    # Read a single upstream agent's output by phase name
+    intent = await context.ctx.read("intent")
+    app_name = intent.get("app_name", "")
+    pages = intent.get("pages", ["/"])
+
+    design = await context.ctx.read("design")
+    colors = design.get("color_scheme", "default")
+
+    # Read with all upstream dependencies (auto-resolves dependency tree)
+    upstream = await context.ctx.read_deps("frontend")
+    # Returns: {"intent": {...}, "design": {...}, "content": {...}}
+
+    # Write intermediate results explicitly (auto-done by orchestrator too)
+    await context.ctx.write("my_phase", {"key": "value"})
+
+    # Read all available phases
+    all_phases = await context.ctx.read_all()
+
+    # Get full snapshot with metadata
+    snapshot = await context.ctx.snapshot()
+```
+
+| Method | Description |
+|---|---|
+| `ctx.read(phase)` | Read single phase (Redis → Postgres fallback) |
+| `ctx.read_deps(phase)` | Read phase + all upstream dependencies |
+| `ctx.write(phase, data)` | Write phase to Redis + Postgres |
+| `ctx.read_all()` | Read all phase contexts for this project |
+| `ctx.snapshot()` | Full snapshot with metadata |
+
+**When to use:** This is the default method for reading any upstream agent output. Phase names map to agent names without the `_agent` suffix (e.g. `intent_agent` → `"intent"`, `design_agent` → `"design"`).
+
+### Option B: `context.memory` — Conversation memory
+
+Read/write conversation history and project context stored in the database.
 
 ```python
 async def execute(self, context: AgentContext) -> Dict[str, Any]:
     memory = context.memory
 
-    # Get conversation history (last N messages)
+    # Get recent conversation messages
     history = await memory.get_conversation_history(max_messages=10)
     # Returns: [{"role": "human", "content": "..."}, {"role": "ai", "content": "..."}]
 
-    # Get a specific context phase
+    # Read a specific context phase from DB
     business = await memory.get_context_phase("business")
     # Returns: {"business_name": "...", "industry": "...", ...}
 
-    # Get ALL project context (all phases merged)
+    # Read ALL project context (all phases merged)
     full_ctx = await memory.get_full_context()
-    # Returns: {"business": {...}, "qa": {...}, "web": {...}}
 
-    return {"analysis": "..."}
-```
-
-### Writing context
-
-```python
-async def execute(self, context: AgentContext) -> Dict[str, Any]:
-    memory = context.memory
-
-    # Save a new context phase (persisted to DB)
+    # Write a new context phase
     await memory.save_context_phase("code_plan", {
         "architecture": "react_spa",
         "components": ["Header", "Hero", "Footer"],
-        "estimated_files": 5,
     })
 
-    # Add a message to conversation memory
-    await memory.add_message("ai", "Generated code plan with 5 components")
-
-    return {"plan": "..."}
+    # Add to conversation memory
+    await memory.add_message("ai", "Generated 5 components")
 ```
-
-### Available methods on `context.memory`
 
 | Method | Description |
 |---|---|
 | `get_conversation_history(phase, max_messages)` | Recent conversation messages |
-| `get_context_phase(phase)` | Read a specific phase ("business", "qa", etc.) |
+| `get_context_phase(phase)` | Read a specific context phase |
 | `get_full_context()` | All phases merged into one dict |
 | `save_context_phase(phase, data)` | Persist a context phase |
 | `add_message(role, content, phase)` | Append to conversation memory |
 
-> **Note:** Memory access is async and handles errors gracefully (returns `{}` or `[]` on failure, logs warnings). Your agent won't crash if the memory service is temporarily unavailable.
+**When to use:** When you need conversation history, or when reading/writing general project context that existed before the pipeline.
 
----
-
-### 6.1 Phase Management (NEW)
-
-Agents can now use **phase-based context management** via `context.phases` for efficient orchestrator phase tracking.
-
-**Phase System:**
-- 13 orchestrator phases: INTENT → BUSINESS → DESIGN → CONTENT → SEO → INTEGRATION → DATABASE → FRONTEND → BACKEND → TESTING → DEPLOYMENT → REVIEW
-- Automatic dependency management (e.g., FRONTEND depends on BUSINESS, DESIGN, CONTENT)
-- Phase execution tracking (timing, status, metadata)
-
-#### Using phases in agents
+### Option C: `context.phases` — Phase-based context
 
 ```python
 from app.orchestrator.phases import AgentPhase
 
 async def execute(self, context: AgentContext) -> Dict[str, Any]:
-    # Fetch upstream phase contexts (automatic dependency resolution)
+    # Fetch upstream phase contexts (auto dependency resolution)
     upstream = await context.phases.fetch_dependencies(
         phase=AgentPhase.FRONTEND,
-        include_current=False
+        include_current=False,
     )
-    # Returns: {
-    #   "business": {"business_name": "...", ...},
-    #   "architecture": {"color_scheme": "...", ...},
-    #   "content": {"hero_text": "...", ...}
-    # }
-    
-    # Use upstream context
-    design = upstream.get("architecture", {})
-    colors = design.get("color_scheme", "default")
-    
-    # ... do agent work ...
-    result = {
-        "files": ["App.tsx", "index.html"],
-        "used_colors": colors
-    }
-    
+
     # Store output for downstream agents
     await context.phases.store(
         phase=AgentPhase.FRONTEND,
         context_data=result,
         agent_name=self.name,
-        metadata={"model": "gpt-4", "tokens": 1500}
     )
-    
-    return result
 ```
 
-#### Available methods on `context.phases`
-
-| Method | Description |
-|---|---|
-| `fetch(phase)` | Fetch a specific phase context |
-| `fetch_dependencies(phase, include_current)` | Fetch phase + all dependencies (parallel) |
-| `store(phase, context_data, agent_name, metadata)` | Store phase output |
-| `fetch_all()` | Fetch all phase contexts for project |
-
-#### Phase definitions (AgentPhase enum)
+### Recommended pattern: context read with fallback
 
 ```python
-from app.orchestrator.phases import AgentPhase
+async def _extract_intent(self, context: AgentContext) -> Dict[str, Any]:
+    """Read intent data from context with fallback."""
 
-# Pre-code phases
-AgentPhase.INTENT
-AgentPhase.BUSINESS
-AgentPhase.DESIGN
-AgentPhase.CONTENT
-AgentPhase.SEO
-AgentPhase.INTEGRATION
-AgentPhase.DATABASE
+    # Priority 1: Dual-layer context (Redis L1 → Postgres L2)
+    raw = await context.ctx.read("intent")
 
-# Code generation phases
-AgentPhase.FRONTEND
-AgentPhase.BACKEND
+    # Priority 2: Conversation memory
+    if not raw:
+        raw = await context.memory.get_context_phase("intent")
 
-# Post-code phases
-AgentPhase.TESTING
-AgentPhase.DEPLOYMENT
-AgentPhase.REVIEW
+    # Priority 3: Fallback defaults
+    if not raw:
+        return {"app_name": context.prompt[:50], "app_type": "website"}
+
+    # Normalise field names
+    return {
+        "app_name": raw.get("app_name") or raw.get("business_name", ""),
+        "app_type": raw.get("app_type") or raw.get("business_type", "website"),
+    }
 ```
-
-> **When to use `context.phases` vs `context.memory`:**
-> - `context.phases` - For orchestrator agent phases (DESIGN, FRONTEND, etc.)
-> - `context.memory` - For conversation history and general project context (business, qa, web)
-> 
-> Both systems work together - phases are for agent execution flow, memory is for conversational context.
 
 ---
 
-## 7. LangGraph Architecture
+## 7. Multi-Model Support
 
-**ALL agents are LangGraph-based.** Every agent must implement `build_graph()` to return a compiled StateGraph.
-
-### How it works
-
-1. Define a state class (TypedDict or Pydantic) with required + custom fields
-2. Implement `build_graph(context)` to return a compiled `StateGraph`
-3. Create graph nodes (functions that transform state)
-4. The orchestrator invokes your graph with initial state and extracts final state as output
-
-### Example: Agent with multi-step graph
-
-```python
-from typing import TypedDict, Dict, Any, List
-from langgraph.graph import StateGraph, END
-from app.orchestrator.agents.base_agent import BaseAgent, AgentContext, AgentType
-
-# 1. Define graph state
-class CodePlanState(TypedDict):
-    # Required keys (injected by orchestrator)
-    prompt: str
-    session_id: str
-    project_uid: str
-    user_id: int
-    agent_outputs: Dict[str, Any]
-    metadata: Dict[str, Any]
-    # Custom fields for your graph
-    intent: Dict[str, Any]
-    plan: Dict[str, Any]
-    components: List[str]
-
-
-class CodePlanAgent(BaseAgent):
-    @property
-    def name(self) -> str:
-        return "code_plan_agent"
-
-    @property
-    def agent_type(self) -> AgentType:
-        return AgentType.SINGLE_PASS  # Metadata about pattern
-
-    @property
-    def graph_state_class(self) -> type:
-        return CodePlanState
-
-    @property
-    def timeout_seconds(self) -> float:
-        return 120.0
-
-    def build_graph(self, context: AgentContext) -> Any:
-        """Build and return compiled StateGraph."""
-        
-        # Node 1: Read previous agent output
-        def analyze_intent(state: CodePlanState) -> dict:
-            intent = state.get("agent_outputs", {}).get("intent_agent", {})
-            return {"intent": intent}
-
-        # Node 2: Call LLM (use async acall_llm in real implementation)
-        async def create_plan(state: CodePlanState) -> dict:
-            content, _, _ = await self.acall_llm(
-                context,
-                f"Create a component plan for: {state['intent']}",
-            )
-            return {"plan": {"raw": content}}
-
-        # Node 3: Extract structured data
-        def extract_components(state: CodePlanState) -> dict:
-            # Parse plan and extract components
-            return {"components": ["Header", "Hero", "Footer"]}
-
-        # Build graph
-        workflow = StateGraph(CodePlanState)
-        workflow.add_node("analyze", analyze_intent)
-        workflow.add_node("plan", create_plan)
-        workflow.add_node("extract", extract_components)
-
-        workflow.set_entry_point("analyze")
-        workflow.add_edge("analyze", "plan")
-        workflow.add_edge("plan", "extract")
-        workflow.add_edge("extract", END)
-
-        return workflow.compile()
-```
-
-### Graph state contract
-
-The orchestrator injects these keys into the initial state automatically:
-
-| Key | Type | Source |
-|---|---|---|
-| `prompt` | `str` | User's original prompt |
-| `session_id` | `str` | Pipeline session ID |
-| `project_uid` | `str` | Project identifier |
-| `user_id` | `int` | Authenticated user |
-| `agent_outputs` | `Dict` | Outputs from previous agents |
-| `metadata` | `Dict` | Extra metadata |
-
-You add your own fields to the state class. The graph's **final state dict** becomes the agent's output (available to downstream agents via `context.get_agent_output()`).
-
-### Graph patterns by complexity
-
-| Use case | Graph Pattern |
-|---|---|
-| Single LLM call + parse | Linear: start → llm_node → parse_node → END |
-| Linear prompt chain | Chain: node1 → node2 → node3 → END |
-| Conditional branching (if/else) | Conditional edges based on state |
-| Multi-step reasoning with loops | Loop with conditional exit |
-| Tool use / function calling | ReAct loop: think → use_tool → observe → (repeat or END) |
-| Human-in-the-loop | Breakpoint + interrupt + resume |
-
----
-
-## 8. Multi-Model Support
-
-The orchestrator uses the project's `ModelManager` which supports multiple LLM providers with automatic fallback. Every agent **must** implement `preferred_llm` property and **optionally** implement `fallback_llms` property.
+Every agent **must** implement `preferred_llm` and **optionally** `fallback_llms`.
 
 ### Configuring your agent's model
 
-**Required:** Implement the `preferred_llm` property to specify which LLM your agent uses:
-
 ```python
-from typing import List
 from ..base_agent import BaseAgent, LLMConfig
 
 class MyAgent(BaseAgent):
     @property
     def preferred_llm(self) -> LLMConfig:
-        """Primary LLM for this agent."""
-        return {"llm_type": "openai", "model_name": "gpt-4o"}
+        return {"llm_type": "claude", "model_name": "claude-sonnet-4-5-20250929"}
 
     @property
-    def fallback_llms(self) -> List[LLMConfig]:
-        """Optional fallback chain."""
+    def fallback_llms(self) -> list[LLMConfig]:
         return [
-            {"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"},
-            {"llm_type": "openai", "model_name": "gpt-4o-mini"}
+            {"llm_type": "openai", "model_name": "gpt-4o"},
+            {"llm_type": "openai", "model_name": "gpt-4o-mini"},
         ]
 ```
 
 ### Available providers
 
-| Provider | `llm_type` | Default Model | Common Models |
-|----------|-----------|---------------|---------------|
-| **OpenAI** | `"openai"` | `gpt-5.1` | `"gpt-4o"`, `"gpt-4o-mini"`, `"gpt-5.1"` |
-| **Anthropic Claude** | `"claude"` | `claude-sonnet-4-5-20250929` | `"claude-3-5-sonnet-20241022"`, `"claude-sonnet-4-5-20250929"` |
-
-**Adding new providers:** New providers are added in [app/utils/model_manager.py](../../../utils/model_manager.py). Create a new provider class inheriting from `BaseProvider` and register it in `ModelManager.__init__()`.
-
-### Real-world examples
-
-**Example 1: IntentAgent (multi-model fallback)**
-```python
-class IntentAgent(BaseAgent):
-    @property
-    def preferred_llm(self) -> LLMConfig:
-        return {"llm_type": "openai", "model_name": "gpt-4o"}
-
-    @property
-    def fallback_llms(self) -> List[LLMConfig]:
-        return [
-            {"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"},
-            {"llm_type": "openai", "model_name": "gpt-4o-mini"}
-        ]
-```
-
-**Example 2: FrontendAgent (Claude primary, OpenAI fallback)**
-```python
-class FrontendAgent(BaseAgent):
-    @property
-    def preferred_llm(self) -> LLMConfig:
-        return {"llm_type": "claude", "model_name": "claude-3-5-sonnet-20241022"}
-
-    @property
-    def fallback_llms(self) -> List[LLMConfig]:
-        return [{"llm_type": "openai", "model_name": "gpt-4o"}]
-```
-
-**Example 3: Simple agent (no fallback)**
-```python
-class SEOAgent(BaseAgent):
-    @property
-    def preferred_llm(self) -> LLMConfig:
-        return {"llm_type": "openai", "model_name": "gpt-4o"}
-    
-    # fallback_llms is optional - defaults to empty list
-```
+| Provider | `llm_type` | Common Models |
+|----------|-----------|---------------|
+| **OpenAI** | `"openai"` | `"gpt-4o"`, `"gpt-4o-mini"`, `"gpt-5.1"` |
+| **Anthropic** | `"claude"` | `"claude-sonnet-4-5-20250929"`, `"claude-haiku-4-5-20251001"` |
+| **None** | `"none"` | `"none"` (for deterministic agents like deploy) |
 
 ### Making LLM calls
 
-The `BaseAgent` provides three helper methods for making LLM calls. These methods automatically use your `preferred_llm` and fall back to `fallback_llms` if needed.
-
 ```python
-# Option 1: Async call (recommended in execute())
-content, model_used, metadata = await self.acall_llm(context, prompt)
+async def execute(self, context: AgentContext) -> Dict[str, Any]:
+    # Async (recommended)
+    content, model_used, metadata = await self.acall_llm(context, prompt)
 
-# Option 2: Sync call (only if you're in a sync context)
-content, model_used, metadata = self.call_llm(context, prompt)
+    # Sync (only if needed)
+    content, model_used, metadata = self.call_llm(context, prompt)
 
-# Option 3: Streaming (sync)
-for chunk in self.stream_llm(context, prompt):
-    # Process each chunk as it arrives
-    emit_to_frontend(chunk)
+    # Streaming
+    for chunk in self.stream_llm(context, prompt):
+        # process chunk
+        pass
 
-# Option 4: Override llm_type for a specific call
-# Note: This overrides llm_type but uses model_name from preferred_llm
-content, model_used, metadata = await self.acall_llm(
-    context, prompt, model="openai"  # Use OpenAI instead of preferred
-)
+    # Override provider for a single call
+    content, model_used, metadata = await self.acall_llm(
+        context, prompt, model="openai"
+    )
 ```
 
-**Important:** The `model` parameter overrides the **llm_type** (provider), not the model_name. The model_name still comes from your `preferred_llm` configuration.
-
-**How automatic fallback works:**
-
-1. Tries `preferred_llm` first (e.g., `{"llm_type": "openai", "model_name": "gpt-4o"}`)
+**How fallback works:**
+1. Tries `preferred_llm` first
 2. If it fails, tries each model in `fallback_llms` in order
 3. If all fail, raises an exception
-4. Returns `(content, model_used, metadata)` where `model_used` is the provider that succeeded
+4. Returns `(content, model_used, metadata)`
 
-```python
-def build_graph(self, context: AgentContext) -> StateGraph:
-    async def process_node(state: Dict[str, Any]) -> Dict[str, Any]:
-        prompt = f"Analyze this: {state['prompt']}"
-        
-        # This will try:
-        # 1. OpenAI gpt-4o (preferred)
-        # 2. Claude claude-3-5-sonnet-20241022 (fallback 1)
-        # 3. OpenAI gpt-4o-mini (fallback 2)
-        content, provider, metadata = await self.acall_llm(context, prompt)
-        
-        logger.info(f"Used {provider} - took {metadata['execution_time']:.2f}s")
-        
-        return {"analysis": content}
-    
-    # Build graph...
-```
-
-### What `metadata` contains
+### Metadata returned
 
 ```python
 {
@@ -902,232 +677,112 @@ def build_graph(self, context: AgentContext) -> StateGraph:
 
 ---
 
-## 9. SSE Progress Events
+## 8. SSE Progress Events
 
-Agents should emit progress events from within graph nodes so the frontend can show a live progress bar.
+Emit progress events so the frontend shows a live progress bar:
 
 ```python
-def build_graph(self, context: AgentContext) -> Any:
-    async def early_node(state) -> dict:
-        await context.emitter.emit_progress(
-            session_id=state["session_id"],
-            agent_name=self.name,
-            progress_pct=25,
-            message="Starting analysis...",
-        )
-        # ... work ...
-        return {"step1": "done"}
-    
-    async def mid_node(state) -> dict:
-        await context.emitter.emit_progress(
-            session_id=state["session_id"],
-            agent_name=self.name,
-            progress_pct=50,
-            message="Calling LLM...",
-        )
-        result = await self.acall_llm(context, state["prompt"])
-        return {"llm_result": result[0]}
-    
-    async def final_node(state) -> dict:
-        await context.emitter.emit_progress(
-            session_id=state["session_id"],
-            agent_name=self.name,
-            progress_pct=90,
-            message="Finalizing output...",
-        )
-        return {"final": state["llm_result"]}
-    
-    workflow = StateGraph(MyState)
-    # ... add nodes, edges ...
-    return workflow.compile()
+async def execute(self, context: AgentContext) -> Dict[str, Any]:
+    await context.emitter.emit_progress(
+        session_id=context.session_id,
+        agent_name=self.name,
+        progress_pct=10,
+        message="Extracting upstream data...",
+    )
+    # ... work ...
+
+    await context.emitter.emit_progress(
+        session_id=context.session_id,
+        agent_name=self.name,
+        progress_pct=50,
+        message="Calling LLM...",
+    )
+    content, model_used, meta = await self.acall_llm(context, full_prompt)
+
+    await context.emitter.emit_progress(
+        session_id=context.session_id,
+        agent_name=self.name,
+        progress_pct=90,
+        message="Validating output...",
+    )
+    # ... validate ...
+
+    return result
 ```
 
 **Rules:**
-- `progress_pct` is 0–100, scoped to **your agent** (not the whole pipeline).
-- The orchestrator emits `agent_started` and `agent_completed` automatically — you only emit `agent_progress`.
+- `progress_pct` is 0–100, scoped to **your agent** (not the pipeline).
+- The orchestrator emits `agent_started` and `agent_completed` automatically.
 - Events are delivered within 100ms to connected SSE clients.
 
 ---
 
-## 10. Reading Previous Agent Outputs
-
-Agents in **sequential steps** can read the output of any agent that ran in a prior step.
-Agents in the **same parallel step** cannot see each other's outputs — only outputs from earlier steps.
-
-```python
-def build_graph(self, context: AgentContext) -> Any:
-    async def process_node(state: MyState) -> dict:
-        # Access previous agent output from state
-        analysis = state.get("agent_outputs", {}).get("analysis_agent", {})
-        project_type = analysis.get("project_type", "unknown")
-        has_backend = analysis.get("has_backend", False)
-
-        # Use it to customize your behaviour
-        if has_backend:
-            # generate backend code too
-            ...
-
-        return {"code": "..."}
-    
-    workflow = StateGraph(MyState)
-    workflow.add_node("process", process_node)
-    # ...
-    return workflow.compile()
-```
-
-**Tip:** In `validate_input()`, check that required upstream outputs exist:
-
-```python
-async def validate_input(self, context: AgentContext) -> None:
-    # Check before graph builds
-    analysis = context.get_agent_output("analysis_agent")
-    if not analysis:
-        raise ValueError("CodeGenAgent requires analysis_agent to run first")
-```
-
-> **Parallel caveat:** If your agent is in `PipelineStep(agents=["a", "b"], parallel=True)`,
-> agent `"a"` and `"b"` run at the same time.  Neither can read the other's output.
-> Only agents from **earlier steps** are visible in the state's `agent_outputs`.
-
----
-
-## 11. Parallel Execution & Concurrency
+## 9. Parallel Execution & Concurrency
 
 ### How pipeline steps work
 
-A pipeline is a list of **steps**. Each step has:
-- `agents: List[str]` — which agents to run
-- `parallel: bool` — if `True`, run them concurrently
+A pipeline is a list of **steps**. Each step can run agents sequentially or in parallel:
 
 ```python
 steps=[
-    PipelineStep(agents=["analysis_agent"]),                       # Step 1: sequential
-    PipelineStep(agents=["code_gen", "style_gen"], parallel=True), # Step 2: parallel
-    PipelineStep(agents=["deploy_agent"]),                         # Step 3: sequential
+    PipelineStep(agents=["intent_agent"]),                              # Step 1: sequential
+    PipelineStep(agents=["design_agent", "content_agent", "seo_agent"]),# Step 2: parallel
+    PipelineStep(agents=["frontend_agent", "backend_agent"]),           # Step 3: parallel
+    PipelineStep(agents=["deploy_agent"]),                              # Step 4: sequential
 ]
 ```
-
-Execution order:
-1. `analysis_agent` runs alone → completes → output saved
-2. `code_gen` and `style_gen` start **simultaneously** (both can read `analysis_agent`'s output)
-3. After both finish → `deploy_agent` runs (can read all prior outputs)
 
 ### Writing parallel-safe agents
 
 | Rule | Why |
 |------|-----|
-| Don't modify `context["agent_outputs"]` for other agents | Shared state corruption |
 | Don't depend on agents in the **same** parallel step | They haven't finished yet |
-| Keep your agent **stateless** (no instance variables between runs) | Multiple pipelines may reuse the same agent instance |
+| Keep your agent **stateless** (no `self.*` between runs) | Multiple pipelines reuse agent instances |
 | Use `await asyncio.sleep(0)` in tight loops | Yields to other parallel agents |
-
-### Concurrency: 100 parallel users
-
-The orchestrator uses an `asyncio.Semaphore(100)` to limit concurrent pipelines.
-This means up to 100 users can run their pipelines simultaneously. Each pipeline
-runs its steps independently.
-
-Your agent code does **not** need to handle concurrency — the orchestrator manages it.
-Just make sure your agent is **stateless** (use the `context` dict, not `self.*` for state).
-
-### Example: stateless agent
-
-```python
-class MyAgent(BaseAgent):
-    # ✅ GOOD — no instance state, all data in graph state
-    def build_graph(self, context: AgentContext) -> Any:
-        async def process(state: MyState) -> dict:
-            result = await self.acall_llm(context, state["prompt"])
-            return {"output": result[0]}
-        
-        workflow = StateGraph(MyState)
-        workflow.add_node("process", process)
-        workflow.set_entry_point("process")
-        workflow.add_edge("process", END)
-        return workflow.compile()
-
-    # ❌ BAD — instance state leaks between concurrent pipelines
-    # NEVER store pipeline data in self.* — use graph state only
-```
+| Never modify other agents' outputs | Shared state corruption |
 
 ---
 
-## 12. Timeout & Cancellation
+## 10. Timeout & Cancellation
 
-### Timeout
-
-The orchestrator enforces `self.timeout_seconds` per agent using `asyncio.wait_for()`. If your agent exceeds this:
-
-1. The graph invocation is **cancelled** (`asyncio.TimeoutError`).
-2. `on_cancel()` is called for cleanup.
-3. An `agent_failed` SSE event is emitted with `reason: "timeout"`.
-4. The pipeline stops (if `stop_on_failure=True`).
-
-**Setting timeout (in your agent class):**
+### Setting timeout
 
 ```python
 class MyAgent(BaseAgent):
     @property
-    def timeout_seconds(self) -> float:
-        return 120.0  # 2 minutes for LLM + processing
-        
-        # Examples:
-        # return 60.0   # 1 minute (default)
-        # return 180.0  # 3 minutes for complex work
-        # return 300.0  # 5 minutes for heavy processing
+    def timeout_seconds(self) -> int:
+        return 120  # 2 minutes
 ```
 
-**How timeout is enforced:**
+| Agent Workload | Recommended Timeout |
+|---|---|
+| Single LLM call + parsing | 60–90s |
+| Multiple LLM calls | 90–180s |
+| LLM + external APIs | 120–240s |
+| Web research / scraping | 180–300s |
 
-```python
-# Orchestrator wraps your graph execution:
-from app.orchestrator.engine.timeout import TimeoutEnforcer
+### What happens on timeout
 
-enforcer = TimeoutEnforcer()
-result = await enforcer.run(
-    coro=agent_graph.ainvoke(initial_state),
-    timeout_seconds=agent.timeout_seconds,  # ← Your configured value
-    label=agent.name,
-)
+1. `asyncio.TimeoutError` raised
+2. Your `on_cancel()` hook is called
+3. `agent_failed` SSE event emitted
+4. Pipeline stops if `stop_on_failure=True`
 
-if enforcer.timed_out:
-    await agent.on_cancel()  # Your cleanup code
-    # Emit failure event, stop pipeline
-```
-
-### Handling cancellation
-
-If your agent allocates external resources (temp files, subprocesses, DB connections), clean up in `on_cancel()`:
+### Cleanup
 
 ```python
 async def on_cancel(self) -> None:
     if self._temp_dir and self._temp_dir.exists():
         shutil.rmtree(self._temp_dir)
-    logger.info(f"{self.name}: cleaned up temp resources")
-```
-
-### Long-running graph nodes
-
-If your graph nodes do iterative work (e.g., processing files in a loop), check for cancellation periodically:
-
-```python
-async def processing_node(state: MyState) -> dict:
-    for i, file in enumerate(files):
-        # Let asyncio check for cancellation between iterations
-        await asyncio.sleep(0)
-        
-        # Process file...
-    return {"processed": len(files)}
+    logger.info(f"{self.name}: cleaned up")
 ```
 
 ---
 
-## 13. Testing Your Agent
-
-### Unit test template
+## 11. Testing Your Agent
 
 ```python
-# server/app/orchestrator/agents/my_cool_agent/tests/test_agent.py
+# agents/my_cool_agent/tests/test_agent.py
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock
@@ -1145,13 +800,12 @@ def mock_context():
     emitter = AsyncMock()
     model_manager = MagicMock()
     model_manager.generate_with_fallback.return_value = (
-        '{"result": "test"}',
+        '{"summary": "test", "recommendations": [], "confidence": 0.9}',
         "openai",
         {"execution_time": 1.0},
     )
-
     return AgentContext({
-        "session_id": "proj_abc",       # session_id == project_uid
+        "session_id": "proj_abc",
         "project_uid": "proj_abc",
         "user_id": 1,
         "prompt": "Build me a landing page",
@@ -1166,31 +820,12 @@ def test_agent_properties(agent):
     assert agent.name == "my_cool_agent"
     assert agent.timeout_seconds > 0
     assert agent.preferred_llm["llm_type"] in ("openai", "claude")
-    assert "model_name" in agent.preferred_llm
-    assert agent.graph_state_class is not None
 
 
 @pytest.mark.asyncio
-async def test_build_graph_and_invoke(agent, mock_context):
-    # Build the graph
-    graph = agent.build_graph(mock_context)
-    
-    # Prepare initial state
-    initial_state = {
-        "prompt": "test prompt",
-        "session_id": "proj_abc",      # session_id == project_uid
-        "project_uid": "proj_abc",
-        "user_id": 1,
-        "agent_outputs": {},
-        "metadata": {},
-    }
-    
-    # Invoke the graph
-    result = await graph.ainvoke(initial_state)
-    
-    # Assert expected output in final state
+async def test_execute(agent, mock_context):
+    result = await agent.execute(mock_context)
     assert isinstance(result, dict)
-    assert "result" in result  # Your custom output key
 
 
 @pytest.mark.asyncio
@@ -1200,8 +835,6 @@ async def test_validate_input_empty_prompt(agent, mock_context):
         await agent.validate_input(mock_context)
 ```
 
-### Running tests
-
 ```bash
 cd server
 python -m pytest app/orchestrator/agents/my_cool_agent/tests/ -v
@@ -1209,505 +842,280 @@ python -m pytest app/orchestrator/agents/my_cool_agent/tests/ -v
 
 ---
 
-## 14. Registration & Pipeline Config
+## 12. Registration & Pipeline Config
 
 ### Agent Registration
 
-Register your agent class at application startup in `orchestrator/agents/__init__.py`:
+Register in `orchestrator/agents/__init__.py`:
 
 ```python
-# orchestrator/agents/__init__.py
-
-from .base_agent import BaseAgent, AgentType
-from .my_cool_agent import MyCoolAgent  # ← add import
-
+from .my_cool_agent import MyCoolAgent
 
 def setup_agents():
-    """Called once at app startup."""
     from ..engine.agent_factory import agent_factory
-
-    agent_factory.register("my_cool_agent", MyCoolAgent)  # ← add registration
+    agent_factory.register("my_cool_agent", MyCoolAgent)
 ```
 
-### Pipeline Configuration (Legacy)
+### Current registered agents
 
-**Note:** The system now uses the **Pipeline Routing System** (see Section 15) for dynamic pipeline execution. The basic configuration below is still supported for simple sequential pipelines.
-
-Pipelines define which agents run, in what order, and whether steps run in parallel:
-
-```python
-from app.orchestrator.schemas import PipelineConfig, PipelineStep
-
-# Simple pipeline
-ANALYSIS_ONLY = PipelineConfig(
-    pipeline_id="analysis_only",
-    steps=[PipelineStep(agent_names=["analysis_agent"])],
-)
-
-# Full generation pipeline with a parallel step
-FULL_GENERATION = PipelineConfig(
-    pipeline_id="full_generation",
-    steps=[
-        PipelineStep(agent_names=["analysis_agent"]),
-        PipelineStep(agent_names=["context_agent"]),
-        PipelineStep(agent_names=["code_gen_agent", "style_gen_agent"], parallel=True),
-        PipelineStep(agent_names=["deploy_agent"]),
-    ],
-    stop_on_failure=True,  # abort if any agent fails
-)
-```
-
-### Pipeline Routing System (Recommended)
-
-For advanced use cases with conditional routing, parallel execution, and auto-selection, use the Pipeline Routing System:
-
-```python
-from app.orchestrator.pipelines import PipelineRegistry
-
-# Auto-select pipeline based on intent (when IntentAgent is ready)
-intent = {"type": "full_website", "complexity": "high"}
-pipeline = PipelineRegistry.select_for_intent(intent)
-
-# Or manually select a specific pipeline
-pipeline = PipelineRegistry.get("website_full")
-pipeline = PipelineRegistry.get("landing_page")
-pipeline = PipelineRegistry.get("feature_add")
-
-# Build configuration and execute
-context = {"pipeline_id": "run_123", "intent": intent}
-config = pipeline.build_config(context)
-routing = pipeline.get_routing_functions()
-
-# GraphBuilder handles routing automatically
-from app.orchestrator.engine.graph_builder import GraphBuilder
-graph = builder.build_with_routing(config, routing)
-result = await graph.ainvoke(initial_state)
-```
-
-**See [PIPELINE_GUIDE.md](../../PIPELINE_GUIDE.md) and [PIPELINE_QUICK_REF.md](../../PIPELINE_QUICK_REF.md) for complete documentation.**
+| Agent | Type | Phase | Timeout |
+|-------|------|-------|---------|
+| `intent_agent` | SINGLE_PASS | 1 — Planning | 60s |
+| `repair_agent` | SHALLOW_REACT | 1 — Planning (conditional) | 180s |
+| `integration_agent` | SINGLE_PASS | 2 — Architecture | 120s |
+| `design_agent` | SINGLE_PASS | 2 — Design | 90s |
+| `review_agent` | DEEPAGENT | 2 — Review | 120s |
+| `content_agent` | SHALLOW_REACT | 3 — Content | 300s |
+| `seo_agent` | SINGLE_PASS | 4 — SEO | 60s |
+| `frontend_agent` | SHALLOW_REACT | 5 — Code Gen | 240s |
+| `backend_agent` | SHALLOW_REACT | 5 — Code Gen | 240s |
+| `deploy_agent` | DETERMINISTIC | 6 — Deploy | 180s |
+| `audit_agent` | DEEPAGENT | 6 — Testing | 300s |
 
 ---
 
-## 15. Pipeline Routing System
+## 13. Design Patterns & Best Practices
 
-The orchestrator includes a **Pipeline Routing System** that enables:
-- **Conditional routing** - Dynamic decisions based on state
-- **Parallel execution** - Fan-out to multiple agents simultaneously
-- **Auto-selection** - Automatically pick the right pipeline for user's intent
-- **Sync barriers** - Wait for all parallel branches to complete
-
-### Available Pipelines
-
-| Pipeline | Description | Time | Cost |
-|----------|-------------|------|------|
-| `website_full` | Complete website build with all phases | 15-25 min | $0.35 |
-| `landing_page` | Simple frontend-only landing page | 5-10 min | $0.12 |
-| `feature_add` | Add features to existing project | 10-15 min | $0.22 |
-
-### Pipeline Selection
-
-```python
-from app.orchestrator.pipelines import PipelineRegistry
-
-# Method 1: Auto-selection (when IntentAgent is ready)
-intent = {"type": "landing_page", "complexity": "low"}
-pipeline = PipelineRegistry.select_for_intent(intent)
-# Returns: LandingPagePipeline
-
-# Method 2: Manual selection
-pipeline = PipelineRegistry.get("website_full")
-
-# Method 3: List all available
-all_pipelines = PipelineRegistry.list_all()
-metadata = PipelineRegistry.list_metadata()
-```
-
-### How Your Agent Fits In
-
-Agents are **building blocks** that pipelines orchestrate:
-
-```python
-# Pipeline defines the flow
-WebsiteFullPipeline:
-    Intent → Design/SEO/Content (parallel)
-          → Frontend/Backend (parallel)
-          → Review → Audit → Deploy
-
-# Your agent is one of these nodes
-YourAgent:
-    - Registered with AgentFactory
-    - Called by pipeline at the right time
-    - Receives outputs from previous agents
-    - Produces output for next agents
-```
-
-### Routing Context in PipelineState
-
-When your agent runs in a pipeline with routing, the state includes:
-
-```python
-class PipelineState(TypedDict):
-    # Required fields
-    session_id: str
-    project_uid: str
-    user_id: int
-    prompt: str
-    
-    # Agent outputs (your agent writes here)
-    agent_outputs: Dict[str, Any]
-    
-    # Routing context (read by routing functions)
-    intent: Dict[str, Any]              # Intent classification
-    complexity: str                      # simple/standard/complex
-    execution_plan: Dict[str, Any]       # Which phases to run
-    current_phase: str                   # Current phase name
-    phases_completed: List[str]          # Completed phases
-    phases_skipped: List[str]            # Skipped phases
-    
-    # Phase outputs (for routing decisions)
-    architecture_output: Dict[str, Any]        # From ArchitectureAgent
-    integration_output: Dict[str, Any]   # From IntegrationAgent
-    testing_output: Dict[str, Any]       # From testing phase
-    audit_output: Dict[str, Any]         # From AuditAgent
-```
-
-### Reading Routing Context in Your Agent
-
-```python
-class MyAgent(BaseAgent):
-    def build_graph(self, context: AgentContext) -> StateGraph:
-        def my_node(state: Dict[str, Any]) -> Dict[str, Any]:
-            # Access routing context
-            intent = state.get("intent", {})
-            complexity = state.get("complexity", "standard")
-            execution_plan = state.get("execution_plan", {})
-            
-            # Read previous agent outputs
-            design_output = state.get("architecture_output", {})
-            tech_stack = design_output.get("tech_stack", {})
-            
-            # Your logic here
-            result = self.do_work(intent, tech_stack)
-            
-            # Write YOUR output to agent_outputs AND phase output field
-            return {
-                "agent_outputs": {self.name: result},
-                "my_agent_output": result  # For routing decisions
-            }
-        
-        # Build graph as usual
-        graph = StateGraph(MyCoolAgentState)
-        graph.add_node("process", my_node)
-        # ...
-        return graph.compile()
-```
-
-### Creating Custom Pipelines
-
-If you need a custom pipeline workflow:
-
-```python
-from app.orchestrator.pipelines.base import BasePipeline
-from app.orchestrator.schemas.pipeline.models import PipelineConfig, PipelineStep
-
-class MyCustomPipeline(BasePipeline):
-    def __init__(self):
-        super().__init__(
-            name="my_custom",
-            description="Custom workflow for specific use case",
-            estimated_time="10-15 min",
-            estimated_cost=0.20,
-            tags=["custom"]
-        )
-    
-    def can_handle(self, intent: dict) -> bool:
-        """TODO: Implement when IntentAgent is ready."""
-        pass
-        return False
-    
-    def build_config(self, context: dict) -> PipelineConfig:
-        return PipelineConfig(
-            pipeline_id=context["pipeline_id"],
-            steps=[
-                PipelineStep(agent_names=["intent"]),
-                PipelineStep(agent_names=["my_cool_agent"]),  # Your agent!
-                PipelineStep(agent_names=["deploy"])
-            ]
-        )
-
-# Register it
-from app.orchestrator.pipelines import PipelineRegistry
-PipelineRegistry.register(MyCustomPipeline())
-```
-
-**For complete pipeline documentation:**
-- **[PIPELINE_GUIDE.md](../../PIPELINE_GUIDE.md)** - Complete documentation (450+ lines)
-- **[PIPELINE_QUICK_REF.md](../../PIPELINE_QUICK_REF.md)** - Quick reference (320+ lines)
-- **[PIPELINE_IMPLEMENTATION_SUMMARY.md](../../PIPELINE_IMPLEMENTATION_SUMMARY.md)** - Implementation details
-
----
-
-## 16. API Endpoint & Reconnect
-
-### Unified Request Schema
-
-Both `/vibe/generate/stream` (generation) and `/orchestration/run` (orchestration) use the **same `GenerateRequest`** schema from `app/schemas/v1/generate.py`.
-
-Orchestration-specific fields are optional on `GenerateRequest` and ignored by the generation endpoint:
-
-| Field | Type | Default | Used By |
-|---|---|---|---|
-| `prompt` | `str` | `""` | Both (required for new runs, empty on reconnect) |
-| `project_uid` | `Optional[str]` | `None` | Both (required for orchestration) |
-| `model` | `Optional[ModelType]` | `claude` | Generation only |
-| `isChat` | `Optional[bool]` | `False` | Generation only |
-| `agent_names` | `Optional[List[str]]` | `None` (all agents) | Orchestration only |
-| `pipeline_name` | `Optional[str]` | `"full_pipeline"` | Orchestration only |
-| `stop_on_failure` | `Optional[bool]` | `True` | Orchestration only |
-| `metadata` | `Optional[Dict]` | `None` | Orchestration only |
-| `last_event_id` | `Optional[str]` | `None` | Orchestration only (reconnect) |
-
-> **Note:** `GenerateRequest` has `extra = "forbid"`. Any fields not listed above will be rejected with a 422.
-
-### Session Identity
-
-`session_id == project_uid` everywhere. There is **no separate session identifier**.
-
-- Redis session key: `orch:session:{project_uid}`
-- Event stream key: `events:orchestration_{project_uid}`
-- Clients reconnect by sending the same `project_uid` + `last_event_id`
-
-### Reconnect State Machine
-
-The `POST /orchestration/run` endpoint auto-detects intent from session state and `last_event_id`:
-
-| Existing Session? | `last_event_id`? | Action |
-|---|---|---|
-| No session | — | Create session + enqueue Celery task (new run) |
-| Active (init/planning/generating…) | Provided | Reconnect — stream from where client left off |
-| Active | Not provided | **409** duplicate request rejected |
-| Terminal (done/failed/cancelled) | Provided | Replay — stream completed session events |
-| Terminal | Not provided | Clear old stream + start new run |
-
-**No explicit `reconnect` flag is needed.** The server infers intent automatically.
-
-### Stream Events (Two-Phase)
-
-SSE streaming uses a two-phase approach in `OrchestrationStreamingService`:
-
-1. **Phase A — Replay:** Read missed events from Redis Stream via `XRANGE` (starting after `last_event_id`)
-2. **Phase B — Live:** Subscribe to Redis Pub/Sub channel for real-time events
-
-Deduplication between phases uses numeric tuple comparison of Redis Stream IDs:
-
-```python
-# Stream IDs like "1700000000000-1" are parsed to (int, int) tuples
-# for correct numeric comparison (avoids lexicographic bugs)
-_parse_stream_id("1700000000000-1")  # → (1700000000000, 1)
-_parse_stream_id("9-0") < _parse_stream_id("10-0")  # True (correct)
-# String comparison: "9-0" > "10-0" would be WRONG
-```
-
-### Example: Calling the Orchestration Endpoint
-
-```bash
-# New run
-curl -X POST /orchestration/run \
-  -H "Authorization: Bearer <token>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "prompt": "Build a landing page for my coffee shop",
-    "project_uid": "proj_abc123",
-    "agent_names": ["intent_agent", "frontend_agent"],
-    "pipeline_name": "landing_page",
-    "stop_on_failure": true
-  }'
-
-# Reconnect (after disconnect)
-curl -X POST /orchestration/run \
-  -H "Authorization: Bearer <token>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "project_uid": "proj_abc123",
-    "last_event_id": "1700000000000-5"
-  }'
-```
-
----
-
-## 17. Design Patterns & Best Practices
-
-### ✅ DO
+### DO
 
 | Practice | Why |
 |---|---|
-| Keep your graph **focused on one responsibility** | Easier to test, debug, and compose with other agents |
-| Put all LLM prompts in a separate `prompts.py` | Version control, A/B testing, no prompt drift |
-| Use `acall_llm()` in async graph nodes | Automatic fallback + async-safe |
-| Emit progress at key graph milestones | Frontend shows meaningful progress |
-| Set `timeout_seconds` to 2× your expected max | Prevents false positives on slow networks |
-| Validate upstream outputs in `validate_input()` | Fail fast with a clear error message |
-| Keep your agent **stateless** (no `self.*` for run state) | Concurrent pipelines may reuse the instance |
-| Define typed graph state class | IDE autocomplete + catch bugs early |
-| Log with `logger.info / .warning / .error` | Logs are correlated by session_id automatically |
-| Parse LLM JSON with `try/except` in nodes | LLMs hallucinate invalid JSON sometimes |
-| Use `await asyncio.sleep(0)` in tight loops | Yields to other coroutines, prevents blocking |
+| Implement `execute()` — one method, returns dict | Simple, testable, no boilerplate |
+| Put schemas in `schema.py` | Reusable, validated, documented |
+| Put constants in `config.py` | Easy to tune without touching logic |
+| Put prompts in `prompts.py` | Version control, A/B testing |
+| Use `acall_llm()` for LLM calls | Async-safe, automatic fallback |
+| Emit progress at key milestones | Frontend shows meaningful progress |
+| Read upstream via `context.ctx.read()` | Clean, well-defined data flow |
+| Validate upstream in `validate_input()` | Fail fast with clear error |
+| Parse LLM JSON with `try/except` | LLMs hallucinate invalid JSON |
+| Log with `TraceContextLogger` | Logs include trace_id automatically |
+| Keep agent **stateless** | Concurrent pipelines reuse instances |
+| Set `timeout_seconds` to 2× expected max | Prevents false timeouts |
 
-### ❌ DON'T
+### DON'T
 
-| Anti-pattern | Why it's bad |
+| Anti-pattern | Why |
 |---|---|
-| Instantiate your own `ChatOpenAI` / `ChatAnthropic` | Bypasses fallback, duplicates API keys, no logging |
-| `import time; time.sleep(30)` | Blocks the event loop — use `asyncio.sleep()` |
-| Catch `asyncio.CancelledError` silently | Prevents timeout enforcement, creates zombies |
-| Write to the filesystem without cleanup in `on_cancel()` | Leaked temp files fill the disk |
-| Put prompts as inline f-strings in graph nodes | Impossible to review / version / A/B test |
-| Return data not included in graph state | Orchestrator extracts final state as output |
-| Modify `state["agent_outputs"]` for other agents' keys | Shared state corruption — only set your own keys |
-| Store pipeline state in `self.*` attributes | Concurrent pipelines share the agent instance |
+| Implement `build_graph()` | Agents use `execute()`, the orchestrator builds the pipeline graph |
+| Instantiate `ChatOpenAI` / `ChatAnthropic` directly | Bypasses fallback, duplicates API keys |
+| `time.sleep()` | Blocks the event loop — use `asyncio.sleep()` |
+| Catch `asyncio.CancelledError` silently | Prevents timeout enforcement |
+| Put prompts as inline f-strings | Impossible to review / A/B test |
+| Store run state in `self.*` attributes | Concurrent pipelines share the instance |
+| Hard-code model names or API keys | Use `preferred_llm` + `fallback_llms` |
 
 ---
 
-## 18. Anti-Patterns (What NOT to Do)
+## 14. Anti-Patterns
 
-### ❌ Don't block the event loop
+### Don't block the event loop
 
 ```python
-# BAD — blocks every other coroutine for 30 seconds
+# BAD
 import time
 time.sleep(30)
 
-# GOOD — yields to event loop
+# GOOD
 import asyncio
 await asyncio.sleep(30)
 ```
 
-### ❌ Don't swallow cancellation
+### Don't swallow cancellation
 
 ```python
-# BAD — timeout can never kill this agent
-async def my_node(state):
-    try:
-        result = await some_long_operation()
-    except asyncio.CancelledError:
-        pass  # swallowed!
-    return {"result": result}
+# BAD
+try:
+    result = await long_operation()
+except asyncio.CancelledError:
+    pass  # swallowed!
 
-# GOOD — let it propagate (orchestrator handles it)
-async def my_node(state):
-    try:
-        result = await some_long_operation()
-    except asyncio.CancelledError:
-        await self.cleanup()
-        raise  # re-raise!
-    return {"result": result}
+# GOOD
+try:
+    result = await long_operation()
+except asyncio.CancelledError:
+    await self.cleanup()
+    raise  # re-raise!
 ```
 
-### ❌ Don't hard-code model names
+### Don't hard-code models
 
 ```python
-# BAD — bypasses multi-model fallback
+# BAD
 from langchain_openai import ChatOpenAI
-model = ChatOpenAI(model="gpt-5.1", openai_api_key="sk-...")
+model = ChatOpenAI(model="gpt-4o", openai_api_key="sk-...")
 
 # GOOD — uses BaseAgent's multi-model support
-async def my_node(state):
-    content, model_used, meta = await self.acall_llm(context, prompt)
-    return {"result": content}
+content, model_used, meta = await self.acall_llm(context, prompt)
 ```
 
-### ❌ Don't store pipeline state in `self.*`
+### Don't store run state in self
 
 ```python
-# BAD — concurrent pipelines will overwrite each other's data
-class MyAgent(BaseAgent):
-    def build_graph(self, context):
-        async def process(state):
-            self.current_result = "..."  # DON'T!
-            return {"result": self.current_result}
+# BAD — concurrent pipelines overwrite each other's data
+async def execute(self, context):
+    self.current_result = "..."  # DON'T
+    return {"result": self.current_result}
 
-# GOOD — all state lives in graph state
-class MyAgent(BaseAgent):
-    def build_graph(self, context):
-        async def process(state):
-            result = "..."
-            return {"result": result}  # State is isolated per graph invocation
+# GOOD — all state is local
+async def execute(self, context):
+    result = "..."
+    return {"result": result}
 ```
 
 ---
 
-## 19. Complete Example
+## 15. Complete Example
 
-Here's a minimal complete agent showing best practices:
+A real-world pattern based on the SEO agent (the most complete agent in the codebase):
 
 ```python
-# agents/example_agent/agent.py
-from typing import TypedDict, Dict, Any
-from langgraph.graph import StateGraph, END
-from app.orchestrator.agents.base_agent import BaseAgent, AgentContext, AgentType
+# agents/example_agent/example_agent.py
 
-class ExampleState(TypedDict):
-    prompt: str
-    session_id: str
-    project_uid: str
-    user_id: int
-    agent_outputs: Dict[str, Any]
-    metadata: Dict[str, Any]
-    result: str
+import json
+from typing import Any, Dict
+
+from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+from ...utils.trace import TraceContextLogger
+from .config import TIMEOUT_SECONDS, MAX_RETRIES
+from .schema import ExampleOutput
+from .prompts import SYSTEM_PROMPT, USER_TEMPLATE
+
+logger = TraceContextLogger(__name__)
+
 
 class ExampleAgent(BaseAgent):
+    """Analyses user requirements and generates structured output."""
+
     @property
     def name(self) -> str:
         return "example_agent"
-    
+
     @property
     def description(self) -> str:
-        return "Example agent showing best practices"
-    
+        return "Analyses requirements and generates structured output"
+
+    @property
+    def version(self) -> str:
+        return "1.0.0"
+
     @property
     def agent_type(self) -> AgentType:
         return AgentType.SINGLE_PASS
-    
+
     @property
-    def graph_state_class(self) -> type:
-        return ExampleState
-    
-    def build_graph(self, context: AgentContext) -> Any:
-        async def process_node(state: ExampleState) -> dict:
-            await context.emitter.emit_progress(
-                session_id=state["session_id"],
-                agent_name=self.name,
-                progress_pct=50,
-                message="Processing...",
-            )
-            content, _, _ = await self.acall_llm(context, state["prompt"])
-            return {"result": content}
-        
-        workflow = StateGraph(ExampleState)
-        workflow.add_node("process", process_node)
-        workflow.set_entry_point("process")
-        workflow.add_edge("process", END)
-        return workflow.compile()
+    def timeout_seconds(self) -> int:
+        return TIMEOUT_SECONDS
+
+    @property
+    def preferred_llm(self) -> LLMConfig:
+        return {"llm_type": "claude", "model_name": "claude-sonnet-4-5-20250929"}
+
+    @property
+    def fallback_llms(self) -> list[LLMConfig]:
+        return [{"llm_type": "openai", "model_name": "gpt-4o"}]
+
+    async def validate_input(self, context: AgentContext) -> None:
+        if not context.prompt.strip():
+            raise ValueError("Prompt cannot be empty")
+        intent = await context.ctx.read("intent")
+        if not intent.get("app_name"):
+            raise ValueError("Requires intent_agent to run first")
+
+    async def execute(self, context: AgentContext) -> Dict[str, Any]:
+        logger.info(f"[example_agent] STARTED session={context.session_id}")
+
+        # 1. Read upstream context from dual-layer context
+        intent = await context.ctx.read("intent")
+        design = await context.ctx.read("design")
+
+        # 2. Build prompt
+        await context.emitter.emit_progress(
+            session_id=context.session_id,
+            agent_name=self.name,
+            progress_pct=20,
+            message="Building prompt...",
+        )
+        user_prompt = USER_TEMPLATE.format(
+            prompt=context.prompt,
+            app_name=intent.get("app_name", ""),
+        )
+        full_prompt = f"{SYSTEM_PROMPT}\n\n{user_prompt}"
+
+        # 3. Call LLM
+        await context.emitter.emit_progress(
+            session_id=context.session_id,
+            agent_name=self.name,
+            progress_pct=50,
+            message="Generating via LLM...",
+        )
+        content, model_used, meta = await self.acall_llm(context, full_prompt)
+
+        # 4. Parse & validate
+        await context.emitter.emit_progress(
+            session_id=context.session_id,
+            agent_name=self.name,
+            progress_pct=80,
+            message="Validating output...",
+        )
+        parsed = json.loads(content)
+        output = ExampleOutput(**parsed)
+
+        # 5. Persist to context memory for downstream agents
+        await context.memory.save_context_phase("example", output.model_dump())
+
+        # 6. Return
+        logger.info(f"[example_agent] COMPLETED model={model_used}")
+        return output.model_dump()
+
+    async def on_cancel(self) -> None:
+        logger.info("[example_agent] Cancelled")
 ```
 
+```python
+# agents/example_agent/config.py
+TIMEOUT_SECONDS = 90
+MAX_RETRIES = 2
+```
 
-## Checklist Before Merging
+```python
+# agents/example_agent/schema.py
+from pydantic import BaseModel, Field
+from typing import List
+
+class ExampleOutput(BaseModel):
+    summary: str = Field(..., description="Analysis summary")
+    items: List[str] = Field(default_factory=list)
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+```
+
+```python
+# agents/example_agent/prompts.py
+SYSTEM_PROMPT = "You are an expert analyst. Respond with valid JSON."
+USER_TEMPLATE = "Analyse: {prompt}\nApp: {app_name}\nRespond as JSON."
+```
+
+---
+
+## 16. Checklist Before Merging
 
 - [ ] Agent has a unique `name` (snake_case)
-- [ ] `timeout_seconds` is set to a realistic value
-- [ ] `preferred_llm` and `fallback_llms` are configured with proper LLMConfig dicts
-- [ ] `agent_type` property set to appropriate execution strategy
-- [ ] `graph_state_class` defined with required + custom fields
-- [ ] `build_graph(context)` implemented and returns compiled StateGraph
-- [ ] Graph final state includes all data downstream agents need
-- [ ] Progress events emitted at key points in graph nodes
-- [ ] `validate_input()` checks required upstream outputs (if any)
+- [ ] Agent implements `async execute(context) -> Dict[str, Any]`
+- [ ] `config.py` has all constants and configurable values
+- [ ] `schema.py` has Pydantic models for structured output
+- [ ] `prompts.py` has LLM prompt templates (if agent uses LLM)
+- [ ] `preferred_llm` and `fallback_llms` are configured
+- [ ] `agent_type` set to appropriate execution strategy
+- [ ] `timeout_seconds` set to realistic value (2× expected max)
+- [ ] `validate_input()` checks required upstream data
+- [ ] Progress events emitted at key milestones
+- [ ] Upstream data read via `context.ctx.read()` or `context.memory`
+- [ ] Output persisted via `context.memory.save_context_phase()` for downstream use
 - [ ] `on_cancel()` cleans up external resources (if any)
-- [ ] Prompts are in separate `prompts.py` file (recommended)
 - [ ] Unit tests exist and pass
-- [ ] Agent class registered in `setup_agents()` in `agents/__init__.py`
-- [ ] Graph nodes use `await asyncio.sleep(0)` in loops to yield
+- [ ] Agent registered in `setup_agents()` in `agents/__init__.py`
 - [ ] No blocking `time.sleep()` calls
 - [ ] No swallowed `CancelledError`
 - [ ] No hard-coded API keys or manual model instantiation
-- [ ] Use `acall_llm()` for async LLM calls in graph nodes
+- [ ] No run state stored in `self.*` attributes
+- [ ] Uses `acall_llm()` for async LLM calls
