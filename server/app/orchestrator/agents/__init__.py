@@ -55,8 +55,7 @@ def setup_agents() -> None:
     
     # ── Phase 2: Design & Architecture ───────────────────────
     agent_factory.register("integration_agent", IntegrationAgent)
-    agent_factory.register("architecture_agent", ArchitectureAgent)   # canonical name
-    agent_factory.register("architecture", ArchitectureAgent)          # short alias
+    agent_factory.register("architecture", ArchitectureAgent)
     agent_factory.register("review_agent", ReviewAgent)
     
     # ── Phase 3: Content & Research ──────────────────────────
