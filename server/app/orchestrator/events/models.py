@@ -8,9 +8,15 @@ that the SSEEmitter pushes to connected clients within 100ms.
 from __future__ import annotations
 
 import time
+import uuid
 from enum import Enum
 from typing import Any, Dict, Optional
 from pydantic import BaseModel, Field
+
+
+def _generate_message_id() -> str:
+    """Generate a unique message ID matching the streaming service format."""
+    return f"aimsg_{str(uuid.uuid4()).replace('-', '')[:20]}"
 
 
 class EventType(str, Enum):
@@ -59,22 +65,46 @@ class AgentEvent(BaseModel):
     data: Dict[str, Any] = Field(default_factory=dict)
     timestamp: float = Field(default_factory=time.time)
     event_id: Optional[str] = None  # Monotonic, set by emitter
+    message_id: str = Field(default_factory=_generate_message_id)
 
     def to_sse(self) -> str:
-        """Format as an SSE text frame."""
+        """
+        Format as an SSE text frame.
+
+        Matches the streaming_service wire format so the UI can parse it:
+            data: {"event": "<type>", "data": {"message_id": "...", ...}}
+        """
         import json
 
-        lines = []
-        lines.append(f"event: {self.event_type.value}")
-        payload = {
+        # Terminal events automatically set is_done=True
+        _terminal_types = {
+            EventType.PIPELINE_COMPLETED,
+            EventType.PIPELINE_FAILED,
+            EventType.PIPELINE_CANCELLED,
+        }
+        is_done = self.data.get("is_done", self.event_type in _terminal_types)
+
+        inner_data = {
+            "message_id": self.message_id,
+            "content": self.data.get("message", "") or self.data.get("content", ""),
+            "is_done": is_done,
+            "project_uid": self.data.get("project_uid", self.session_id),
+            # Preserve all original data fields
             "session_id": self.session_id,
             "trace_id": self.trace_id,
             "agent_name": self.agent_name,
             "timestamp": self.timestamp,
             **self.data,
         }
-        lines.append(f"data: {json.dumps(payload)}")
+
+        payload = {
+            "event": self.event_type.value,
+            "data": inner_data,
+        }
+
+        lines = []
         if self.event_id:
             lines.append(f"id: {self.event_id}")
+        lines.append(f"data: {json.dumps(payload)}")
         lines.append("")  # trailing blank line
         return "\n".join(lines) + "\n"

@@ -24,8 +24,7 @@ SSE events fire within 100ms of each state change (acceptance criterion).
 
 from __future__ import annotations
 
-import logging
-import time
+
 from typing import Any, Dict, List, Optional
 
 from ..events.emitter import SSEEmitter, sse_emitter
