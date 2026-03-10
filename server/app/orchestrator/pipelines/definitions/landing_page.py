@@ -179,7 +179,7 @@ class LandingPagePipeline(BasePipeline):
             },
             {
                 "name": "Pre-Code Preparation",
-                "agents": ["design", "seo", "content"],
+                "agents": ["architecture", "seo", "content"],
                 "parallel": True
             },
             {

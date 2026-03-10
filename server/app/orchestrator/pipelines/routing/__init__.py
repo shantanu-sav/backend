@@ -20,7 +20,7 @@ Example::
     graph.add_conditional_edges(
         "intent",
         route_by_plan,
-        {"full": "design", "fix": "repair", "feature": "integration"}
+        {"full": "architecture", "fix": "repair", "feature": "integration"}
     )
 """
 

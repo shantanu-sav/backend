@@ -124,8 +124,8 @@ class FeatureAddPipeline(BasePipeline):
                 # Phase 2: Integration analysis
                 PipelineStep(agents=["integration"]),
                 
-                # Phase 3: Design
-                PipelineStep(agents=["design"]),
+                # Phase 3: Architecture
+                PipelineStep(agents=["architecture"]),
                 
                 # Phase 4: Code generation (frontend + backend)
                 # Handled by routing function
@@ -202,8 +202,8 @@ class FeatureAddPipeline(BasePipeline):
                 "description": "Analyze existing codebase"
             },
             {
-                "name": "Feature Design",
-                "agents": ["design"],
+                "name": "Feature Architecture",
+                "agents": ["architecture"],
                 "parallel": False
             },
             {

@@ -48,7 +48,7 @@ class PipelineState(TypedDict, total=False):
         phases_completed: List of completed phase names
         phases_skipped: List of skipped phase names
         
-        design_output: Output from DesignAgent (for routing decisions)
+        architecture_output: Output from ArchitectureAgent (for routing decisions)
         integration_output: Output from IntegrationAgent
         testing_output: Output from testing phase
         audit_output: Output from AuditAgent
@@ -83,7 +83,7 @@ class PipelineState(TypedDict, total=False):
     phases_skipped: Annotated[list[str], operator.add]  # Skipped phases
     
     # Phase outputs (for routing decisions)
-    design_output: dict[str, Any]
+    architecture_output: dict[str, Any]
     integration_output: dict[str, Any]
     testing_output: dict[str, Any]
     audit_output: dict[str, Any]

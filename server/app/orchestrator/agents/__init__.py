@@ -15,7 +15,7 @@ See AGENT_DEVELOPMENT_GUIDE.md for the full developer guide.
     - IntentAgent: Analyzes user intent (Phase 1)
     - RepairAgent: Modifies existing projects (conditional)
     - IntegrationAgent: Implements business logic
-    - DesignAgent: Creates UI/UX specifications
+    - ArchitectureAgent: Creates system architecture blueprints
     - ReviewAgent: Reviews code quality
     - ContentAgent: Generates content via SSE
     - SEOAgent: Optimizes for search engines
@@ -32,7 +32,7 @@ from ..engine.agent_factory import agent_factory
 from .intent_agent import IntentAgent
 from .repair_agent import RepairAgent
 from .integration_agent import IntegrationAgent
-from .design_agent import DesignAgent
+from .architecture_agent import ArchitectureAgent
 from .review_agent import ReviewAgent
 from .content_agent import ContentAgent
 from .seo_agent import SEOAgent
@@ -55,7 +55,8 @@ def setup_agents() -> None:
     
     # ── Phase 2: Design & Architecture ───────────────────────
     agent_factory.register("integration_agent", IntegrationAgent)
-    agent_factory.register("design_agent", DesignAgent)
+    agent_factory.register("architecture_agent", ArchitectureAgent)   # canonical name
+    agent_factory.register("architecture", ArchitectureAgent)          # short alias
     agent_factory.register("review_agent", ReviewAgent)
     
     # ── Phase 3: Content & Research ──────────────────────────
@@ -81,7 +82,7 @@ __all__ = [
     "IntentAgent",
     "RepairAgent",
     "IntegrationAgent",
-    "DesignAgent",
+    "ArchitectureAgent",
     "ReviewAgent",
     "ContentAgent",
     "SEOAgent",
