@@ -5,6 +5,7 @@ Filesystem Tools — 6 tools for file operations in the E2B sandbox.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
@@ -322,11 +323,18 @@ async def execute_filesystem_tool(
 
         elif tool_name == "write_files_batch":
             files = tool_input["files"]
+            start_time = time.time()
             result = await sandbox.write_files_batch(files)
+            duration_ms = int((time.time() - start_time) * 1000)
+            file_count = len(files)
+            logger.info(
+                f"Code generation: write_files_batch completed - {file_count} files in {duration_ms}ms"
+            )
             return result
 
         elif tool_name == "apply_patch_set":
             patches = tool_input["patches"]
+            start_time = time.time()
             applied = []
             errors = []
             for patch in patches:
@@ -337,6 +345,10 @@ async def execute_filesystem_tool(
                     applied.append(patch["path"])
                 except Exception as patch_exc:
                     errors.append({"path": patch["path"], "error": str(patch_exc)})
+            duration_ms = int((time.time() - start_time) * 1000)
+            logger.info(
+                f"Code generation: apply_patch_set completed - {len(applied)} files patched in {duration_ms}ms"
+            )
             return {
                 "status": "success" if not errors else "partial",
                 "files_patched": applied,

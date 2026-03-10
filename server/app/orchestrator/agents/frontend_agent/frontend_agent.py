@@ -340,7 +340,7 @@ class FrontendAgent(BaseAgent):
 
                 async with client.messages.stream(
                     model=model,
-                    max_tokens=8192,
+                    max_tokens=16384,  # Increased from 8192 to allow large write_files_batch calls
                     system=system_content,
                     messages=api_messages,
                     tools=tools,
