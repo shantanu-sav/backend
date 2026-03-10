@@ -103,7 +103,7 @@ class PipelineState(TypedDict, total=False):
     # --- Agent Output Channels ---
     # Each agent node sets its channel. Downstream agents read upstream channels.
     intent_output: dict
-    design_output: dict
+    architecture_output: dict
     seo_output: dict
     content_output: dict
     database_output: dict
@@ -140,7 +140,7 @@ class PipelineState(TypedDict, total=False):
 
 AGENT_OUTPUT_CHANNELS: dict[str, str] = {
     "intent": "intent_output",
-    "design": "design_output",
+    "architecture": "architecture_output",
     "seo": "seo_output",
     "content": "content_output",
     "database": "database_output",
@@ -156,12 +156,12 @@ AGENT_OUTPUT_CHANNELS: dict[str, str] = {
 # Agents whose output channels feed into which downstream agents
 AGENT_DEPENDENCIES: dict[str, list[str]] = {
     "intent": [],
-    "design": ["intent"],
-    "seo": ["intent", "design"],
-    "content": ["design", "seo"],
-    "database": ["intent", "design"],
-    "frontend": ["design", "seo", "content", "database"],
-    "backend": ["design", "database"],
+    "architecture": ["intent"],
+    "seo": ["intent", "architecture"],
+    "content": ["architecture", "seo"],
+    "database": ["intent", "architecture"],
+    "frontend": ["architecture", "seo", "content", "database"],
+    "backend": ["architecture", "database"],
     "integration": ["frontend", "backend"],
     "testing": ["frontend", "backend", "integration"],
     "repair": ["testing"],
@@ -201,7 +201,7 @@ def create_initial_state(
         session_summary=session_summary,
         recent_messages=recent_messages or [],
         intent_output={},
-        design_output={},
+        architecture_output={},
         seo_output={},
         content_output={},
         database_output={},

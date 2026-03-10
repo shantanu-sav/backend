@@ -22,7 +22,7 @@ Example::
         "intent",
         route_by_plan,
         {
-            "full": "design",
+            "full": "architecture",
             "fix": "repair",
             "feature": "integration"
         }
@@ -95,7 +95,7 @@ def route_precode_fanout(state: dict[str, Any]) -> List[Send]:
         List of Send objects, each spawning a parallel branch
     
     Branches:
-        - design: DesignAgent (always included)
+        - architecture: ArchitectureAgent (always included)
         - seo: SEOAgent (if needs_seo=True)
         - content: ContentAgent (if needs_content=True)
         - integration: IntegrationAgent (if needs_integration=True)
@@ -104,7 +104,7 @@ def route_precode_fanout(state: dict[str, Any]) -> List[Send]:
     
         # Returns something like:
         # [
-        #     Send("design", state),
+        #     Send("architecture", state),
         #     Send("seo", state),
         #     Send("content", state)
         # ]
@@ -112,8 +112,8 @@ def route_precode_fanout(state: dict[str, Any]) -> List[Send]:
     execution_plan = state.get("execution_plan", {})
     sends = []
     
-    # Design is always included
-    sends.append(Send("design", state))
+    # Architecture is always included
+    sends.append(Send("architecture", state))
     
     # Optional agents based on plan
     if execution_plan.get("needs_seo", False):
@@ -133,7 +133,7 @@ def route_codegen_fanout(state: dict[str, Any]) -> List[Send]:
     Fan-out router for code generation parallel execution.
     
     Spawns parallel branches for frontend and backend based on
-    tech stack from design phase.
+    tech stack from architecture phase.
     
     Args:
         state: Current pipeline state
@@ -150,8 +150,8 @@ def route_codegen_fanout(state: dict[str, Any]) -> List[Send]:
         # Returns:
         # [Send("frontend", state), Send("backend", state)]
     """
-    design_output = state.get("design_output", {})
-    tech_stack = design_output.get("tech_stack", {})
+    architecture_output = state.get("architecture_output", {})
+    tech_stack = architecture_output.get("tech_stack", {})
     sends = []
     
     # Frontend if specified
@@ -252,7 +252,7 @@ def sync_precode_node(state: dict[str, Any]) -> dict[str, Any]:
     """
     Sync barrier after pre-code parallel execution.
     
-    This node waits for all parallel branches (design, seo, content,
+    This node waits for all parallel branches (architecture, seo, content,
     integration) to complete before proceeding.
     
     Args:
@@ -265,7 +265,7 @@ def sync_precode_node(state: dict[str, Any]) -> dict[str, Any]:
     
         # After parallel execution, agent_outputs contains:
         # {
-        #     "design": {...},
+        #     "architecture": {...},
         #     "seo": {...},
         #     "content": {...}
         # }
@@ -276,7 +276,7 @@ def sync_precode_node(state: dict[str, Any]) -> dict[str, Any]:
     execution_plan = state.get("execution_plan", {})
     
     # Validate expected outputs are present
-    expected = ["design"]
+    expected = ["architecture"]
     if execution_plan.get("needs_seo"):
         expected.append("seo")
     if execution_plan.get("needs_content"):

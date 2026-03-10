@@ -118,8 +118,8 @@ grep "trace_id=orch_1709000000_a1b2c3d4" logs/orchestrator.log
   "session_id": "sess_xyz",
   "error": {
     "type": "AgentTimeoutError",
-    "message": "Agent 'design' timed out after 60s",
-    "agent_name": "design",
+    "message": "Agent 'architecture' timed out after 60s",
+    "agent_name": "architecture",
     "recoverable": true,
     "retry_count": 2
   }
