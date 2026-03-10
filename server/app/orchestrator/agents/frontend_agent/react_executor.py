@@ -41,7 +41,7 @@ MAX_CONTEXT_TOKENS_ESTIMATE = 72000  # Trigger compression above this
 TOKENS_PER_CHAR_ESTIMATE = 0.25  # Rough char→token ratio
 
 # Safety limits
-MAX_TOOL_CALLS = 120  # Hard cap to prevent infinite loops
+MAX_TOOL_CALLS = 30  # Hard cap — optimized prompt targets 5 calls, but allow headroom for repairs
 
 
 # ---------------------------------------------------------------------------
@@ -103,6 +103,9 @@ class ReActExecutor:
         self._build_attempted = False
         self._last_build_output: str = ""
         self._files_changed_since_build = False
+
+        # Pipelined execution: tools completed during LLM streaming
+        self._pipelined_results: Dict[str, Dict[str, Any]] = {}  # tool_use_id → result
 
     async def run(self, initial_messages: List[Dict[str, Any]]) -> ExecutionResult:
         """Execute the full ReAct loop and return ExecutionResult."""
@@ -224,8 +227,11 @@ class ReActExecutor:
         iteration_flow = []
         
         # Continue calling the LLM until it stops requesting tools or we
-        # detect a build check has been performed
-        max_llm_calls_per_iteration = 40  # Safety limit
+        # detect a build check has been performed.
+        # Iteration 1 (Sonnet): 6 calls max — forces efficient 3-turn pattern
+        #   (turn1: configs+install, turn2: all files, turn3: build+fix)
+        # Iteration 2 (Opus repair): 8 calls for error fixing
+        max_llm_calls_per_iteration = 6 if iteration == 1 else 8
         llm_calls = 0
         tool_calls_this_iteration = 0
 
@@ -235,7 +241,28 @@ class ReActExecutor:
             # Compress context if needed
             messages = await self._maybe_compress(messages)
 
+            # Inject urgency hint when approaching the call limit
+            remaining = max_llm_calls_per_iteration - llm_calls
+            if remaining <= 2 and not self._build_attempted and llm_calls > 2:
+                # Add a system-level nudge to the last user message
+                messages.append({
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                f"⚠️ IMPORTANT: You have {remaining + 1} LLM call(s) left. "
+                                f"You MUST call `run_terminal` with `pnpm build` NOW. "
+                                f"If any files are missing, they will cause build errors — "
+                                f"write ALL remaining files first via write_files_batch, "
+                                f"then call pnpm build in the SAME response."
+                            ),
+                        }
+                    ],
+                })
+
             # Call LLM with tools
+            logger.info(f"Frontend Agent: LLM call #{llm_calls}/{max_llm_calls_per_iteration} with {len(messages)} messages and {len(tools)} tools")
             response = await self._call_llm(messages, tools)
 
             if response is None:
@@ -317,8 +344,20 @@ class ReActExecutor:
             if not tool_use_blocks:
                 # No more tool calls — agent is done for this iteration
                 break
+            logger.info(f"LLM requested {len(tool_use_blocks)} tool call(s) in this response {tool_use_blocks}")
 
-            # Execute each tool call
+            # Count pipelined tools already executed during streaming
+            pipelined_count = sum(
+                1 for b in tool_use_blocks
+                if b.get("id") in self._pipelined_results
+            )
+            if pipelined_count:
+                logger.info(
+                    f"Pipelined: {pipelined_count}/{len(tool_use_blocks)} tools "
+                    f"already executed during LLM streaming"
+                )
+
+            # Execute each tool call (skip those already pipelined)
             tool_results = []
             tools_executed_this_call = []
             for tool_block in tool_use_blocks:
@@ -338,8 +377,16 @@ class ReActExecutor:
 
                 await self._events.tool_call(tool_name, tool_input)
 
-                # Execute the tool
-                result = await self._execute_tool_safe(tool_name, tool_input)
+                # Use pipelined result if available, otherwise execute now
+                pipelined = self._pipelined_results.get(tool_use_id)
+                if pipelined is not None:
+                    result = pipelined["result"]
+                    logger.info(
+                        f"Using pipelined result for {tool_name} "
+                        f"(tool_use_id={tool_use_id})"
+                    )
+                else:
+                    result = await self._execute_tool_safe(tool_name, tool_input)
                 
                 # Track tool execution for summary
                 tool_exec_summary = {
@@ -404,6 +451,52 @@ class ReActExecutor:
             # Add tool results to messages
             messages.append({"role": "user", "content": tool_results})
             
+            # ──────────────────────────────────────────────────────────
+            # AUTO-INSTALL GUARD: If the LLM wrote package.json in its
+            # first call but forgot to include `pnpm install`, run it
+            # automatically instead of wasting an LLM call on it.
+            # ──────────────────────────────────────────────────────────
+            if llm_calls == 1 and "package.json" in self._files_created:
+                has_install = any(
+                    b.get("name") == "run_terminal"
+                    and "install" in b.get("input", {}).get("command", "")
+                    for b in tool_use_blocks
+                )
+                if not has_install:
+                    logger.info(
+                        "Auto-install: LLM wrote package.json but didn't call "
+                        "pnpm install — running it automatically"
+                    )
+                    install_result = await self._execute_tool_safe(
+                        "run_terminal", {"command": "pnpm install"}
+                    )
+                    # Inject as assistant tool_use + user tool_result so
+                    # the LLM sees the install happened and doesn't redo it
+                    auto_tool_id = "auto_pnpm_install"
+                    messages.append({
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "tool_use",
+                                "id": auto_tool_id,
+                                "name": "run_terminal",
+                                "input": {"command": "pnpm install"},
+                            }
+                        ],
+                    })
+                    messages.append({
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": auto_tool_id,
+                                "content": json.dumps(install_result, default=str)[:8000],
+                            }
+                        ],
+                    })
+                    self._tool_call_count += 1
+                    tool_calls_this_iteration += 1
+
             # Add tool execution results to tracking and append to iteration flow
             llm_summary["tools_executed"] = tools_executed_this_call
             iteration_flow.append(llm_summary)
@@ -521,13 +614,23 @@ class ReActExecutor:
         messages: List[Dict[str, Any]],
         tools: List[Dict[str, Any]],
     ) -> Optional[Dict[str, Any]]:
-        """Call the LLM via injected llm_caller."""
+        """Call the LLM via injected llm_caller.
+
+        Passes a `tool_ready_callback` so that completed tool_use blocks
+        are executed *during* streaming — overlapping LLM generation with
+        sandbox I/O (pipelined execution).
+        """
         start_time = time.time()
+
+        # Reset pipelined results for this call
+        self._pipelined_results = {}
+
         try:
             response = await self._llm_caller(
                 messages=messages,
                 tools=tools,
                 model=self._current_model,
+                tool_ready_callback=self._on_tool_ready,
             )
             duration_ms = int((time.time() - start_time) * 1000)
             logger.info(
@@ -540,6 +643,59 @@ class ReActExecutor:
                 f"Frontend Agent LLM call failed after {duration_ms}ms: {exc}"
             )
             return None
+
+    async def _on_tool_ready(self, tool_block: Dict[str, Any]) -> None:
+        """Called by the LLM caller when a tool_use block finishes streaming.
+
+        Only **file-write tools** are safe to pipeline (no ordering deps).
+        Terminal commands, preview tools, and knowledge tools are deferred
+        to the main ReAct loop for proper sequencing (e.g. ``pnpm install``
+        must wait for ``package.json`` to be written).
+
+        Results are stashed in ``self._pipelined_results`` keyed by
+        ``tool_use_id`` and later picked up by the main loop (which
+        skips re-execution for pipelined tools).
+        """
+        tool_name = tool_block.get("name", "")
+        tool_input = tool_block.get("input", {})
+        tool_use_id = tool_block.get("id", "")
+
+        # Only pipeline file-write tools — everything else is deferred
+        PIPELINEABLE_TOOLS = {
+            "write_files_batch",
+            "create_file",
+            "apply_patch_set",
+        }
+        if tool_name not in PIPELINEABLE_TOOLS:
+            logger.info(
+                f"Pipelined: deferring {tool_name} to main loop "
+                f"(tool_use_id={tool_use_id})"
+            )
+            return
+
+        logger.info(
+            f"Pipelined: executing {tool_name} during LLM streaming "
+            f"(tool_use_id={tool_use_id})"
+        )
+        try:
+            result = await self._execute_tool_safe(tool_name, tool_input)
+            self._pipelined_results[tool_use_id] = {
+                "result": result,
+                "tool_name": tool_name,
+                "tool_input": tool_input,
+            }
+        except Exception as exc:
+            logger.error(
+                f"Pipelined tool {tool_name} failed: {exc}"
+            )
+            self._pipelined_results[tool_use_id] = {
+                "result": {
+                    "status": "error",
+                    "error": f"Pipelined execution failed: {exc}",
+                },
+                "tool_name": tool_name,
+                "tool_input": tool_input,
+            }
 
     # ------------------------------------------------------------------
     # Tool Execution
@@ -642,8 +798,11 @@ class ReActExecutor:
     async def _try_capture_preview(self, result: ExecutionResult) -> None:
         """Optionally start dev server and capture screenshot after build success."""
         try:
-            # Start dev server
-            dev_info = await self._sandbox.start_dev_server()
+            # Use `pnpm start` (production server) after a successful build —
+            # it skips compilation and starts in ~2s vs ~10s for `pnpm dev`.
+            dev_info = await self._sandbox.start_dev_server(
+                command="pnpm start", port=3000
+            )
             url = dev_info.get("url")
             if url:
                 result.preview_url = url

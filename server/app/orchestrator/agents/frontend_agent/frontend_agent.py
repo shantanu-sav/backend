@@ -177,7 +177,7 @@ class FrontendAgent(BaseAgent):
         session_id = context.session_id
         project_uid = context.project_uid
         agent_outputs = context.get("agent_outputs", {})
-
+        logger.info(f"Frontend Agent started — session_id={session_id}, project_uid={project_uid}")
         # Event emitter — delegates to the orchestrator's SSEEmitter
         # which already handles Redis Stream + Pub/Sub dual-write.
         events = FrontendEventEmitter(context.emitter, session_id)
@@ -302,6 +302,12 @@ class FrontendAgent(BaseAgent):
         """
         Create an async function that streams the Anthropic Claude API,
         emitting SAV thought/reasoning/suggestions events progressively.
+
+        Supports **pipelined tool execution**: if a `tool_ready_callback`
+        kwarg is provided, each completed `tool_use` block is fired to
+        the callback immediately while the LLM keeps streaming the next
+        block.  This lets `pnpm install` run while the LLM generates
+        application files, saving 10-30 seconds of wall-clock time.
         """
         # Compiled SAV tag patterns: {name: (start_re, end_re)}
         sav_patterns = {
@@ -316,6 +322,7 @@ class FrontendAgent(BaseAgent):
             messages: List[Dict[str, Any]],
             tools: List[Dict[str, Any]],
             model: str = "claude-sonnet-4-5-20250929",
+            tool_ready_callback=None,
         ) -> Dict[str, Any]:
             try:
                 # Separate system prompt from conversation messages
@@ -338,9 +345,12 @@ class FrontendAgent(BaseAgent):
                 stop_reason = "end_turn"
                 sav_last = {tag: "" for tag in self._SAV_TAGS}
 
+                # Background tasks for pipelined tool execution
+                _pipelined_tasks: List[asyncio.Task] = []
+
                 async with client.messages.stream(
                     model=model,
-                    max_tokens=16384,  # Increased from 8192 to allow large write_files_batch calls
+                    max_tokens=32768,  # Must be large — single write_files_batch with ALL app files
                     system=system_content,
                     messages=api_messages,
                     tools=tools,
@@ -380,6 +390,16 @@ class FrontendAgent(BaseAgent):
                                 except Exception:
                                     tool_block["input"] = {}
                                 content_blocks.append(tool_block)
+
+                                # ── Pipelined execution ──────────────
+                                # Fire the completed tool to the executor
+                                # while the LLM streams the next block.
+                                if tool_ready_callback is not None:
+                                    task = asyncio.create_task(
+                                        tool_ready_callback(tool_block)
+                                    )
+                                    _pipelined_tasks.append(task)
+
                                 tool_block = None
                                 tool_json_buf = ""
 
@@ -395,6 +415,10 @@ class FrontendAgent(BaseAgent):
                     if final_message and final_message.usage:
                         input_tokens = final_message.usage.input_tokens
                         output_tokens = final_message.usage.output_tokens
+
+                # Wait for any pipelined tool executions to finish
+                if _pipelined_tasks:
+                    await asyncio.gather(*_pipelined_tasks, return_exceptions=True)
 
                 # Log final SAV content
                 full_text = " ".join(

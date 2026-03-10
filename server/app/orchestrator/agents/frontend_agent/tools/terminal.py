@@ -89,6 +89,7 @@ async def execute_terminal_tool(
     try:
         if tool_name == "run_terminal":
             command = tool_input["command"]
+
             start_time = time.time()
             result = await sandbox.run_command(command, timeout=0)
             duration_ms = int((time.time() - start_time) * 1000)

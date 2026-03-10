@@ -323,6 +323,17 @@ async def execute_filesystem_tool(
 
         elif tool_name == "write_files_batch":
             files = tool_input["files"]
+            # LLM sometimes sends files as a JSON string instead of a list —
+            # deserialize it gracefully.
+            if isinstance(files, str):
+                import json as _json
+                try:
+                    files = _json.loads(files)
+                except _json.JSONDecodeError:
+                    return {
+                        "status": "error",
+                        "error": "write_files_batch: 'files' must be a list of {path, content} objects, got unparseable string",
+                    }
             start_time = time.time()
             result = await sandbox.write_files_batch(files)
             duration_ms = int((time.time() - start_time) * 1000)

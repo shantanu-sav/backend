@@ -225,6 +225,9 @@ class Orchestrator:
                 checkpointer=checkpointer,
             )
             graph = builder.build(pipeline)
+            logger.info(
+                f"LangGraph built for pipeline '{pipeline.name}':\n{graph.get_graph().draw_ascii()}"
+            )
         except Exception as exc:
             error_msg = f"Failed to build graph: {exc}"
             logger.error(error_msg)
