@@ -29,17 +29,17 @@ _STUB_CONTENT = {
             "subtitle": "Sustainably sourced. Expertly curated. Delivered to your door.",
             "cta_text": "Shop Plants",
             "cta_link": "/shop",
-            "background_image": "https://images.unsplash.com/photo-1416879595882-eb96acae2e8a",
+            "background_image": "https://images.unsplash.com/photo-1416879595882-eb96acae2e8a?w=1920&h=1080&fit=crop",
         },
         "featured_section": {
             "title": "Staff Picks This Week",
             "subtitle": "Hand-selected by our plant experts for easy care and maximum beauty.",
         },
         "featured_products": [
-            {"name": "Monstera Deliciosa", "slug": "monstera-deliciosa", "price": 45, "image": "https://images.unsplash.com/photo-1459411552884-841db9b3cc2a", "category": "Tropical", "care_level": "Easy"},
-            {"name": "Snake Plant", "slug": "snake-plant", "price": 32, "image": "https://images.unsplash.com/photo-1463936575829-25148e1db1b8", "category": "Indoor", "care_level": "Easy"},
-            {"name": "Fiddle Leaf Fig", "slug": "fiddle-leaf-fig", "price": 68, "image": "https://images.unsplash.com/photo-1501004318776-cd4f34004467", "category": "Indoor", "care_level": "Moderate"},
-            {"name": "Pothos Golden", "slug": "pothos-golden", "price": 24, "image": "https://images.unsplash.com/photo-1509587584298-0f00b0cfea48", "category": "Low Light", "care_level": "Easy"},
+            {"name": "Monstera Deliciosa", "slug": "monstera-deliciosa", "price": 45, "image": "https://images.unsplash.com/photo-1459411552884-841db9b3cc2a?w=600&h=600&fit=crop", "category": "Tropical", "care_level": "Easy"},
+            {"name": "Snake Plant", "slug": "snake-plant", "price": 32, "image": "https://images.unsplash.com/photo-1463936575829-25148e1db1b8?w=600&h=600&fit=crop", "category": "Indoor", "care_level": "Easy"},
+            {"name": "Fiddle Leaf Fig", "slug": "fiddle-leaf-fig", "price": 68, "image": "https://images.unsplash.com/photo-1501004318776-cd4f34004467?w=600&h=600&fit=crop", "category": "Indoor", "care_level": "Moderate"},
+            {"name": "Pothos Golden", "slug": "pothos-golden", "price": 24, "image": "https://images.unsplash.com/photo-1509587584298-0f00b0cfea48?w=600&h=600&fit=crop", "category": "Low Light", "care_level": "Easy"},
         ],
         "testimonials": [
             {"quote": "The Monstera I ordered arrived in perfect condition. Incredible packaging!", "author": "Sarah M.", "location": "Portland, OR"},
@@ -48,18 +48,18 @@ _STUB_CONTENT = {
         ],
     },
     "products": [
-        {"name": "Monstera Deliciosa", "slug": "monstera-deliciosa", "price": 45, "image": "https://images.unsplash.com/photo-1459411552884-841db9b3cc2a", "category": "Tropical", "care_level": "Easy", "light": "Indirect", "water": "Weekly", "size": "Medium", "description": "A stunning tropical plant with iconic split leaves that brings a jungle vibe to any room."},
-        {"name": "Snake Plant", "slug": "snake-plant", "price": 32, "image": "https://images.unsplash.com/photo-1463936575829-25148e1db1b8", "category": "Indoor", "care_level": "Easy", "light": "Low to Bright", "water": "Bi-weekly", "size": "Medium", "description": "Nearly indestructible and perfect for beginners. Purifies air while you sleep."},
-        {"name": "Fiddle Leaf Fig", "slug": "fiddle-leaf-fig", "price": 68, "image": "https://images.unsplash.com/photo-1501004318776-cd4f34004467", "category": "Indoor", "care_level": "Moderate", "light": "Bright Indirect", "water": "Weekly", "size": "Large", "description": "The statement plant of the decade. Large violin-shaped leaves add instant elegance."},
-        {"name": "Pothos Golden", "slug": "pothos-golden", "price": 24, "image": "https://images.unsplash.com/photo-1509587584298-0f00b0cfea48", "category": "Low Light", "care_level": "Easy", "light": "Low", "water": "Weekly", "size": "Small", "description": "Trailing golden-green vines that thrive in almost any condition. Perfect for shelves."},
-        {"name": "Peace Lily", "slug": "peace-lily", "price": 38, "image": "https://images.unsplash.com/photo-1485955900006-10f4d324d411", "category": "Indoor", "care_level": "Easy", "light": "Low to Medium", "water": "Weekly", "size": "Medium", "description": "Elegant white blooms and glossy leaves. Excellent air purifier for bedrooms and offices."},
-        {"name": "Bird of Paradise", "slug": "bird-of-paradise", "price": 85, "image": "https://images.unsplash.com/photo-1520412099551-62b6bafeb5bb", "category": "Tropical", "care_level": "Moderate", "light": "Bright Direct", "water": "Weekly", "size": "Large", "description": "Dramatic banana-like leaves create an instant tropical paradise. A true showstopper."},
-        {"name": "Aloe Vera", "slug": "aloe-vera", "price": 22, "image": "https://images.unsplash.com/photo-1509423350716-97f9360b4e09", "category": "Succulents", "care_level": "Easy", "light": "Bright", "water": "Bi-weekly", "size": "Small", "description": "Medicinal and beautiful. The gel soothes burns and the plant brightens windowsills."},
-        {"name": "Rubber Plant", "slug": "rubber-plant", "price": 42, "image": "https://images.unsplash.com/photo-1416169607655-0c2b3ce2513a", "category": "Indoor", "care_level": "Easy", "light": "Medium", "water": "Bi-weekly", "size": "Medium", "description": "Thick, glossy burgundy leaves that add a bold splash of color to any corner."},
-        {"name": "String of Pearls", "slug": "string-of-pearls", "price": 28, "image": "https://images.unsplash.com/photo-1604762449693-40b5e0c0f033", "category": "Succulents", "care_level": "Moderate", "light": "Bright Indirect", "water": "Bi-weekly", "size": "Small", "description": "Cascading beads of green create a stunning hanging display. A true conversation starter."},
-        {"name": "ZZ Plant", "slug": "zz-plant", "price": 36, "image": "https://images.unsplash.com/photo-1592150621744-3b62b00bf655", "category": "Low Light", "care_level": "Easy", "light": "Low", "water": "Monthly", "size": "Medium", "description": "Shiny, waxy leaves that thrive on neglect. The ultimate low-maintenance plant."},
-        {"name": "Calathea Orbifolia", "slug": "calathea-orbifolia", "price": 52, "image": "https://images.unsplash.com/photo-1466781783364-36c955e42a7f", "category": "Tropical", "care_level": "Advanced", "light": "Medium Indirect", "water": "Twice Weekly", "size": "Medium", "description": "Stunning striped leaves that move with the sun. A living piece of art for plant lovers."},
-        {"name": "Lavender", "slug": "lavender", "price": 26, "image": "https://images.unsplash.com/photo-1509423350716-97f9360b4e09", "category": "Outdoor", "care_level": "Easy", "light": "Full Sun", "water": "Weekly", "size": "Small", "description": "Fragrant purple blooms that attract pollinators and calm the senses. Great for patios."},
+        {"name": "Monstera Deliciosa", "slug": "monstera-deliciosa", "price": 45, "image": "https://images.unsplash.com/photo-1459411552884-841db9b3cc2a?w=600&h=600&fit=crop", "category": "Tropical", "care_level": "Easy", "light": "Indirect", "water": "Weekly", "size": "Medium", "description": "A stunning tropical plant with iconic split leaves that brings a jungle vibe to any room."},
+        {"name": "Snake Plant", "slug": "snake-plant", "price": 32, "image": "https://images.unsplash.com/photo-1463936575829-25148e1db1b8?w=600&h=600&fit=crop", "category": "Indoor", "care_level": "Easy", "light": "Low to Bright", "water": "Bi-weekly", "size": "Medium", "description": "Nearly indestructible and perfect for beginners. Purifies air while you sleep."},
+        {"name": "Fiddle Leaf Fig", "slug": "fiddle-leaf-fig", "price": 68, "image": "https://images.unsplash.com/photo-1501004318776-cd4f34004467?w=600&h=600&fit=crop", "category": "Indoor", "care_level": "Moderate", "light": "Bright Indirect", "water": "Weekly", "size": "Large", "description": "The statement plant of the decade. Large violin-shaped leaves add instant elegance."},
+        {"name": "Pothos Golden", "slug": "pothos-golden", "price": 24, "image": "https://images.unsplash.com/photo-1509587584298-0f00b0cfea48?w=600&h=600&fit=crop", "category": "Low Light", "care_level": "Easy", "light": "Low", "water": "Weekly", "size": "Small", "description": "Trailing golden-green vines that thrive in almost any condition. Perfect for shelves."},
+        {"name": "Peace Lily", "slug": "peace-lily", "price": 38, "image": "https://images.unsplash.com/photo-1485955900006-10f4d324d411?w=600&h=600&fit=crop", "category": "Indoor", "care_level": "Easy", "light": "Low to Medium", "water": "Weekly", "size": "Medium", "description": "Elegant white blooms and glossy leaves. Excellent air purifier for bedrooms and offices."},
+        {"name": "Bird of Paradise", "slug": "bird-of-paradise", "price": 85, "image": "https://images.unsplash.com/photo-1520412099551-62b6bafeb5bb?w=600&h=600&fit=crop", "category": "Tropical", "care_level": "Moderate", "light": "Bright Direct", "water": "Weekly", "size": "Large", "description": "Dramatic banana-like leaves create an instant tropical paradise. A true showstopper."},
+        {"name": "Aloe Vera", "slug": "aloe-vera", "price": 22, "image": "https://images.unsplash.com/photo-1509423350716-97f9360b4e09?w=600&h=600&fit=crop", "category": "Succulents", "care_level": "Easy", "light": "Bright", "water": "Bi-weekly", "size": "Small", "description": "Medicinal and beautiful. The gel soothes burns and the plant brightens windowsills."},
+        {"name": "Rubber Plant", "slug": "rubber-plant", "price": 42, "image": "https://images.unsplash.com/photo-1416169607655-0c2b3ce2513a?w=600&h=600&fit=crop", "category": "Indoor", "care_level": "Easy", "light": "Medium", "water": "Bi-weekly", "size": "Medium", "description": "Thick, glossy burgundy leaves that add a bold splash of color to any corner."},
+        {"name": "String of Pearls", "slug": "string-of-pearls", "price": 28, "image": "https://images.unsplash.com/photo-1604762449693-40b5e0c0f033?w=600&h=600&fit=crop", "category": "Succulents", "care_level": "Moderate", "light": "Bright Indirect", "water": "Bi-weekly", "size": "Small", "description": "Cascading beads of green create a stunning hanging display. A true conversation starter."},
+        {"name": "ZZ Plant", "slug": "zz-plant", "price": 36, "image": "https://images.unsplash.com/photo-1592150621744-3b62b00bf655?w=600&h=600&fit=crop", "category": "Low Light", "care_level": "Easy", "light": "Low", "water": "Monthly", "size": "Medium", "description": "Shiny, waxy leaves that thrive on neglect. The ultimate low-maintenance plant."},
+        {"name": "Calathea Orbifolia", "slug": "calathea-orbifolia", "price": 52, "image": "https://images.unsplash.com/photo-1466781783364-36c955e42a7f?w=600&h=600&fit=crop", "category": "Tropical", "care_level": "Advanced", "light": "Medium Indirect", "water": "Twice Weekly", "size": "Medium", "description": "Stunning striped leaves that move with the sun. A living piece of art for plant lovers."},
+        {"name": "Lavender", "slug": "lavender", "price": 26, "image": "https://images.unsplash.com/photo-1509423350716-97f9360b4e09?w=600&h=600&fit=crop", "category": "Outdoor", "care_level": "Easy", "light": "Full Sun", "water": "Weekly", "size": "Small", "description": "Fragrant purple blooms that attract pollinators and calm the senses. Great for patios."},
     ],
     "shop": {
         "title": "All Plants",
@@ -69,14 +69,14 @@ _STUB_CONTENT = {
     },
     "about": {
         "headline": "Rooted in a love for nature",
-        "hero_image": "https://images.unsplash.com/photo-1466781783364-36c955e42a7f",
+        "hero_image": "https://images.unsplash.com/photo-1466781783364-36c955e42a7f?w=1200&h=600&fit=crop",
         "body": (
             "GreenLeaf started in a tiny Brooklyn apartment with three rescued succulents "
             "and a dream: make it easy for anyone to bring nature indoors. Today we ship "
             "over 200 plant varieties across the US, partnering with sustainable growers "
             "who share our values."
         ),
-        "team_image": "https://images.unsplash.com/photo-1504384308090-c894fdcc538d",
+        "team_image": "https://images.unsplash.com/photo-1504384308090-c894fdcc538d?w=800&h=500&fit=crop",
         "values": [
             {"title": "Sustainability First", "description": "Every plant is ethically sourced from certified growers."},
             {"title": "Expert Care Guides", "description": "We include a personalized care card with every order."},
