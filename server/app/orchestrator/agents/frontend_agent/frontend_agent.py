@@ -114,7 +114,7 @@ class FrontendAgent(BaseAgent):
 
         The Frontend Agent REQUIRES:
         - intent_agent output (tech stack, capabilities)
-        - design_agent output (blueprint)
+        - architecture_agent output (blueprint)
         - seo_agent output
         - content_agent output
         """
@@ -129,12 +129,12 @@ class FrontendAgent(BaseAgent):
                 "Tech stack context will be unavailable."
             )
 
-        # Design Agent is critical — contains the blueprint
-        design_output = agent_outputs.get("design_agent")
-        if not design_output:
+        # Architecture Agent is critical — contains the blueprint
+        architecture_output = agent_outputs.get("architecture")
+        if not architecture_output:
             raise ValueError(
-                "Frontend Agent requires 'design_agent' output (blueprint). "
-                "Ensure the Design Agent ran successfully before Frontend Agent."
+                "Frontend Agent requires 'architecture' output (blueprint). "
+                "Ensure the Architecture Agent ran successfully before Frontend Agent."
             )
 
         # SEO and Content are critical for a complete site
@@ -187,7 +187,7 @@ class FrontendAgent(BaseAgent):
         blueprint = extract_blueprint(agent_outputs)
         seo_data = extract_seo_data(agent_outputs)
         content_data = extract_content_data(agent_outputs)
-        logger.info(f"intnet data : {intent_data}")
+        logger.info(f"intent data : {intent_data}")
         logger.info(f"blueprint data : {blueprint}")
         logger.info(f"seo data : {seo_data}")
         logger.info(f"content data : {content_data}")

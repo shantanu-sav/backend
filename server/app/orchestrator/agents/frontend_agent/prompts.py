@@ -223,7 +223,7 @@ def build_user_message(
     parts = []
 
     # ----- Blueprint (architecture, design system, file tree, deps) -----
-    parts.append("# BLUEPRINT (from Design Agent)")
+    parts.append("# BLUEPRINT (from Architecture Agent)")
     parts.append("Use this for: framework, file_tree, dependencies, design_system, tailwind_config, api_contract\n")
     parts.append("```json")
     parts.append(json.dumps(blueprint, indent=2, default=str))
@@ -419,8 +419,8 @@ async def compress_tool_history(
 
 def extract_blueprint(agent_outputs: Dict[str, Any]) -> Dict[str, Any]:
     """Extract the design blueprint from upstream agent outputs."""
-    design_output = agent_outputs.get("design_agent", {})
-    return design_output.get("blueprint", design_output.get("data", design_output))
+    architecture_output = agent_outputs.get("architecture", {})
+    return architecture_output.get("blueprint", architecture_output.get("data", architecture_output))
 
 
 def extract_seo_data(agent_outputs: Dict[str, Any]) -> Dict[str, Any]:
