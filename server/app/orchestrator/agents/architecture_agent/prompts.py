@@ -130,16 +130,20 @@ Default deployment: Next.js → "vercel", FastAPI → "railway".
 - border_radius: { "DEFAULT": "8px", "lg": "12px", "xl": "16px", "full": "9999px" }. DEFAULT matches design_system.border_radius.
 
 --- file_tree ---
-Flat array of { "path": "src/...", "agent": "frontend"|"backend"|"database"|"integration", "purpose": "≥10 chars" }.
+Flat array of { "path": "client/src/...", "agent": "frontend"|"backend"|"database"|"integration", "purpose": "≥10 chars" }.
 One object per file. No nesting. No directory grouping.
-Always include: src/app/sitemap.ts, src/app/robots.ts when SEO subtasks exist.
+All frontend code lives under client/src/:
+  client/src/app/       - Next.js App Router pages
+  client/src/components/ - React components (with ui/ subfolder for primitives)
+  client/src/lib/       - Utilities, types, API client
+  client/src/hooks/     - Custom React hooks
 MANDATORY config files — ALWAYS include in file_tree:
-  client/postcss.config.js, client/tailwind.config.js, client/vite.config.js,
+  client/postcss.config.js, client/tailwind.config.js, client/next.config.ts,
   client/vercel.json, client/package.json, package.json (root workspace), README.md.
-- vite.config.js: include API proxy config ONLY when backend present.
-- vercel.json: required for SPA routing rewrites (fixes 404s) + build config.
-- client/package.json: MUST have "build": "vite build"; include axios ONLY when backend present.
-- Backend files (backend/, docker-compose.yml) are injected via backend context when dev_mode=true — do NOT generate them in file_tree.
+- next.config.ts: include API rewrites ONLY when backend present.
+- vercel.json: deployment config with output directory and build command.
+- client/package.json: dependencies; include services/api.ts ONLY when backend present.
+- Backend files (backend/) are injected via backend context when dev_mode=true — do NOT generate them.
 
 --- subtasks ---
 Array of { "id": "XX-NN", "agent": "...", "description": "≥30 chars" }. Only 3 fields.
@@ -158,7 +162,7 @@ Key is "response" NOT "response_shape".
 - rls_policies: ROOT-LEVEL string array, ≥1 entry.
 
 --- dependencies ---
-{ "frontend": ["next@14", "react@18", ...], "backend": ["fastapi", ...] | null }
+{ "frontend": ["next@15", "react@18", ...], "backend": ["fastapi", ...] | null }
 
 --- parallel_groups ---
 Array of arrays. Default patterns:
@@ -178,9 +182,9 @@ NO tone/target_audience/copy_direction fields.
 
 --- seo_framework ---
 { "renderer": "nextjs-app-router", "metadata_api": "next/metadata",
-  "sitemap": "app/sitemap.ts", "robots": "app/robots.ts",
-  "structured_data": "JSON-LD", "og_images": "app/opengraph-image.tsx" }
-When SEO subtasks exist, file_tree MUST include sitemap.ts, robots.ts, and opengraph-image.tsx.
+  "sitemap": "client/src/app/sitemap.ts", "robots": "client/src/app/robots.ts",
+  "structured_data": "JSON-LD", "og_images": "client/src/app/opengraph-image.tsx" }
+When SEO subtasks exist, file_tree MUST include sitemap.ts and robots.ts under client/src/app/.
 
 --- env_vars ---
 { "frontend_public": ["NEXT_PUBLIC_API_URL", ...], "server_only": ["STRIPE_SECRET_KEY", ...] }
@@ -188,7 +192,7 @@ Rules: Client vars require NEXT_PUBLIC_ prefix. Secrets MUST NOT appear in front
 
 --- auth_config (null if has_auth = false) ---
 { "provider": "supabase-auth", "strategy": "jwt-cookies",
-  "protected_routes": ["/dashboard", ...], "middleware_path": "src/middleware.ts",
+  "protected_routes": ["/dashboard", ...], "middleware_path": "client/src/middleware.ts",
   "session_pattern": "server-components-first" }
 
 --- similarity_matches ---
@@ -250,34 +254,32 @@ Score field is "similarity" NOT "similarity_score".
     }
   },
   "file_tree": [
-    {"path": "src/app/layout.tsx", "agent": "frontend", "purpose": "Root layout with responsive nav, footer, Google Fonts loading, metadata"},
-    {"path": "src/app/page.tsx", "agent": "frontend", "purpose": "Homepage: full-bleed hero with gradient overlay, 3-column featured plants grid, subscription CTA, testimonial row"},
-    {"path": "src/app/shop/page.tsx", "agent": "frontend", "purpose": "Product listing with category sidebar filter, sort dropdown, 3-column ProductCard grid with pagination"},
-    {"path": "src/app/shop/[slug]/page.tsx", "agent": "frontend", "purpose": "Product detail: image gallery, info panel with add-to-cart, tabbed care guide, related products carousel"},
-    {"path": "src/app/cart/page.tsx", "agent": "frontend", "purpose": "Shopping cart with line items, quantity controls, order summary sidebar, Stripe checkout CTA"},
-    {"path": "src/app/checkout/success/page.tsx", "agent": "frontend", "purpose": "Post-checkout confirmation with order number, care reminder CTA, continue shopping link"},
-    {"path": "src/app/about/page.tsx", "agent": "frontend", "purpose": "About page: founder story, mission block, team photos placeholder"},
-    {"path": "src/app/blog/page.tsx", "agent": "frontend", "purpose": "Blog listing: featured post hero card, 2-column grid of posts, category tags"},
-    {"path": "src/app/blog/[slug]/page.tsx", "agent": "frontend", "purpose": "Blog post: title, author, date, markdown body, related posts sidebar"},
-    {"path": "src/app/sitemap.ts", "agent": "frontend", "purpose": "Dynamic sitemap generation for all public pages and blog posts"},
-    {"path": "src/app/robots.ts", "agent": "frontend", "purpose": "Robots.txt configuration allowing all crawlers, pointing to sitemap"},
-    {"path": "src/app/opengraph-image.tsx", "agent": "frontend", "purpose": "Dynamic OG image generation for social sharing previews"},
-    {"path": "src/components/Navbar.tsx", "agent": "frontend", "purpose": "Responsive navbar: logo left, links center, cart icon with count badge right, mobile hamburger, sticky on scroll"},
-    {"path": "src/components/Footer.tsx", "agent": "frontend", "purpose": "Footer with newsletter signup form, quick links, social icons, copyright. Secondary background"},
-    {"path": "src/components/ProductCard.tsx", "agent": "frontend", "purpose": "Product card: image in rounded-xl container, name, price, quick-add button on hover"},
-    {"path": "src/components/Hero.tsx", "agent": "frontend", "purpose": "Homepage hero: full-bleed container, gradient overlay, heading + subheading + CTA centered"},
-    {"path": "src/components/NewsletterForm.tsx", "agent": "frontend", "purpose": "Email capture: input + submit button inline, success toast on subscribe"},
-    {"path": "src/components/CareGuide.tsx", "agent": "frontend", "purpose": "Tabbed care info: watering, light, humidity as icon + label + description rows"},
-    {"path": "src/lib/api.ts", "agent": "frontend", "purpose": "API client: typed fetch wrapper for all backend endpoints with error handling"},
-    {"path": "src/lib/cart.ts", "agent": "frontend", "purpose": "Client-side cart state via localStorage: add, remove, update quantity, get total"},
-    {"path": "src/lib/types.ts", "agent": "frontend", "purpose": "TypeScript interfaces: Product, BlogPost, CartItem, Category matching API response shapes"},
-    {"path": "client/postcss.config.js", "agent": "frontend", "purpose": "PostCSS config with tailwindcss and autoprefixer plugins"},
-    {"path": "client/tailwind.config.js", "agent": "frontend", "purpose": "Tailwind config with content paths, theme extensions from design_system"},
-    {"path": "client/vite.config.js", "agent": "frontend", "purpose": "Vite config with React plugin, path aliases, API proxy to backend at localhost:8000"},
-    {"path": "client/vercel.json", "agent": "frontend", "purpose": "Vercel deployment config: SPA rewrite rules, build command, output directory"},
-    {"path": "client/package.json", "agent": "frontend", "purpose": "Frontend package.json with build: vite build, dependencies including axios for API calls"},
-    {"path": "package.json", "agent": "frontend", "purpose": "Root workspace package.json with workspace config and scripts"},
-    {"path": "README.md", "agent": "frontend", "purpose": "Project README with setup instructions, architecture overview, and development guide"},
+    {"path": "client/src/app/layout.tsx", "agent": "frontend", "purpose": "Root layout with responsive nav, footer, Google Fonts loading, metadata"},
+    {"path": "client/src/app/page.tsx", "agent": "frontend", "purpose": "Homepage: full-bleed hero, 3-column featured plants grid, subscription CTA, testimonial row"},
+    {"path": "client/src/app/shop/page.tsx", "agent": "frontend", "purpose": "Product listing with category filter, sort dropdown, ProductCard grid with pagination"},
+    {"path": "client/src/app/shop/[slug]/page.tsx", "agent": "frontend", "purpose": "Product detail: image gallery, info panel with add-to-cart, tabbed care guide"},
+    {"path": "client/src/app/cart/page.tsx", "agent": "frontend", "purpose": "Shopping cart with line items, quantity controls, order summary, checkout CTA"},
+    {"path": "client/src/app/checkout/success/page.tsx", "agent": "frontend", "purpose": "Post-checkout confirmation with order number, continue shopping link"},
+    {"path": "client/src/app/about/page.tsx", "agent": "frontend", "purpose": "About page: founder story, mission block, team photos"},
+    {"path": "client/src/app/blog/page.tsx", "agent": "frontend", "purpose": "Blog listing: featured post hero card, 2-column grid, category tags"},
+    {"path": "client/src/app/blog/[slug]/page.tsx", "agent": "frontend", "purpose": "Blog post: title, author, date, markdown body, related posts"},
+    {"path": "client/src/app/sitemap.ts", "agent": "frontend", "purpose": "Dynamic sitemap for all public pages and blog posts"},
+    {"path": "client/src/app/robots.ts", "agent": "frontend", "purpose": "Robots.txt configuration with sitemap reference"},
+    {"path": "client/src/app/globals.css", "agent": "frontend", "purpose": "Global Tailwind directives and custom CSS variables"},
+    {"path": "client/src/components/Navbar.tsx", "agent": "frontend", "purpose": "Responsive navbar: logo, links, cart badge, mobile hamburger, sticky"},
+    {"path": "client/src/components/Footer.tsx", "agent": "frontend", "purpose": "Footer with newsletter form, quick links, social icons, copyright"},
+    {"path": "client/src/components/ProductCard.tsx", "agent": "frontend", "purpose": "Product card: image, name, price, quick-add button on hover"},
+    {"path": "client/src/components/Hero.tsx", "agent": "frontend", "purpose": "Homepage hero: full-bleed, gradient overlay, heading + CTA"},
+    {"path": "client/src/lib/api.ts", "agent": "frontend", "purpose": "API client: typed fetch wrapper with error handling"},
+    {"path": "client/src/lib/cart.ts", "agent": "frontend", "purpose": "Client-side cart state via localStorage"},
+    {"path": "client/src/lib/types.ts", "agent": "frontend", "purpose": "TypeScript interfaces: Product, BlogPost, CartItem, Category"},
+    {"path": "client/postcss.config.js", "agent": "frontend", "purpose": "PostCSS config with tailwindcss and autoprefixer"},
+    {"path": "client/tailwind.config.js", "agent": "frontend", "purpose": "Tailwind config with content paths, theme extensions"},
+    {"path": "client/next.config.ts", "agent": "frontend", "purpose": "Next.js config with API rewrites when backend present"},
+    {"path": "client/vercel.json", "agent": "frontend", "purpose": "Vercel deployment config: build command, output directory"},
+    {"path": "client/package.json", "agent": "frontend", "purpose": "Frontend package.json with dependencies"},
+    {"path": "package.json", "agent": "frontend", "purpose": "Root workspace package.json with scripts"},
+    {"path": "README.md", "agent": "frontend", "purpose": "Project README with setup and architecture overview"},
     {"path": "backend/main.py", "agent": "backend", "purpose": "FastAPI app: CORS middleware, mount product/cart/blog/newsletter routers"},
     {"path": "backend/routers/products.py", "agent": "backend", "purpose": "GET /api/products (paginated, filterable, sortable), GET /api/products/{slug}"},
     {"path": "backend/routers/cart.py", "agent": "backend", "purpose": "POST /api/checkout/session, POST /api/checkout/webhook for Stripe"},
@@ -338,7 +340,7 @@ Score field is "similarity" NOT "similarity_score".
     ]
   },
   "dependencies": {
-    "frontend": ["next@14", "react@18", "react-dom@18", "tailwindcss@3", "@stripe/stripe-js", "lucide-react", "@tailwindcss/typography"],
+    "frontend": ["next@15", "react@18", "react-dom@18", "tailwindcss@3", "@stripe/stripe-js", "lucide-react", "@tailwindcss/typography"],
     "backend": ["fastapi", "uvicorn[standard]", "supabase", "stripe", "resend", "pydantic", "python-dotenv"]
   },
   "parallel_groups": [
@@ -363,10 +365,10 @@ Score field is "similarity" NOT "similarity_score".
   "seo_framework": {
     "renderer": "nextjs-app-router",
     "metadata_api": "next/metadata",
-    "sitemap": "app/sitemap.ts",
-    "robots": "app/robots.ts",
+    "sitemap": "client/src/app/sitemap.ts",
+    "robots": "client/src/app/robots.ts",
     "structured_data": "JSON-LD",
-    "og_images": "app/opengraph-image.tsx"
+    "og_images": "client/src/app/opengraph-image.tsx"
   },
   "env_vars": {
     "frontend_public": ["NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY", "NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY"],
@@ -405,8 +407,8 @@ Score field is "similarity" NOT "similarity_score".
 □ No forbidden fields appear (component_style, relationships, subtasks.files, etc.)
 □ style_direction addresses ≥3 of: spatial rhythm, component shapes, motion, imagery, mood
 □ heading_font ≠ body_font
-□ file_tree includes ALL mandatory configs: postcss.config.js, tailwind.config.js, vite.config.js, vercel.json, client/package.json, root package.json, README.md
-□ vite.config.js has API proxy ONLY when backend present; client/package.json has axios ONLY when backend present
+□ file_tree includes ALL mandatory configs: client/postcss.config.js, client/tailwind.config.js, client/next.config.ts, client/vercel.json, client/package.json, root package.json, README.md
+□ All frontend code under client/src/: app/, components/, lib/, hooks/
 
 CRITICAL: Output ONLY the JSON object. No markdown. No explanation. No preamble. No trailing text. No code fences.
 """
@@ -463,7 +465,7 @@ CHECKLIST — verify each before outputting:
 □ No forbidden fields (component_style, relationships, subtasks.files, extend: null, tone in content_requirements)
 □ content_requirements has "components_needing_copy" array
 □ parallel_groups uses short names: "frontend" not "frontend_agent"
-□ file_tree includes mandatory configs: postcss.config.js, tailwind.config.js, vite.config.js, vercel.json, client/package.json, root package.json, README.md
+□ file_tree includes mandatory configs: client/postcss.config.js, client/tailwind.config.js, client/next.config.ts, client/vercel.json, client/package.json, root package.json, README.md
 
 Output ONLY valid JSON. No markdown, no explanation, no preamble.
 

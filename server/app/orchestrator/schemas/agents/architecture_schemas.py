@@ -262,7 +262,7 @@ class BlueprintOutput(BaseModel):
 # ---------------------------------------------------------------------------
 
 DOWNSTREAM_PRUNING_MAP: Dict[str, List[str]] = {
-    "seo": ["framework", "pages", "design_system.style_direction"],
+    "seo": ["seo_framework", "design_system.color_palette", "content_requirements.pages"],
     "content": ["content_requirements", "design_system.typography"],
     "database": ["db_schema_sketch", "framework.database"],
     "frontend": ["*"],  # Full blueprint
