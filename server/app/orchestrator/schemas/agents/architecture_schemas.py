@@ -30,6 +30,7 @@ class FrameworkSpec(BaseModel):
     css: Literal["tailwindcss"] = "tailwindcss"
     database: Literal["supabase-postgresql", "none"] = "none"
     runtime: Literal["node-20"] = "node-20"
+    deployment: Literal["vercel", "railway", "docker", "none"] = "vercel"
 
 
 class ColorPalette(BaseModel):
@@ -151,6 +152,41 @@ class ContentRequirements(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+class SeoFramework(BaseModel):
+    """SEO infrastructure configuration."""
+    renderer: str = Field(default="nextjs-app-router")
+    metadata_api: str = Field(default="next/metadata")
+    sitemap: str = Field(default="app/sitemap.ts")
+    robots: str = Field(default="app/robots.ts")
+    structured_data: str = Field(default="JSON-LD")
+    og_images: str = Field(default="app/opengraph-image.tsx")
+
+
+class EnvVars(BaseModel):
+    """Environment variable declarations split by visibility."""
+    frontend_public: List[str] = Field(default_factory=list)
+    server_only: List[str] = Field(default_factory=list)
+
+    @field_validator("frontend_public")
+    @classmethod
+    def public_vars_have_prefix(cls, v: List[str]) -> List[str]:
+        for var in v:
+            if not var.startswith("NEXT_PUBLIC_"):
+                raise ValueError(
+                    f"frontend_public var '{var}' must start with NEXT_PUBLIC_"
+                )
+        return v
+
+
+class AuthConfig(BaseModel):
+    """Authentication configuration (present when has_auth=true)."""
+    provider: str = Field(default="supabase-auth")
+    strategy: str = Field(default="jwt-cookies")
+    protected_routes: List[str] = Field(default_factory=list)
+    middleware_path: str = Field(default="src/middleware.ts")
+    session_pattern: str = Field(default="server-components-first")
+
+
 class SimilarityMatch(BaseModel):
     """A matching past project from vector search."""
     project_id: str
@@ -182,6 +218,9 @@ class BlueprintOutput(BaseModel):
     parallel_groups: List[List[str]] = Field(..., min_length=1)
     content_requirements: ContentRequirements
     integration_requirements: Optional[Dict[str, Any]] = None
+    seo_framework: Optional[SeoFramework] = None
+    env_vars: Optional[EnvVars] = None
+    auth_config: Optional[AuthConfig] = None
     similarity_matches: List[SimilarityMatch] = Field(default_factory=list)
     is_delta: bool = False
 
@@ -223,7 +262,7 @@ class BlueprintOutput(BaseModel):
 # ---------------------------------------------------------------------------
 
 DOWNSTREAM_PRUNING_MAP: Dict[str, List[str]] = {
-    "seo": ["framework", "file_tree", "design_system.style_direction"],
+    "seo": ["seo_framework", "design_system.color_palette", "content_requirements.pages"],
     "content": ["content_requirements", "design_system.typography"],
     "database": ["db_schema_sketch", "framework.database"],
     "frontend": ["*"],  # Full blueprint
