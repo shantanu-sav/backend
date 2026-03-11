@@ -216,12 +216,12 @@ class WebsiteFullPipeline(BasePipeline):
             {
                 "name": "Pre-Code Preparation",
                 "agents": ["architecture", "seo", "content", "integration"],
-                "parallel": True
+                "parallel": False
             },
             {
                 "name": "Code Generation",
                 "agents": ["frontend", "backend"],
-                "parallel": True
+                "parallel": False
             },
             {
                 "name": "Quality Assurance",

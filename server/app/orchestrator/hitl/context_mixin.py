@@ -115,6 +115,7 @@ class HumanLoopHelper:
         interrupt_data = {
             "session_id": self._session_id,
             "agent_name": self._agent_name,
+            "interrupt_id": f"lg_{self._session_id}_{self._agent_name}",
             "kind": kind.value,
             "priority": priority.value,
             "title": title,
@@ -128,12 +129,16 @@ class HumanLoopHelper:
         # Emit SSE event so the client renders the interrupt dialog
         if self._emitter:
             try:
-                await self._emitter.emit(AgentEvent(
+                event = AgentEvent(
                     event_type=EventType.APPROVAL_REQUEST,
                     session_id=self._session_id,
                     agent_name=self._agent_name,
                     data=interrupt_data,
-                ))
+                )
+                await self._emitter.emit(event)
+                # Inject the Redis Stream event ID so frontend can use it for reconnect
+                if event.event_id:
+                    interrupt_data["last_event_id"] = event.event_id
             except Exception as e:
                 logger.warning(f"Failed to emit HITL SSE event: {e}")
 
@@ -165,7 +170,7 @@ class HumanLoopHelper:
             auto_resolved=False,
         )
 
-        # Emit resolution SSE event
+        # Emit resolution SSE event + agent-resumed indicator
         if self._emitter:
             try:
                 await self._emitter.emit(AgentEvent(
@@ -176,6 +181,15 @@ class HumanLoopHelper:
                         "kind": kind.value,
                         "value": answer,
                         "auto_resolved": False,
+                    },
+                ))
+                # Let the frontend know the agent is actively working again
+                await self._emitter.emit(AgentEvent(
+                    event_type=EventType.PIPELINE_RESUMED,
+                    session_id=self._session_id,
+                    agent_name=self._agent_name,
+                    data={
+                        "message": f"Agent '{self._agent_name}' resumed after HITL response",
                     },
                 ))
             except Exception as e:

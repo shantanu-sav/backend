@@ -104,6 +104,9 @@ class RetryCountResponse(BaseModel):
 @router.post("/run")
 async def trigger_pipeline(
     request: GenerateRequest,
+    interrupt_id: str = Query(default=None, description="HITL interrupt ID to resolve (for resuming paused pipelines)"),
+    resume_value: str = Query(default=None, description="User's response value for the HITL interrupt"),
+    last_event_id: str = Query(default=None, description="Last received Redis Stream event ID for reconnect/resume"),
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token),
 ):
@@ -113,6 +116,7 @@ async def trigger_pipeline(
     Behaviour is auto-detected from session state and ``last_event_id``:
 
     - **No session** → create session + enqueue Celery task (new run).
+    - **Paused session + resume_value** → resume HITL pipeline.
     - **Active session + last_event_id** → reconnect and stream live events.
     - **Active session, no last_event_id** → 409 duplicate request rejected.
     - **Terminal session + last_event_id** → replay completed session events.
@@ -155,12 +159,73 @@ async def trigger_pipeline(
 
     elif existing_session.get("state") not in _TERMINAL_STATES:
         # Active pipeline (init / planning / generating / paused / etc.)
-        if request.last_event_id:
+        if interrupt_id and resume_value is not None:
+            # ── HITL Resume: user is sending their answer to an interrupt ──
+            logger.info(
+                f"▶️ HITL resume via /run: session={session_id} "
+                f"interrupt={interrupt_id} state={existing_session.get('state')}"
+            )
+
+            # 1. Mark interrupt as resolved in Redis
+            await human_loop_manager.resolve_interrupt(
+                interrupt_id=interrupt_id,
+                value=resume_value,
+            )
+
+            # 2. Read session data to rebuild pipeline config
+            agent_names = json.loads(existing_session.get("agent_names", "[]"))
+            pipeline_name = existing_session.get("pipeline_name", "full_pipeline")
+            prompt = existing_session.get("prompt", "")
+            project_uid = existing_session.get("project_uid", request.project_uid)
+            user_id = int(existing_session.get("user_id", authenticated_uid))
+
+            _trace_id = _get_trace_id()
+
+            # 3. Enqueue resume Celery task
+            try:
+                task = resume_pipeline.delay(
+                    session_id=session_id,
+                    pipeline_name=pipeline_name,
+                    agent_names=agent_names,
+                    resume_value=resume_value,
+                    prompt=prompt,
+                    project_uid=project_uid,
+                    user_id=user_id,
+                    trace_id=_trace_id,
+                )
+                logger.info(f"✅ Resume enqueued via /run: session={session_id} task={task.id}")
+            except Exception as exc:
+                logger.error(f"❌ Failed to enqueue resume task: {exc}", exc_info=True)
+                raise HTTPException(
+                    status_code=503,
+                    detail="Task queue unavailable. Please retry shortly.",
+                )
+
+            # 4. Return SSE stream — replays old events (approval_request,
+            #    pipeline_paused, etc.) then streams live resume events.
+            return StreamingResponse(
+                OrchestrationStreamingService.stream_events(
+                    session_id=session_id,
+                    user_id=authenticated_uid,
+                    last_event_id=last_event_id,
+                ),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                    "X-Accel-Buffering": "no",
+                    "Access-Control-Allow-Origin": "*",
+                    "X-Session-ID": session_id,
+                    "X-Is-Resume": "true",
+                },
+            )
+
+        elif last_event_id:
             # Legitimate reconnect — stream from where client left off
             is_reconnecting = True
             logger.info(
                 f"♻️ Client reconnecting to active session "
-                f"(state={existing_session['state']}, last_event_id={request.last_event_id})"
+                f"(state={existing_session['state']}, last_event_id={last_event_id})"
             )
         else:
             # Duplicate concurrent request — reject
@@ -174,12 +239,12 @@ async def trigger_pipeline(
 
     else:
         # Terminal state (done / failed / cancelled)
-        if request.last_event_id:
+        if last_event_id:
             # Replay finished session
             is_reconnecting = True
             logger.info(
                 f"📼 Replaying terminal session (state={existing_session['state']}, "
-                f"last_event_id={request.last_event_id})"
+                f"last_event_id={last_event_id})"
             )
         else:
             # New run on a completed/failed project — start fresh
@@ -193,13 +258,13 @@ async def trigger_pipeline(
     if is_reconnecting:
         logger.info(
             f"♻️ POST /orchestrator/run — reconnect project={request.project_uid} "
-            f"last_event_id={request.last_event_id} user={authenticated_uid}"
+            f"last_event_id={last_event_id} user={authenticated_uid}"
         )
         return StreamingResponse(
             OrchestrationStreamingService.stream_events(
                 session_id=session_id,
                 user_id=authenticated_uid,
-                last_event_id=request.last_event_id,
+                last_event_id=last_event_id,
             ),
             media_type="text/event-stream",
             headers={
@@ -226,6 +291,15 @@ async def trigger_pipeline(
     agents = request.agent_names or _get_all_agents()
     pipeline_name = request.pipeline_name or "full_pipeline"
     stop_on_failure = request.stop_on_failure if request.stop_on_failure is not None else True
+
+    # ── Validate agent names against registry ─────────────────────
+    registered = set(_get_all_agents())
+    unknown = [a for a in agents if a not in registered]
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unknown agent(s): {unknown}. Available: {sorted(registered)}",
+        )
 
     # ── Clear old event stream before new run ─────────────────────
     # Prevents stale events from a previous run leaking into the new stream.

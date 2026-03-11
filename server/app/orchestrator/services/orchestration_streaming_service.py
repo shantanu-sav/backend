@@ -37,11 +37,19 @@ _STREAM_PREFIX = "orchestration"
 # Heartbeat interval for SSE keep-alive (seconds)
 _HEARTBEAT_INTERVAL = 15
 
-# Terminal event types — close the SSE stream when seen
+# Terminal event types — close the SSE stream when seen (both replay & live).
 TERMINAL_EVENTS: Set[str] = {
     "pipeline_completed",
     "pipeline_failed",
     "pipeline_cancelled",
+}
+
+# Events that are terminal only during the LIVE phase (not during replay).
+# approval_request closes the live stream so the client can render the
+# HITL dialog and POST /run?interrupt_id=...&resume_value=... later.
+# During replay on resume, these are delivered without closing.
+_LIVE_ONLY_TERMINAL: Set[str] = {
+    "approval_request",
 }
 
 # Maximum time (seconds) to wait without receiving any event before
@@ -327,7 +335,7 @@ class OrchestrationStreamingService:
                             f"data: {json.dumps(payload)}\n\n"
                         )
 
-                        if event_type in TERMINAL_EVENTS:
+                        if event_type in TERMINAL_EVENTS or event_type in _LIVE_ONLY_TERMINAL:
                             logger.info(
                                 f"SSE Live: terminal event '{event_type}' for "
                                 f"session={session_id} — closing"

@@ -40,6 +40,7 @@ from celery import shared_task
 from celery.signals import worker_process_init, worker_process_shutdown
 from app.orchestrator.utils.trace import generate_trace_id, set_trace_context, TraceContextLogger
 # Deferred imports avoid heavy module loading at fork time.
+from langgraph.errors import GraphInterrupt
 from app.orchestrator.schemas.pipeline.models import PipelineConfig
 from app.orchestrator.engine.orchestrator import orchestrator
 # Import the configured Celery app so shared_task binds to it
@@ -237,6 +238,17 @@ def run_pipeline(
             "error": result.error,
         }
 
+    except GraphInterrupt:
+        # HITL pause — orchestrator should have caught this, but guard here
+        # so Celery never retries on a pause.
+        logger.info(f"[Celery] run_pipeline paused (HITL): session={session_id}")
+        return {
+            "session_id": session_id,
+            "state": "paused",
+            "duration_ms": 0,
+            "error": None,
+        }
+
     except Exception as exc:
         logger.error(
             f"[Celery] run_pipeline failed: session={session_id} error={exc}",
@@ -326,6 +338,16 @@ def resume_pipeline(
             "state": result.state.value,
             "duration_ms": result.duration_ms,
             "error": result.error,
+        }
+
+    except GraphInterrupt:
+        # Re-paused during resume — not an error.
+        logger.info(f"[Celery] resume_pipeline paused (HITL): session={session_id}")
+        return {
+            "session_id": session_id,
+            "state": "paused",
+            "duration_ms": 0,
+            "error": None,
         }
 
     except Exception as exc:

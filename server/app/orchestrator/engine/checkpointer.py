@@ -113,9 +113,26 @@ class AppRedisCheckpointSaver(BaseCheckpointSaver):
 
         try:
             record = json.loads(raw)
+            checkpoint = record["checkpoint"]
+            checkpoint_id = checkpoint.get("id", "")
+
+            # Return config with checkpoint_id so LangGraph can locate
+            # the correct pending writes for interrupt/resume.
+            result_config = {
+                "configurable": {
+                    "thread_id": thread_id,
+                    "checkpoint_ns": checkpoint_ns,
+                    "checkpoint_id": checkpoint_id,
+                }
+            }
+
+            # NOTE: pending_writes are NOT loaded from Redis.
+            # LangGraph interrupt values are complex Python objects that
+            # json.dumps(default=str) corrupts into plain strings.
+            # DualLayerCheckpointer enriches with PG pending_writes.
             return CheckpointTuple(
-                config=config,
-                checkpoint=record["checkpoint"],
+                config=result_config,
+                checkpoint=checkpoint,
                 metadata=record.get("metadata", {}),
                 parent_config=record.get("parent_config"),
             )
@@ -186,11 +203,14 @@ class AppRedisCheckpointSaver(BaseCheckpointSaver):
 
         key = self._writes_key(thread_id, checkpoint_id, checkpoint_ns)
 
-        serialized = [
-            {"channel": ch, "value": val, "task_id": task_id}
-            for ch, val in writes
-        ]
-        await self._redis.set(key, json.dumps(serialized, default=str), ex=self._ttl)
+        # Use a Redis hash keyed by task_id so writes from different
+        # tasks within the same checkpoint are not overwritten.
+        serialized = json.dumps(
+            [{"channel": ch, "value": val} for ch, val in writes],
+            default=str,
+        )
+        await self._redis.hset(key, task_id, serialized)
+        await self._redis.expire(key, self._ttl)
 
     # -- setup / diagnostics ------------------------------------------------
 
@@ -254,6 +274,11 @@ class DualLayerCheckpointer(BaseCheckpointSaver):
         """
         Retrieve a checkpoint.  Redis first, PostgreSQL fallback.
 
+        Redis L1 caches the checkpoint (all primitives) but CANNOT cache
+        ``pending_writes`` — LangGraph interrupt values are complex Python
+        objects that JSON serialisation corrupts.  So on a Redis hit we
+        enrich the result with ``pending_writes`` from PostgreSQL.
+
         On a PostgreSQL hit (Redis miss), the checkpoint is backfilled
         into Redis so subsequent reads are fast.
         """
@@ -263,6 +288,23 @@ class DualLayerCheckpointer(BaseCheckpointSaver):
                 result = await self._redis.aget_tuple(config)
                 if result is not None:
                     logger.debug("Checkpoint hit in Redis (L1)")
+                    # Redis cannot faithfully serialise pending_writes
+                    # (interrupt values are complex Python objects).
+                    # Fetch from PG so Command(resume=) works correctly.
+                    try:
+                        pg_result = await self._pg.aget_tuple(config)
+                        if pg_result and pg_result.pending_writes:
+                            result = CheckpointTuple(
+                                config=result.config,
+                                checkpoint=result.checkpoint,
+                                metadata=result.metadata,
+                                parent_config=result.parent_config,
+                                pending_writes=pg_result.pending_writes,
+                            )
+                    except Exception as e:
+                        logger.warning(
+                            f"PG pending_writes enrichment failed (non-critical): {e}"
+                        )
                     return result
                 logger.debug("Checkpoint miss in Redis, falling back to PostgreSQL")
             except Exception as e:

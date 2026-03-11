@@ -30,6 +30,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 from . import config
 
+from langgraph.errors import GraphInterrupt
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 from ..utils import extract_intent_and_routing
 from .prompts import SYSTEM_PROMPT, USER_TEMPLATE, RETRY_TEMPLATE
@@ -380,6 +381,8 @@ class ArchitectureAgent(BaseAgent):
                 elif isinstance(response, str):
                     intent["tone"] = response
                 triggered = True
+            except GraphInterrupt:
+                raise
             except Exception as e:
                 logger.warning(f"[architecture] HITL vibe question failed (using default): {e}")
                 intent["tone"] = "Warm & inviting"
@@ -401,6 +404,8 @@ class ArchitectureAgent(BaseAgent):
                 if response and hasattr(response, "value") and isinstance(third_party, dict):
                     third_party.setdefault("confirmed", []).append(response.value)
                 triggered = True
+            except GraphInterrupt:
+                raise
             except Exception as e:
                 logger.warning(f"[architecture] HITL payment question failed (using default): {e}")
                 if isinstance(third_party, dict):
@@ -420,6 +425,8 @@ class ArchitectureAgent(BaseAgent):
                 elif isinstance(response, str):
                     intent["color_preferences"] = response
                 triggered = True
+            except GraphInterrupt:
+                raise
             except Exception as e:
                 logger.warning(f"[architecture] HITL color question failed (using default): {e}")
                 intent["color_preferences"] = "Light mode"

@@ -77,7 +77,7 @@ class PipelineResult(BaseModel):
     session_id: str
     trace_id: str | None = None  # Trace ID for request tracking and debugging
     pipeline_name: Optional[str] = None
-    state: PipelineStateEnum
+    state: PipelineStateEnum = PipelineStateEnum.INIT
     agent_results: List[Any] = Field(default_factory=list)  # List[AgentResult] - import would be circular
     started_at: float = Field(default_factory=time.time)
     finished_at: float | None = None

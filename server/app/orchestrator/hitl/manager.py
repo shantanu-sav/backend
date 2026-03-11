@@ -100,7 +100,7 @@ class HumanLoopManager:
             description=interrupt_data.get("description", ""),
             options=interrupt_data.get("options", []),
             default_value=interrupt_data.get("default_value"),
-            timeout_seconds=interrupt_data.get("timeout_seconds", 300),
+            timeout_seconds=interrupt_data.get("timeout_seconds") or 300,
             metadata=interrupt_data.get("metadata", {}),
         )
         # Override the auto-generated ID with our predictable one
