@@ -1,7 +1,8 @@
 """
 Frontend Agent — SSE Event Emitters
 
-Dual-write: in-memory SSEEmitter + Redis Stream/Pub/Sub.
+Thin wrapper around the orchestrator's SSEEmitter.
+All events flow through context.emitter → Redis (orchestration channel).
 16 event sub-types for the "Polaroid UX" build experience.
 """
 
@@ -9,43 +10,30 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Dict, List, Optional
 
 from app.orchestrator.events.models import AgentEvent, EventType
-
-if TYPE_CHECKING:
-    from app.core.redis_handlers import PubSubHandler, StreamHandler
 
 logger = logging.getLogger(__name__)
 
 AGENT_NAME = "frontend_agent"
 
-# Redis stream max length per session
-_REDIS_STREAM_MAXLEN = 5000
-
 
 class FrontendEventEmitter:
-    """Dual-write event emitter: in-memory SSEEmitter + Redis Stream/Pub/Sub."""
+    """Thin event wrapper — delegates to the orchestrator's SSEEmitter.
 
-    def __init__(
-        self,
-        emitter,
-        session_id: str,
-        *,
-        redis_publisher: "PubSubHandler | None" = None,
-        redis_stream: "StreamHandler | None" = None,
-        project_uid: str = "",
-    ) -> None:
+    The orchestrator's SSEEmitter already does Redis Stream + Pub/Sub
+    dual-write to the ``orchestration_{session_id}`` channel.  No need
+    for the Frontend Agent to manage its own Redis connection.
+    """
+
+    def __init__(self, emitter, session_id: str) -> None:
         self._emitter = emitter
         self._session_id = session_id
-        self._redis_publisher = redis_publisher
-        self._redis_stream = redis_stream
-        self._project_uid = project_uid
-        self._redis_session_id = f"generation_{project_uid}" if project_uid else ""
         self._start_time = time.time()
 
     async def _emit(self, frontend_event: str, data: Dict[str, Any]) -> None:
-        """Emit to in-memory SSE + Redis (if available)."""
+        """Emit via the orchestrator's SSEEmitter (handles Redis internally)."""
         payload = {
             "frontend_event": frontend_event,
             "agent_name": AGENT_NAME,
@@ -53,29 +41,12 @@ class FrontendEventEmitter:
             **data,
         }
 
-        # 1. In-memory SSEEmitter (orchestrator internal)
         await self._emitter.emit(AgentEvent(
             event_type=EventType.AGENT_PROGRESS,
             session_id=self._session_id,
             agent_name=AGENT_NAME,
             data=payload,
         ))
-
-        # 2. Redis Stream + Pub/Sub (frontend client hydration)
-        if self._redis_publisher and self._redis_stream and self._redis_session_id:
-            try:
-                await self._redis_publisher.publish_to_stream_and_pubsub(
-                    session_id=self._redis_session_id,
-                    event_type=f"agent_progress.{frontend_event}",
-                    event_data=payload,
-                    stream_handler=self._redis_stream,
-                    maxlen=_REDIS_STREAM_MAXLEN,
-                )
-            except Exception as exc:
-                # Redis failure must never crash the agent — log and continue
-                logger.warning(
-                    f"Redis publish failed for {frontend_event}: {exc}"
-                )
 
     # ------------------------------------------------------------------
     # Lifecycle Events

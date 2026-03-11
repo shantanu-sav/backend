@@ -7,8 +7,11 @@ write-lock enforcement, and preview capture.
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import logging
 import re
+import time
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -130,38 +133,29 @@ class SandboxManager:
             self._is_alive = True
             logger.info(f"E2B sandbox created: {self._sandbox_id}")
 
-            # Ensure pnpm is available (nextjs-developer template may not have it)
+            # Combined setup: install pnpm + clean template dirs in one command
+            # (saves ~1-2s vs two sequential API calls)
             try:
-                pnpm_check = await asyncio.to_thread(
+                setup_cmd = (
+                    "npm install -g pnpm 2>/dev/null; "
+                    "cd /home/user && "
+                    "rm -rf .next pages components hooks lib src app styles public && "
+                    "chown -R user:user /home/user && "
+                    "echo 'NEXT_TELEMETRY_DISABLED=1' >> /home/user/.env.local"
+                )
+                setup_result = await asyncio.to_thread(
                     self._sandbox.commands.run,
-                    "npm install -g pnpm",
+                    setup_cmd,
                     timeout=0,
                     user="root",
                 )
-                logger.info(f"pnpm installed (exit_code={pnpm_check.exit_code})")
-            except Exception as pnpm_exc:
-                logger.warning(f"Failed to install pnpm: {pnpm_exc}")
-
-            # Remove ALL template-provided code directories so the LLM starts
-            # from a truly clean slate. The nextjs-developer template ships
-            # with components/, hooks/, lib/, pages/, app/ etc. that contain
-            # shadcn/ui files importing @/lib/utils and other dependencies
-            # that aren't installed.  Keep only node_modules/, package.json,
-            # and config files.
-            try:
-                await asyncio.to_thread(
-                    self._sandbox.commands.run,
-                    (
-                        "cd /home/user && "
-                        "rm -rf .next pages components hooks lib src app styles public "
-                        "&& chown -R user:user /home/user"
-                    ),
-                    timeout=0,
-                    user="root",
+                logger.info(
+                    f"pnpm installed + template cleaned "
+                    f"(exit_code={setup_result.exit_code})"
                 )
-                logger.info("Cleaned all template code directories for fresh start")
-            except Exception:
-                pass  # Non-critical
+            except Exception as setup_exc:
+                logger.warning(f"Setup command partial failure: {setup_exc}")
+                # Non-critical — pnpm may already exist, cleanup is best-effort
         except ImportError:
             logger.warning(
                 "e2b not installed. Using mock sandbox. "
@@ -235,6 +229,105 @@ class SandboxManager:
             return {"path": path, "size_bytes": size_bytes, "status": "created"}
         except Exception as exc:
             raise SandboxError(f"Failed to write file {path}: {exc}") from exc
+
+    async def ensure_directories(self, paths: List[str]) -> None:
+        """Create all unique parent directories in a single shell command."""
+        self._ensure_alive()
+        dirs = sorted({"/".join(p.split("/")[:-1]) for p in paths if "/" in p})
+        if dirs:
+            await self.run_command(f"mkdir -p {' '.join(dirs)}")
+
+    async def write_files_batch(
+        self, files: List[Dict[str, str]]
+    ) -> Dict[str, Any]:
+        """Write multiple files in ONE shot inside the sandbox.
+
+        Instead of making N separate E2B API calls (each ~100-300ms),
+        this sends a base64-encoded JSON payload and runs a single
+        Node.js script inside the VM to write all files locally.
+        Total: 2 API calls regardless of file count.
+
+        Args:
+            files: List of {"path": "...", "content": "..."} dicts.
+
+        Returns:
+            Summary dict with files_written list.
+        """
+        self._ensure_alive()
+        paths = [f["path"] for f in files]
+
+        # Enforce write-lock on every path before writing
+        for p in paths:
+            self._enforce_write_lock(p)
+
+        # Pre-process: apply TS string-quoting fix on the host side
+        processed = []
+        for f in files:
+            content = f["content"]
+            if f["path"].endswith((".ts", ".tsx")):
+                content = _fix_single_quote_strings(content)
+            processed.append({"p": f["path"], "c": base64.b64encode(content.encode("utf-8")).decode("ascii")})
+
+        payload_json = json.dumps(processed)
+        t0 = time.time()
+
+        # 1) Upload the payload to the sandbox (single API call)
+        await asyncio.to_thread(
+            self._sandbox.files.write, "/tmp/_batch_payload.json", payload_json
+        )
+
+        # 2) Run a Node script *inside* the sandbox that reads the payload
+        #    and writes all files locally — instant local I/O, zero extra API calls.
+        node_script = (
+            "const fs=require('fs'),path=require('path');"
+            "const files=JSON.parse(fs.readFileSync('/tmp/_batch_payload.json','utf8'));"
+            "const results=[];"
+            "files.forEach(f=>{"
+            "  const dir=path.dirname(f.p);"
+            "  fs.mkdirSync(dir,{recursive:true});"
+            "  const buf=Buffer.from(f.c,'base64');"
+            "  fs.writeFileSync(f.p,buf);"
+            "  results.push({path:f.p,size:buf.length});"
+            "});" 
+            "fs.unlinkSync('/tmp/_batch_payload.json');"
+            "console.log(JSON.stringify({ok:true,count:results.length,files:results}));"
+        )
+
+        result = await asyncio.to_thread(
+            self._sandbox.commands.run,
+            f"node -e \"{node_script}\"",
+            timeout=0,
+            cwd="/home/user",
+        )
+
+        elapsed_ms = int((time.time() - t0) * 1000)
+        stdout = getattr(result, "stdout", "") or ""
+        exit_code = getattr(result, "exit_code", -1)
+
+        written = []
+        errors = []
+
+        if exit_code == 0:
+            try:
+                out = json.loads(stdout.strip())
+                written = [f["path"] for f in out.get("files", [])]
+            except (json.JSONDecodeError, KeyError):
+                written = paths  # Fallback: assume all written
+        else:
+            stderr = getattr(result, "stderr", "") or ""
+            logger.error(f"Batch write script failed (exit {exit_code}): {stderr[:1000]}")
+            errors.append({"error": stderr[:500]})
+
+        # Track created files for the sandbox
+        self._created_files.extend(written)
+        logger.info(f"Batch wrote {len(written)}/{len(files)} files in {elapsed_ms}ms")
+
+        return {
+            "status": "success" if not errors else "partial",
+            "files_written": written,
+            "count": len(written),
+            "errors": errors,
+        }
 
     async def read_file(
         self, path: str, start_line: int | None = None, end_line: int | None = None
@@ -344,20 +437,21 @@ class SandboxManager:
         # If this is a build command, pre-clean to avoid common failures
         if is_build:
             try:
-                # 1) Kill any running dev server / stale Node processes.
-                #    A live `pnpm dev` holds a lock on .next and port 3000,
-                #    causing `pnpm build` to hang until timeout.
-                kill_cmd = (
+                # Combined pre-build cleanup (single command = single API call):
+                # 1) Kill any running dev server / stale Node processes
+                # 2) Remove .next build cache + invalid favicon files
+                pre_clean_cmd = (
                     "pkill -f 'next dev' 2>/dev/null; "
                     "pkill -f 'pnpm dev' 2>/dev/null; "
                     "pkill -f 'node.*next' 2>/dev/null; "
-                    # Force-kill anything still on port 3000 (no sleep — speed)
                     "fuser -k 3000/tcp 2>/dev/null; "
+                    "rm -rf /home/user/.next; "
+                    "find /home/user -name 'favicon.ico' -size -100c -delete 2>/dev/null; "
                     "true"
                 )
                 await asyncio.to_thread(
                     self._sandbox.commands.run,
-                    kill_cmd,
+                    pre_clean_cmd,
                     timeout=0,
                     user="root",
                 )
@@ -367,22 +461,16 @@ class SandboxManager:
             except Exception:
                 pass
 
-            try:
-                # 2) Remove .next build cache + invalid favicon files
-                await asyncio.to_thread(
-                    self._sandbox.commands.run,
-                    (
-                        # Remove .next build cache (root-owned from dev server)
-                        "rm -rf /home/user/.next && "
-                        # Remove any favicon.ico under 100 bytes (likely invalid
-                        # text written by LLM — crashes next build)
-                        "find /home/user -name 'favicon.ico' -size -100c -delete 2>/dev/null || true"
-                    ),
-                    timeout=0,
-                    user="root",
-                )
-            except Exception:
-                pass
+            # Inject build-acceleration environment variables:
+            # - NEXT_TELEMETRY_DISABLED: skip telemetry check (~1-2s)
+            # - NODE_ENV=production: ensure production optimizations
+            # The actual eslint/typescript skip is in next.config.js
+            # (prompt instructs LLM to add ignoreDuringBuilds flags)
+            command = (
+                "NEXT_TELEMETRY_DISABLED=1 "
+                "NODE_OPTIONS='--max-old-space-size=3072' "
+                + command
+            )
 
         try:
             kwargs: dict[str, Any] = {"timeout": 0}
@@ -428,6 +516,34 @@ class SandboxManager:
         self._ensure_alive()
 
         try:
+            # ── Pre-flight: verify .next/BUILD_ID exists for production server ──
+            # `pnpm start` / `next start` requires a completed production build.
+            # If BUILD_ID is missing (partial build, permission issue, etc.),
+            # fall back to `pnpm dev` which compiles on-the-fly.
+            if "start" in command:
+                try:
+                    bid_check = await asyncio.to_thread(
+                        self._sandbox.commands.run,
+                        "cat /home/user/.next/BUILD_ID 2>&1",
+                        timeout=0,
+                        cwd="/home/user",
+                    )
+                    bid_out = getattr(bid_check, "stdout", "").strip()
+                    bid_exit = getattr(bid_check, "exit_code", -1)
+                    if bid_exit != 0 or not bid_out or "No such file" in bid_out:
+                        logger.warning(
+                            f"BUILD_ID missing or unreadable (exit={bid_exit}, "
+                            f"out={bid_out[:100]}). Falling back to 'pnpm dev'."
+                        )
+                        command = "pnpm dev"
+                    else:
+                        logger.info(f"BUILD_ID verified: {bid_out[:20]}")
+                except Exception as bid_exc:
+                    logger.warning(
+                        f"BUILD_ID check failed: {bid_exc}. Falling back to 'pnpm dev'."
+                    )
+                    command = "pnpm dev"
+
             # Log what's in the project dir before starting
             try:
                 ls_result = await asyncio.to_thread(
@@ -442,8 +558,7 @@ class SandboxManager:
 
             process = await asyncio.to_thread(
                 self._sandbox.commands.run,
-                # Remove root-owned .next cache first, then start dev server
-                f"rm -rf /home/user/.next && {command} > /tmp/dev_server.log 2>&1",
+                f"{command} > /tmp/dev_server.log 2>&1",
                 background=True,
                 cwd="/home/user",
                 user="root",
@@ -452,10 +567,10 @@ class SandboxManager:
             self._dev_server_process = pid or "dev-server"
             logger.info(f"Dev server process started (pid={pid})")
 
-            # Wait for the server to actually bind to the port (up to 30s)
-            # Keep this short — preview is optional, build success is what matters
-            max_wait = 30
-            poll_interval = 2
+            # Wait for the server to actually bind to the port (up to 15s)
+            # Production server (pnpm start) binds faster than dev server.
+            max_wait = 15
+            poll_interval = 1
             elapsed = 0
             server_ready = False
 
@@ -802,28 +917,35 @@ const puppeteer = require('puppeteer');
 # ---------------------------------------------------------------------------
 
 class MockSandbox:
-    """In-memory mock of the E2B sandbox for local dev/testing."""
+    """In-memory mock of the E2B sandbox for local dev/testing.
+
+    Exposes .files and .commands to match the real E2B Sandbox API
+    that SandboxManager accesses via self._sandbox.files.write() etc.
+    """
 
     def __init__(self) -> None:
-        self.filesystem = self._MockFS()
-        self.process = self._MockProc()
-        self.id = "mock-sandbox-001"
+        self.files = self._MockFiles()
+        self.commands = self._MockCommands()
+        self.sandbox_id = "mock-sandbox-001"
 
     def kill(self) -> None: pass
     def close(self) -> None: pass
-    def get_hostname(self, port: int) -> str: return f"localhost:{port}"
+    def get_host(self, port: int) -> str: return f"localhost:{port}"
 
-    class _MockFS:
-        def __init__(self) -> None: self._files: dict[str, str] = {}
-        def write(self, path: str, content: str) -> None: self._files[path] = content
+    class _MockFiles:
+        """Mock that matches E2B sandbox.files interface."""
+        def __init__(self) -> None: self._store: dict[str, str] = {}
+        def write(self, path: str, content: str) -> None: self._store[path] = content
         def read(self, path: str) -> str:
-            if path not in self._files:
+            if path not in self._store:
                 raise FileNotFoundError(f"File not found: {path}")
-            return self._files[path]
+            return self._store[path]
         def list(self, path: str = ".") -> list[str]:
-            return [p for p in self._files if p.startswith(path.rstrip("/"))]
+            return [p for p in self._store if p.startswith(path.rstrip("/"))]
 
-    class _MockProc:
+    class _MockCommands:
+        """Mock that matches E2B sandbox.commands interface."""
+
         class _Result:
             def __init__(self, stdout="", stderr="", exit_code=0):
                 self.stdout, self.stderr, self.exit_code = stdout, stderr, exit_code
@@ -832,17 +954,28 @@ class MockSandbox:
             "pnpm build": ("Build completed successfully.", 0),
             "pnpm install": ("Dependencies installed.", 0),
             "pnpm dev": ("Dev server started on port 3000", 0),
+            "npm install -g pnpm": ("pnpm installed globally", 0),
         }
 
-        def start_and_wait(self, command: str, **kwargs) -> "_MockProc._Result":
+        def run(self, command: str, **kwargs) -> "MockSandbox._MockCommands._Result":
             for key, (out, code) in self._RESPONSES.items():
                 if key in command:
                     return self._Result(stdout=out, exit_code=code)
             if command.startswith("find "):
                 return self._Result(stdout=".\n./src\n./public\n")
+            if command.startswith("mkdir "):
+                return self._Result()
+            if command.startswith("rm "):
+                return self._Result()
+            if command.startswith("kill ") or command.startswith("pkill "):
+                return self._Result()
+            if "fuser" in command:
+                return self._Result()
+            if command.startswith("node "):
+                return self._Result(stdout='{"ok":true,"count":0,"files":[]}')
             return self._Result()
 
-        def start(self, command: str) -> "_MockProc._Result":
+        def start(self, command: str, **kwargs) -> "MockSandbox._MockCommands._Result":
             return self._Result(stdout="Process started")
 
 

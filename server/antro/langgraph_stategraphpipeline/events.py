@@ -49,9 +49,9 @@ class EventEmitter:
     Usage::
 
         emitter = EventEmitter(redis_client)
-        await emitter.agent_started(build_id, "design", phase="generating")
+        await emitter.agent_started(build_id, "architecture", phase="generating")
         # ... agent runs ...
-        await emitter.agent_completed(build_id, "design", duration_ms=1200)
+        await emitter.agent_completed(build_id, "architecture", duration_ms=1200)
     """
 
     def __init__(self, redis_client: aioredis.Redis | None = None):

@@ -57,7 +57,7 @@ except ImportError:
 
 _CHECKPOINT_TO_AGENT: dict[str, str] = {
     CheckpointID.AFTER_INTENT: "intent",
-    CheckpointID.AFTER_DESIGN: "design",
+    CheckpointID.AFTER_DESIGN: "architecture",
     CheckpointID.AFTER_FRONTEND: "frontend",
     CheckpointID.AFTER_TESTING: "testing",
     CheckpointID.BEFORE_DEPLOY: "deployment",
@@ -82,7 +82,7 @@ def _build_review_data(checkpoint_id: str, state: dict) -> dict[str, Any]:
         }
 
     if checkpoint_id == CheckpointID.AFTER_DESIGN:
-        design = state.get("design_output", {})
+        design = state.get("architecture_output", {})
         data = design.get("data", design)
         return {
             "theme": data.get("theme"),

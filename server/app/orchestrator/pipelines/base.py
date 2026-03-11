@@ -119,7 +119,7 @@ class BasePipeline(ABC):
                     pipeline_id=context["pipeline_id"],
                     steps=[
                         PipelineStep(agent_names=["intent"]),
-                        PipelineStep(agent_names=["design", "seo"], parallel=True),
+                        PipelineStep(agent_names=["architecture", "seo"], parallel=True),
                         PipelineStep(agent_names=["frontend", "backend"], parallel=True)
                     ]
                 )

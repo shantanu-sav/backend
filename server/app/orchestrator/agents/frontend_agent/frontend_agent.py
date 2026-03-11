@@ -15,9 +15,6 @@ from typing import Any, Dict, List, Optional
 
 import anthropic
 
-from app.core.config import settings
-from app.core.redis_client import redis_client as _redis_singleton
-from app.core.redis_handlers import PubSubHandler, StreamHandler
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 from .errors import (
     FrontendErrorCode,
@@ -104,7 +101,7 @@ class FrontendAgent(BaseAgent):
             "primary_model": "claude-sonnet-4-5-20250929",
             "escalation_model": "claude-opus-4-6",
             "sandbox_template": E2B_TEMPLATE,
-            "tools_count": 13,
+            "tools_count": 15,
         }
 
     # ------------------------------------------------------------------
@@ -117,7 +114,7 @@ class FrontendAgent(BaseAgent):
 
         The Frontend Agent REQUIRES:
         - intent_agent output (tech stack, capabilities)
-        - design_agent output (blueprint)
+        - architecture_agent output (blueprint)
         - seo_agent output
         - content_agent output
         """
@@ -132,12 +129,12 @@ class FrontendAgent(BaseAgent):
                 "Tech stack context will be unavailable."
             )
 
-        # Design Agent is critical — contains the blueprint
-        design_output = agent_outputs.get("design_agent")
-        if not design_output:
+        # Architecture Agent is critical — contains the blueprint
+        architecture_output = agent_outputs.get("architecture")
+        if not architecture_output:
             raise ValueError(
-                "Frontend Agent requires 'design_agent' output (blueprint). "
-                "Ensure the Design Agent ran successfully before Frontend Agent."
+                "Frontend Agent requires 'architecture' output (blueprint). "
+                "Ensure the Architecture Agent ran successfully before Frontend Agent."
             )
 
         # SEO and Content are critical for a complete site
@@ -180,34 +177,17 @@ class FrontendAgent(BaseAgent):
         session_id = context.session_id
         project_uid = context.project_uid
         agent_outputs = context.get("agent_outputs", {})
-
-        # Create Redis handlers for dual-write (Stream + Pub/Sub → FE hydration)
-        redis_publisher = None
-        redis_stream = None
-        try:
-            await _redis_singleton.initialize()
-            redis_publisher = PubSubHandler(_redis_singleton)
-            redis_stream = StreamHandler(_redis_singleton)
-        except Exception as exc:
-            logger.warning(
-                f"Redis unavailable — frontend events will not stream to FE client: {exc}"
-            )
-
-        # Create event emitter (dual-write: in-memory SSE + Redis pub/sub)
-        events = FrontendEventEmitter(
-            context.emitter,
-            session_id,
-            redis_publisher=redis_publisher,
-            redis_stream=redis_stream,
-            project_uid=project_uid,
-        )
+        logger.info(f"Frontend Agent started — session_id={session_id}, project_uid={project_uid}")
+        # Event emitter — delegates to the orchestrator's SSEEmitter
+        # which already handles Redis Stream + Pub/Sub dual-write.
+        events = FrontendEventEmitter(context.emitter, session_id)
 
         # 1. Extract inputs from upstream agents
         intent_data = extract_intent_data(agent_outputs)
         blueprint = extract_blueprint(agent_outputs)
         seo_data = extract_seo_data(agent_outputs)
         content_data = extract_content_data(agent_outputs)
-        logger.info(f"intnet data : {intent_data}")
+        logger.info(f"intent data : {intent_data}")
         logger.info(f"blueprint data : {blueprint}")
         logger.info(f"seo data : {seo_data}")
         logger.info(f"content data : {content_data}")
@@ -226,7 +206,10 @@ class FrontendAgent(BaseAgent):
         # 2. Create E2B sandbox
         sandbox = SandboxManager()
         try:
+            sandbox_start = time.time()
             await sandbox.create(template=E2B_TEMPLATE)
+            sandbox_creation_ms = int((time.time() - sandbox_start) * 1000)
+            logger.info(f"E2B sandbox created in {sandbox_creation_ms}ms")
         except SandboxError as exc:
             error = create_frontend_error(
                 FrontendErrorCode.FE_TOOL_ERROR,
@@ -247,7 +230,9 @@ class FrontendAgent(BaseAgent):
 
             # 4. Create LLM caller function (streaming — emits thought/reasoning/suggestions events)
             llm_caller = self._make_llm_caller(context, events)
+            logger.info(f"llm_caller : {llm_caller}")
             haiku_caller = self._make_haiku_caller(context)
+            logger.info(f"haiku_caller : {haiku_caller}")
 
             # 5. Run ReAct executor
             executor = ReActExecutor(
@@ -317,6 +302,12 @@ class FrontendAgent(BaseAgent):
         """
         Create an async function that streams the Anthropic Claude API,
         emitting SAV thought/reasoning/suggestions events progressively.
+
+        Supports **pipelined tool execution**: if a `tool_ready_callback`
+        kwarg is provided, each completed `tool_use` block is fired to
+        the callback immediately while the LLM keeps streaming the next
+        block.  This lets `pnpm install` run while the LLM generates
+        application files, saving 10-30 seconds of wall-clock time.
         """
         # Compiled SAV tag patterns: {name: (start_re, end_re)}
         sav_patterns = {
@@ -331,6 +322,7 @@ class FrontendAgent(BaseAgent):
             messages: List[Dict[str, Any]],
             tools: List[Dict[str, Any]],
             model: str = "claude-sonnet-4-5-20250929",
+            tool_ready_callback=None,
         ) -> Dict[str, Any]:
             try:
                 # Separate system prompt from conversation messages
@@ -342,7 +334,8 @@ class FrontendAgent(BaseAgent):
                     else:
                         api_messages.append(msg)
 
-                client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+                api_key = context.model_manager.providers['claude'].api_key
+                client = anthropic.AsyncAnthropic(api_key=api_key)
 
                 content_blocks: List[Dict[str, Any]] = []
                 text_buf = ""
@@ -352,9 +345,12 @@ class FrontendAgent(BaseAgent):
                 stop_reason = "end_turn"
                 sav_last = {tag: "" for tag in self._SAV_TAGS}
 
+                # Background tasks for pipelined tool execution
+                _pipelined_tasks: List[asyncio.Task] = []
+
                 async with client.messages.stream(
                     model=model,
-                    max_tokens=8192,
+                    max_tokens=32768,  # Must be large — single write_files_batch with ALL app files
                     system=system_content,
                     messages=api_messages,
                     tools=tools,
@@ -394,6 +390,16 @@ class FrontendAgent(BaseAgent):
                                 except Exception:
                                     tool_block["input"] = {}
                                 content_blocks.append(tool_block)
+
+                                # ── Pipelined execution ──────────────
+                                # Fire the completed tool to the executor
+                                # while the LLM streams the next block.
+                                if tool_ready_callback is not None:
+                                    task = asyncio.create_task(
+                                        tool_ready_callback(tool_block)
+                                    )
+                                    _pipelined_tasks.append(task)
+
                                 tool_block = None
                                 tool_json_buf = ""
 
@@ -409,6 +415,10 @@ class FrontendAgent(BaseAgent):
                     if final_message and final_message.usage:
                         input_tokens = final_message.usage.input_tokens
                         output_tokens = final_message.usage.output_tokens
+
+                # Wait for any pipelined tool executions to finish
+                if _pipelined_tasks:
+                    await asyncio.gather(*_pipelined_tasks, return_exceptions=True)
 
                 # Log final SAV content
                 full_text = " ".join(
@@ -469,11 +479,18 @@ class FrontendAgent(BaseAgent):
         return updated
 
     def _make_haiku_caller(self, context: AgentContext):
-        """Create an async function for Haiku calls (context compression)."""
+        """Create an async function for Haiku calls (context compression).
+
+        Uses the raw Anthropic SDK (not ModelManager) because:
+        - Haiku model is not registered in ModelManager providers
+        - Context compression needs no system prompt
+        - Must stay async-native (no thread pool overhead)
+        """
 
         async def call_haiku(prompt: str) -> str:
             try:
-                client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+                api_key = context.model_manager.providers['claude'].api_key
+                client = anthropic.AsyncAnthropic(api_key=api_key)
                 response = await client.messages.create(
                     model="claude-haiku-3-5-20241022",
                     max_tokens=4096,

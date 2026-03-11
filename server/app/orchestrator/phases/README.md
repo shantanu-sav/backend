@@ -36,7 +36,7 @@ await phase_context_manager.store_phase_context(
         "layout": "responsive",
         "components": ["Header", "Hero", "Footer"]
     },
-    agent_name="design_agent",
+    agent_name="architecture_agent",
     user_id=1,
     workspace_id=1
 )
@@ -46,7 +46,7 @@ await phase_context_manager.store_phase_context(
 
 ```python
 # Fetch specific phase context
-design_context = await phase_context_manager.fetch_phase_context(
+architecture_context = await phase_context_manager.fetch_phase_context(
     project_uid="proj_123",
     phase=AgentPhase.DESIGN,
     user_id=1,
@@ -67,7 +67,7 @@ frontend_context = await phase_context_manager.fetch_context_with_dependencies(
 )
 # Returns: {
 #     "business": {...},
-#     "design": {...},
+#     "architecture": {...},
 #     "content": {...},
 #     "frontend": {...}
 # }
@@ -120,7 +120,7 @@ class MyAgent(BaseAgent):
         )
         
         # Use upstream context
-        design = upstream.get("design", {})
+        design = upstream.get("architecture", {})
         content = upstream.get("content", {})
         
         # ... perform agent work ...
@@ -148,7 +148,7 @@ from app.orchestrator.phases import phase_context_manager, AgentPhase
 phase_context_manager.mark_phase_started(
     project_uid=project_uid,
     phase=AgentPhase.DESIGN,
-    agent_name="design_agent"
+    agent_name="architecture_agent"
 )
 
 # Execute agent...
@@ -215,7 +215,7 @@ await phase_context_manager.store_phase_context(
     project_uid="proj_123",
     phase=AgentPhase.DESIGN,
     context_data={...},
-    agent_name="design_agent",
+    agent_name="architecture_agent",
     user_id=1,
     metadata={
         "llm_model": "gpt-4",

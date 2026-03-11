@@ -40,6 +40,9 @@ MODEL_OPUS = "claude-opus-4-6"
 MAX_CONTEXT_TOKENS_ESTIMATE = 72000  # Trigger compression above this
 TOKENS_PER_CHAR_ESTIMATE = 0.25  # Rough char→token ratio
 
+# Safety limits
+MAX_TOOL_CALLS = 30  # Hard cap — optimized prompt targets 5 calls, but allow headroom for repairs
+
 
 # ---------------------------------------------------------------------------
 # Execution Result
@@ -101,6 +104,9 @@ class ReActExecutor:
         self._last_build_output: str = ""
         self._files_changed_since_build = False
 
+        # Pipelined execution: tools completed during LLM streaming
+        self._pipelined_results: Dict[str, Dict[str, Any]] = {}  # tool_use_id → result
+
     async def run(self, initial_messages: List[Dict[str, Any]]) -> ExecutionResult:
         """Execute the full ReAct loop and return ExecutionResult."""
         start_time = time.time()
@@ -120,6 +126,7 @@ class ReActExecutor:
                 build_success, build_output = await self._run_iteration(
                     messages, tools, iteration
                 )
+                logger.info(f"build_success={build_success}, build_output={build_output}")
 
                 result.iterations_used = iteration
 
@@ -129,7 +136,7 @@ class ReActExecutor:
                     result.build_success = True
                     result.build_output = build_output
 
-                    # Optionally capture preview
+                    # Optionally capture preview (commented out for speed)
                     await self._try_capture_preview(result)
 
                     await self._events.frontend_complete(
@@ -216,10 +223,17 @@ class ReActExecutor:
         self._last_build_output = ""
         self._files_changed_since_build = False
 
+        # Track iteration flow for summary
+        iteration_flow = []
+        
         # Continue calling the LLM until it stops requesting tools or we
-        # detect a build check has been performed
-        max_llm_calls_per_iteration = 40  # Safety limit
+        # detect a build check has been performed.
+        # Iteration 1 (Sonnet): 6 calls max — forces efficient 3-turn pattern
+        #   (turn1: configs+install, turn2: all files, turn3: build+fix)
+        # Iteration 2 (Opus repair): 8 calls for error fixing
+        max_llm_calls_per_iteration = 6 if iteration == 1 else 8
         llm_calls = 0
+        tool_calls_this_iteration = 0
 
         while llm_calls < max_llm_calls_per_iteration:
             llm_calls += 1
@@ -227,7 +241,28 @@ class ReActExecutor:
             # Compress context if needed
             messages = await self._maybe_compress(messages)
 
+            # Inject urgency hint when approaching the call limit
+            remaining = max_llm_calls_per_iteration - llm_calls
+            if remaining <= 2 and not self._build_attempted and llm_calls > 2:
+                # Add a system-level nudge to the last user message
+                messages.append({
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                f"⚠️ IMPORTANT: You have {remaining + 1} LLM call(s) left. "
+                                f"You MUST call `run_terminal` with `pnpm build` NOW. "
+                                f"If any files are missing, they will cause build errors — "
+                                f"write ALL remaining files first via write_files_batch, "
+                                f"then call pnpm build in the SAME response."
+                            ),
+                        }
+                    ],
+                })
+
             # Call LLM with tools
+            logger.info(f"Frontend Agent: LLM call #{llm_calls}/{max_llm_calls_per_iteration} with {len(messages)} messages and {len(tools)} tools")
             response = await self._call_llm(messages, tools)
 
             if response is None:
@@ -242,6 +277,56 @@ class ReActExecutor:
             # Process the response
             stop_reason = response.get("stop_reason", "end_turn")
             content_blocks = response.get("content", [])
+
+            # ═══════════════════════════════════════════════════════════════
+            # LOG COMPLETE LLM OUTPUT & TRACK FOR SUMMARY
+            # ═══════════════════════════════════════════════════════════════
+            logger.info(f"╔═══ LLM Call #{llm_calls} Output ═══")
+            logger.info(f"║ Stop Reason: {stop_reason}")
+            logger.info(f"║ Input Tokens: {usage.get('input_tokens', 0)}")
+            logger.info(f"║ Output Tokens: {usage.get('output_tokens', 0)}")
+            logger.info(f"║ Content Blocks: {len(content_blocks)}")
+            logger.info(f"╠═══ Content ═══")
+            
+            # Track LLM call for summary
+            llm_summary = {
+                "call_num": llm_calls,
+                "stop_reason": stop_reason,
+                "input_tokens": usage.get('input_tokens', 0),
+                "output_tokens": usage.get('output_tokens', 0),
+                "text_outputs": [],
+                "tool_calls": []
+            }
+            
+            for idx, block in enumerate(content_blocks, 1):
+                block_type = block.get("type", "unknown") if isinstance(block, dict) else "text"
+                logger.info(f"║ Block {idx}: {block_type}")
+                
+                if isinstance(block, dict):
+                    if block_type == "text":
+                        text_content = block.get("text", "")
+                        llm_summary["text_outputs"].append(text_content[:200])
+                        # Truncate very long text for readability
+                        if len(text_content) > 500:
+                            logger.info(f"║   Text: {text_content[:500]}... ({len(text_content)} chars total)")
+                        else:
+                            logger.info(f"║   Text: {text_content}")
+                    
+                    elif block_type == "tool_use":
+                        tool_name = block.get("name", "unknown")
+                        tool_id = block.get("id", "")
+                        tool_input = block.get("input", {})
+                        llm_summary["tool_calls"].append({
+                            "tool": tool_name,
+                            "id": tool_id
+                        })
+                        logger.info(f"║   Tool: {tool_name}")
+                        logger.info(f"║   ID: {tool_id}")
+                        logger.info(f"║   Input: {json.dumps(tool_input, indent=2, default=str)[:500]}")
+                else:
+                    logger.info(f"║   Content: {str(block)[:200]}")
+            
+            logger.info(f"╚═══════════════════════════════════════════════════")
 
             # NOTE: SAV tag events (thought/reasoning/suggestions) are emitted
             # progressively during streaming inside the LLM caller — no post-
@@ -259,21 +344,71 @@ class ReActExecutor:
             if not tool_use_blocks:
                 # No more tool calls — agent is done for this iteration
                 break
+            logger.info(f"LLM requested {len(tool_use_blocks)} tool call(s) in this response {tool_use_blocks}")
 
-            # Execute each tool call
+            # Count pipelined tools already executed during streaming
+            pipelined_count = sum(
+                1 for b in tool_use_blocks
+                if b.get("id") in self._pipelined_results
+            )
+            if pipelined_count:
+                logger.info(
+                    f"Pipelined: {pipelined_count}/{len(tool_use_blocks)} tools "
+                    f"already executed during LLM streaming"
+                )
+
+            # Execute each tool call (skip those already pipelined)
             tool_results = []
+            tools_executed_this_call = []
             for tool_block in tool_use_blocks:
                 tool_name = tool_block.get("name", "")
                 tool_input = tool_block.get("input", {})
                 tool_use_id = tool_block.get("id", "")
 
                 self._tool_call_count += 1
+                tool_calls_this_iteration += 1
+
+                # Enforce tool call limit
+                if self._tool_call_count > MAX_TOOL_CALLS:
+                    raise RuntimeError(
+                        f"Tool call limit exceeded ({MAX_TOOL_CALLS}). "
+                        f"Stopping to prevent infinite loops."
+                    )
+
                 await self._events.tool_call(tool_name, tool_input)
 
-                # Execute the tool
-                result = await self._execute_tool_safe(tool_name, tool_input)
+                # Use pipelined result if available, otherwise execute now
+                pipelined = self._pipelined_results.get(tool_use_id)
+                if pipelined is not None:
+                    result = pipelined["result"]
+                    logger.info(
+                        f"Using pipelined result for {tool_name} "
+                        f"(tool_use_id={tool_use_id})"
+                    )
+                else:
+                    result = await self._execute_tool_safe(tool_name, tool_input)
+                
+                # Track tool execution for summary
+                tool_exec_summary = {
+                    "tool": tool_name,
+                    "status": result.get("status", "unknown"),
+                }
+                
+                # Add specific result details based on tool
+                if tool_name == "write_files_batch":
+                    tool_exec_summary["files_count"] = result.get("count", 0)
+                    tool_exec_summary["files"] = result.get("files_written", [])
+                elif tool_name == "run_terminal":
+                    tool_exec_summary["command"] = tool_input.get("command", "")
+                    tool_exec_summary["exit_code"] = result.get("exit_code", -1)
+                elif tool_name == "create_file":
+                    tool_exec_summary["file"] = tool_input.get("path", "")
+                elif tool_name == "apply_patch_set":
+                    tool_exec_summary["files_patched"] = result.get("count", 0)
+                    
+                tools_executed_this_call.append(tool_exec_summary)
 
-                # Track file operations
+                # Track file operations (supports single + batch tools)
                 self._track_file_operations(tool_name, tool_input, result)
 
                 # Check if this was a build command
@@ -315,6 +450,125 @@ class ReActExecutor:
 
             # Add tool results to messages
             messages.append({"role": "user", "content": tool_results})
+            
+            # ──────────────────────────────────────────────────────────
+            # AUTO-INSTALL GUARD: If the LLM wrote package.json in its
+            # first call but forgot to include `pnpm install`, run it
+            # automatically instead of wasting an LLM call on it.
+            # ──────────────────────────────────────────────────────────
+            if llm_calls == 1 and "package.json" in self._files_created:
+                has_install = any(
+                    b.get("name") == "run_terminal"
+                    and "install" in b.get("input", {}).get("command", "")
+                    for b in tool_use_blocks
+                )
+                if not has_install:
+                    logger.info(
+                        "Auto-install: LLM wrote package.json but didn't call "
+                        "pnpm install — running it automatically"
+                    )
+                    install_result = await self._execute_tool_safe(
+                        "run_terminal", {"command": "pnpm install"}
+                    )
+                    # Inject as assistant tool_use + user tool_result so
+                    # the LLM sees the install happened and doesn't redo it
+                    auto_tool_id = "auto_pnpm_install"
+                    messages.append({
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "tool_use",
+                                "id": auto_tool_id,
+                                "name": "run_terminal",
+                                "input": {"command": "pnpm install"},
+                            }
+                        ],
+                    })
+                    messages.append({
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": auto_tool_id,
+                                "content": json.dumps(install_result, default=str)[:8000],
+                            }
+                        ],
+                    })
+                    self._tool_call_count += 1
+                    tool_calls_this_iteration += 1
+
+            # Add tool execution results to tracking and append to iteration flow
+            llm_summary["tools_executed"] = tools_executed_this_call
+            iteration_flow.append(llm_summary)
+
+        # ═══════════════════════════════════════════════════════════════
+        # ALL LLM CALLS COMPLETED - PRINT COMPREHENSIVE SUMMARY
+        # ═══════════════════════════════════════════════════════════════
+        logger.info(
+            f"━━━ Iteration {iteration} completed ━━━"
+        )
+        logger.info(
+            f"    LLM calls: {llm_calls} | Tool calls: {tool_calls_this_iteration} | "
+            f"Total tool calls: {self._tool_call_count}"
+        )
+        
+        # Print complete iteration flow summary
+        logger.info("")
+        logger.info("╔═══════════════════════════════════════════════════════════════════════")
+        logger.info(f"║ ITERATION {iteration} FLOW SUMMARY")
+        logger.info("╠═══════════════════════════════════════════════════════════════════════")
+        
+        for step_idx, llm_call in enumerate(iteration_flow, 1):
+            logger.info(f"║")
+            logger.info(f"║ STEP {step_idx}: LLM Call #{llm_call['call_num']}")
+            logger.info(f"║ ├─ Stop Reason: {llm_call['stop_reason']}")
+            logger.info(f"║ ├─ Tokens: {llm_call['input_tokens']} in / {llm_call['output_tokens']} out")
+            
+            # Show text outputs
+            if llm_call['text_outputs']:
+                logger.info(f"║ ├─ LLM Said:")
+                for text in llm_call['text_outputs']:
+                    logger.info(f"║ │   → {text}")
+            
+            # Show tools executed with results
+            if llm_call.get('tools_executed'):
+                logger.info(f"║ └─ Tools Executed:")
+                for idx, tool_exec in enumerate(llm_call['tools_executed'], 1):
+                    logger.info(f"║     {idx}. {tool_exec['tool']} - {tool_exec['status']}")
+                    
+                    # Show specific details based on tool type
+                    if tool_exec['tool'] == 'write_files_batch':
+                        logger.info(f"║        ├─ Files: {tool_exec.get('files_count', 0)}")
+                        files = tool_exec.get('files', [])
+                        if files:
+                            for file_path in files[:5]:  # Show first 5 files
+                                logger.info(f"║        │  • {file_path}")
+                            if len(files) > 5:
+                                logger.info(f"║        │  • ... and {len(files) - 5} more")
+                    
+                    elif tool_exec['tool'] == 'run_terminal':
+                        cmd = tool_exec.get('command', '')
+                        exit_code = tool_exec.get('exit_code', -1)
+                        logger.info(f"║        ├─ Command: {cmd}")
+                        logger.info(f"║        └─ Exit Code: {exit_code}")
+                    
+                    elif tool_exec['tool'] == 'create_file':
+                        logger.info(f"║        └─ File: {tool_exec.get('file', '')}")
+                    
+                    elif tool_exec['tool'] == 'apply_patch_set':
+                        logger.info(f"║        └─ Files Patched: {tool_exec.get('files_patched', 0)}")
+            else:
+                logger.info(f"║ └─ No tools executed (iteration ended)")
+        
+        logger.info(f"║")
+        logger.info(f"║ SUMMARY:")
+        logger.info(f"║ ├─ Total LLM Calls: {llm_calls}")
+        logger.info(f"║ ├─ Total Tool Executions: {tool_calls_this_iteration}")
+        logger.info(f"║ ├─ Build Attempted: {self._build_attempted}")
+        logger.info(f"║ ├─ Files Changed Since Build: {self._files_changed_since_build}")
+        logger.info(f"║ └─ Files Created: {len(self._files_created)}")
+        logger.info("╚═══════════════════════════════════════════════════════════════════════")
+        logger.info("")
 
         # Force a (re)build if:
         # 1. No build was attempted at all, OR
@@ -360,17 +614,88 @@ class ReActExecutor:
         messages: List[Dict[str, Any]],
         tools: List[Dict[str, Any]],
     ) -> Optional[Dict[str, Any]]:
-        """Call the LLM via injected llm_caller."""
+        """Call the LLM via injected llm_caller.
+
+        Passes a `tool_ready_callback` so that completed tool_use blocks
+        are executed *during* streaming — overlapping LLM generation with
+        sandbox I/O (pipelined execution).
+        """
+        start_time = time.time()
+
+        # Reset pipelined results for this call
+        self._pipelined_results = {}
+
         try:
             response = await self._llm_caller(
                 messages=messages,
                 tools=tools,
                 model=self._current_model,
+                tool_ready_callback=self._on_tool_ready,
+            )
+            duration_ms = int((time.time() - start_time) * 1000)
+            logger.info(
+                f"LLM call completed in {duration_ms}ms (model: {self._current_model})"
             )
             return response
         except Exception as exc:
-            logger.error(f"Frontend Agent LLM call failed: {exc}")
+            duration_ms = int((time.time() - start_time) * 1000)
+            logger.error(
+                f"Frontend Agent LLM call failed after {duration_ms}ms: {exc}"
+            )
             return None
+
+    async def _on_tool_ready(self, tool_block: Dict[str, Any]) -> None:
+        """Called by the LLM caller when a tool_use block finishes streaming.
+
+        Only **file-write tools** are safe to pipeline (no ordering deps).
+        Terminal commands, preview tools, and knowledge tools are deferred
+        to the main ReAct loop for proper sequencing (e.g. ``pnpm install``
+        must wait for ``package.json`` to be written).
+
+        Results are stashed in ``self._pipelined_results`` keyed by
+        ``tool_use_id`` and later picked up by the main loop (which
+        skips re-execution for pipelined tools).
+        """
+        tool_name = tool_block.get("name", "")
+        tool_input = tool_block.get("input", {})
+        tool_use_id = tool_block.get("id", "")
+
+        # Only pipeline file-write tools — everything else is deferred
+        PIPELINEABLE_TOOLS = {
+            "write_files_batch",
+            "create_file",
+            "apply_patch_set",
+        }
+        if tool_name not in PIPELINEABLE_TOOLS:
+            logger.info(
+                f"Pipelined: deferring {tool_name} to main loop "
+                f"(tool_use_id={tool_use_id})"
+            )
+            return
+
+        logger.info(
+            f"Pipelined: executing {tool_name} during LLM streaming "
+            f"(tool_use_id={tool_use_id})"
+        )
+        try:
+            result = await self._execute_tool_safe(tool_name, tool_input)
+            self._pipelined_results[tool_use_id] = {
+                "result": result,
+                "tool_name": tool_name,
+                "tool_input": tool_input,
+            }
+        except Exception as exc:
+            logger.error(
+                f"Pipelined tool {tool_name} failed: {exc}"
+            )
+            self._pipelined_results[tool_use_id] = {
+                "result": {
+                    "status": "error",
+                    "error": f"Pipelined execution failed: {exc}",
+                },
+                "tool_name": tool_name,
+                "tool_input": tool_input,
+            }
 
     # ------------------------------------------------------------------
     # Tool Execution
@@ -393,10 +718,22 @@ class ReActExecutor:
     def _track_file_operations(
         self, tool_name: str, tool_input: Dict[str, Any], result: Dict[str, Any]
     ) -> None:
-        """Track which files were created or modified."""
+        """Track which files were created or modified (supports batch tools)."""
         if result.get("status") == "error":
             return
 
+        # Batch tools: write_files_batch, apply_patch_set
+        for path in result.get("files_written", []):
+            if path not in self._files_created:
+                self._files_created.append(path)
+            self._files_changed_since_build = True
+
+        for path in result.get("files_patched", []):
+            if path not in self._files_modified:
+                self._files_modified.append(path)
+            self._files_changed_since_build = True
+
+        # Single-file tools: create_file, edit_file, delete_file
         path = tool_input.get("path", "")
         if not path:
             return
@@ -461,17 +798,20 @@ class ReActExecutor:
     async def _try_capture_preview(self, result: ExecutionResult) -> None:
         """Optionally start dev server and capture screenshot after build success."""
         try:
-            # Start dev server
-            dev_info = await self._sandbox.start_dev_server()
+            # Use `pnpm start` (production server) after a successful build —
+            # it skips compilation and starts in ~2s vs ~10s for `pnpm dev`.
+            dev_info = await self._sandbox.start_dev_server(
+                command="pnpm start", port=3000
+            )
             url = dev_info.get("url")
             if url:
                 result.preview_url = url
                 await self._events.preview_ready(url)
 
                 # Try to capture screenshot
-                screenshot = await self._sandbox.screenshot(url=url)
-                if screenshot:
-                    result.screenshot_base64 = screenshot
-                    await self._events.screenshot_captured(screenshot)
+                # screenshot = await self._sandbox.screenshot(url=url)
+                # if screenshot:
+                #     result.screenshot_base64 = screenshot
+                #     await self._events.screenshot_captured(screenshot)
         except Exception as exc:
             logger.warning(f"Preview capture failed (non-critical): {exc}")
