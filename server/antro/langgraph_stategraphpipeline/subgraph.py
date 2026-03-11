@@ -28,7 +28,7 @@ _MANDATORY_TAIL = ["testing", "deployment"]
 
 # Full pipeline order for sorting agents into a valid execution sequence
 _PIPELINE_ORDER = [
-    "intent", "design", "seo", "content", "database",
+    "intent", "architecture", "seo", "content", "database",
     "frontend", "backend", "integration",
     "testing", "repair", "deployment", "audit",
 ]
@@ -113,14 +113,14 @@ def infer_affected_agents(change_type: str, affected_files: dict | None = None) 
     """
     _CHANGE_TYPE_MAP: dict[str, list[str]] = {
         "text": ["content", "frontend"],
-        "design": ["design", "frontend"],
+        "design": ["architecture", "frontend"],
         "seo": ["seo", "frontend"],
         "database": ["database", "backend"],
         "feature": ["content", "seo", "database", "frontend", "backend", "integration"],
         "page": ["content", "seo", "database", "frontend", "backend", "integration"],
         "bug_fix": ["repair"],
         "integration": ["integration", "frontend", "backend"],
-        "full": ["design", "seo", "content", "database", "frontend", "backend", "integration"],
+        "full": ["architecture", "seo", "content", "database", "frontend", "backend", "integration"],
     }
 
     agents = _CHANGE_TYPE_MAP.get(change_type, ["frontend"])

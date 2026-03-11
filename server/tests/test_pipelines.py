@@ -110,7 +110,7 @@ def sample_state():
             "needs_content": True,
             "needs_integration": False
         },
-        "design_output": {
+        "architecture_output": {
             "tech_stack": {
                 "frontend": "React",
                 "backend": "FastAPI"
@@ -401,7 +401,7 @@ class TestRoutingFunctions:
         sends = route_precode_fanout(state)
         
         assert len(sends) == 4  # design, seo, content, integration
-        assert any(s.node == "design" for s in sends)
+        assert any(s.node == "architecture" for s in sends)
         assert any(s.node == "seo" for s in sends)
         assert any(s.node == "content" for s in sends)
         assert any(s.node == "integration" for s in sends)
@@ -419,12 +419,12 @@ class TestRoutingFunctions:
         sends = route_precode_fanout(state)
         
         assert len(sends) == 1
-        assert sends[0].node == "design"
+        assert sends[0].node == "architecture"
     
     def test_route_codegen_fanout_full_stack(self):
         """Test codegen fanout for full-stack project."""
         state = {
-            "design_output": {
+            "architecture_output": {
                 "tech_stack": {
                     "frontend": "React",
                     "backend": "FastAPI"
@@ -441,7 +441,7 @@ class TestRoutingFunctions:
     def test_route_codegen_fanout_frontend_only(self):
         """Test codegen fanout for frontend-only project."""
         state = {
-            "design_output": {
+            "architecture_output": {
                 "tech_stack": {
                     "frontend": "React"
                 }
@@ -536,7 +536,7 @@ class TestSyncNodes:
     def test_sync_precode_node_all_complete(self, sample_state):
         """Test precode sync when all agents complete."""
         sample_state["agent_outputs"] = {
-            "design": {"layout": "grid"},
+            "architecture": {"layout": "grid"},
             "seo": {"keywords": ["web", "app"]},
             "content": {"copy": "Welcome"}
         }
@@ -549,7 +549,7 @@ class TestSyncNodes:
     def test_sync_precode_node_missing_output(self, sample_state):
         """Test precode sync when outputs missing."""
         sample_state["agent_outputs"] = {
-            "design": {"layout": "grid"}
+            "architecture": {"layout": "grid"}
             # Missing seo and content
         }
         

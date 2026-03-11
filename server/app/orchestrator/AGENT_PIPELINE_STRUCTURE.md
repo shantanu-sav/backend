@@ -50,7 +50,7 @@ These agents run in parallel for speed:
 - **Purpose**: Plans business logic and third-party integrations
 - **Output**: API design, integrations, data models
 
-**DesignAgent** - `design_agent`
+**ArchitectureAgent** - `architecture_agent`
 - **Type**: SINGLE_PASS
 - **Model**: GPT-4o
 - **Timeout**: 90s
@@ -182,7 +182,7 @@ These agents run in parallel:
     {"agent": "think_agent", "parallel": false},
     {
       "parallel": true,
-      "agents": ["integration_agent", "design_agent", "review_agent"]
+      "agents": ["integration_agent", "architecture_agent", "review_agent"]
     },
     {"agent": "context_agent", "parallel": false},
     {
@@ -226,7 +226,7 @@ These agents run in parallel:
   "pipeline_id": "landing_page_fast",
   "steps": [
     {"agent": "think_agent", "parallel": false},
-    {"agent": "design_agent", "parallel": false},
+    {"agent": "architecture_agent", "parallel": false},
     {"agent": "frontend_agent", "parallel": false},
     {"agent": "deploy_agent", "parallel": false}
   ]
@@ -241,7 +241,7 @@ think_agent (tech_stack)
   ↓
 repair_agent (if edit mode)
   ↓
-[integration_agent, design_agent, review_agent] (parallel)
+[integration_agent, architecture_agent, review_agent] (parallel)
   ↓
 content_agent (business content)
   ↓

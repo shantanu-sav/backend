@@ -39,7 +39,7 @@ class ErrorAction(StrEnum):
 
 _AGENT_DEFAULT_STRATEGY: dict[str, ErrorAction] = {
     "intent": ErrorAction.ABORT,
-    "design": ErrorAction.ABORT,
+    "architecture": ErrorAction.ABORT,
     "seo": ErrorAction.DEGRADE,
     "content": ErrorAction.DEGRADE,
     "database": ErrorAction.DEGRADE,

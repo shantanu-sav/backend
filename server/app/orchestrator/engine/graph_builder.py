@@ -252,7 +252,7 @@ class GraphBuilder:
                     # Path map should be provided in pipeline metadata
                     # For now, use a default mapping
                     path_map = {
-                        "full": "design",
+                        "full": "architecture",
                         "fix": "repair",
                         "feature": "integration",
                         "skip": END,
