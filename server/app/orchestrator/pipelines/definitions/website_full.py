@@ -214,6 +214,11 @@ class WebsiteFullPipeline(BasePipeline):
                 "parallel": False
             },
             {
+                "name": "Research",
+                "agents": ["research"],
+                "parallel": False
+            },
+            {
                 "name": "Pre-Code Preparation",
                 "agents": ["architecture", "seo", "content", "integration"],
                 "parallel": True
