@@ -15,6 +15,8 @@ from .trace import (
     TraceContextLogger,
 )
 
+from .intent_classifier import IntentClassifier, IntentRouteResult, intent_classifier
+
 __all__ = [
     "generate_trace_id",
     "set_trace_context",
@@ -23,4 +25,7 @@ __all__ = [
     "get_trace_context",
     "clear_trace_context",
     "TraceContextLogger",
+    "IntentClassifier",
+    "IntentRouteResult",
+    "intent_classifier",
 ]

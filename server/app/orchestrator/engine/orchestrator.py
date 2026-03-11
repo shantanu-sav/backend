@@ -53,6 +53,9 @@ from ..utils.trace import (
     TraceContextLogger,
 )
 
+# Intent classification (runs BEFORE graph is built)
+from ..utils.intent_classifier import intent_classifier as _intent_classifier
+
 # Lazy import to avoid circular dependency at module level
 _model_manager = None
 
@@ -191,6 +194,59 @@ class Orchestrator:
             logger.error(f"⚠️  Failed to create job for orchestrator: {e}")
             # Continue without database tracking
 
+        # ── Run Intent Classification (before graph build) ────────
+        intent_output = None
+        try:
+            intent_result = await _intent_classifier.intent_route(
+                prompt=prompt,
+                session_id=session_id,
+                project_uid=project_uid,
+                user_id=user_id,
+                metadata=metadata,
+            )
+            intent_output = intent_result.intent_output
+
+            if not intent_result.should_continue:
+                # Non-build mode or dead end — no pipeline to run
+                logger.info(
+                    f"Intent classifier halted pipeline: {intent_result.reason}"
+                )
+                pipeline_result.finalize(
+                    PipelineStateEnum.DONE,
+                    error=None,
+                )
+                # Store intent output so the caller can inspect it
+                pipeline_result.agent_results.append(
+                    AgentResult(
+                        agent_name="intent_classifier",
+                        trace_id=trace_id,
+                        state=AgentStateEnum.COMPLETED,
+                        output=intent_output,
+                    )
+                )
+                await self._session.finalize(session_id, PipelineStateEnum.DONE)
+                await self._emitter.close_session(session_id)
+                return pipeline_result
+
+            # Override pipeline config with intent-resolved routing
+            if intent_result.pipeline_name and intent_result.agent_names:
+                pipeline = PipelineConfig(
+                    name=intent_result.pipeline_name,
+                    agent_names=intent_result.agent_names,
+                    stop_on_failure=intent_result.stop_on_failure,
+                    metadata=pipeline.metadata if hasattr(pipeline, 'metadata') else {},
+                )
+                agent_names = pipeline.all_agent_names()
+                logger.info(
+                    f"Intent resolved pipeline='{pipeline.name}' agents={agent_names}"
+                )
+
+        except Exception as exc:
+            logger.warning(
+                f"Intent classification failed, proceeding with original pipeline: {exc}"
+            )
+            # Non-fatal — fall through with the original pipeline
+
         # Validate agents exist
         try:
             self._factory.validate_agents(agent_names)
@@ -253,6 +309,11 @@ class Orchestrator:
             "errors": [],
             "current_agent": "",
         }
+
+        # Inject intent output so downstream agents can read it
+        if intent_output:
+            initial_state["intent"] = intent_output
+            initial_state["agent_outputs"]["intent_classifier"] = intent_output
 
         # --- Pipeline started ---
         pipeline_state.transition(PipelineStateEnum.PLANNING)

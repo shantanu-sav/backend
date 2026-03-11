@@ -8,7 +8,7 @@ Schemas for pipeline configuration and execution results.
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from ..common.enums import PipelineStateEnum
@@ -51,7 +51,7 @@ class PipelineConfig(BaseModel):
 
     If both are provided, ``steps`` takes precedence.
     """
-    name: str = Field(default="default", description="Pipeline name")
+    name: Optional[str] = Field(default=None, description="Pipeline name (set by intent classifier)")
     agent_names: List[str] = Field(default_factory=list, description="Simple: ordered agent names (all sequential)")
     steps: List[PipelineStep] = Field(default_factory=list, description="Advanced: explicit steps with parallel support")
     stop_on_failure: bool = Field(default=True, description="Abort remaining steps on failure")
@@ -76,7 +76,7 @@ class PipelineResult(BaseModel):
     """Aggregated result of the entire pipeline execution."""
     session_id: str
     trace_id: str | None = None  # Trace ID for request tracking and debugging
-    pipeline_name: str
+    pipeline_name: Optional[str] = None
     state: PipelineStateEnum
     agent_results: List[Any] = Field(default_factory=list)  # List[AgentResult] - import would be circular
     started_at: float = Field(default_factory=time.time)
