@@ -362,7 +362,7 @@ class Orchestrator:
                 await self._session.pause_session(session_id, paused_at)
 
                 # Emit SSE so the client knows the pipeline is paused
-                await self._emitter.emit(AgentEvent(
+                paused_event = AgentEvent(
                     event_type=EventType.PIPELINE_PAUSED,
                     session_id=session_id,
                     agent_name=paused_at,
@@ -371,7 +371,15 @@ class Orchestrator:
                         "paused_at_agent": paused_at,
                         "message": f"Pipeline paused — waiting for user input at '{paused_at}'",
                     },
-                ))
+                )
+                await self._emitter.emit(paused_event)
+
+                # Save the Stream ID of pipeline_paused so resume SSE
+                # can replay from this point (no duplicate old events).
+                if paused_event.event_id:
+                    await self._session._update(session_id, {
+                        "paused_event_id": str(paused_event.event_id),
+                    })
 
                 # Do NOT finalize session or close emitter — pipeline will resume
                 return pipeline_result
@@ -435,7 +443,7 @@ class Orchestrator:
             pipeline_result.state = PipelineStateEnum.PAUSED
             await self._session.pause_session(session_id, paused_at)
 
-            await self._emitter.emit(AgentEvent(
+            paused_event = AgentEvent(
                 event_type=EventType.PIPELINE_PAUSED,
                 session_id=session_id,
                 agent_name=paused_at,
@@ -444,7 +452,14 @@ class Orchestrator:
                     "paused_at_agent": paused_at,
                     "message": f"Pipeline paused — waiting for user input at '{paused_at}'",
                 },
-            ))
+            )
+            await self._emitter.emit(paused_event)
+
+            if paused_event.event_id:
+                await self._session._update(session_id, {
+                    "paused_event_id": str(paused_event.event_id),
+                })
+
             return pipeline_result
 
         except Exception as exc:

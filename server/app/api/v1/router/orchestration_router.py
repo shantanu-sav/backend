@@ -179,6 +179,13 @@ async def trigger_pipeline(
             project_uid = existing_session.get("project_uid", request.project_uid)
             user_id = int(existing_session.get("user_id", authenticated_uid))
 
+            # Use the Stream ID saved at pause time so resume SSE
+            # replays only from pipeline_paused onward (no old duplicates).
+            paused_event_id = existing_session.get("paused_event_id")
+            if paused_event_id:
+                last_event_id = paused_event_id
+                logger.info(f"📍 Resume SSE will replay from paused_event_id={paused_event_id}")
+
             _trace_id = _get_trace_id()
 
             # 3. Enqueue resume Celery task
