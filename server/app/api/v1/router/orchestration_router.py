@@ -208,6 +208,7 @@ async def trigger_pipeline(
                     session_id=session_id,
                     user_id=authenticated_uid,
                     last_event_id=last_event_id,
+                    is_resume=True,
                 ),
                 media_type="text/event-stream",
                 headers={

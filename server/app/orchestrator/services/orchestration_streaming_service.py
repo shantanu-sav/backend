@@ -50,6 +50,7 @@ TERMINAL_EVENTS: Set[str] = {
 # During replay on resume, these are delivered without closing.
 _LIVE_ONLY_TERMINAL: Set[str] = {
     "approval_request",
+    "pipeline_paused",
 }
 
 # Maximum time (seconds) to wait without receiving any event before
@@ -102,6 +103,7 @@ class OrchestrationStreamingService:
         session_id: str,
         user_id: int,
         last_event_id: Optional[str] = None,
+        is_resume: bool = False,
     ) -> AsyncGenerator[str, None]:
         """
         Async generator that yields SSE text frames for an orchestration session.
@@ -111,6 +113,10 @@ class OrchestrationStreamingService:
             user_id:    Authenticated user — must match session owner.
             last_event_id: Redis Stream ID to resume from (optional).
                            Pass ``None`` or ``"0"`` to stream from the beginning.
+            is_resume: When True (HITL resume), old terminal events and
+                       approval_request in the replay phase are delivered
+                       but do NOT close the stream.  Only fresh terminal
+                       events received during the live phase will close it.
 
         Yields:
             SSE-formatted text frames (``id: …\\nevent: …\\ndata: …\\n\\n``).
@@ -238,11 +244,21 @@ class OrchestrationStreamingService:
                         last_replayed_id = event_id
 
                         if event_type in TERMINAL_EVENTS:
-                            logger.info(
-                                f"SSE Replay: terminal event '{event_type}' for "
-                                f"session={session_id} — closing"
-                            )
-                            return
+                            if is_resume:
+                                # During HITL resume, old terminal events
+                                # (e.g. pipeline_failed from a prior attempt)
+                                # are delivered but do NOT close the stream.
+                                logger.info(
+                                    f"SSE Replay: skipping terminal close for "
+                                    f"'{event_type}' (is_resume=True) "
+                                    f"session={session_id}"
+                                )
+                            else:
+                                logger.info(
+                                    f"SSE Replay: terminal event '{event_type}' for "
+                                    f"session={session_id} — closing"
+                                )
+                                return
 
                     logger.info(
                         f"SSE Replay: replayed {len(events)} events for "
@@ -335,12 +351,30 @@ class OrchestrationStreamingService:
                             f"data: {json.dumps(payload)}\n\n"
                         )
 
-                        if event_type in TERMINAL_EVENTS or event_type in _LIVE_ONLY_TERMINAL:
+                        if event_type in TERMINAL_EVENTS:
                             logger.info(
                                 f"SSE Live: terminal event '{event_type}' for "
                                 f"session={session_id} — closing"
                             )
                             break
+
+                        if event_type in _LIVE_ONLY_TERMINAL:
+                            if is_resume and event_type == "approval_request":
+                                # During resume, LangGraph re-executes the node
+                                # which re-emits approval_request before interrupt()
+                                # returns the resume value.  Don't close — the
+                                # approval_resolved and pipeline_resumed events
+                                # follow immediately after.
+                                logger.info(
+                                    f"SSE Live: skipping approval_request close "
+                                    f"(is_resume=True) session={session_id}"
+                                )
+                            else:
+                                logger.info(
+                                    f"SSE Live: terminal event '{event_type}' for "
+                                    f"session={session_id} — closing"
+                                )
+                                break
 
                     # Extra heartbeat check after processing
                     if heartbeat.should_send_heartbeat():

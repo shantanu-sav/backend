@@ -268,66 +268,29 @@ class DualLayerCheckpointer(BaseCheckpointSaver):
         return self._pg.config_specs
 
     # ------------------------------------------------------------------
-    # GET TUPLE  (read path: Redis → PostgreSQL)
+    # GET TUPLE  (read path: PostgreSQL only)
     # ------------------------------------------------------------------
     async def aget_tuple(self, config: RunnableConfig) -> Optional[CheckpointTuple]:
         """
-        Retrieve a checkpoint.  Redis first, PostgreSQL fallback.
+        Retrieve a checkpoint — always reads from PostgreSQL.
 
-        Redis L1 caches the checkpoint (all primitives) but CANNOT cache
-        ``pending_writes`` — LangGraph interrupt values are complex Python
-        objects that JSON serialisation corrupts.  So on a Redis hit we
-        enrich the result with ``pending_writes`` from PostgreSQL.
+        Redis L1 cannot faithfully round-trip ``pending_writes`` because
+        LangGraph interrupt values are complex Python objects that
+        ``json.dumps(default=str)`` corrupts into plain strings.  Since
+        ``pending_writes`` are essential for ``Command(resume=...)`` to
+        work, we skip Redis for reads entirely and go straight to PG
+        which uses proper binary serialisation.
 
-        On a PostgreSQL hit (Redis miss), the checkpoint is backfilled
-        into Redis so subsequent reads are fast.
+        Redis is still used for **writes** (``aput`` / ``aput_writes``)
+        so that other read paths (like ``alist``) can benefit from the
+        cache if needed in the future.
         """
-        # --- Layer 1: Redis ---
-        if self.has_redis:
-            try:
-                result = await self._redis.aget_tuple(config)
-                if result is not None:
-                    logger.debug("Checkpoint hit in Redis (L1)")
-                    # Redis cannot faithfully serialise pending_writes
-                    # (interrupt values are complex Python objects).
-                    # Fetch from PG so Command(resume=) works correctly.
-                    try:
-                        pg_result = await self._pg.aget_tuple(config)
-                        if pg_result and pg_result.pending_writes:
-                            result = CheckpointTuple(
-                                config=result.config,
-                                checkpoint=result.checkpoint,
-                                metadata=result.metadata,
-                                parent_config=result.parent_config,
-                                pending_writes=pg_result.pending_writes,
-                            )
-                    except Exception as e:
-                        logger.warning(
-                            f"PG pending_writes enrichment failed (non-critical): {e}"
-                        )
-                    return result
-                logger.debug("Checkpoint miss in Redis, falling back to PostgreSQL")
-            except Exception as e:
-                logger.warning(f"Redis checkpoint read failed, falling to PG: {e}")
-
-        # --- Layer 2: PostgreSQL ---
         try:
             result = await self._pg.aget_tuple(config)
             if result is not None:
-                logger.debug("Checkpoint hit in PostgreSQL (L2)")
-                # Backfill Redis for future fast reads
-                if self.has_redis:
-                    try:
-                        await self._redis.aput(
-                            result.config,
-                            result.checkpoint,
-                            result.metadata,
-                            result.parent_config or {},
-                        )
-                        logger.debug("Backfilled checkpoint into Redis")
-                    except Exception as e:
-                        logger.warning(f"Redis backfill failed (non-critical): {e}")
+                logger.debug("Checkpoint loaded from PostgreSQL")
                 return result
+            logger.debug("No checkpoint found in PostgreSQL")
         except Exception as e:
             logger.error(f"PostgreSQL checkpoint read failed: {e}")
 
