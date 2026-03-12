@@ -247,7 +247,7 @@ DOWNSTREAM_PRUNING_MAP: Dict[str, List[str]] = {
     "seo": ["seo_framework", "design_system.color_palette", "content_requirements.pages"],
     "content": ["content_requirements", "design_system.typography"],
     "database": ["db_schema_sketch", "framework.database"],
-    "frontend": ["file_tree", "framework","seo_framework", "design_system", "tailwind_config", "env_vars.frontend_public", "content_requirements", "subtasks"],
+    "frontend": ["file_tree", "framework", "seo_framework", "design_system", "tailwind_config", "env_vars.frontend_public", "content_requirements", "subtasks"],
     "backend": ["api_contract", "db_schema_sketch", "integration_requirements", "dependencies.backend"],
     "integration": ["integration_requirements", "api_contract"],
 }
