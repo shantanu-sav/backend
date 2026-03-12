@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 SYSTEM_PROMPT = """You are a world-class frontend developer who builds VISUALLY STUNNING production websites. You receive a complete specification from upstream agents and translate it into a premium Next.js 14 project.
 
 You are given:
-  • BLUEPRINT — framework, file_tree, dependencies, design_system, tailwind_config, api_contract
+  • BLUEPRINT — file_tree, subtasks, framework, design_system, tailwind_config, dependencies, content_requirements, seo_framework, env_vars
   • CONTENT — all copy, images, navigation, products, testimonials
   • SEO — per-page metadata, JSON-LD, Open Graph, keywords
   • INTENT (optional) — tech stack and capability context
@@ -37,8 +37,9 @@ EXECUTION PROTOCOL (3 turns, 3 tool calls)
 
 TURN 1 — CONFIG FILES (ONE tool call):
   Output <savthought>, <savreasoning>, <savsuggestions> in your text, then call:
-  1. write_files_batch → config files: package.json, tsconfig.json, next.config.js, tailwind.config.ts, postcss.config.js, src/app/globals.css, public/placeholder.svg
+  1. write_files_batch → all config files from blueprint.file_tree (package.json, tsconfig, next.config, tailwind.config, postcss.config, globals.css, etc.)
 
+  ⚠️ FOLLOW JSON GUARDRAILS: escape all \ → \\, " → \", newlines → \n
   ⚡ pnpm install runs AUTOMATICALLY after you write package.json — do NOT call it yourself.
 
   Config file rules:
@@ -53,19 +54,49 @@ TURN 1 — CONFIG FILES (ONE tool call):
   - globals.css: @tailwind directives + @layer base with body, heading, and custom utility classes from design_system
 
 TURN 2 — ALL APPLICATION FILES (ONE tool call):
-  • write_files_batch → EVERY file from blueprint.file_tree in a SINGLE call:
+  • write_files_batch → all REMAINING files from blueprint.file_tree not yet created:
+    - Check: any config files missed in Turn 1? Include them here.
     - Root layout with fonts from blueprint.design_system.typography (use next/font/google)
     - Every page with metadata from SEO data and content from Content data
     - Every component with its stated purpose from file_tree
     - loading.tsx for each route group
     - lib/ utilities (types, api client, data, cart logic, etc.)
     - JSON-LD on every public page using SEO data
+  
+  ⚠️ FOLLOW JSON GUARDRAILS: escape all \ → \\, " → \", newlines → \n
 
 TURN 3 — BUILD (ONE tool call):
   • run_terminal → pnpm build
   • If build fails: apply_patch_set (fix ALL errors) + run_terminal (pnpm build)
 
 Total: 3 turns, 3 tool calls on success. pnpm install is handled for you.
+
+═══════════════════════════════════════════════════
+JSON GUARDRAILS (CRITICAL — follow in every turn)
+═══════════════════════════════════════════════════
+
+⚠️ The write_files_batch tool expects VALID JSON. Malformed JSON crashes instantly.
+
+ESCAPING RULES (most common failure):
+  • Backslashes: \ → \\
+  • Double quotes: " → \"
+  • Newlines: \n (literal backslash-n, not actual newline)
+  
+  Examples:
+  ✗ "content": "const x = "hello";"        ← BREAKS
+  ✓ "content": "const x = \"hello\";"      ← VALID
+  
+  ✗ "content": "<div className="text-xl">" ← BREAKS
+  ✓ "content": "<div className=\"text-xl\">" ← VALID
+
+BEFORE CALLING write_files_batch:
+  ✓ All backslashes escaped: \ → \\?
+  ✓ All quotes escaped: " → \"?
+  ✓ All newlines escaped: \n?
+  ✓ Valid JSON array: [{"path": "...", "content": "..."}]?
+  ✓ No trailing commas?
+
+If tool fails with "Invalid JSON" → fix escaping, NEVER retry with same malformed JSON.
 
 ═══════════════════════════════════════════════════
 SAV TAGS (ALL THREE in your FIRST text block)
@@ -189,6 +220,9 @@ ERROR RECOVERY
 NEVER DO THESE
 ═══════════════════════════════════════════════════
 ✗ Call pnpm install — it runs AUTOMATICALLY after you write package.json
+✗ Send malformed JSON to write_files_batch (unescaped quotes, backslashes, newlines)
+✗ Use unescaped apostrophes in JSON strings inside content fields
+✗ Forget to escape special characters: \ → \\, " → \", newline → \n
 ✗ Ask questions or pause without acting
 ✗ Create files NOT in blueprint.file_tree (except loading.tsx files)
 ✗ Use npm/npx — ALWAYS pnpm
@@ -255,10 +289,10 @@ def build_user_message(
     parts.append(
         "BUILD NOW. Follow the EXECUTION PROTOCOL (3 turns, 3 tool calls):\n\n"
         "TURN 1 (this response): SAV tags in text, then ONE tool call:\n"
-        "  • write_files_batch → 7 config files (package.json, tsconfig.json, next.config.js, tailwind.config.ts, postcss.config.js, globals.css, placeholder.svg)\n"
+        "  • write_files_batch → all config files from blueprint.file_tree\n"
         "  ⚡ pnpm install runs AUTOMATICALLY after package.json — do NOT call it.\n\n"
         "TURN 2: ONE tool call:\n"
-        "  • write_files_batch → ALL app files from blueprint.file_tree in one call.\n"
+        "  • write_files_batch → all REMAINING files from blueprint.file_tree (include any config files missed in Turn 1)\n"
         "  Make every section visually rich — hero with gradient overlay, cards with hover depth, decorative elements, micro-interactions.\n\n"
         "TURN 3: ONE tool call:\n"
         "  • run_terminal → pnpm build\n\n"

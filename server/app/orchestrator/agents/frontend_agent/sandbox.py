@@ -102,6 +102,7 @@ class SandboxManager:
         self._created_files: list[str] = []
         self._dev_server_process = None
         self._preview_url: str | None = None
+        self._dev_server_port: int | None = None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -458,6 +459,7 @@ class SandboxManager:
                 # Clear internal dev server tracking
                 self._dev_server_process = None
                 self._preview_url = None
+                self._dev_server_port = None
             except Exception:
                 pass
 
@@ -516,39 +518,84 @@ class SandboxManager:
         self._ensure_alive()
 
         try:
+            # Generate a random port to avoid EADDRINUSE conflicts
+            # Range: 3000-3999 for dev servers
+            import random
+            random_port = random.randint(3000, 3999)
+            logger.info(f"Allocating random port {random_port} for dev server to avoid port conflicts")
+            
             # ── Pre-flight: verify .next/BUILD_ID exists for production server ──
             # `pnpm start` / `next start` requires a completed production build.
             # If BUILD_ID is missing (partial build, permission issue, etc.),
             # fall back to `pnpm dev` which compiles on-the-fly.
+            # Support monorepo structures by checking multiple locations.
+            working_directory = "/home/user"  # Default to root
+            
             if "start" in command:
-                try:
-                    bid_check = await asyncio.to_thread(
-                        self._sandbox.commands.run,
-                        "cat /home/user/.next/BUILD_ID 2>&1",
-                        timeout=0,
-                        cwd="/home/user",
-                    )
-                    bid_out = getattr(bid_check, "stdout", "").strip()
-                    bid_exit = getattr(bid_check, "exit_code", -1)
-                    if bid_exit != 0 or not bid_out or "No such file" in bid_out:
-                        logger.warning(
-                            f"BUILD_ID missing or unreadable (exit={bid_exit}, "
-                            f"out={bid_out[:100]}). Falling back to 'pnpm dev'."
+                # Check multiple possible BUILD_ID locations (monorepo support)
+                build_id_locations = [
+                    "/home/user/.next/BUILD_ID",          # Root-level Next.js project
+                    "/home/user/client/.next/BUILD_ID",   # Common monorepo pattern
+                    "/home/user/app/.next/BUILD_ID",      # Alternative monorepo pattern
+                    "/home/user/frontend/.next/BUILD_ID", # Another common pattern
+                ]
+                
+                build_id_found = False
+                for location in build_id_locations:
+                    try:
+                        bid_check = await asyncio.to_thread(
+                            self._sandbox.commands.run,
+                            f"cat {location} 2>&1",
+                            timeout=0,
+                            cwd="/home/user",
                         )
-                        command = "pnpm dev"
-                    else:
-                        logger.info(f"BUILD_ID verified: {bid_out[:20]}")
-                except Exception as bid_exc:
+                        bid_out = getattr(bid_check, "stdout", "").strip()
+                        bid_exit = getattr(bid_check, "exit_code", -1)
+                        
+                        if bid_exit == 0 and bid_out and "No such file" not in bid_out:
+                            logger.info(f"BUILD_ID verified at {location}: {bid_out[:20]}")
+                            build_id_found = True
+                            # Extract working directory from BUILD_ID location
+                            # /home/user/client/.next/BUILD_ID -> /home/user/client
+                            working_directory = location.replace("/.next/BUILD_ID", "")
+                            logger.info(f"Using working directory: {working_directory}")
+                            break
+                    except Exception:
+                        continue
+                
+                if not build_id_found:
                     logger.warning(
-                        f"BUILD_ID check failed: {bid_exc}. Falling back to 'pnpm dev'."
+                        f"BUILD_ID not found in any location (checked {len(build_id_locations)} paths). "
+                        f"Falling back to 'pnpm dev'."
                     )
                     command = "pnpm dev"
+            
+            # ── Detect working directory for dev mode or when start command failed ──
+            # For monorepo projects, find the directory with Next.js dependencies
+            if working_directory == "/home/user" and "dev" in command:
+                try:
+                    # Check for package.json with Next.js in common subdirectories
+                    check_dirs = ["client", "app", "frontend", "web"]
+                    for subdir in check_dirs:
+                        pkg_path = f"/home/user/{subdir}/package.json"
+                        pkg_check = await asyncio.to_thread(
+                            self._sandbox.commands.run,
+                            f"test -f {pkg_path} && grep -q 'next' {pkg_path} && echo 'found' || echo 'not-found'",
+                            timeout=0,
+                            cwd="/home/user",
+                        )
+                        if "found" in getattr(pkg_check, "stdout", ""):
+                            working_directory = f"/home/user/{subdir}"
+                            logger.info(f"Detected Next.js project in subdirectory: {working_directory}")
+                            break
+                except Exception:
+                    pass  # Keep default working_directory
 
             # Log what's in the project dir before starting
             try:
                 ls_result = await asyncio.to_thread(
                     self._sandbox.commands.run,
-                    "ls -la /home/user/package.json 2>&1 && head -5 /home/user/package.json",
+                    f"ls -la {working_directory}/package.json 2>&1 && head -5 {working_directory}/package.json",
                     timeout=0,
                     cwd="/home/user",
                 )
@@ -558,15 +605,48 @@ class SandboxManager:
 
             process = await asyncio.to_thread(
                 self._sandbox.commands.run,
-                f"{command} > /tmp/dev_server.log 2>&1",
+                f"PORT={random_port} {command} > /tmp/dev_server.log 2>&1",
                 background=True,
-                cwd="/home/user",
+                cwd=working_directory,
                 user="root",
             )
             pid = getattr(process, "pid", None)
             self._dev_server_process = pid or "dev-server"
-            logger.info(f"Dev server process started (pid={pid})")
+            logger.info(f"Dev server process started (pid={pid}, cwd={working_directory}, PORT={random_port})")
 
+            # ── Port Detection: Parse Next.js stdout for actual port ──
+            # Next.js may start on a different port if the assigned port is taken.
+            # Parse output like "Local: http://localhost:XXXX" to get the real port.
+            detected_port = random_port  # Default to our allocated random port
+            for attempt in range(5):  # Try up to 5 times over 5 seconds
+                await asyncio.sleep(1)
+                try:
+                    log_read = await asyncio.to_thread(
+                        self._sandbox.commands.run,
+                        "cat /tmp/dev_server.log 2>/dev/null",
+                        timeout=0,
+                    )
+                    log_output = getattr(log_read, "stdout", "")
+                    
+                    # Parse for Next.js output patterns:
+                    # "Local:        http://localhost:3001"
+                    # "- Local:      http://localhost:3001"
+                    # "Local: http://localhost:3001"
+                    port_match = re.search(
+                        r"Local:\s+https?://localhost:(\d+)", 
+                        log_output, 
+                        re.IGNORECASE
+                    )
+                    if port_match:
+                        detected_port = int(port_match.group(1))
+                        logger.info(f"Detected Next.js port from stdout: {detected_port}")
+                        break
+                except Exception as parse_exc:
+                    logger.info(f"Port detection attempt {attempt+1}/5 failed: {parse_exc}")
+            
+            if detected_port != random_port:
+                logger.info(f"Next.js switched ports: allocated {random_port}, but detected {detected_port} (fallback behavior)")
+            
             # Wait for the server to actually bind to the port (up to 15s)
             # Production server (pnpm start) binds faster than dev server.
             max_wait = 15
@@ -580,7 +660,7 @@ class SandboxManager:
                 try:
                     check = await asyncio.to_thread(
                         self._sandbox.commands.run,
-                        f"curl -s -o /dev/null -w '%{{http_code}}' http://localhost:{port} || true",
+                        f"curl -s -o /dev/null -w '%{{http_code}}' http://localhost:{detected_port} || true",
                         timeout=0,
                     )
                     stdout = getattr(check, "stdout", "").strip()
@@ -591,13 +671,13 @@ class SandboxManager:
                         if 200 <= http_code < 400:
                             server_ready = True
                             logger.info(
-                                f"Dev server ready on port {port} after {elapsed}s "
+                                f"Dev server ready on port {detected_port} after {elapsed}s "
                                 f"(HTTP {http_code})"
                             )
                             break
                         else:
                             logger.warning(
-                                f"Dev server responded with HTTP {http_code} on port {port} "
+                                f"Dev server responded with HTTP {http_code} on port {detected_port} "
                                 f"after {elapsed}s — app may have errors, continuing to poll..."
                             )
                 except Exception:
@@ -634,7 +714,7 @@ class SandboxManager:
                     except Exception:
                         pass
 
-                logger.debug(f"Waiting for dev server on port {port}... ({elapsed}s)")
+                logger.debug(f"Waiting for dev server on port {detected_port}... ({elapsed}s)")
 
             if not server_ready:
                 # Try to get log output for diagnosis
@@ -658,16 +738,17 @@ class SandboxManager:
             # Get the public URL
             url = None
             if hasattr(self._sandbox, "get_host"):
-                hostname = self._sandbox.get_host(port)
+                hostname = self._sandbox.get_host(detected_port)
                 url = f"https://{hostname}"
             else:
-                url = f"http://localhost:{port}"
+                url = f"http://localhost:{detected_port}"
 
             self._preview_url = url
+            self._dev_server_port = detected_port
             return {
                 "process_id": str(self._dev_server_process),
                 "url": url,
-                "port": port,
+                "port": detected_port,
                 "server_ready": server_ready,
             }
         except Exception as exc:
@@ -681,6 +762,7 @@ class SandboxManager:
             if str(process_id) == str(self._dev_server_process):
                 self._dev_server_process = None
                 self._preview_url = None
+                self._dev_server_port = None
             return {"process_id": str(process_id), "status": "stopped"}
         except Exception as exc:
             logger.warning(f"Failed to stop process {process_id}: {exc}")
@@ -771,7 +853,9 @@ class SandboxManager:
         self._ensure_alive()
 
         # For screenshots we need to hit localhost inside the sandbox
-        local_url = "http://localhost:3000"
+        # Use the detected port from dev server, or default to 3000
+        port = self._dev_server_port or 3000
+        local_url = f"http://localhost:{port}"
 
         # Install puppeteer if needed
         if not await self._ensure_puppeteer():
@@ -839,7 +923,9 @@ const puppeteer = require('puppeteer');
             logger.warning("Cannot capture browser errors — puppeteer unavailable")
             return []
 
-        local_url = "http://localhost:3000"
+        # Use the detected port from dev server, or default to 3000
+        port = self._dev_server_port or 3000
+        local_url = f"http://localhost:{port}"
 
         script = f"""
 const puppeteer = require('puppeteer');

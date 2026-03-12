@@ -243,6 +243,7 @@ class ReActExecutor:
 
             # Inject urgency hint when approaching the call limit
             remaining = max_llm_calls_per_iteration - llm_calls
+            logger.info(f"LLM calls remaining for iteration {iteration}: {remaining}")
             if remaining <= 2 and not self._build_attempted and llm_calls > 2:
                 # Add a system-level nudge to the last user message
                 messages.append({
@@ -269,24 +270,87 @@ class ReActExecutor:
                 logger.error("Frontend Agent: LLM returned None")
                 break
 
-            # Track tokens
+            # ═══════════════════════════════════════════════════════════════
+            # PRINT FULL LLM RESPONSE IN READABLE FORMAT
+            # ═══════════════════════════════════════════════════════════════
+            logger.info("")
+            logger.info("┌─────────────────────────────────────────────────────────────────────")
+            logger.info(f"│ 🤖 LLM RESPONSE #{llm_calls}")
+            logger.info("├─────────────────────────────────────────────────────────────────────")
+            logger.info(f"│ Stop Reason    : {response.get('stop_reason', 'N/A')}")
+            logger.info(f"│ Model          : {response.get('model', self._current_model)}")
             usage = response.get("usage", {})
+            logger.info(f"│ Input Tokens   : {usage.get('input_tokens', 0):,}")
+            logger.info(f"│ Output Tokens  : {usage.get('output_tokens', 0):,}")
+            logger.info("├─────────────────────────────────────────────────────────────────────")
+            
+            content_blocks = response.get("content", [])
+            logger.info(f"│ Content Blocks : {len(content_blocks)}")
+            
+            for idx, block in enumerate(content_blocks, 1):
+                block_type = block.get("type", "unknown") if isinstance(block, dict) else "text"
+                logger.info(f"│")
+                logger.info(f"│ [{idx}] Type: {block_type.upper()}")
+                
+                if isinstance(block, dict):
+                    if block_type == "text":
+                        text = block.get("text", "")
+                        # Show first 1000 chars with line breaks preserved
+                        preview = text[:1000] + ("..." if len(text) > 1000 else "")
+                        for line in preview.split('\n')[:20]:  # Max 20 lines
+                            logger.info(f"│     {line}")
+                        if len(text) > 1000 or text.count('\n') > 20:
+                            logger.info(f"│     ... ({len(text)} chars total)")
+                    
+                    elif block_type == "tool_use":
+                        tool_name = block.get("name", "unknown")
+                        tool_id = block.get("id", "")
+                        tool_input = block.get("input", {})
+                        logger.info(f"│     Tool Name : {tool_name}")
+                        logger.info(f"│     Tool ID   : {tool_id}")
+                        
+                        # Pretty print tool input (with error handling)
+                        try:
+                            if tool_name == "write_files_batch":
+                                files = tool_input.get("files", [])
+                                logger.info(f"│     Files ({len(files)}):")
+                                for f in files[:10]:
+                                    if isinstance(f, dict):
+                                        path = f.get("path", "?")
+                                        content_len = len(f.get("content", ""))
+                                        logger.info(f"│       • {path} ({content_len} chars)")
+                                    else:
+                                        logger.info(f"│       • {str(f)[:50]}")
+                                if len(files) > 10:
+                                    logger.info(f"│       • ... and {len(files) - 10} more files")
+                            elif tool_name == "run_terminal":
+                                logger.info(f"│     Command   : {tool_input.get('command', '')}")
+                            elif tool_name == "apply_patch_set":
+                                patches = tool_input.get("patches", [])
+                                logger.info(f"│     Patches ({len(patches)}):")
+                                for p in patches[:5]:
+                                    if isinstance(p, dict):
+                                        logger.info(f"│       • {p.get('path', '?')}")
+                                    else:
+                                        logger.info(f"│       • {str(p)[:50]}")
+                            else:
+                                # Generic: show first 500 chars of input
+                                input_str = json.dumps(tool_input, indent=2, default=str)
+                                for line in input_str[:500].split('\n')[:10]:
+                                    logger.info(f"│     {line}")
+                        except Exception as log_exc:
+                            logger.info(f"│     [Error displaying tool input: {log_exc}]")
+                            logger.info(f"│     Input keys: {list(tool_input.keys()) if isinstance(tool_input, dict) else 'N/A'}")
+            
+            logger.info("└─────────────────────────────────────────────────────────────────────")
+            logger.info("")
+
+            # Track tokens
             self._total_input_tokens += usage.get("input_tokens", 0)
             self._total_output_tokens += usage.get("output_tokens", 0)
 
             # Process the response
             stop_reason = response.get("stop_reason", "end_turn")
-            content_blocks = response.get("content", [])
-
-            # ═══════════════════════════════════════════════════════════════
-            # LOG COMPLETE LLM OUTPUT & TRACK FOR SUMMARY
-            # ═══════════════════════════════════════════════════════════════
-            logger.info(f"╔═══ LLM Call #{llm_calls} Output ═══")
-            logger.info(f"║ Stop Reason: {stop_reason}")
-            logger.info(f"║ Input Tokens: {usage.get('input_tokens', 0)}")
-            logger.info(f"║ Output Tokens: {usage.get('output_tokens', 0)}")
-            logger.info(f"║ Content Blocks: {len(content_blocks)}")
-            logger.info(f"╠═══ Content ═══")
             
             # Track LLM call for summary
             llm_summary = {
@@ -298,39 +362,16 @@ class ReActExecutor:
                 "tool_calls": []
             }
             
-            for idx, block in enumerate(content_blocks, 1):
-                block_type = block.get("type", "unknown") if isinstance(block, dict) else "text"
-                logger.info(f"║ Block {idx}: {block_type}")
-                
+            # Extract text and tool info for tracking
+            for block in content_blocks:
                 if isinstance(block, dict):
-                    if block_type == "text":
-                        text_content = block.get("text", "")
-                        llm_summary["text_outputs"].append(text_content[:200])
-                        # Truncate very long text for readability
-                        if len(text_content) > 500:
-                            logger.info(f"║   Text: {text_content[:500]}... ({len(text_content)} chars total)")
-                        else:
-                            logger.info(f"║   Text: {text_content}")
-                    
-                    elif block_type == "tool_use":
-                        tool_name = block.get("name", "unknown")
-                        tool_id = block.get("id", "")
-                        tool_input = block.get("input", {})
+                    if block.get("type") == "text":
+                        llm_summary["text_outputs"].append(block.get("text", "")[:200])
+                    elif block.get("type") == "tool_use":
                         llm_summary["tool_calls"].append({
-                            "tool": tool_name,
-                            "id": tool_id
+                            "tool": block.get("name", "unknown"),
+                            "id": block.get("id", "")
                         })
-                        logger.info(f"║   Tool: {tool_name}")
-                        logger.info(f"║   ID: {tool_id}")
-                        logger.info(f"║   Input: {json.dumps(tool_input, indent=2, default=str)[:500]}")
-                else:
-                    logger.info(f"║   Content: {str(block)[:200]}")
-            
-            logger.info(f"╚═══════════════════════════════════════════════════")
-
-            # NOTE: SAV tag events (thought/reasoning/suggestions) are emitted
-            # progressively during streaming inside the LLM caller — no post-
-            # processing needed here.
 
             # Add assistant response to messages
             messages.append({"role": "assistant", "content": content_blocks})
@@ -455,6 +496,7 @@ class ReActExecutor:
             # AUTO-INSTALL GUARD: If the LLM wrote package.json in its
             # first call but forgot to include `pnpm install`, run it
             # automatically instead of wasting an LLM call on it.
+            # Detects monorepo structure and installs in all subdirectories.
             # ──────────────────────────────────────────────────────────
             if llm_calls == 1 and "package.json" in self._files_created:
                 has_install = any(
@@ -463,39 +505,105 @@ class ReActExecutor:
                     for b in tool_use_blocks
                 )
                 if not has_install:
-                    logger.info(
-                        "Auto-install: LLM wrote package.json but didn't call "
-                        "pnpm install — running it automatically"
-                    )
-                    install_result = await self._execute_tool_safe(
-                        "run_terminal", {"command": "pnpm install"}
-                    )
-                    # Inject as assistant tool_use + user tool_result so
-                    # the LLM sees the install happened and doesn't redo it
-                    auto_tool_id = "auto_pnpm_install"
-                    messages.append({
-                        "role": "assistant",
-                        "content": [
-                            {
-                                "type": "tool_use",
-                                "id": auto_tool_id,
-                                "name": "run_terminal",
-                                "input": {"command": "pnpm install"},
-                            }
-                        ],
-                    })
-                    messages.append({
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "tool_result",
-                                "tool_use_id": auto_tool_id,
-                                "content": json.dumps(install_result, default=str)[:8000],
-                            }
-                        ],
-                    })
-                    self._tool_call_count += 1
-                    tool_calls_this_iteration += 1
+                    logger.info("")
+                    logger.info("┌─────────────────────────────────────────────────────────────────────")
+                    logger.info("│ ⚡ AUTO-INSTALL TRIGGERED")
+                    logger.info("├─────────────────────────────────────────────────────────────────────")
+                    logger.info("│ Reason: LLM wrote package.json but didn't call pnpm install")
+                    logger.info("│ Action: Detecting all package.json locations and installing...")
+                    logger.info("└─────────────────────────────────────────────────────────────────────")
+                    
+                    # Find all package.json files that were created (monorepo detection)
+                    package_json_dirs = set()
+                    for file_path in self._files_created:
+                        if file_path.endswith("package.json"):
+                            # Extract directory (e.g., "client/package.json" → "client")
+                            dir_path = file_path.rsplit("/", 1)[0] if "/" in file_path else "."
+                            package_json_dirs.add(dir_path)
+                    
+                    # Sort to install root first, then subdirectories
+                    install_dirs = sorted(package_json_dirs, key=lambda x: (x != ".", x))
+                    
+                    logger.info(f"│ Found {len(install_dirs)} package.json location(s):")
+                    for d in install_dirs:
+                        logger.info(f"│   • {d}/package.json")
+                    logger.info("│")
+                    
+                    # Run pnpm install in each directory
+                    install_results = []
+                    for idx, dir_path in enumerate(install_dirs, 1):
+                        if dir_path == ".":
+                            cmd = "pnpm install"
+                            display_dir = "root"
+                        else:
+                            cmd = f"cd {dir_path} && pnpm install"
+                            display_dir = dir_path
+                        
+                        logger.info(f"│ [{idx}/{len(install_dirs)}] Installing in {display_dir}...")
+                        install_start = time.time()
+                        install_result = await self._execute_tool_safe(
+                            "run_terminal", {"command": cmd}
+                        )
+                        install_duration = int((time.time() - install_start) * 1000)
+                        
+                        exit_code = install_result.get("exit_code", -1)
+                        status = "✓" if exit_code == 0 else "✗"
+                        logger.info(f"│     {status} Exit code {exit_code} ({install_duration}ms)")
+                        
+                        install_results.append({
+                            "dir": display_dir,
+                            "command": cmd,
+                            "result": install_result,
+                            "duration_ms": install_duration,
+                        })
+                    
+                    # Log summary
+                    logger.info("│")
+                    logger.info("┌─────────────────────────────────────────────────────────────────────")
+                    logger.info("│ ⚡ AUTO-INSTALL SUMMARY")
+                    logger.info("├─────────────────────────────────────────────────────────────────────")
+                    total_duration = sum(r["duration_ms"] for r in install_results)
+                    failed = [r for r in install_results if r["result"].get("exit_code", -1) != 0]
+                    
+                    if not failed:
+                        logger.info(f"│ Status      : ✓ ALL SUCCEEDED")
+                    else:
+                        logger.info(f"│ Status      : ✗ {len(failed)}/{len(install_results)} FAILED")
+                        for r in failed:
+                            logger.info(f"│   Failed in : {r['dir']}")
+                            stderr = r["result"].get("stderr", "")[:300]
+                            logger.info(f"│   Error     : {stderr}")
+                    
+                    logger.info(f"│ Total Time  : {total_duration}ms")
+                    logger.info("└─────────────────────────────────────────────────────────────────────")
+                    logger.info("")
+                    
+                    # Inject messages for each install command so LLM sees what happened
+                    for r in install_results:
+                        auto_tool_id = f"auto_pnpm_install_{r['dir'].replace('/', '_')}"
+                        messages.append({
+                            "role": "assistant",
+                            "content": [
+                                {
+                                    "type": "tool_use",
+                                    "id": auto_tool_id,
+                                    "name": "run_terminal",
+                                    "input": {"command": r["command"]},
+                                }
+                            ],
+                        })
+                        messages.append({
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "tool_result",
+                                    "tool_use_id": auto_tool_id,
+                                    "content": json.dumps(r["result"], default=str)[:8000],
+                                }
+                            ],
+                        })
+                        self._tool_call_count += 1
+                        tool_calls_this_iteration += 1
 
             # Add tool execution results to tracking and append to iteration flow
             llm_summary["tools_executed"] = tools_executed_this_call
