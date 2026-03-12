@@ -88,7 +88,6 @@ Rules:
 
 Top-level keys (ALL required unless marked optional):
 {
-  "blueprint_version": "2.0",
   "framework": { ... },
   "design_system": { ... },
   "tailwind_config": { ... },
@@ -110,9 +109,8 @@ Top-level keys (ALL required unless marked optional):
 --- framework ---
 { "frontend": "nextjs-14-app-router", "backend": "fastapi"|"none", "css": "tailwindcss",
   "database": "supabase-postgresql"|"none", "runtime": "node-20",
-  "deployment": "vercel"|"railway"|"docker"|"none" }
+}
 Rules: frontend/css/runtime are always fixed. backend/database depend on intent flags.
-Default deployment: Next.js → "vercel", FastAPI → "railway".
 
 --- design_system ---
 5 keys only: color_palette, typography, style_direction, border_radius, spacing_unit.
