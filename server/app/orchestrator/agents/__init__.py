@@ -18,6 +18,7 @@ See AGENT_DEVELOPMENT_GUIDE.md for the full developer guide.
     - ArchitectureAgent: Creates system architecture blueprints
     - ReviewAgent: Reviews code quality
     - ContentAgent: Generates content via SSE
+    - ResearchAgent: Web research, competitor & market analysis
     - SEOAgent: Optimizes for search engines
     - FrontendAgent: Generates frontend code
     - BackendAgent: Generates backend code
@@ -40,6 +41,7 @@ from .frontend_agent import FrontendAgent
 from .backend_agent import BackendAgent
 from .deploy_agent import DeployAgent
 from .audit_agent import AuditAgent
+from .research_agent import ResearchAgent
 
 
 def setup_agents() -> None:
@@ -60,6 +62,7 @@ def setup_agents() -> None:
     
     # ── Phase 3: Content & Research ──────────────────────────
     agent_factory.register("content_agent", ContentAgent)
+    agent_factory.register("research_agent", ResearchAgent)
     
     # ── Phase 4: SEO Optimization ────────────────────────────
     agent_factory.register("seo_agent", SEOAgent)
@@ -89,4 +92,5 @@ __all__ = [
     "BackendAgent",
     "DeployAgent",
     "AuditAgent",
+    "ResearchAgent",
 ]
