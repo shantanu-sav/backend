@@ -323,6 +323,7 @@ class FrontendAgent(BaseAgent):
             tools: List[Dict[str, Any]],
             model: str = "claude-sonnet-4-5-20250929",
             tool_ready_callback=None,
+            text_stream_callback=None,
         ) -> Dict[str, Any]:
             try:
                 # Separate system prompt from conversation messages
@@ -375,6 +376,9 @@ class FrontendAgent(BaseAgent):
                                     sav_last = await self._emit_sav_deltas(
                                         text_buf, event_emitter, sav_patterns, sav_last,
                                     )
+                                # Real-time file detection from text stream
+                                if text_stream_callback:
+                                    await text_stream_callback(text_buf)
                             elif delta.type == "input_json_delta":
                                 tool_json_buf += delta.partial_json
 

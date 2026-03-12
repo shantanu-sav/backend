@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from typing import Any, Callable, Coroutine, Dict, List, Optional, Tuple
 
@@ -106,6 +107,9 @@ class ReActExecutor:
 
         # Pipelined execution: tools completed during LLM streaming
         self._pipelined_results: Dict[str, Dict[str, Any]] = {}  # tool_use_id → result
+        
+        # File path detection during streaming
+        self._detected_file_paths: set = set()  # Track already emitted paths
 
     async def run(self, initial_messages: List[Dict[str, Any]]) -> ExecutionResult:
         """Execute the full ReAct loop and return ExecutionResult."""
@@ -439,6 +443,8 @@ class ReActExecutor:
                 if tool_name == "write_files_batch":
                     tool_exec_summary["files_count"] = result.get("count", 0)
                     tool_exec_summary["files"] = result.get("files_written", [])
+                    # Emit final is_done event for file_creation stream
+                    await self._events.file_creation("", is_done=True)
                 elif tool_name == "run_terminal":
                     tool_exec_summary["command"] = tool_input.get("command", "")
                     tool_exec_summary["exit_code"] = result.get("exit_code", -1)
@@ -732,6 +738,9 @@ class ReActExecutor:
 
         # Reset pipelined results for this call
         self._pipelined_results = {}
+        
+        # Reset file path detection for new LLM call
+        self._detected_file_paths = set()
 
         try:
             response = await self._llm_caller(
@@ -739,6 +748,7 @@ class ReActExecutor:
                 tools=tools,
                 model=self._current_model,
                 tool_ready_callback=self._on_tool_ready,
+                text_stream_callback=self._on_file_detected,
             )
             duration_ms = int((time.time() - start_time) * 1000)
             logger.info(
@@ -804,6 +814,18 @@ class ReActExecutor:
                 "tool_name": tool_name,
                 "tool_input": tool_input,
             }
+    
+    async def _on_file_detected(self, text_buffer: str) -> None:
+        """Called during LLM streaming to detect <savAction filePath="..."> tags in real-time."""
+        # Parse XML-style tags from text stream (same as OLD streaming service)
+        # Pattern: <savAction filePath="path/to/file.ext" />
+        matches = re.finditer(r'<savAction\s+filePath="([^"]+)"\s*/>', text_buffer)
+        
+        for match in matches:
+            file_path = match.group(1).strip()
+            if file_path and file_path not in self._detected_file_paths:
+                self._detected_file_paths.add(file_path)
+                await self._events.file_creation(file_path, is_done=False)
 
     # ------------------------------------------------------------------
     # Tool Execution

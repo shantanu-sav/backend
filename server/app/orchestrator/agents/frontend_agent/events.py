@@ -126,6 +126,14 @@ class FrontendEventEmitter:
             "is_done": is_done,
         })
 
+    async def file_creation(self, content: str, is_done: bool = False) -> None:
+        """Emitted when each file is being created. Streamed per-file."""
+        await self._emit("file_creation", {
+            "message_id": f"fe_{self._session_id}",
+            "content": content,
+            "is_done": is_done,
+        })
+
     async def tool_call(self, tool: str, args: Dict[str, Any]) -> None:
         """Emitted when the agent invokes a tool."""
         # Sanitize args — don't send full file contents over SSE
