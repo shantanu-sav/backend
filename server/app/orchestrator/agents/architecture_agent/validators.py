@@ -170,24 +170,39 @@ def _layer3_business_rules(bp: BlueprintOutput, intent: Optional[Dict[str, Any]]
             field="subtasks",
         ))
 
-    # 3c. Backend consistency: if framework.backend != "none", need backend files
-    if bp.framework.backend != "none":
+    # 3c. Backend consistency: if intent says has_backend, need backend files + api_contract
+    scope = intent.get("scope", {})
+    has_backend = scope.get("has_backend", False)
+    if has_backend:
         be_files = [f for f in bp.file_tree if f.agent == "backend"]
         if not be_files:
             issues.append(ValidationIssue(
                 layer=3, code="ARCHITECTURE_SCHEMA_INVALID",
-                message="file_tree needs backend files when framework.backend is set",
+                message="file_tree needs backend files when has_backend is true",
                 field="file_tree",
             ))
+        if not bp.api_contract:
+            issues.append(ValidationIssue(
+                layer=3, code="ARCHITECTURE_SCHEMA_INVALID",
+                message="api_contract is required when has_backend is true",
+                field="api_contract",
+            ))
 
-    # 3d. Database consistency: if framework.database != "none", need database files
-    if bp.framework.database != "none":
+    # 3d. Database consistency: if intent says has_database, need database files + db_schema_sketch
+    has_database = scope.get("has_database", False)
+    if has_database:
         db_files = [f for f in bp.file_tree if f.agent == "database"]
         if not db_files:
             issues.append(ValidationIssue(
                 layer=3, code="ARCHITECTURE_SCHEMA_INVALID",
-                message="file_tree needs database files when framework.database is set",
+                message="file_tree needs database files when has_database is true",
                 field="file_tree",
+            ))
+        if not bp.db_schema_sketch:
+            issues.append(ValidationIssue(
+                layer=3, code="ARCHITECTURE_SCHEMA_INVALID",
+                message="db_schema_sketch is required when has_database is true",
+                field="db_schema_sketch",
             ))
 
     # 3e. Parallel groups should only contain valid agent short names

@@ -207,7 +207,7 @@ def _score_api_precision(bp: BlueprintOutput) -> int:
     endpoints = bp.api_contract
     if not endpoints:
         # No backend = full marks for this dimension (not applicable)
-        if bp.framework.backend == "none":
+        if not bp.framework or bp.framework.backend == "none":
             return 20
         return 0
 

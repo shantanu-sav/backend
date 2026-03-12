@@ -30,7 +30,6 @@ class FrameworkSpec(BaseModel):
     css: Literal["tailwindcss"] = "tailwindcss"
     database: Literal["supabase-postgresql", "none"] = "none"
     runtime: Literal["node-20"] = "node-20"
-    deployment: Literal["vercel", "railway", "docker", "none"] = "vercel"
 
 
 class ColorPalette(BaseModel):
@@ -65,7 +64,7 @@ class DesignSystem(BaseModel):
     """Visual identity block."""
     color_palette: ColorPalette
     typography: Typography
-    style_direction: str = Field(..., min_length=50, max_length=500)
+    style_direction: str = Field(..., min_length=50)
     border_radius: str = Field(default="8px", pattern=r"^\d+px$")
     spacing_unit: str = Field(default="4px", pattern=r"^\d+px$")
 
@@ -206,15 +205,14 @@ class BlueprintOutput(BaseModel):
     Downstream agents consume this as their single source of truth.
     """
 
-    blueprint_version: Literal["2.0"] = "2.0"
-    framework: FrameworkSpec
+    framework: Optional[FrameworkSpec] = None
     design_system: DesignSystem
     tailwind_config: TailwindConfig
     file_tree: List[FileTreeEntry] = Field(..., min_length=1)
     subtasks: List[Subtask] = Field(..., min_length=1)
     api_contract: Optional[List[ApiEndpoint]] = None
     db_schema_sketch: Optional[DbSchemaSketch] = None
-    dependencies: Dependencies
+    dependencies: Optional[Dependencies] = None
     parallel_groups: List[List[str]] = Field(..., min_length=1)
     content_requirements: ContentRequirements
     integration_requirements: Optional[Dict[str, Any]] = None
@@ -225,22 +223,6 @@ class BlueprintOutput(BaseModel):
     is_delta: bool = False
 
     # ── cross-field validators ──────────────────────────────────────────
-
-    @model_validator(mode="after")
-    def backend_requires_api_contract(self) -> "BlueprintOutput":
-        if self.framework.backend != "none" and not self.api_contract:
-            raise ValueError(
-                "api_contract is required when framework.backend != 'none'"
-            )
-        return self
-
-    @model_validator(mode="after")
-    def database_requires_schema(self) -> "BlueprintOutput":
-        if self.framework.database != "none" and not self.db_schema_sketch:
-            raise ValueError(
-                "db_schema_sketch is required when framework.database != 'none'"
-            )
-        return self
 
     @model_validator(mode="after")
     def tailwind_matches_design_system(self) -> "BlueprintOutput":

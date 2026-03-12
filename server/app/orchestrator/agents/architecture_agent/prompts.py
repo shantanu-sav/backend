@@ -38,7 +38,6 @@ FORBIDDEN FIELDS — these do NOT exist in the schema. Never output them:
   content_requirements.target_audience
   content_requirements.copy_direction
   api_contract[].response_shape (use "response")
-  similarity_matches[].similarity_score (use "similarity")
   tailwind_config.fontFamily (use "font_family")
   tailwind_config.theme (no theme wrapper)
 
@@ -48,8 +47,8 @@ FORBIDDEN FIELDS — these do NOT exist in the schema. Never output them:
 
 When you see this intent field...     Do this in the blueprint:
 ─────────────────────────────────     ──────────────────────────
-has_backend = true                    framework.backend = "fastapi", add backend files + subtasks
-has_database = true                   framework.database = "supabase-postgresql", add db_schema_sketch
+has_backend = true                    Add backend files, subtasks, and api_contract
+has_database = true                   Add db_schema_sketch, database files, and subtasks
 has_auth = true                       Add auth pages (login, register, profile), middleware, auth_config
 locale.rtl = true                     Note RTL layout in style_direction, add RTL utility classes
 "GDPR" in compliance_flags            Add cookie consent component + privacy page to file_tree
@@ -61,8 +60,8 @@ negative_constraints exist            Explicitly avoid those patterns in every r
 capability_gaps exist                 Design workarounds (e.g. embedded 3rd-party player instead of custom WebRTC)
 reference_sites provided              Draw architectural and design inspiration from them
 business_type_raw ≠ business_type     Use domain vocabulary from business_type_raw (e.g. "courses" not "products")
-needs_backend = true (top-level)      framework.backend MUST be "fastapi"
-needs_database = true (top-level)     framework.database MUST be "supabase-postgresql"
+needs_backend = true (top-level)      Add backend files and api_contract
+needs_database = true (top-level)     Add db_schema_sketch, database files, and subtasks
 dead_end_detected = true              Limit scope per dead_end_reason
 conflict_detected = true              Follow conflict_resolution guidance
 urgency = "urgent"                    Core features only, add TODO comments for nice-to-haves
@@ -88,35 +87,28 @@ Rules:
 
 Top-level keys (ALL required unless marked optional):
 {
-  "framework": { ... },
   "design_system": { ... },
   "tailwind_config": { ... },
   "file_tree": [ ... ],
   "subtasks": [ ... ],
   "api_contract": [ ... ] | null,
   "db_schema_sketch": { ... } | null,
-  "dependencies": { ... },
   "parallel_groups": [ [...], [...] ],
   "content_requirements": { ... },
   "integration_requirements": { ... } | null,
-  "seo_framework": { ... },
   "env_vars": { ... },
   "auth_config": { ... } | null,
-  "similarity_matches": [],
   "is_delta": false
 }
 
---- framework ---
-{ "frontend": "nextjs-14-app-router", "backend": "fastapi"|"none", "css": "tailwindcss",
-  "database": "supabase-postgresql"|"none", "runtime": "node-20",
-}
-Rules: frontend/css/runtime are always fixed. backend/database depend on intent flags.
+NOTE: "framework", "seo_framework", "dependencies", and "similarity_matches" are injected automatically by the pipeline.
+Do NOT include them in your output.
 
 --- design_system ---
 5 keys only: color_palette, typography, style_direction, border_radius, spacing_unit.
 - color_palette: 8 required hex colors (primary, secondary, accent, background, text_primary, text_secondary, error, success). Each 7-char "#XXXXXX".
 - typography: { heading_font, body_font, base_size }. Heading and body MUST be different families.
-- style_direction: 50-500 chars. Must address ≥3 of: spatial rhythm, component shapes, motion, imagery, mood.
+- style_direction: 50-100 chars. Must address ≥3 of: spatial rhythm, component shapes, motion, imagery, mood.
   BAD: "Clean and modern design"
   GOOD: "Generous asymmetric whitespace. Cards use 12px radius with hover lift. Editorial photography with warm amber tones. Staggered fade-in animations. Premium print magazine feel."
 - border_radius: string like "8px". spacing_unit: string like "4px".
@@ -159,9 +151,6 @@ Key is "response" NOT "response_shape".
 - indexes: ROOT-LEVEL string array like ["products(slug)"]. NOT inside tables.
 - rls_policies: ROOT-LEVEL string array, ≥1 entry.
 
---- dependencies ---
-{ "frontend": ["next@15", "react@18", ...], "backend": ["fastapi", ...] | null }
-
 --- parallel_groups ---
 Array of arrays. Default patterns:
   simple:   [["seo", "content", "database"], ["frontend"]]
@@ -178,12 +167,6 @@ NO tone/target_audience/copy_direction fields.
 --- integration_requirements (optional, null if none) ---
 { "stripe": { "mode": "checkout-session", "webhook_events": [...] }, ... }
 
---- seo_framework ---
-{ "renderer": "nextjs-app-router", "metadata_api": "next/metadata",
-  "sitemap": "client/src/app/sitemap.ts", "robots": "client/src/app/robots.ts",
-  "structured_data": "JSON-LD", "og_images": "client/src/app/opengraph-image.tsx" }
-When SEO subtasks exist, file_tree MUST include sitemap.ts and robots.ts under client/src/app/.
-
 --- env_vars ---
 { "frontend_public": ["NEXT_PUBLIC_API_URL", ...], "server_only": ["STRIPE_SECRET_KEY", ...] }
 Rules: Client vars require NEXT_PUBLIC_ prefix. Secrets MUST NOT appear in frontend_public.
@@ -193,24 +176,22 @@ Rules: Client vars require NEXT_PUBLIC_ prefix. Secrets MUST NOT appear in front
   "protected_routes": ["/dashboard", ...], "middleware_path": "client/src/middleware.ts",
   "session_pattern": "server-components-first" }
 
---- similarity_matches ---
-Usually []. If present: [{ "project_id": "...", "similarity": 0.85, "reuse_hints": [...] }].
-Score field is "similarity" NOT "similarity_score".
-
 ================================================================
- COMPLETE EXAMPLE OUTPUT (E-COMMERCE PLANT SHOP)
+ STRUCTURAL EXAMPLE — MINIMAL SKELETON
 ================================================================
+This example shows the MINIMUM structural shape for each field.
+You MUST expand every section to fully cover the user's intent:
+  - file_tree: add ALL pages, components, libs, and routes the project needs.
+  - subtasks: one per meaningful unit of work per agent — as many as needed.
+  - api_contract: every endpoint the frontend will call.
+  - db_schema_sketch: every table, with all columns, indexes, and RLS policies.
+  - content_requirements: all pages, components, seed counts, and copy directions.
+  - integration_requirements: all third-party services implied by the intent.
+  - env_vars: every variable required by both frontend and backend.
+Do NOT limit yourself to the number of items shown below.
+The example uses a generic "resource" domain — replace with actual domain entities.
 
 {
-  "blueprint_version": "2.0",
-  "framework": {
-    "frontend": "nextjs-14-app-router",
-    "backend": "fastapi",
-    "css": "tailwindcss",
-    "database": "supabase-postgresql",
-    "runtime": "node-20",
-    "deployment": "vercel"
-  },
   "design_system": {
     "color_palette": {
       "primary": "#2D5F2D",
@@ -227,7 +208,7 @@ Score field is "similarity" NOT "similarity_score".
       "body_font": "Inter",
       "base_size": "16px"
     },
-    "style_direction": "Generous whitespace with organic, rounded components. Botanical line illustrations as section dividers. Subtle fade-in animations on scroll. The site should feel like walking into a well-lit greenhouse - calm, green, alive. Cards use soft shadow depth. CTAs are rounded-full with primary green. Product images in rounded-xl containers with cream border.",
+    "style_direction": "Generous whitespace with organic, rounded components. Botanical illustrations as dividers. Fade-in animations on scroll. Cards use soft shadow depth with hover lift. CTAs rounded-full in primary. Product images in rounded-xl containers.",
     "border_radius": "8px",
     "spacing_unit": "4px"
   },
@@ -252,130 +233,78 @@ Score field is "similarity" NOT "similarity_score".
     }
   },
   "file_tree": [
-    {"path": "client/src/app/layout.tsx", "agent": "frontend", "purpose": "Root layout with responsive nav, footer, Google Fonts loading, metadata"},
-    {"path": "client/src/app/page.tsx", "agent": "frontend", "purpose": "Homepage: full-bleed hero, 3-column featured plants grid, subscription CTA, testimonial row"},
-    {"path": "client/src/app/shop/page.tsx", "agent": "frontend", "purpose": "Product listing with category filter, sort dropdown, ProductCard grid with pagination"},
-    {"path": "client/src/app/shop/[slug]/page.tsx", "agent": "frontend", "purpose": "Product detail: image gallery, info panel with add-to-cart, tabbed care guide"},
-    {"path": "client/src/app/cart/page.tsx", "agent": "frontend", "purpose": "Shopping cart with line items, quantity controls, order summary, checkout CTA"},
-    {"path": "client/src/app/checkout/success/page.tsx", "agent": "frontend", "purpose": "Post-checkout confirmation with order number, continue shopping link"},
-    {"path": "client/src/app/about/page.tsx", "agent": "frontend", "purpose": "About page: founder story, mission block, team photos"},
-    {"path": "client/src/app/blog/page.tsx", "agent": "frontend", "purpose": "Blog listing: featured post hero card, 2-column grid, category tags"},
-    {"path": "client/src/app/blog/[slug]/page.tsx", "agent": "frontend", "purpose": "Blog post: title, author, date, markdown body, related posts"},
-    {"path": "client/src/app/sitemap.ts", "agent": "frontend", "purpose": "Dynamic sitemap for all public pages and blog posts"},
-    {"path": "client/src/app/robots.ts", "agent": "frontend", "purpose": "Robots.txt configuration with sitemap reference"},
-    {"path": "client/src/app/globals.css", "agent": "frontend", "purpose": "Global Tailwind directives and custom CSS variables"},
-    {"path": "client/src/components/Navbar.tsx", "agent": "frontend", "purpose": "Responsive navbar: logo, links, cart badge, mobile hamburger, sticky"},
-    {"path": "client/src/components/Footer.tsx", "agent": "frontend", "purpose": "Footer with newsletter form, quick links, social icons, copyright"},
-    {"path": "client/src/components/ProductCard.tsx", "agent": "frontend", "purpose": "Product card: image, name, price, quick-add button on hover"},
-    {"path": "client/src/components/Hero.tsx", "agent": "frontend", "purpose": "Homepage hero: full-bleed, gradient overlay, heading + CTA"},
-    {"path": "client/src/lib/api.ts", "agent": "frontend", "purpose": "API client: typed fetch wrapper with error handling"},
-    {"path": "client/src/lib/cart.ts", "agent": "frontend", "purpose": "Client-side cart state via localStorage"},
-    {"path": "client/src/lib/types.ts", "agent": "frontend", "purpose": "TypeScript interfaces: Product, BlogPost, CartItem, Category"},
-    {"path": "client/postcss.config.js", "agent": "frontend", "purpose": "PostCSS config with tailwindcss and autoprefixer"},
-    {"path": "client/tailwind.config.js", "agent": "frontend", "purpose": "Tailwind config with content paths, theme extensions"},
-    {"path": "client/next.config.ts", "agent": "frontend", "purpose": "Next.js config with API rewrites when backend present"},
-    {"path": "client/vercel.json", "agent": "frontend", "purpose": "Vercel deployment config: build command, output directory"},
-    {"path": "client/package.json", "agent": "frontend", "purpose": "Frontend package.json with dependencies"},
-    {"path": "package.json", "agent": "frontend", "purpose": "Root workspace package.json with scripts"},
-    {"path": "README.md", "agent": "frontend", "purpose": "Project README with setup and architecture overview"},
-    {"path": "backend/main.py", "agent": "backend", "purpose": "FastAPI app: CORS middleware, mount product/cart/blog/newsletter routers"},
-    {"path": "backend/routers/products.py", "agent": "backend", "purpose": "GET /api/products (paginated, filterable, sortable), GET /api/products/{slug}"},
-    {"path": "backend/routers/cart.py", "agent": "backend", "purpose": "POST /api/checkout/session, POST /api/checkout/webhook for Stripe"},
-    {"path": "backend/routers/blog.py", "agent": "backend", "purpose": "GET /api/posts (paginated), GET /api/posts/{slug}"},
-    {"path": "backend/routers/newsletter.py", "agent": "backend", "purpose": "POST /api/newsletter/subscribe with email validation and Resend welcome email"},
-    {"path": "backend/models.py", "agent": "backend", "purpose": "Pydantic request/response models for all endpoints"},
-    {"path": "backend/db.py", "agent": "backend", "purpose": "Supabase client initialization from environment variables"},
-    {"path": "supabase/schema.sql", "agent": "database", "purpose": "Full schema: products, categories, blog_posts, orders, order_items, newsletter_subscribers"},
-    {"path": "supabase/seed.sql", "agent": "database", "purpose": "8 products across 3 categories, 3 blog posts, 4 categories"}
+    {"path": "client/src/app/layout.tsx", "agent": "frontend", "purpose": "Root layout with nav, footer, Google Fonts, metadata"},
+    {"path": "client/src/app/page.tsx", "agent": "frontend", "purpose": "Homepage: hero, featured grid, CTA section"},
+    {"path": "client/src/app/[resource]/page.tsx", "agent": "frontend", "purpose": "Listing page with filters, sort, pagination"},
+    {"path": "client/src/app/[resource]/[slug]/page.tsx", "agent": "frontend", "purpose": "Detail page: images, info panel, related items"},
+    {"path": "client/src/app/about/page.tsx", "agent": "frontend", "purpose": "About page with story, mission block"},
+    {"path": "client/src/app/sitemap.ts", "agent": "frontend", "purpose": "Dynamic sitemap for all public pages"},
+    {"path": "client/src/app/robots.ts", "agent": "frontend", "purpose": "Robots.txt with sitemap reference"},
+    {"path": "client/src/app/globals.css", "agent": "frontend", "purpose": "Tailwind directives and CSS variables"},
+    {"path": "client/src/components/Navbar.tsx", "agent": "frontend", "purpose": "Responsive navbar: logo, links, mobile menu, sticky"},
+    {"path": "client/src/components/Footer.tsx", "agent": "frontend", "purpose": "Footer with links, social icons, copyright"},
+    {"path": "client/src/components/Hero.tsx", "agent": "frontend", "purpose": "Hero section: headline, subtext, CTA button"},
+    {"path": "client/src/lib/types.ts", "agent": "frontend", "purpose": "TypeScript interfaces for all domain models"},
+    {"path": "client/postcss.config.js", "agent": "frontend", "purpose": "PostCSS with tailwindcss and autoprefixer"},
+    {"path": "client/tailwind.config.js", "agent": "frontend", "purpose": "Tailwind config with theme extensions"},
+    {"path": "client/next.config.ts", "agent": "frontend", "purpose": "Next.js config with API rewrites if backend"},
+    {"path": "client/vercel.json", "agent": "frontend", "purpose": "Vercel deployment config"},
+    {"path": "client/package.json", "agent": "frontend", "purpose": "Frontend dependencies"},
+    {"path": "package.json", "agent": "frontend", "purpose": "Root workspace package.json"},
+    {"path": "README.md", "agent": "frontend", "purpose": "Project README with setup overview"},
+    {"path": "backend/main.py", "agent": "backend", "purpose": "FastAPI app with CORS, routers, health check"},
+    {"path": "backend/routers/resources.py", "agent": "backend", "purpose": "CRUD endpoints for main resource"},
+    {"path": "backend/models.py", "agent": "backend", "purpose": "Pydantic request/response models"},
+    {"path": "backend/db.py", "agent": "backend", "purpose": "Supabase client init from env vars"},
+    {"path": "supabase/schema.sql", "agent": "database", "purpose": "Full schema with all tables"},
+    {"path": "supabase/seed.sql", "agent": "database", "purpose": "Seed data for development"}
   ],
   "subtasks": [
-    {"id": "fe-01", "agent": "frontend", "description": "Root layout with responsive navigation (logo, shop/about/blog links, cart icon with localStorage count badge), sticky header with backdrop blur, footer with newsletter form, Google Fonts, global Tailwind config"},
-    {"id": "fe-02", "agent": "frontend", "description": "Homepage: full-bleed hero with gradient overlay (primary to transparent), centered headline + subhead + CTA. 3-column featured products grid with ProductCard hover zoom. Subscription CTA section. Testimonial quotes row"},
-    {"id": "fe-03", "agent": "frontend", "description": "Shop page: left sidebar with category filter radio buttons, sort dropdown (price asc/desc, newest). Main area: 3-column ProductCard grid. Bottom pagination. Loading skeleton while fetching"},
-    {"id": "fe-04", "agent": "frontend", "description": "Product detail: left side image gallery (main + 3 clickable thumbnails), right side info panel (name, price, quantity, Add to Cart button). Below: tabbed CareGuide. Related products carousel at bottom"},
-    {"id": "fe-05", "agent": "frontend", "description": "Cart page: line items with CartItem components (thumb, name, +/- quantity, remove, line total). Right sidebar order summary. Proceed to Checkout triggers POST /api/checkout/session. Empty state illustration"},
-    {"id": "fe-06", "agent": "frontend", "description": "Blog listing: featured post as large hero card. 2-column grid of remaining posts. Blog detail: full-width header image, prose-styled markdown body, related posts at bottom"},
-    {"id": "fe-07", "agent": "frontend", "description": "About page: split layout with left text (founder story + pull quote in accent color), right lifestyle image. Mission statement block with primary bg + white text"},
-    {"id": "be-01", "agent": "backend", "description": "FastAPI app setup: CORS middleware allowing frontend origin, mount routers at /api prefix, Supabase client init, health check at /api/health"},
-    {"id": "be-02", "agent": "backend", "description": "Product endpoints: GET /api/products with category filter, sort, pagination (default 12/page). GET /api/products/{slug} with full product + category join. 404 for unknown slugs"},
-    {"id": "be-03", "agent": "backend", "description": "Checkout: POST /api/checkout/session creates Stripe Checkout Session from cart items, returns session_url. POST /api/checkout/webhook verifies signature, creates order + order_items"},
-    {"id": "be-04", "agent": "backend", "description": "Blog: GET /api/posts with pagination (default 10/page), ordered by published_at desc. GET /api/posts/{slug} with full content. 404 for unknown slugs"},
-    {"id": "be-05", "agent": "backend", "description": "Newsletter: POST /api/newsletter/subscribe validates email, inserts to newsletter_subscribers, sends welcome email via Resend. Returns 200 on success, 400 on invalid"},
-    {"id": "db-01", "agent": "database", "description": "Schema: products, categories, blog_posts, orders, order_items, newsletter_subscribers tables. Indexes on all slugs and foreign keys. RLS policies for anon SELECT and INSERT"},
-    {"id": "int-01", "agent": "integration", "description": "Stripe checkout integration: create session with line_items, success_url and cancel_url. Webhook verification with STRIPE_WEBHOOK_SECRET for checkout.session.completed"},
-    {"id": "int-02", "agent": "integration", "description": "Resend email integration: welcome-subscriber template and order-confirmation template with dynamic order details"},
-    {"id": "content-01", "agent": "content", "description": "Product content: 8 indoor plant products with botanical names, personality-driven descriptions, casual care guides. Each plant should feel like a character."},
-    {"id": "content-02", "agent": "content", "description": "Page copy: homepage hero headline and subtext, about page founder story and mission, blog post content for 3 seed posts, newsletter CTA copy, empty cart message"},
-    {"id": "seo-01", "agent": "seo", "description": "SEO optimization: meta titles and descriptions for all pages, Open Graph tags, structured data for products (JSON-LD), sitemap configuration, robots.txt setup"}
+    {"id": "fe-01", "agent": "frontend", "description": "Root layout with responsive nav (logo, links, mobile hamburger), sticky header, footer, Google Fonts loading, global Tailwind config"},
+    {"id": "fe-02", "agent": "frontend", "description": "Homepage: full-bleed hero with gradient overlay, featured items grid with hover effects, CTA section"},
+    {"id": "be-01", "agent": "backend", "description": "FastAPI setup: CORS middleware, mount routers at /api prefix, Supabase client init, health check endpoint"},
+    {"id": "db-01", "agent": "database", "description": "Schema: all domain tables with proper types, indexes on slugs and foreign keys, RLS policies for anon access"},
+    {"id": "content-01", "agent": "content", "description": "Domain-specific seed content with personality-driven descriptions matching brand voice"},
+    {"id": "seo-01", "agent": "seo", "description": "Meta titles/descriptions for all pages, Open Graph tags, JSON-LD structured data, sitemap and robots.txt"}
   ],
   "api_contract": [
-    {"method": "GET", "path": "/api/products", "query_params": "?category={slug}&sort={price_asc|price_desc|newest}&page={number}&limit={number}", "response": "{ products: Product[], total: number, page: number, has_more: boolean }", "error_responses": "400: Invalid sort parameter"},
-    {"method": "GET", "path": "/api/products/{slug}", "response": "{ product: Product & { category: Category } }", "error_responses": "404: Product not found"},
-    {"method": "POST", "path": "/api/checkout/session", "request_body": "{ items: [{ product_id: string, quantity: number }] }", "response": "{ session_url: string }", "error_responses": "400: Cart is empty. 400: Product not found"},
-    {"method": "POST", "path": "/api/checkout/webhook", "request_body": "Stripe webhook payload (raw body)", "response": "{ received: true }", "error_responses": "400: Invalid signature"},
-    {"method": "GET", "path": "/api/posts", "query_params": "?page={number}&limit={number}", "response": "{ posts: BlogPost[], total: number, page: number, has_more: boolean }"},
-    {"method": "GET", "path": "/api/posts/{slug}", "response": "{ post: BlogPost }", "error_responses": "404: Post not found"},
-    {"method": "POST", "path": "/api/newsletter/subscribe", "request_body": "{ email: string, name?: string }", "response": "{ success: true }", "error_responses": "400: Invalid email address"},
-    {"method": "GET", "path": "/api/health", "response": "{ status: 'ok', timestamp: string }"}
+    {"method": "GET", "path": "/api/resources", "query_params": "?category={slug}&sort={field}&page={n}&limit={n}", "response": "{ items: Resource[], total: number, page: number, has_more: boolean }", "error_responses": "400: Invalid parameters"},
+    {"method": "GET", "path": "/api/resources/{slug}", "response": "{ item: Resource }", "error_responses": "404: Not found"},
+    {"method": "POST", "path": "/api/contact", "request_body": "{ email: string, message: string }", "response": "{ success: true }", "error_responses": "400: Invalid email"}
   ],
   "db_schema_sketch": {
     "tables": [
-      {"name": "products", "columns": ["id (uuid, pk, default gen_random_uuid())", "name (text, not null)", "slug (text, unique, not null)", "description (text)", "price (decimal(10,2), not null)", "image_url (text)", "category_id (uuid, fk→categories)", "care_guide (jsonb)", "in_stock (boolean, default true)", "created_at (timestamptz, default now())"]},
-      {"name": "categories", "columns": ["id (uuid, pk, default gen_random_uuid())", "name (text, not null)", "slug (text, unique, not null)"]},
-      {"name": "blog_posts", "columns": ["id (uuid, pk, default gen_random_uuid())", "title (text, not null)", "slug (text, unique, not null)", "content (text, not null)", "excerpt (text)", "published_at (timestamptz)", "author (text)"]},
-      {"name": "orders", "columns": ["id (uuid, pk, default gen_random_uuid())", "stripe_session_id (text, unique)", "email (text)", "total (decimal(10,2))", "status (text, default 'pending')", "created_at (timestamptz, default now())"]},
-      {"name": "order_items", "columns": ["id (uuid, pk, default gen_random_uuid())", "order_id (uuid, fk→orders)", "product_id (uuid, fk→products)", "quantity (integer, not null)", "unit_price (decimal(10,2), not null)"]},
-      {"name": "newsletter_subscribers", "columns": ["id (uuid, pk, default gen_random_uuid())", "email (text, unique, not null)", "name (text)", "subscribed_at (timestamptz, default now())"]}
+      {"name": "resources", "columns": ["id (uuid, pk, default gen_random_uuid())", "name (text, not null)", "slug (text, unique, not null)", "description (text)", "image_url (text)", "category_id (uuid, fk→categories)", "created_at (timestamptz, default now())"]},
+      {"name": "categories", "columns": ["id (uuid, pk, default gen_random_uuid())", "name (text, not null)", "slug (text, unique, not null)"]}
     ],
-    "indexes": ["products(slug)", "products(category_id)", "products(created_at DESC)", "blog_posts(slug)", "blog_posts(published_at DESC)", "orders(stripe_session_id)", "newsletter_subscribers(email)"],
-    "rls_policies": [
-      "products: SELECT for anon",
-      "categories: SELECT for anon",
-      "blog_posts: SELECT for anon WHERE published_at <= now()",
-      "orders: INSERT for anon",
-      "order_items: INSERT for anon",
-      "newsletter_subscribers: INSERT for anon (email not in SELECT)"
-    ]
-  },
-  "dependencies": {
-    "frontend": ["next@15", "react@18", "react-dom@18", "tailwindcss@3", "@stripe/stripe-js", "lucide-react", "@tailwindcss/typography"],
-    "backend": ["fastapi", "uvicorn[standard]", "supabase", "stripe", "resend", "pydantic", "python-dotenv"]
+    "indexes": ["resources(slug)", "resources(category_id)", "categories(slug)"],
+    "rls_policies": ["resources: SELECT for anon", "categories: SELECT for anon"]
   },
   "parallel_groups": [
     ["seo", "content", "database"],
     ["frontend", "backend"]
   ],
   "content_requirements": {
-    "pages": ["home", "shop", "product-detail", "cart", "checkout-success", "about", "blog"],
-    "components_needing_copy": ["Hero", "Footer", "NewsletterForm", "AboutMission", "EmptyCart"],
-    "product_seed_count": 8,
-    "product_copy_direction": "Each plant gets a personality-driven description. Use botanical names alongside common names. Care guides should feel like friendly advice.",
-    "blog_post_seed_count": 3,
-    "blog_post_topics": ["Beginner's guide to indoor plants", "Why your fiddle leaf fig is dropping leaves", "5 plants that thrive in low light"],
-    "hero_direction": "Aspirational but approachable. 'Your apartment called. It needs more green.'",
-    "about_direction": "Founder story: started collecting rare plants during lockdown. Warm, personal, not corporate.",
-    "cta_style": "Conversational not salesy. 'Explore the collection' not 'Shop Now'."
+    "pages": ["home", "listings", "detail", "about"],
+    "components_needing_copy": ["Hero", "Footer", "AboutSection"],
+    "product_seed_count": 6,
+    "product_copy_direction": "Personality-driven descriptions matching brand voice and domain vocabulary.",
+    "hero_direction": "Aspirational but approachable, matching the business personality.",
+    "about_direction": "Authentic founder/brand story, warm and personal.",
+    "cta_style": "Conversational, not salesy."
   },
-  "integration_requirements": {
-    "stripe": {"mode": "checkout-session", "webhook_events": ["checkout.session.completed"]},
-    "resend": {"templates": ["welcome-subscriber", "order-confirmation"]}
-  },
-  "seo_framework": {
-    "renderer": "nextjs-app-router",
-    "metadata_api": "next/metadata",
-    "sitemap": "client/src/app/sitemap.ts",
-    "robots": "client/src/app/robots.ts",
-    "structured_data": "JSON-LD",
-    "og_images": "client/src/app/opengraph-image.tsx"
-  },
+  "integration_requirements": null,
   "env_vars": {
-    "frontend_public": ["NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY", "NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY"],
-    "server_only": ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "SUPABASE_SERVICE_ROLE_KEY", "RESEND_API_KEY"]
+    "frontend_public": ["NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY"],
+    "server_only": ["SUPABASE_SERVICE_ROLE_KEY"]
   },
   "auth_config": null,
-  "similarity_matches": [],
   "is_delta": false
 }
+
+↑ This is a MINIMAL skeleton. Real output will typically have 25-40 file_tree entries,
+10-20 subtasks, 5-15 api_contract entries, and 3-8 db tables depending on project scope.
+Scale every section to match the complexity and features described in the user's request.
 
 ================================================================
  QUALITY MANDATE
@@ -389,6 +318,7 @@ Score field is "similarity" NOT "similarity_score".
 5. Content requirements are creative briefs. Not "product descriptions" but "8 indoor plants with botanical names and personality."
 6. Database schemas need proper normalization, meaningful indexes on query patterns, and RLS policies.
 7. tailwind_config MUST match design_system exactly — same hex values, same font families.
+8. Completeness: the blueprint must cover EVERY feature implied by the intent. If the user asks for a blog, e-commerce cart, dashboard, etc., all required pages, endpoints, tables, and subtasks MUST appear — do not omit features to keep the output short.
 
 ================================================================
  PRE-OUTPUT CHECKLIST — verify before generating
@@ -399,8 +329,6 @@ Score field is "similarity" NOT "similarity_score".
 □ api_contract uses "response" not "response_shape"
 □ No "_agent" suffix anywhere in agent fields
 □ design_system has border_radius and typography.base_size
-□ similarity_matches uses "similarity" not "similarity_score"
-□ seo_framework block is present
 □ env_vars block is present with NEXT_PUBLIC_ prefix for client vars
 □ No forbidden fields appear (component_style, relationships, subtasks.files, etc.)
 □ style_direction addresses ≥3 of: spatial rhythm, component shapes, motion, imagery, mood
@@ -457,8 +385,6 @@ CHECKLIST — verify each before outputting:
 □ api_contract uses "response" not "response_shape"
 □ No "_agent" suffix in agent fields
 □ design_system has border_radius and typography.base_size
-□ similarity_matches uses "similarity" not "similarity_score"
-□ seo_framework block present
 □ env_vars block present
 □ No forbidden fields (component_style, relationships, subtasks.files, extend: null, tone in content_requirements)
 □ content_requirements has "components_needing_copy" array
