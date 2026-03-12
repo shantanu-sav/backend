@@ -22,6 +22,10 @@ def _generate_message_id() -> str:
 class EventType(str, Enum):
     """All SSE event types the orchestrator can emit."""
 
+    # Intent classification events
+    INTENT_STARTED = "intent_started"
+    INTENT_COMPLETED = "intent_completed"
+
     # Pipeline-level events
     PIPELINE_STARTED = "pipeline_started"
     PIPELINE_COMPLETED = "pipeline_completed"

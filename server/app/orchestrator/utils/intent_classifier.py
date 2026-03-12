@@ -51,36 +51,37 @@ PIPELINE_MAP: Dict[tuple, Dict[str, Any]] = {
     # New project — simple
     ("new_project", "simple"): {
         "name": "build_simple",
-        "agents": ["research_agent", "design_agent", "code_gen_agent", "infra_agent"],
+        "agents": ["research_agent", "architecture", "content_agent", "frontend_agent", "deploy_agent"],
         "stop_on_failure": True,
     },
     # New project — standard
     ("new_project", "standard"): {
         "name": "build_standard",
-        "agents": ["research_agent", "design_agent", "code_gen_agent", "db_agent", "infra_agent"],
+        "agents": ["research_agent", "architecture", "content_agent", "seo_agent", "frontend_agent", "backend_agent", "deploy_agent"],
         "stop_on_failure": True,
     },
     # New project — complex
     ("new_project", "complex"): {
         "name": "build_complex",
-        "agents": ["research_agent", "design_agent", "code_gen_agent", "db_agent", "auth_agent", "infra_agent"],
+        "agents": ["research_agent", "architecture", "content_agent", "seo_agent", "frontend_agent", "backend_agent", "integration_agent", "review_agent", "deploy_agent", "audit_agent"],
         "stop_on_failure": True,
     },
     # Modification — frontend only
     ("modification", "frontend"): {
         "name": "modify_frontend",
-        "agents": ["code_gen_agent"],
+        "agents": ["frontend_agent"],
         "stop_on_failure": True,
     },
-    # Modification — backend or fullstack
+    # Modification — backend
     ("modification", "backend"): {
         "name": "modify_backend",
-        "agents": ["code_gen_agent", "db_agent"],
+        "agents": ["backend_agent"],
         "stop_on_failure": True,
     },
+    # Modification — fullstack
     ("modification", "fullstack"): {
         "name": "modify_fullstack",
-        "agents": ["code_gen_agent", "db_agent"],
+        "agents": ["frontend_agent", "backend_agent"],
         "stop_on_failure": True,
     },
     # Bug fix
@@ -88,12 +89,6 @@ PIPELINE_MAP: Dict[tuple, Dict[str, Any]] = {
         "name": "bug_fix",
         "agents": ["repair_agent"],
         "stop_on_failure": True,
-    },
-    # Resume
-    ("resume", "any"): {
-        "name": "resume",
-        "agents": ["state_restore_agent"],
-        "stop_on_failure": False,
     },
 }
 
@@ -351,7 +346,6 @@ class IntentClassifier:
         Routing rules:
           - Non-build modes (explore/chitchat/meta) → no pipeline
           - dead_end_detected → no pipeline
-          - is_resume_intent → resume pipeline
           - is_bug_fix → bug_fix pipeline
           - modification → modify_frontend / modify_backend / modify_fullstack
           - new_project → build_simple / build_standard / build_complex
@@ -361,7 +355,6 @@ class IntentClassifier:
         """
         mode = intent_output.get("request_mode", "build")
         intent = intent_output.get("intent")
-        is_resume = intent_output.get("is_resume_intent", False)
         is_bug_fix = intent_output.get("is_bug_fix", False)
         dead_end = intent_output.get("dead_end_detected", False)
         task_complexity = intent_output.get("task_complexity", "simple")
@@ -388,11 +381,6 @@ class IntentClassifier:
                 should_continue=False,
                 reason=reason,
             )
-
-        # ── Resume intent ────────────────────────────────────────────
-        if is_resume:
-            pipeline = PIPELINE_MAP.get(("resume", "any"), {})
-            return self._build_route_result(pipeline, intent_output, research, "Resume intent — restoring state")
 
         # ── Bug fix ──────────────────────────────────────────────────
         if is_bug_fix:
@@ -501,7 +489,19 @@ class IntentClassifier:
 
 
 # ---------------------------------------------------------------------------
-# Module-level singleton
+# Module-level singleton (wired to ModelManager)
 # ---------------------------------------------------------------------------
 
-intent_classifier = IntentClassifier()
+async def _default_llm_caller(prompt: str) -> str:
+    """Async wrapper around ModelManager.generate_content (sync)."""
+    import asyncio
+    from app.utils.model_manager import ModelManager
+
+    mm = ModelManager()
+    content, _meta = await asyncio.to_thread(
+        mm.generate_content, prompt, "claude"
+    )
+    return content
+
+
+intent_classifier = IntentClassifier(llm_caller=_default_llm_caller)

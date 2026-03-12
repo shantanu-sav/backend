@@ -104,9 +104,9 @@ class RetryCountResponse(BaseModel):
 @router.post("/run")
 async def trigger_pipeline(
     request: GenerateRequest,
-    interrupt_id: str = Query(default=None, description="HITL interrupt ID to resolve (for resuming paused pipelines)"),
-    resume_value: str = Query(default=None, description="User's response value for the HITL interrupt"),
-    last_event_id: str = Query(default=None, description="Last received Redis Stream event ID for reconnect/resume"),
+    interrupt_id: Optional[str] = Query(default=None, description="HITL interrupt ID to resolve (for resuming paused pipelines)"),
+    resume_value: Optional[str] = Query(default=None, description="User's response value for the HITL interrupt"),
+    last_event_id: Optional[str] = Query(default=None, description="Last received Redis Stream event ID for reconnect/resume"),
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token),
 ):
@@ -161,16 +161,37 @@ async def trigger_pipeline(
         # Active pipeline (init / planning / generating / paused / etc.)
         if interrupt_id and resume_value is not None:
             # ── HITL Resume: user is sending their answer to an interrupt ──
+
+            # Ownership check: session must belong to the authenticated user
+            session_user_id = existing_session.get("user_id")
+            if session_user_id is not None and int(session_user_id) != authenticated_uid:
+                raise HTTPException(
+                    status_code=403,
+                    detail="You are not authorized to resume this session.",
+                )
+
+            # State check: only paused sessions can be resumed
+            if existing_session.get("state") != PipelineStateEnum.PAUSED.value:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Session is '{existing_session.get('state')}', not paused. Cannot resume.",
+                )
+
             logger.info(
                 f"▶️ HITL resume via /run: session={session_id} "
                 f"interrupt={interrupt_id} state={existing_session.get('state')}"
             )
 
             # 1. Mark interrupt as resolved in Redis
-            await human_loop_manager.resolve_interrupt(
+            resolved = await human_loop_manager.resolve_interrupt(
                 interrupt_id=interrupt_id,
                 value=resume_value,
             )
+            if not resolved:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Interrupt {interrupt_id} is invalid, stale, or already resolved.",
+                )
 
             # 2. Read session data to rebuild pipeline config
             agent_names = json.loads(existing_session.get("agent_names", "[]"))
@@ -392,27 +413,57 @@ async def trigger_pipeline(
 async def resume_session_hitl(
     session_id: str,
     body: ResumeRequest,
+    db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token),
 ) -> Dict[str, Any]:
     """
     Submit the user's response to a pending HITL interrupt via **Celery**.
 
-    1. Mark the interrupt as resolved in Redis
-    2. Read session data to rebuild the PipelineConfig
-    3. Enqueue ``resume_pipeline`` Celery task
-    4. Return immediately
+    1. Verify session exists, is paused, and belongs to the user
+    2. Mark the interrupt as resolved in Redis
+    3. Read session data to rebuild the PipelineConfig
+    4. Enqueue ``resume_pipeline`` Celery task
+    5. Return immediately
     """
-    # 1. Mark interrupt as resolved
-    await human_loop_manager.resolve_interrupt(
-        interrupt_id=body.interrupt_id,
-        value=body.value,
-    )
+    # 0. Authenticate + load session
+    try:
+        authenticated_user = UserService(db).get_user_from_user_info(user_info)
+        authenticated_uid = authenticated_user.id
+    except Exception as exc:
+        logger.error(f"❌ User verification failed: {exc}", exc_info=True)
+        raise HTTPException(status_code=401, detail="User verification failed")
 
-    # 2. Read session data
     session_data = await OrchestratorSessionManager.get_session(session_id)
     if not session_data:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
 
+    # Ownership check
+    session_user_id = session_data.get("user_id")
+    if session_user_id is not None and int(session_user_id) != authenticated_uid:
+        raise HTTPException(
+            status_code=403,
+            detail="You are not authorized to resume this session.",
+        )
+
+    # State check: only paused sessions can be resumed
+    if session_data.get("state") != PipelineStateEnum.PAUSED.value:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Session is '{session_data.get('state')}', not paused. Cannot resume.",
+        )
+
+    # 1. Mark interrupt as resolved
+    resolved = await human_loop_manager.resolve_interrupt(
+        interrupt_id=body.interrupt_id,
+        value=body.value,
+    )
+    if not resolved:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Interrupt {body.interrupt_id} is invalid, stale, or already resolved.",
+        )
+
+    # 2. Read session data for pipeline config
     agent_names = json.loads(session_data.get("agent_names", "[]"))
     pipeline_name = session_data.get("pipeline_name", "full_pipeline")
     prompt = session_data.get("prompt", "")

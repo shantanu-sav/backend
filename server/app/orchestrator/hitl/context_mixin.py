@@ -115,7 +115,6 @@ class HumanLoopHelper:
         interrupt_data = {
             "session_id": self._session_id,
             "agent_name": self._agent_name,
-            "interrupt_id": f"lg_{self._session_id}_{self._agent_name}",
             "kind": kind.value,
             "priority": priority.value,
             "title": title,
@@ -125,6 +124,22 @@ class HumanLoopHelper:
             "timeout_seconds": timeout_seconds,
             "metadata": metadata or {},
         }
+
+        # Track in Redis FIRST to get the canonical interrupt_id.
+        # This must happen before the SSE emit so the client receives
+        # the same ID that Redis stores (single source of truth).
+        tracked_interrupt_id = f"lg_{self._session_id}_{self._agent_name}"
+        try:
+            tracked_interrupt_id = await human_loop_manager.track_interrupt(
+                session_id=self._session_id,
+                agent_name=self._agent_name,
+                interrupt_data=interrupt_data,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to track HITL interrupt in Redis: {e}")
+
+        # Inject the canonical ID into interrupt_data before SSE + graph state
+        interrupt_data["interrupt_id"] = tracked_interrupt_id
 
         # Emit SSE event so the client renders the interrupt dialog
         if self._emitter:
@@ -142,16 +157,6 @@ class HumanLoopHelper:
             except Exception as e:
                 logger.warning(f"Failed to emit HITL SSE event: {e}")
 
-        # Track in Redis so REST API /interrupts endpoint can query it
-        try:
-            await human_loop_manager.track_interrupt(
-                session_id=self._session_id,
-                agent_name=self._agent_name,
-                interrupt_data=interrupt_data,
-            )
-        except Exception as e:
-            logger.warning(f"Failed to track HITL interrupt in Redis: {e}")
-
         logger.info(
             f"HITL interrupt: session={self._session_id} "
             f"agent={self._agent_name} kind={kind.value} title={title!r}"
@@ -165,7 +170,7 @@ class HumanLoopHelper:
 
         # Build typed response from the resumed value
         response = InterruptResponse(
-            interrupt_id=f"lg_{self._session_id}_{self._agent_name}",
+            interrupt_id=tracked_interrupt_id,
             value=answer,
             auto_resolved=False,
         )

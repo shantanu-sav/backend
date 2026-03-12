@@ -351,20 +351,40 @@ class ArchitectureAgent(BaseAgent):
     async def _maybe_hitl_interrupt(
         intent: dict, project_memory: dict, context: AgentContext,
     ) -> bool:
-        """§8 — Ask clarifying questions for complex first-time builds. Returns True if triggered."""
-        if intent.get("project_complexity", "simple") == "simple":
-            return False
-        if project_memory:
-            return False
-        if intent.get("is_modification") or intent.get("is_bug_fix"):
-            return False
-        if intent.get("metadata", {}).get("is_returning_user", False):
-            return False
-        if intent.get("dead_end_detected", False):
-            return False
-
+        """§8 — Ask clarifying questions. Color scheme always fires; others only for complex first-time builds."""
         ask_human = context.ask_human
         triggered = False
+
+        # Color scheme — always ask, regardless of complexity or memory
+        try:
+            response = await ask_human.choose(
+                "Color scheme preference?",
+                options=["Light mode", "Dark mode", "Auto (system preference)"],
+                default="Light mode",
+                description="Sets the base palette direction.",
+            )
+            if response and hasattr(response, "value"):
+                intent["color_preferences"] = response.value
+            elif isinstance(response, str):
+                intent["color_preferences"] = response
+            triggered = True
+        except GraphInterrupt:
+            raise
+        except Exception as e:
+            logger.warning(f"[architecture] HITL color question failed (using default): {e}")
+            intent["color_preferences"] = "Light mode"
+
+        # Remaining questions only for complex first-time builds
+        if intent.get("project_complexity", "simple") == "simple":
+            return triggered
+        if project_memory:
+            return triggered
+        if intent.get("is_modification") or intent.get("is_bug_fix"):
+            return triggered
+        if intent.get("metadata", {}).get("is_returning_user", False):
+            return triggered
+        if intent.get("dead_end_detected", False):
+            return triggered
 
         # Vibe / tone
         if not intent.get("tone") and not intent.get("target_audience"):
@@ -410,26 +430,6 @@ class ArchitectureAgent(BaseAgent):
                 logger.warning(f"[architecture] HITL payment question failed (using default): {e}")
                 if isinstance(third_party, dict):
                     third_party.setdefault("confirmed", []).append("Stripe checkout")
-
-        # Color scheme
-        if not intent.get("color_preferences"):
-            try:
-                response = await ask_human.choose(
-                    "Color scheme preference?",
-                    options=["Light mode", "Dark mode", "Auto (system preference)"],
-                    default="Light mode",
-                    description="Sets the base palette direction.",
-                )
-                if response and hasattr(response, "value"):
-                    intent["color_preferences"] = response.value
-                elif isinstance(response, str):
-                    intent["color_preferences"] = response
-                triggered = True
-            except GraphInterrupt:
-                raise
-            except Exception as e:
-                logger.warning(f"[architecture] HITL color question failed (using default): {e}")
-                intent["color_preferences"] = "Light mode"
 
         return triggered
 

@@ -209,7 +209,7 @@ def run_pipeline(
     loop = _get_loop()
     try:
         pipeline = PipelineConfig(
-            name=None,
+            name=pipeline_name,
             agent_names=agent_names,
             stop_on_failure=stop_on_failure,
             metadata=metadata or {},
@@ -312,7 +312,7 @@ def resume_pipeline(
     loop = _get_loop()
     try:
         pipeline = PipelineConfig(
-            name=None,
+            name=pipeline_name,
             agent_names=agent_names,
         )
 

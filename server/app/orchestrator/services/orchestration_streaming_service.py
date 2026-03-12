@@ -199,71 +199,74 @@ class OrchestrationStreamingService:
 
             try:
                 # ── 4. Phase A: Replay missed events from Stream ──────
+                # For new runs (last_event_id is None) we still replay
+                # from "0" so events emitted before the Pub/Sub
+                # subscription was established are not lost.
+                replay_from = last_event_id or "0"
                 last_replayed_id: Optional[str] = None
-                if last_event_id:
-                    logger.info(
-                        f"SSE Replay: session={session_id} from={last_event_id}"
-                    )
+                logger.info(
+                    f"SSE Replay: session={session_id} from={replay_from}"
+                )
 
-                    events = []
-                    for attempt in range(1, _MAX_REDIS_RETRIES + 1):
-                        try:
-                            events = await stream_handler.read_events(
-                                session_id=stream_session_id,
-                                last_event_id=last_event_id,
-                                count=1000,
-                            )
-                            break  # success
-                        except (RedisConnectionError, RedisError) as exc:
-                            logger.warning(
-                                f"SSE Replay: Redis read failed (attempt {attempt}/{_MAX_REDIS_RETRIES}) "
-                                f"for session={session_id}: {exc}"
-                            )
-                            if attempt == _MAX_REDIS_RETRIES:
-                                yield _sse_error(
-                                    "Failed to replay events — Redis unavailable after retries",
-                                    "REPLAY_FAILED",
-                                )
-                                return
-                            await asyncio.sleep(_REDIS_RETRY_DELAY)
-
-                    for event_id, event_data in events:
-                        event_type = event_data.get("type", "unknown")
-                        payload = event_data.get("data", {})
-                        if isinstance(payload, str):
-                            try:
-                                payload = json.loads(payload)
-                            except (json.JSONDecodeError, TypeError):
-                                pass
-
-                        yield (
-                            f"id: {event_id}\n"
-                            f"event: {event_type}\n"
-                            f"data: {json.dumps(payload)}\n\n"
+                events = []
+                for attempt in range(1, _MAX_REDIS_RETRIES + 1):
+                    try:
+                        events = await stream_handler.read_events(
+                            session_id=stream_session_id,
+                            last_event_id=replay_from,
+                            count=1000,
                         )
-                        last_replayed_id = event_id
+                        break  # success
+                    except (RedisConnectionError, RedisError) as exc:
+                        logger.warning(
+                            f"SSE Replay: Redis read failed (attempt {attempt}/{_MAX_REDIS_RETRIES}) "
+                            f"for session={session_id}: {exc}"
+                        )
+                        if attempt == _MAX_REDIS_RETRIES:
+                            yield _sse_error(
+                                "Failed to replay events — Redis unavailable after retries",
+                                "REPLAY_FAILED",
+                            )
+                            return
+                        await asyncio.sleep(_REDIS_RETRY_DELAY)
 
-                        if event_type in TERMINAL_EVENTS:
-                            if is_resume:
-                                # During HITL resume, old terminal events
-                                # (e.g. pipeline_failed from a prior attempt)
-                                # are delivered but do NOT close the stream.
-                                logger.info(
-                                    f"SSE Replay: skipping terminal close for "
-                                    f"'{event_type}' (is_resume=True) "
-                                    f"session={session_id}"
-                                )
-                            else:
-                                logger.info(
-                                    f"SSE Replay: terminal event '{event_type}' for "
-                                    f"session={session_id} — closing"
-                                )
-                                return
+                for event_id, event_data in events:
+                    event_type = event_data.get("type", "unknown")
+                    payload = event_data.get("data", {})
+                    if isinstance(payload, str):
+                        try:
+                            payload = json.loads(payload)
+                        except (json.JSONDecodeError, TypeError):
+                            pass
 
-                    logger.info(
-                        f"SSE Replay: replayed {len(events)} events for "
-                        f"session={session_id}"
+                    yield (
+                        f"id: {event_id}\n"
+                        f"event: {event_type}\n"
+                        f"data: {json.dumps(payload)}\n\n"
                     )
+                    last_replayed_id = event_id
+
+                    if event_type in TERMINAL_EVENTS:
+                        if is_resume:
+                            # During HITL resume, old terminal events
+                            # (e.g. pipeline_failed from a prior attempt)
+                            # are delivered but do NOT close the stream.
+                            logger.info(
+                                f"SSE Replay: skipping terminal close for "
+                                f"'{event_type}' (is_resume=True) "
+                                f"session={session_id}"
+                            )
+                        else:
+                            logger.info(
+                                f"SSE Replay: terminal event '{event_type}' for "
+                                f"session={session_id} — closing"
+                            )
+                            return
+
+                logger.info(
+                    f"SSE Replay: replayed {len(events)} events for "
+                    f"session={session_id}"
+                )
 
                 # ── 5. Phase B: Live Pub/Sub ──────────────────────────
                 # Drain any pub/sub messages that arrived during replay,

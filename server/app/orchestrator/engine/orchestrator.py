@@ -199,6 +199,12 @@ class Orchestrator:
         # ── Run Intent Classification (before graph build) ────────
         intent_output = None
         try:
+            await self._emitter.emit(AgentEvent(
+                event_type=EventType.INTENT_STARTED,
+                session_id=session_id,
+                data={"message": "Classifying intent…"},
+            ))
+
             intent_result = await _intent_classifier.intent_route(
                 prompt=prompt,
                 session_id=session_id,
@@ -207,6 +213,16 @@ class Orchestrator:
                 metadata=metadata,
             )
             intent_output = intent_result.intent_output
+
+            await self._emitter.emit(AgentEvent(
+                event_type=EventType.INTENT_COMPLETED,
+                session_id=session_id,
+                data={
+                    "pipeline_name": intent_result.pipeline_name,
+                    "agent_names": intent_result.agent_names,
+                    "should_continue": intent_result.should_continue,
+                },
+            ))
 
             if not intent_result.should_continue:
                 # Non-build mode or dead end — no pipeline to run
