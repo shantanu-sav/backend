@@ -17,7 +17,7 @@ Usage::
         project_uid="proj_abc",
         phase="design",
         data={"layout": "hero-features-cta"},
-        agent_name="design_agent",
+        agent_name="architecture_agent",
         user_id=1,
     )
 
