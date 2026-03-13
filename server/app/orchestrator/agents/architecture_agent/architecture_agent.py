@@ -121,15 +121,24 @@ class ArchitectureAgent(BaseAgent):
         )
 
         # Step 3: Score quality, attach handoff metadata, build observability
-        return self._score_and_finalize(
+        result = self._score_and_finalize(
             prep, blueprint_dict, validation, attempt,
             model_used, llm_duration_ms,
         )
 
+        # Step 4: Persist blueprint to dual-layer context (Redis L1 + Postgres L2)
+        try:
+            await context.ctx.write("architecture", result, agent_name="architecture")
+            logger.info("[architecture] Blueprint saved to dual-layer context")
+        except Exception as exc:
+            logger.warning(f"[architecture] Failed to persist blueprint to context: {exc}")
+
+        return result
+
     # ── §3, §5 — Prepare Context ────────────────────────────────────────
 
     async def _prepare_context(self, context: AgentContext) -> Dict[str, Any]:
-        """Extract intent, routing, project memory, and delta-mode file paths."""
+        """Extract intent, routing, project memory from Redis context, with state fallback."""
         state = {
             "prompt": context.prompt,
             "session_id": context.session_id,
@@ -139,12 +148,47 @@ class ArchitectureAgent(BaseAgent):
             "metadata": context.get("metadata", {}),
         }
 
-        intent, routing = extract_intent_and_routing(state)
-        is_mod = intent.get("is_modification", False)
+        # ── Intent: Redis L1 → Postgres L2 → in-memory state fallback ──
+        intent: Dict[str, Any] = {}
+        routing: Dict[str, Any] = {}
+        try:
+            intent = await context.ctx.read("intent")
+        except Exception as exc:
+            logger.warning(f"[architecture] ctx.read('intent') failed: {exc}")
 
-        project_memory = self._prune_project_memory(
-            state.get("metadata", {}).get("project_memory", {})
-        )
+        if intent:
+            routing = intent.get("routing", {})
+            logger.info(f"[architecture] Intent loaded from Redis context — keys={list(intent.keys())}")
+        else:
+            logger.info("[architecture] Redis miss — falling back to in-memory state for intent")
+            intent, routing = extract_intent_and_routing(state)
+
+        is_mod = intent.get("intent") == "modification"
+
+        # ── Project memory: context history (Postgres) → metadata fallback ──
+        project_memory: Dict[str, Any] = {}
+        try:
+            svc = context.memory._get_context_history_service()
+            project_memory = svc.get_context_history(
+                project_uid=context.project_uid,
+                user_id=context.user_id,
+                workspace_id=context.get("metadata", {}).get("workspace_id"),
+            ) or {}
+        except Exception as exc:
+            logger.warning(f"[architecture] context history load failed: {exc}")
+
+        if not project_memory:
+            project_memory = state.get("metadata", {}).get("project_memory", {})
+
+        project_memory = self._prune_project_memory(project_memory)
+
+        # ── Persist pruned project memory to dual-layer context for downstream agents ──
+        if project_memory:
+            try:
+                await context.ctx.write("project_memory", project_memory, agent_name="architecture")
+                logger.info("[architecture] Pruned project memory saved to dual-layer context")
+            except Exception as exc:
+                logger.warning(f"[architecture] Failed to persist project_memory to context: {exc}")
 
         existing_file_paths: list[str] = []
         if is_mod:
@@ -282,9 +326,7 @@ class ArchitectureAgent(BaseAgent):
 
         # Extract focus block fields from intent & routing
         scope = intent.get("scope", {})
-        negative = intent.get("negative_constraints")
-        gaps = intent.get("capability_gaps")
-        compliance = intent.get("compliance_flags")
+        features = scope.get("features", [])
 
         # dev_mode from top-level metadata (controls backend file injection)
         dev_mode = state.get("metadata", {}).get("dev_mode", False)
@@ -295,16 +337,14 @@ class ArchitectureAgent(BaseAgent):
             routing_json=routing_json,
             project_memory=memory_json,
             similarity_matches="No similar projects found.",
-            routing_mode=routing.get("mode", "build") if routing else "build",
-            complexity=intent.get("project_complexity", "standard"),
-            has_backend=scope.get("has_backend", False),
-            has_database=scope.get("has_database", False),
-            has_auth=scope.get("has_auth", False),
+            routing_mode=routing.get("pipeline_path", "full") if routing else "full",
+            complexity=intent.get("complexity", "standard"),
+            has_backend=intent.get("needs_backend", False),
+            has_database=intent.get("needs_database", False),
+            has_auth="auth" in features,
             dev_mode=dev_mode,
-            business_type_raw=intent.get("business_type_raw", intent.get("business_type", "unknown")),
-            negative_constraints_summary=", ".join(negative) if negative else "none",
-            capability_gaps_summary=", ".join(gaps) if gaps else "none",
-            compliance_flags_summary=", ".join(compliance) if compliance else "none",
+            business_type_raw=intent.get("business_type", "unknown"),
+            third_party_hints=", ".join(intent.get("third_party_hints", [])) or "none",
         )
         return f"{SYSTEM_PROMPT}\n\n{user_msg}"
 
@@ -354,11 +394,13 @@ class ArchitectureAgent(BaseAgent):
         scope = intent.get("scope", {})
 
         # framework — derived from intent flags
+        has_backend = intent.get("needs_backend", False)
+        has_database = intent.get("needs_database", False)
         framework = {
             "frontend": "nextjs-14-app-router",
-            "backend": "fastapi" if scope.get("has_backend") else "none",
+            "backend": "fastapi" if has_backend else "none",
             "css": "tailwindcss",
-            "database": "supabase-postgresql" if scope.get("has_database") else "none",
+            "database": "supabase-postgresql" if has_database else "none",
             "runtime": "node-20",
         }
 
@@ -376,7 +418,7 @@ class ArchitectureAgent(BaseAgent):
         dependencies: Dict[str, Any] = {
             "frontend": ["next@15", "react@18", "react-dom@18", "tailwindcss@3", "lucide-react"],
         }
-        if scope.get("has_backend"):
+        if has_backend:
             dependencies["backend"] = ["fastapi", "uvicorn[standard]", "supabase", "pydantic", "python-dotenv"]
         else:
             dependencies["backend"] = None
@@ -433,22 +475,16 @@ class ArchitectureAgent(BaseAgent):
             "output_tokens": meta.get("output_tokens", 0),
             "cost_usd": meta.get("cost_usd", 0),
             "status": status,
-            "complexity": intent.get("project_complexity", "unknown"),
-            "task_complexity": intent.get("task_complexity", "unknown"),
+            "complexity": intent.get("complexity", "unknown"),
             "business_type": intent.get("business_type", "unknown"),
-            "business_type_raw": intent.get("business_type_raw", "unknown"),
-            "brand_maturity": intent.get("brand_maturity", "unknown"),
-            "content_scale": intent.get("content_scale", "unknown"),
-            "is_modification": state.get("is_modification", False),
+            "is_modification": intent.get("intent") == "modification",
             "validation_errors": validation_errors,
             "retry_count": max(0, attempt - 1),
-            "confidence": intent.get("confidence", 0),
-            "scope_completeness": intent.get("scope_completeness", "unknown"),
-            "capability_gaps": intent.get("capability_gaps", []),
             "needs_backend": intent.get("needs_backend", False),
             "needs_database": intent.get("needs_database", False),
             "intent_classification": intent.get("intent", "unknown"),
-            "request_mode": intent.get("request_mode", "unknown"),
+            "tone": intent.get("tone", "unknown"),
+            "third_party_hints": intent.get("third_party_hints", []),
         }
 
         if blueprint:
