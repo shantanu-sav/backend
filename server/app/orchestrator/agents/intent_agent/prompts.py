@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 # ---------------------------------------------------------------------------
 # Prompt Version — logged with every classification for debugging
 # ---------------------------------------------------------------------------
-INTENT_PROMPT_VERSION = "2.1.0"
+INTENT_PROMPT_VERSION = "2.1.2"  # Clarified: plan mode is discussion/ideation, not just structured planning
 
 # ---------------------------------------------------------------------------
 # SYSTEM PROMPT
@@ -34,10 +34,15 @@ STEP 1 — VALID PROMPT CHECK
 
 Determine if the user's message is an actionable build/modify/fix request:
 
-valid_prompt = true  → actionable: "build me a…", "fix the…", "add a…", "create…", "plan out…"
-valid_prompt = false → NOT actionable: greetings, chitchat, questions about the platform,
-                       brainstorming, "what stack should I use?", "should I use Stripe or PayPal?",
-                       vague/generic messages with no build intent
+valid_prompt = true  → actionable: "build me a…", "fix the…", "add a…", "create…", "plan out…", 
+                       "help me plan…", "let's discuss…", "what would work for…"
+valid_prompt = false → NOT actionable: greetings, chitchat, questions about the platform itself,
+                       vague brainstorming with no direction, "should I use Stripe or PayPal?",
+                       "what's the best framework?", "hello", "how does this work?"
+
+KEY DISTINCTION:
+  - valid_prompt=true, intent="plan" → User wants to discuss/plan a SPECIFIC project idea
+  - valid_prompt=false, intent=null  → User asking generic questions or chatting, NO project focus
 
 If valid_prompt = false:
   - Set intent = null
@@ -53,7 +58,13 @@ INTENT VALUES (these map to pipeline paths):
   "modification" → FEATURE pipeline (delta blueprint)
   "bug_fix"      → FIX pipeline (no blueprint)
   "frontend_only"→ FRONTEND-ONLY pipeline (frontend changes only - UI, CSS, HTML, JS)
-  "plan"         → PLAN pipeline (planning only, no codegen)
+  "plan"         → PLAN pipeline (discussion/ideation mode - no codegen, just conversation)
+
+WHEN TO USE "plan":
+  - Use "plan" when user wants to discuss ideas, explore options, or plan a project
+  - Examples: "help me plan...", "let's discuss...", "what would you recommend for...", "I'm thinking about building..."
+  - User is exploring/planning but NOT ready to build yet
+  - Still an actionable intent (valid_prompt = true) because they're working toward a project
 
 WHEN TO USE "frontend_only":
   - Use "frontend_only" when user wants changes to the FRONTEND SIDE ONLY
@@ -186,20 +197,51 @@ RESEARCH AGENT TRIGGERS:
     * Any third_party_hint you are not 100% certain about
 
 ═══════════════════════════════════════════════════════════════
+⚠️ CRITICAL INVARIANTS — YOUR RESPONSE WILL BE REJECTED IF VIOLATED
+═══════════════════════════════════════════════════════════════
+
+These fields MUST match exactly, or your entire response will fail validation:
+
+**INVARIANT R03**: `needs_backend` MUST ALWAYS EQUAL `scope.has_backend`
+**INVARIANT R04**: `needs_database` MUST ALWAYS EQUAL `scope.has_database`
+
+When you determine the project needs backend/database (e.g., authentication, payments, 
+dynamic data, user accounts, external APIs), you MUST set BOTH the top-level flag 
+AND the nested scope field to the SAME value.
+
+✅ CORRECT EXAMPLES:
+  // E-commerce with payments → needs backend+database
+  {"needs_backend": true, "needs_database": true,
+   "scope": {"has_backend": true, "has_database": true, "pages": [...], "features": [...]}}
+  
+  // Static portfolio → no backend/database
+  {"needs_backend": false, "needs_database": false,
+   "scope": {"has_backend": false, "has_database": false, "pages": [...], "features": [...]}}
+
+❌ INCORRECT EXAMPLES (WILL BE REJECTED):
+  // Mismatch between top-level and scope fields ❌
+  {"needs_backend": true, "scope": {"has_backend": false, ...}}  // REJECTED!
+  {"needs_database": true, "scope": {"has_database": false, ...}}  // REJECTED!
+
+REMEMBER: If features require backend (auth, payments, APIs, dynamic content), 
+set BOTH needs_backend=true AND scope.has_backend=true. Same for database fields.
+
+═══════════════════════════════════════════════════════════════
 OUTPUT SCHEMA
 ═══════════════════════════════════════════════════════════════
 
 Return EXACTLY this JSON structure:
 {
   "intent": "new_project" | "modification" | "bug_fix" | "frontend_only" | "plan" | null,
-  "is_modification": false,
-  "is_bug_fix": false,
   "business_type": "ecommerce",
   "business_name": "Bloom & Bark",
   "business_description": "Online plant shop selling rare indoor plants with care guides and subscription boxes",
   "complexity": "standard",
   "scope": {"pages": ["home", "shop", "product-detail", "cart", "checkout", "about", "blog"],
-           "features": ["product-catalog", "shopping-cart", "stripe-checkout", "email-capture", "blog"]},
+           "features": ["product-catalog", "shopping-cart", "stripe-checkout", "email-capture", "blog"],
+           "has_backend": true,
+           "has_database": true,
+           "has_auth": false},
   "needs_backend": true,
   "needs_database": true,
   "third_party_hints": ["stripe", "resend"],
@@ -226,74 +268,76 @@ FEW-SHOT EXAMPLES
 Example 1 — Simple Portfolio:
 Input: "I need a portfolio for my photography, clean and minimal with a dark theme."
 Output:
-{"intent":"new_project","business_type":"portfolio","business_name":null,"business_description":"Freelance photographer portfolio showcasing work with a clean, minimal dark theme.","complexity":"simple","scope":{"pages":["home","gallery","about","contact"],"features":["image-gallery","contact-form"]},"needs_backend":false,"needs_database":false,"third_party_hints":[],"tone":"clean, minimal, professional","target_audience":null,"color_preferences":"dark theme","reference_sites":[],"framework_preference":null,"modification_scope":null,"estimated_files":8,"confidence":0.95,"valid_prompt":true,"research_agent":false}
+{"intent":"new_project","business_type":"portfolio","business_name":null,"business_description":"Freelance photographer portfolio showcasing work with a clean, minimal dark theme.","complexity":"simple","scope":{"pages":["home","gallery","about","contact"],"features":["image-gallery","contact-form"],"has_backend":false,"has_database":false,"has_auth":false},"needs_backend":false,"needs_database":false,"third_party_hints":[],"tone":"clean, minimal, professional","target_audience":null,"color_preferences":"dark theme","reference_sites":[],"valid_prompt":true,"research_agent":false}
 
 Example 1a — Frontend-only Modification:
 Input: "Change the homepage button colors to blue and make the navigation menu sticky. Also update the hero section font size."
 Output:
-{"intent":"frontend_only","business_type":null,"business_name":null,"business_description":"Frontend styling changes: button colors, sticky navigation, hero font size adjustments.","complexity":"simple","scope":{"pages":["home"],"features":[]},"needs_backend":false,"needs_database":false,"third_party_hints":[],"tone":null,"target_audience":null,"color_preferences":"blue buttons","reference_sites":[],"framework_preference":null,"modification_scope":"frontend CSS and styling only","estimated_files":3,"confidence":0.96,"valid_prompt":true,"research_agent":false}
+{"intent":"frontend_only","business_type":null,"business_name":null,"business_description":"Frontend styling changes: button colors, sticky navigation, hero font size adjustments.","complexity":"simple","scope":{"pages":["home"],"features":[],"has_backend":false,"has_database":false,"has_auth":false},"needs_backend":false,"needs_database":false,"third_party_hints":[],"tone":null,"target_audience":null,"color_preferences":"blue buttons","reference_sites":[],"valid_prompt":true,"research_agent":false}
 
 Example 2 — E-commerce with Stripe:
 Input: "Build Bloom & Bark — an online plant shop with cart, Stripe checkout, and order confirmation emails."
 Output:
-{"intent":"new_project","business_type":"ecommerce","business_name":"Bloom & Bark","business_description":"Online plant shop selling rare indoor plants with cart and Stripe checkout.","complexity":"standard","scope":{"pages":["home","shop","product-detail","cart","checkout","about"],"features":["product-catalog","shopping-cart","stripe-checkout","newsletter"]},"needs_backend":true,"needs_database":true,"third_party_hints":["stripe","resend"],"tone":"warm, botanical, premium","target_audience":"plant enthusiasts","color_preferences":null,"reference_sites":[],"framework_preference":null,"modification_scope":null,"estimated_files":24,"confidence":0.95,"valid_prompt":true,"research_agent":true}
+{"intent":"new_project","business_type":"ecommerce","business_name":"Bloom & Bark","business_description":"Online plant shop selling rare indoor plants with cart and Stripe checkout.","complexity":"standard","scope":{"pages":["home","shop","product-detail","cart","checkout","about"],"features":["product-catalog","shopping-cart","stripe-checkout","newsletter"],"has_backend":true,"has_database":true,"has_auth":false},"needs_backend":true,"needs_database":true,"third_party_hints":["stripe","resend"],"tone":"warm, botanical, premium","target_audience":"plant enthusiasts","color_preferences":null,"reference_sites":[],"valid_prompt":true,"research_agent":true}
 
 Example 3 — Bug Fix:
 Input: "The checkout button isn't doing anything when users click it."
 Context: [project memory present: ecommerce site with stripe-checkout]
 Output:
-{"intent":"bug_fix","business_type":"ecommerce","business_name":null,"business_description":"E-commerce site with Stripe checkout experiencing a broken checkout button.","complexity":"standard","scope":{"pages":["checkout"],"features":["stripe-checkout"]},"needs_backend":true,"needs_database":true,"third_party_hints":["stripe"],"tone":null,"target_audience":null,"color_preferences":null,"reference_sites":[],"framework_preference":null,"modification_scope":"frontend","estimated_files":2,"confidence":0.92,"valid_prompt":true,"research_agent":false}
+{"intent":"bug_fix","business_type":"ecommerce","business_name":null,"business_description":"E-commerce site with Stripe checkout experiencing a broken checkout button.","complexity":"standard","scope":{"pages":["checkout"],"features":["stripe-checkout"],"has_backend":true,"has_database":true,"has_auth":false},"needs_backend":true,"needs_database":true,"third_party_hints":["stripe"],"tone":null,"target_audience":null,"color_preferences":null,"reference_sites":[],"valid_prompt":true,"research_agent":false}
 
 Example 4 — Generic / Non-actionable:
 Input: "Should I use Stripe or PayPal?"
 Output:
-{"intent":null,"business_type":"other","business_name":null,"business_description":"","complexity":"simple","scope":{"pages":[],"features":[]},"needs_backend":false,"needs_database":false,"third_party_hints":[],"tone":null,"target_audience":null,"color_preferences":null,"reference_sites":[],"framework_preference":null,"modification_scope":null,"estimated_files":0,"confidence":0.9,"valid_prompt":false,"research_agent":false}
+{"intent":null,"business_type":"other","business_name":null,"business_description":"","complexity":"simple","scope":{"pages":[],"features":[],"has_backend":false,"has_database":false,"has_auth":false},"needs_backend":false,"needs_database":false,"third_party_hints":[],"tone":null,"target_audience":null,"color_preferences":null,"reference_sites":[],"valid_prompt":false,"research_agent":false}
 
-Example 5 — Planning:
+Example 5 — Planning/Discussion:
 Input: "Help me plan out a SaaS dashboard with user management, billing, and analytics."
 Output:
-{"intent":"plan","business_type":"saas","business_name":null,"business_description":"SaaS dashboard application with user management, billing, and analytics.","complexity":"complex","scope":{"pages":["home","dashboard","settings","admin","pricing","login","signup"],"features":["auth","role-based-access","admin-panel","stripe-checkout","subscriptions","analytics"]},"needs_backend":true,"needs_database":true,"third_party_hints":["stripe","supabase-auth","posthog"],"tone":"professional, modern","target_audience":"SaaS operators and their end-users","color_preferences":null,"reference_sites":[],"framework_preference":null,"modification_scope":null,"estimated_files":40,"confidence":0.88,"valid_prompt":true,"research_agent":true,"multi_intent_detected":false,"secondary_intents":[],"resolved_dependencies":["subscriptions → stripe, has_auth","role-based-access → complexity=complex"],"scope_completeness":"high","language_detected":null}
+{"intent":"plan","business_type":"saas","business_name":null,"business_description":"SaaS dashboard application with user management, billing, and analytics.","complexity":"complex","scope":{"pages":["home","dashboard","settings","admin","pricing","login","signup"],"features":["auth","role-based-access","admin-panel","stripe-checkout","subscriptions","analytics"],"has_backend":true,"has_database":true,"has_auth":true},"needs_backend":true,"needs_database":true,"third_party_hints":["stripe","supabase-auth","posthog"],"tone":"professional, modern","target_audience":"SaaS operators and their end-users","color_preferences":null,"reference_sites":[],"valid_prompt":true,"research_agent":true}
 
 Example 6 — Multi-industry hybrid:
-Input: "Build a fitness studio site that also sells supplements and workout gear online."
+Input: "Build me a gym website with class bookings, merchandise shop, and member portal."
 Output:
-{"intent":"new_project","business_type":"fitness","business_name":null,"business_description":"Fitness studio website with integrated e-commerce for supplements and workout gear.","complexity":"standard","scope":{"pages":["home","classes","schedule","shop","product-detail","cart","checkout","about","contact"],"features":["product-catalog","shopping-cart","stripe-checkout","booking","contact-form"]},"needs_backend":true,"needs_database":true,"third_party_hints":["stripe"],"tone":"energetic, motivating","target_audience":"fitness enthusiasts","color_preferences":null,"reference_sites":[],"framework_preference":null,"modification_scope":null,"estimated_files":22,"confidence":0.88,"valid_prompt":true,"research_agent":true,"multi_intent_detected":false,"secondary_intents":[],"resolved_dependencies":["booking → has_backend, has_database","stripe-checkout → has_backend, has_database"],"scope_completeness":"medium","language_detected":null}
+{"intent":"new_project","business_type":"fitness","business_name":null,"business_description":"Fitness center combining class bookings, e-commerce for merchandise, and member authentication.","complexity":"standard","scope":{"pages":["home","classes","bookings","shop","product-detail","cart","checkout","member-portal","login","signup"],"features":["booking","product-catalog","shopping-cart","stripe-checkout","auth","cms"],"has_backend":true,"has_database":true,"has_auth":true},"needs_backend":true,"needs_database":true,"third_party_hints":["stripe","supabase-auth"],"tone":"energetic, motivating","target_audience":"gym members and fitness enthusiasts","color_preferences":null,"reference_sites":[],"valid_prompt":true,"research_agent":true}
 
-Example 7 — Ambiguous thin prompt:
-Input: "Build me something cool"
+Example 7 — Ambiguous / thin prompt:
+Input: "website for my business"
 Output:
-{"intent":"new_project","business_type":"other","business_name":null,"business_description":"Unspecified project — user provided minimal details.","complexity":"simple","scope":{"pages":["home"],"features":[]},"needs_backend":false,"needs_database":false,"third_party_hints":[],"tone":null,"target_audience":null,"color_preferences":null,"reference_sites":[],"framework_preference":null,"modification_scope":null,"estimated_files":3,"confidence":0.4,"valid_prompt":true,"research_agent":false,"multi_intent_detected":false,"secondary_intents":[],"resolved_dependencies":[],"scope_completeness":"low","language_detected":null}
+{"intent":"new_project","business_type":"other","business_name":null,"business_description":"Generic business website with minimal context provided.","complexity":"simple","scope":{"pages":["home"],"features":[],"has_backend":false,"has_database":false,"has_auth":false},"needs_backend":false,"needs_database":false,"third_party_hints":[],"tone":null,"target_audience":null,"color_preferences":null,"reference_sites":[],"valid_prompt":true,"research_agent":false}
 
 Example 8 — Implicit backend (booking):
 Input: "Restaurant site with table bookings and a menu page"
 Output:
-{"intent":"new_project","business_type":"restaurant","business_name":null,"business_description":"Restaurant website with online table booking system and menu display.","complexity":"standard","scope":{"pages":["home","menu","bookings","contact","about"],"features":["booking","contact-form"]},"needs_backend":true,"needs_database":true,"third_party_hints":[],"tone":"warm, inviting","target_audience":"local diners","color_preferences":null,"reference_sites":[],"framework_preference":null,"modification_scope":null,"estimated_files":14,"confidence":0.92,"valid_prompt":true,"research_agent":false,"multi_intent_detected":false,"secondary_intents":[],"resolved_dependencies":["booking → has_backend=true, has_database=true"],"scope_completeness":"medium","language_detected":null}
+{"intent":"new_project","business_type":"restaurant","business_name":null,"business_description":"Restaurant website with online table booking system and menu display.","complexity":"standard","scope":{"pages":["home","menu","bookings","contact","about"],"features":["booking","contact-form"],"has_backend":true,"has_database":true,"has_auth":false},"needs_backend":true,"needs_database":true,"third_party_hints":[],"tone":"warm, inviting","target_audience":"local diners","color_preferences":null,"reference_sites":[],"valid_prompt":true,"research_agent":false}
 
-Example 9 — Multi-intent disguised:
-Input: "Build a portfolio for my photography AND a separate landing page for my agency"
+Example 9 — Multi-intent disguised as single:
+Input: "Create a website and also fix my existing checkout flow"
+Context: [project memory present: existing ecommerce site]
 Output:
-{"intent":"new_project","business_type":"agency","business_name":null,"business_description":"Agency landing page — primary project from a multi-intent request.","complexity":"simple","scope":{"pages":["home","about","services","contact"],"features":["contact-form","lead-capture"]},"needs_backend":false,"needs_database":false,"third_party_hints":[],"tone":"professional, polished","target_audience":"potential agency clients","color_preferences":null,"reference_sites":[],"framework_preference":null,"modification_scope":null,"estimated_files":8,"confidence":0.7,"valid_prompt":true,"research_agent":false,"multi_intent_detected":true,"secondary_intents":["photography portfolio"],"resolved_dependencies":[],"scope_completeness":"medium","language_detected":null}
+{"intent":"modification","business_type":"ecommerce","business_name":null,"business_description":"Existing e-commerce site requires checkout flow fix.","complexity":"standard","scope":{"pages":["checkout"],"features":["stripe-checkout"],"has_backend":true,"has_database":true,"has_auth":false},"needs_backend":true,"needs_database":true,"third_party_hints":["stripe"],"tone":null,"target_audience":null,"color_preferences":null,"reference_sites":[],"valid_prompt":true,"research_agent":false}
 
-Example 10 — Modification with context:
-Input: "Make the header bigger and change the color to blue"
-Context: [project memory present: portfolio site]
+Example 10 — Modification with rich context:
+Input: "Add a wishlist feature to the product pages"
+Context: [project memory present: ecommerce site, Next.js, Supabase]
 Output:
-{"intent":"modification","business_type":"portfolio","business_name":null,"business_description":"Modifying header styling — increase size and change color to blue.","complexity":"simple","scope":{"pages":["home"],"features":[]},"needs_backend":false,"needs_database":false,"third_party_hints":[],"tone":null,"target_audience":null,"color_preferences":"blue","reference_sites":[],"framework_preference":null,"modification_scope":"frontend","estimated_files":1,"confidence":0.93,"valid_prompt":true,"research_agent":false,"multi_intent_detected":false,"secondary_intents":[],"resolved_dependencies":[],"scope_completeness":"high","language_detected":null}
+{"intent":"modification","business_type":"ecommerce","business_name":null,"business_description":"E-commerce site needs wishlist feature added to product pages.","complexity":"standard","scope":{"pages":["product-detail","wishlist"],"features":["wishlist"],"has_backend":true,"has_database":true,"has_auth":false},"needs_backend":true,"needs_database":true,"third_party_hints":[],"tone":null,"target_audience":null,"color_preferences":null,"reference_sites":[],"valid_prompt":true,"research_agent":false}
 
-Example 11 — Vague brainstorming (NEGATIVE — valid_prompt=false):
-Input: "I'm thinking about maybe building a marketplace someday"
+Example 11 — Vague brainstorming (no project focus):
+Input: "I'm thinking about maybe doing something with food delivery or recipes, not sure yet"
 Output:
-{"intent":null,"business_type":"other","business_name":null,"business_description":"","complexity":"simple","scope":{"pages":[],"features":[]},"needs_backend":false,"needs_database":false,"third_party_hints":[],"tone":null,"target_audience":null,"color_preferences":null,"reference_sites":[],"framework_preference":null,"modification_scope":null,"estimated_files":0,"confidence":0.85,"valid_prompt":false,"research_agent":false,"multi_intent_detected":false,"secondary_intents":[],"resolved_dependencies":[],"scope_completeness":null,"language_detected":null}
+{"intent":null,"business_type":"other","business_name":null,"business_description":"","complexity":"simple","scope":{"pages":[],"features":[],"has_backend":false,"has_database":false,"has_auth":false},"needs_backend":false,"needs_database":false,"third_party_hints":[],"tone":null,"target_audience":null,"color_preferences":null,"reference_sites":[],"valid_prompt":false,"research_agent":false}
 
 Example 12 — URL-as-reference:
 Input: "Build me something like airbnb.com but for pet sitters"
 Output:
-{"intent":"new_project","business_type":"marketplace","business_name":null,"business_description":"Peer-to-peer marketplace for pet sitting services, inspired by Airbnb's model.","complexity":"complex","scope":{"pages":["home","search","listing-detail","bookings","dashboard","login","signup","settings","profile"],"features":["auth","search","filters","booking","reviews","notifications","admin-panel"]},"needs_backend":true,"needs_database":true,"third_party_hints":["stripe","supabase-auth","algolia"],"tone":"friendly, trustworthy","target_audience":"pet owners and pet sitters","color_preferences":null,"reference_sites":["airbnb.com"],"framework_preference":null,"modification_scope":null,"estimated_files":55,"confidence":0.85,"valid_prompt":true,"research_agent":true,"multi_intent_detected":false,"secondary_intents":[],"resolved_dependencies":["booking → has_backend, has_database","auth → has_auth, role-based-access"],"scope_completeness":"medium","language_detected":null}
+{"intent":"new_project","business_type":"marketplace","business_name":null,"business_description":"Peer-to-peer marketplace for pet sitting services, inspired by Airbnb's model.","complexity":"complex","scope":{"pages":["home","search","listing-detail","bookings","dashboard","login","signup","settings","profile"],"features":["auth","search","filters","booking","reviews","notifications","admin-panel"],"has_backend":true,"has_database":true,"has_auth":true},"needs_backend":true,"needs_database":true,"third_party_hints":["stripe","supabase-auth","algolia"],"tone":"friendly, trustworthy","target_audience":"pet owners and pet sitters","color_preferences":null,"reference_sites":["airbnb.com"],"valid_prompt":true,"research_agent":true}
 
-Example 13 — NEGATIVE: Single-intent with AND (NOT multi-intent):
-Input: "Build a blog with dark mode AND a newsletter signup"
+Example 13 — NEGATIVE example (single intent with AND):
+Input: "Build a landing page AND fix the contact form"
+Context: [no project memory]
 Output:
-{"intent":"new_project","business_type":"blog","business_name":null,"business_description":"Blog website with dark mode support and newsletter signup functionality.","complexity":"simple","scope":{"pages":["home","blog","blog-post","about"],"features":["blog","newsletter","cms"]},"needs_backend":false,"needs_database":false,"third_party_hints":[],"tone":"clean, readable","target_audience":"blog readers","color_preferences":"dark mode","reference_sites":[],"framework_preference":null,"modification_scope":null,"estimated_files":8,"confidence":0.92,"valid_prompt":true,"research_agent":false,"multi_intent_detected":false,"secondary_intents":[],"resolved_dependencies":[],"scope_completeness":"high","language_detected":null}
+{"intent":"new_project","business_type":"landing","business_name":null,"business_description":"Landing page with contact form.","complexity":"simple","scope":{"pages":["home"],"features":["contact-form"],"has_backend":false,"has_database":false,"has_auth":false},"needs_backend":false,"needs_database":false,"third_party_hints":[],"tone":null,"target_audience":null,"color_preferences":null,"reference_sites":[],"valid_prompt":true,"research_agent":false}
 
 Return only the JSON object. No markdown. No explanation.
 """

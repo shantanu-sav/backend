@@ -130,9 +130,30 @@ def sanitize_input(user_input: str) -> tuple[str, dict | None]:
     return stripped, None
 
 
+def _format_output(intent_output: IntentOutput, routing: dict) -> dict:
+    """Format IntentOutput to match desired API schema (exclude internal fields)."""
+    output_dict = intent_output.model_dump()
+    
+    # Rebuild scope with only pages and features (exclude internal flags)
+    output_dict["scope"] = {
+        "pages": intent_output.scope.pages,
+        "features": intent_output.scope.features,
+    }
+    
+    # Add minimal routing info (only 4 fields)
+    output_dict["routing"] = {
+        "should_continue": routing["should_continue"],
+        "reason": routing["reason"],
+        "pipeline_name": routing.get("pipeline_name"),
+        "pipeline_path": routing.get("pipeline_path"),
+    }
+    
+    return output_dict
+
+
 def _build_invalid_intent(reason: str) -> dict:
     """Construct a safe invalid-prompt response without LLM call."""
-    return IntentOutput(
+    intent_output = IntentOutput(
         intent=None,
         business_type="unknown",
         business_name="",
@@ -146,7 +167,13 @@ def _build_invalid_intent(reason: str) -> dict:
         target_audience="",
         valid_prompt=False,
         research_agent=False,
-    ).model_dump()
+    )
+    
+    # Use model_dump to get dict then route it
+    full_dict = intent_output.model_dump()
+    routing = intent_router.route(full_dict)
+    
+    return _format_output(intent_output, routing)
 
 
 # ---------------------------------------------------------------------------
@@ -179,7 +206,7 @@ def post_validation_check(intent: IntentOutput) -> IntentOutput:
 def build_fallback_intent(user_input: str, error: Exception | str) -> dict:
     """Safe fallback when all retries exhausted."""
     error_name = type(error).__name__ if isinstance(error, Exception) else str(error)
-    return IntentOutput(
+    intent_output = IntentOutput(
         intent="new_project",
         business_type="unknown",
         business_name="Untitled Project",
@@ -193,7 +220,13 @@ def build_fallback_intent(user_input: str, error: Exception | str) -> dict:
         target_audience="general",
         valid_prompt=True,
         research_agent=True,
-    ).model_dump()
+    )
+    
+    # Use model_dump to get dict then route it
+    full_dict = intent_output.model_dump()
+    routing = intent_router.route(full_dict)
+    
+    return _format_output(intent_output, routing)
 
 
 def _extract_json(raw: str) -> str:
@@ -319,8 +352,6 @@ class IntentAgent(BaseAgent):
                     "early_exit": True,
                 },
             )
-            early_exit["routing"] = intent_router.route(early_exit)
-            early_exit["_meta"] = {"fallback": True, "error": "early_exit_sanitization"}
             return early_exit
 
         # ── Gather context for prompt enrichment ──────────────────────
@@ -349,14 +380,12 @@ class IntentAgent(BaseAgent):
         except CircuitOpenError:
             logger.error("[intent_agent] Circuit breaker OPEN — returning fallback")
             fallback = build_fallback_intent(prompt, "CircuitOpenError")
-            fallback["routing"] = intent_router.route(fallback)
-            fallback["_meta"] = {"fallback": True, "error": "circuit_open"}
             return fallback
         except Exception as exc:
-            logger.error(f"[intent_agent] LLM call failed: {exc}")
+            logger.error(f"[intent_agent] LLM call failed: {exc}", exc_info=True)
+            logger.error(f"[intent_agent] Exception type: {type(exc).__name__}")
+            logger.error(f"[intent_agent] Exception args: {exc.args}")
             fallback = build_fallback_intent(prompt, exc)
-            fallback["routing"] = intent_router.route(fallback)
-            fallback["_meta"] = {"fallback": True, "error": str(exc)}
             return fallback
 
         logger.info(
@@ -382,8 +411,6 @@ class IntentAgent(BaseAgent):
                 if attempt > _MAX_RETRIES:
                     logger.error("[intent_agent] All retries exhausted -- JSON never parsed")
                     fallback = build_fallback_intent(prompt, exc)
-                    fallback["routing"] = intent_router.route(fallback)
-                    fallback["_meta"] = {"fallback": True, "error": f"JSON parse error: {exc}", "attempts": attempt}
                     return fallback
 
                 retry_prompt = build_retry_prompt(
@@ -405,8 +432,6 @@ class IntentAgent(BaseAgent):
                 if attempt > _MAX_RETRIES:
                     logger.error("[intent_agent] All retries exhausted -- schema invalid")
                     fallback = build_fallback_intent(prompt, exc)
-                    fallback["routing"] = intent_router.route(fallback)
-                    fallback["_meta"] = {"fallback": True, "error": f"Schema error: {exc}", "attempts": attempt}
                     return fallback
 
                 retry_prompt = build_retry_prompt(
@@ -459,8 +484,6 @@ class IntentAgent(BaseAgent):
         # ── Build final output dict ───────────────────────────────────
         if intent_output is None:
             fallback = build_fallback_intent(prompt, "Failed to produce valid output")
-            fallback["routing"] = intent_router.route(fallback)
-            fallback["_meta"] = {"fallback": True, "error": "Failed to produce valid output", "attempts": attempt}
             return fallback
 
         # ── Phase 5: Post-processing ──────────────────────────────────
@@ -477,17 +500,7 @@ class IntentAgent(BaseAgent):
         routing = intent_router.route(full_dict)
 
         # ── Build minimal response (exclude internal fields) ──────────
-        output_dict = intent_output.model_dump(exclude={
-            "scope": {"has_backend", "has_database", "has_auth"}
-        })
-
-        # Add minimal routing info
-        output_dict["routing"] = {
-            "should_continue": routing["should_continue"],
-            "reason": routing["reason"],
-            "pipeline_name": routing.get("pipeline_name"),
-            "pipeline_path": routing.get("pipeline_path"),
-        }
+        output_dict = _format_output(intent_output, routing)
 
         # ── Phase 6: Structured logging ───────────────────────────────
         elapsed_ms = int((time.monotonic() - start_time) * 1000)
