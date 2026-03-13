@@ -105,7 +105,6 @@ class RetryCountResponse(BaseModel):
 async def trigger_pipeline(
     request: GenerateRequest,
     interrupt_id: Optional[str] = Query(default=None, description="HITL interrupt ID to resolve (for resuming paused pipelines)"),
-    resume_value: Optional[str] = Query(default=None, description="User's response value for the HITL interrupt"),
     last_event_id: Optional[str] = Query(default=None, description="Last received Redis Stream event ID for reconnect/resume"),
     db: Session = Depends(get_db),
     user_info: dict = Depends(verify_token),
@@ -159,6 +158,7 @@ async def trigger_pipeline(
 
     elif existing_session.get("state") not in _TERMINAL_STATES:
         # Active pipeline (init / planning / generating / paused / etc.)
+        resume_value = request.resume_value
         if interrupt_id and resume_value is not None:
             # ── HITL Resume: user is sending their answer to an interrupt ──
 

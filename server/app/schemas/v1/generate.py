@@ -61,6 +61,10 @@ class GenerateRequest(BaseModel):
         default=None,
         description="Extra metadata for orchestration pipeline",
     )
+    resume_value: Optional[Any] = Field(
+        default=None,
+        description="User's response value for resuming a paused HITL interrupt (e.g. QA answers)",
+    )
 
 
 class GenerateResponse(BaseModel):

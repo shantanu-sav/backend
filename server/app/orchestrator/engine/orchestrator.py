@@ -24,7 +24,7 @@ SSE events fire within 100ms of each state change (acceptance criterion).
 
 from __future__ import annotations
 
-
+import json
 from typing import Any, Dict, List, Optional
 
 from langgraph.errors import GraphInterrupt
@@ -261,6 +261,13 @@ class Orchestrator:
                     )
                     agent_names = pipeline.all_agent_names()
                     logger.info(f"Intent resolved pipeline='{pipeline.name}' agents={agent_names}")
+
+                    # Persist the resolved pipeline + agents in the session
+                    # so resume_pipeline rebuilds the exact same graph.
+                    await self._session._update(session_id, {
+                        "pipeline_name": intent_result.pipeline_name,
+                        "agent_names": json.dumps(agent_names),
+                    })
 
         except Exception as exc:
             logger.warning(
@@ -612,6 +619,31 @@ class Orchestrator:
             session_data = await self._session.get_session(session_id)
             lg_thread_id = (session_data or {}).get("lg_thread_id", session_id)
             lg_config = {"configurable": {"thread_id": lg_thread_id}}
+
+            logger.info(
+                f"Resume: thread_id={lg_thread_id} "
+                f"resume_value_type={type(resume_value).__name__}"
+            )
+
+            # Verify the checkpoint exists and the graph is actually paused
+            state_snapshot = await graph.aget_state(lg_config)
+            if not state_snapshot or not state_snapshot.next:
+                logger.error(
+                    f"Resume failed: no pending interrupt found for "
+                    f"thread_id={lg_thread_id}. "
+                    f"snapshot.next={getattr(state_snapshot, 'next', None)}"
+                )
+                pipeline_result.state = PipelineStateEnum.FAILED
+                pipeline_result.error = (
+                    "No pending interrupt — the checkpoint may have expired "
+                    "or the thread_id is wrong."
+                )
+                return pipeline_result
+
+            logger.info(
+                f"Resume: checkpoint found, paused at {state_snapshot.next}. "
+                f"Resuming with Command(resume=...)."
+            )
 
             # Resume the graph from the interrupt with user's value
             final_state = await graph.ainvoke(
