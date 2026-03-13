@@ -443,8 +443,6 @@ class ReActExecutor:
                 if tool_name == "write_files_batch":
                     tool_exec_summary["files_count"] = result.get("count", 0)
                     tool_exec_summary["files"] = result.get("files_written", [])
-                    # Emit final is_done event for file_creation stream
-                    await self._events.file_creation("", is_done=True)
                 elif tool_name == "run_terminal":
                     tool_exec_summary["command"] = tool_input.get("command", "")
                     tool_exec_summary["exit_code"] = result.get("exit_code", -1)

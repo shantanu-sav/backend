@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Union
 from pydantic import BaseModel, Field
 
 
@@ -52,7 +52,7 @@ class AgentEvent(BaseModel):
         id: <event_id>
     """
 
-    event_type: EventType
+    event_type: Union[EventType, str]
     session_id: str
     trace_id: Optional[str] = None  # Trace ID for request tracking
     agent_name: Optional[str] = None
