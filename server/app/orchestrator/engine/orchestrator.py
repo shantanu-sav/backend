@@ -56,7 +56,7 @@ from ..utils.trace import (
 )
 
 # Intent classification (runs BEFORE graph is built)
-from ..utils.intent_classifier import intent_classifier as _intent_classifier
+from ..utils.intent_classifier import intent_classifier as _intent_classifier, PIPELINE_AGENTS
 
 # Lazy import to avoid circular dependency at module level
 _model_manager = None
@@ -246,18 +246,21 @@ class Orchestrator:
                 await self._emitter.close_session(session_id)
                 return pipeline_result
 
-            # Override pipeline config with intent-resolved routing
-            if intent_result.pipeline_name and intent_result.agent_names:
-                pipeline = PipelineConfig(
-                    name=intent_result.pipeline_name,
-                    agent_names=intent_result.agent_names,
-                    stop_on_failure=intent_result.stop_on_failure,
-                    metadata=pipeline.metadata if hasattr(pipeline, 'metadata') else {},
-                )
-                agent_names = pipeline.all_agent_names()
-                logger.info(
-                    f"Intent resolved pipeline='{pipeline.name}' agents={agent_names}"
-                )
+            # Override pipeline config with intent-resolved routing.
+            # Agents are always looked up from PIPELINE_AGENTS (derived
+            # from PIPELINE_MAP) — single source of truth.
+            if intent_result.pipeline_name:
+               
+                resolved_agents = PIPELINE_AGENTS.get(intent_result.pipeline_name)
+                if resolved_agents:
+                    pipeline = PipelineConfig(
+                        name=intent_result.pipeline_name,
+                        agent_names=resolved_agents,
+                        stop_on_failure=True,
+                        metadata=pipeline.metadata if hasattr(pipeline, 'metadata') else {},
+                    )
+                    agent_names = pipeline.all_agent_names()
+                    logger.info(f"Intent resolved pipeline='{pipeline.name}' agents={agent_names}")
 
         except Exception as exc:
             logger.warning(

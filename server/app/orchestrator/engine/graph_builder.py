@@ -249,20 +249,8 @@ class GraphBuilder:
                     # Fan-out router - no path_map
                     graph.add_conditional_edges(node_name, route_fn)
                 else:
-                    # Single-path router - needs path_map
-                    # Path map should be provided in pipeline metadata
-                    # For now, use a default mapping
-                    path_map = {
-                        "full": "architecture",
-                        "fix": "repair",
-                        "feature": "integration",
-                        "skip": END,
-                        "review": "review",
-                        "audit": "audit",
-                        "deploy": "deploy",
-                        "repair": "repair",
-                    }
-                    graph.add_conditional_edges(node_name, route_fn, path_map)
+                    # Single-path conditional router
+                    graph.add_conditional_edges(node_name, route_fn)
             
             logger.info(
                 f"Graph built with routing: {len(routing_functions)} routers, "

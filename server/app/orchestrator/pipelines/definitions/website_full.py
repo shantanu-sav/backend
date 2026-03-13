@@ -17,9 +17,9 @@ This pipeline handles full website creation from scratch, including:
 
 Flow::
 
-    Intent → Design ─┬─> SEO
-                     ├─> Content
-                     └─> Integration
+    Intent → Research → Architecture ─┬─> SEO
+                                      ├─> Content
+                                      └─> Integration
                      
     Sync → Frontend ─┬─> FE Code
                      └─> BE Code
@@ -133,7 +133,10 @@ class WebsiteFullPipeline(BasePipeline):
                 # Phase 1: Intent classification
                 PipelineStep(agents=["intent"]),
                 
-                # Phase 2: Pre-code parallel (design, seo, content, integration)
+                # Phase 2: Research (runs before architecture)
+                PipelineStep(agents=["research_agent"]),
+                
+                # Phase 2: Pre-code parallel (architecture, seo, content, integration)
                 # These run in parallel via route_precode_fanout
                 # GraphBuilder will handle the fan-out using Send API
                 
@@ -163,6 +166,7 @@ class WebsiteFullPipeline(BasePipeline):
         """
         from app.orchestrator.pipelines.routing.conditions import (
             route_by_plan,
+            route_after_research,
             route_precode_fanout,
             route_codegen_fanout,
             route_after_codegen,
@@ -215,7 +219,7 @@ class WebsiteFullPipeline(BasePipeline):
             },
             {
                 "name": "Research",
-                "agents": ["research"],
+                "agents": ["research_agent"],
                 "parallel": False
             },
             {

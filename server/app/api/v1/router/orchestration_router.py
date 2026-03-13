@@ -321,15 +321,6 @@ async def trigger_pipeline(
     pipeline_name = request.pipeline_name or "full_pipeline"
     stop_on_failure = request.stop_on_failure if request.stop_on_failure is not None else True
 
-    # ── Validate agent names against registry ─────────────────────
-    registered = set(_get_all_agents())
-    unknown = [a for a in agents if a not in registered]
-    if unknown:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Unknown agent(s): {unknown}. Available: {sorted(registered)}",
-        )
-
     # ── Clear old event stream before new run ─────────────────────
     # Prevents stale events from a previous run leaking into the new stream.
     if existing_session is not None:

@@ -47,49 +47,34 @@ _MAX_RETRIES = 2
 # Pipeline definitions (keyed by (intent, complexity_or_scope))
 # ---------------------------------------------------------------------------
 
-PIPELINE_MAP: Dict[tuple, Dict[str, Any]] = {
-    # New project — simple
-    ("new_project", "simple"): {
-        "name": "build_simple",
-        "agents": ["research_agent", "architecture", "content_agent", "frontend_agent", "deploy_agent"],
-        "stop_on_failure": True,
+# ---------------------------------------------------------------------------
+# 3 pipelines — matched to pipeline definitions:
+#   website_full.py   → full-stack website (needs_backend=true)
+#   landing_page.py   → frontend-only site  (needs_backend=false)
+#   feature_add.py    → modification / bug fix on existing project
+# ---------------------------------------------------------------------------
+
+PIPELINE_MAP: Dict[str, Dict[str, Any]] = {
+    "website_full": {
+        "agents": ["research_agent", "architecture", "content_agent", "seo_agent",
+                   "frontend_agent", "backend_agent", "deploy_agent"],
     },
-    # New project — standard
-    ("new_project", "standard"): {
-        "name": "build_standard",
-        "agents": ["research_agent", "architecture", "content_agent", "seo_agent", "frontend_agent", "backend_agent", "deploy_agent"],
-        "stop_on_failure": True,
+    "landing_page": {
+        "agents": ["research_agent", "architecture", "content_agent",
+                   "frontend_agent", "deploy_agent"],
     },
-    # New project — complex
-    ("new_project", "complex"): {
-        "name": "build_complex",
-        "agents": ["research_agent", "architecture", "content_agent", "seo_agent", "frontend_agent", "backend_agent", "integration_agent", "review_agent", "deploy_agent", "audit_agent"],
-        "stop_on_failure": True,
+    "feature_add": {
+        "agents": ["research_agent", "architecture", "frontend_agent",
+                   "backend_agent", "deploy_agent"],
     },
-    # Modification — frontend only
-    ("modification", "frontend"): {
-        "name": "modify_frontend",
-        "agents": ["frontend_agent"],
-        "stop_on_failure": True,
+    "bug_fix": {
+        "agents": ["research_agent", "repair_agent", "review", "deploy_agent"],
     },
-    # Modification — backend
-    ("modification", "backend"): {
-        "name": "modify_backend",
-        "agents": ["backend_agent"],
-        "stop_on_failure": True,
-    },
-    # Modification — fullstack
-    ("modification", "fullstack"): {
-        "name": "modify_fullstack",
-        "agents": ["frontend_agent", "backend_agent"],
-        "stop_on_failure": True,
-    },
-    # Bug fix
-    ("bug_fix", "any"): {
-        "name": "bug_fix",
-        "agents": ["repair_agent"],
-        "stop_on_failure": True,
-    },
+}
+
+# Quick lookup: pipeline_name → agent list
+PIPELINE_AGENTS: Dict[str, list] = {
+    name: v["agents"] for name, v in PIPELINE_MAP.items()
 }
 
 
@@ -340,25 +325,21 @@ class IntentClassifier:
 
     def _resolve_pipeline(self, intent_output: Dict[str, Any]) -> IntentRouteResult:
         """
-        Internal method that maps an intent output dict to the correct
-        pipeline name and ordered agent list.
+        Map intent output to one of 4 pipelines:
 
-        Routing rules:
-          - Non-build modes (explore/chitchat/meta) → no pipeline
-          - dead_end_detected → no pipeline
-          - is_bug_fix → bug_fix pipeline
-          - modification → modify_frontend / modify_backend / modify_fullstack
-          - new_project → build_simple / build_standard / build_complex
+            is_bug_fix       → bug_fix
+            is_modification  → feature_add
+            needs_backend    → website_full
+            else             → landing_page
 
         Returns:
             IntentRouteResult with pipeline_name, intent_output, and agent_names.
         """
         mode = intent_output.get("request_mode", "build")
-        intent = intent_output.get("intent")
-        is_bug_fix = intent_output.get("is_bug_fix", False)
         dead_end = intent_output.get("dead_end_detected", False)
-        task_complexity = intent_output.get("task_complexity", "simple")
-        modification_scope = intent_output.get("modification_scope")
+        is_modification = intent_output.get("is_modification", False)
+        is_bug_fix = intent_output.get("is_bug_fix", False)
+        needs_backend = intent_output.get("needs_backend", False)
         research = intent_output.get("research_agent", {})
 
         # ── Non-build mode — no pipeline ─────────────────────────────
@@ -382,36 +363,72 @@ class IntentClassifier:
                 reason=reason,
             )
 
-        # ── Bug fix ──────────────────────────────────────────────────
+        # ── Route to one of 4 pipelines ──────────────────────────────
         if is_bug_fix:
-            pipeline = PIPELINE_MAP.get(("bug_fix", "any"), {})
-            return self._build_route_result(pipeline, intent_output, research, "Bug fix — routing to repair agent")
+            pipeline_name = "bug_fix"
+            reason = "Bug fix → bug_fix"
+        elif is_modification:
+            pipeline_name = "feature_add"
+            reason = "Modification → feature_add"
+        elif needs_backend:
+            pipeline_name = "website_full"
+            reason = "New project (needs backend) → website_full"
+        else:
+            pipeline_name = "landing_page"
+            reason = "New project (frontend only) → landing_page"
 
-        # ── Modification ─────────────────────────────────────────────
-        if intent == "modification":
-            scope_key = modification_scope or "frontend"
-            pipeline = PIPELINE_MAP.get(
-                ("modification", scope_key),
-                PIPELINE_MAP[("modification", "frontend")],
-            )
-            return self._build_route_result(pipeline, intent_output, research, f"Modification ({scope_key})")
+        agents = list(PIPELINE_MAP[pipeline_name]["agents"])
 
-        # ── New project ──────────────────────────────────────────────
-        if intent == "new_project":
-            pipeline = PIPELINE_MAP.get(
-                ("new_project", task_complexity),
-                PIPELINE_MAP[("new_project", "simple")],
-            )
-            return self._build_route_result(pipeline, intent_output, research, f"New project ({task_complexity})")
+        # Inject / remove research_agent based on trigger
+        if research.get("should_call") and "research_agent" not in agents:
+            agents.insert(0, "research_agent")
+        elif not research.get("should_call") and "research_agent" in agents:
+            agents.remove("research_agent")
 
-        # ── Fallback — unknown intent ────────────────────────────────
-        logger.warning(f"[intent_classifier] Unknown intent '{intent}' — cannot route")
+        logger.info(f"[intent_classifier] {reason} | agents={agents}")
+
         return IntentRouteResult(
-            pipeline_name=None,
+            pipeline_name=pipeline_name,
             intent_output=intent_output,
-            should_continue=False,
-            reason=f"Unknown intent '{intent}' — cannot route",
+            agent_names=agents,
+            should_continue=True,
+            reason=reason,
+            stop_on_failure=True,
         )
+
+        # ------------------------------------------------------------------
+        # OLD routing logic (commented out — kept for reference)
+        # ------------------------------------------------------------------
+        # intent = intent_output.get("intent")
+        # task_complexity = intent_output.get("task_complexity", "simple")
+        # modification_scope = intent_output.get("modification_scope")
+        #
+        # if is_bug_fix:
+        #     pipeline = PIPELINE_MAP.get(("modification", "frontend"))
+        #     return self._build_route_result(pipeline, intent_output, research, "Bug fix")
+        #
+        # if intent == "modification":
+        #     scope_key = modification_scope or "frontend"
+        #     pipeline = PIPELINE_MAP.get(
+        #         ("modification", scope_key),
+        #         PIPELINE_MAP[("modification", "frontend")],
+        #     )
+        #     return self._build_route_result(pipeline, intent_output, research, f"Modification ({scope_key})")
+        #
+        # if intent == "new_project":
+        #     pipeline = PIPELINE_MAP.get(
+        #         ("new_project", task_complexity),
+        #         PIPELINE_MAP[("new_project", "simple")],
+        #     )
+        #     return self._build_route_result(pipeline, intent_output, research, f"New project ({task_complexity})")
+        #
+        # logger.warning(f"[intent_classifier] Unknown intent '{intent}' — cannot route")
+        # return IntentRouteResult(
+        #     pipeline_name=None,
+        #     intent_output=intent_output,
+        #     should_continue=False,
+        #     reason=f"Unknown intent '{intent}' — cannot route",
+        # )
 
     # ------------------------------------------------------------------
     # Internal: LLM call
