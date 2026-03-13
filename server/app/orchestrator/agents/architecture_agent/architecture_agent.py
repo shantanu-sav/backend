@@ -164,12 +164,17 @@ class ArchitectureAgent(BaseAgent):
 
         is_mod = intent.get("intent") == "modification"
 
-        # ── Project memory: Redis context → metadata fallback ──
+        # ── Project memory: context history (Postgres) → metadata fallback ──
         project_memory: Dict[str, Any] = {}
         try:
-            project_memory = await context.memory.get_full_context()
+            svc = context.memory._get_context_history_service()
+            project_memory = svc.get_context_history(
+                project_uid=context.project_uid,
+                user_id=context.user_id,
+                workspace_id=context.get("metadata", {}).get("workspace_id"),
+            ) or {}
         except Exception as exc:
-            logger.warning(f"[architecture] context.memory.get_full_context() failed: {exc}")
+            logger.warning(f"[architecture] context history load failed: {exc}")
 
         if not project_memory:
             project_memory = state.get("metadata", {}).get("project_memory", {})

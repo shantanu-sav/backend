@@ -124,7 +124,7 @@ Output ONLY the JSON object.
 
 USER_TEMPLATE = """\
 {routing_mode}|{complexity}|backend={has_backend}|database={has_database}|auth={has_auth}|dev={dev_mode}
-Domain:{business_type_raw}|Constraints:{negative_constraints_summary}|Gaps:{capability_gaps_summary}|Compliance:{compliance_flags_summary}
+Domain:{business_type_raw}|Third-party:{third_party_hints}
 
 Request: \"\"\"{user_message}\"\"\"
 Intent: {intent_json}
