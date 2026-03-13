@@ -160,9 +160,10 @@ class SEOAgent(BaseAgent):
         # Architecture agent builds on intent; both are analyzed together for SEO.
         architecture_data = await self._extract_architecture(context)
         logger.info(
-            f"[seo_agent] Architecture extracted — framework={architecture_data.get('framework')!r}, "
-            f"layout={architecture_data.get('layout_style')!r}, "
-            f"pages={len(architecture_data.get('pages', []))}"
+            f"[seo_agent] Architecture extracted — "
+            f"pages={len(architecture_data.get('pages', []))}, "
+            f"seo_framework={'present' if architecture_data.get('seo_framework') else 'empty'}, "
+            f"color_palette={'present' if architecture_data.get('color_palette') else 'empty'}"
         )
 
         # When architecture has no pages, _resolve_pages() will fall back
@@ -217,10 +218,24 @@ class SEOAgent(BaseAgent):
             message="Building SEO generation prompt...",
         )
 
-        timestamp = datetime.now(timezone.utc).isoformat()
-
         # Select template based on mode and format the user prompt.
         if is_update:
+            # For delta updates, pass a compact summary instead of the full existing_seo
+            # to reduce token usage. Only existing page paths and keywords are needed.
+            if update_mode == "delta" and existing_seo:
+                existing_summary = {
+                    "existing_page_paths": list(existing_seo.get("pages", {}).keys()),
+                    "existing_keywords_per_page": {
+                        path: page.get("keyword_targets", [])
+                        for path, page in existing_seo.get("pages", {}).items()
+                    },
+                    "global_keywords": existing_seo.get("global_keywords", []),
+                }
+                existing_seo_str = json.dumps(existing_summary, indent=2)
+            else:
+                # For reoptimize, pass the full config
+                existing_seo_str = json.dumps(existing_seo, indent=2)
+
             user_prompt = UPDATE_TEMPLATE.format(
                 update_mode=update_mode,
                 change_description=change_description,
@@ -233,8 +248,7 @@ class SEOAgent(BaseAgent):
                 pages=json.dumps(pages, indent=2),
                 seo_framework=json.dumps(architecture_data.get("seo_framework", {}), indent=2),
                 color_palette=json.dumps(architecture_data.get("color_palette", {}), indent=2),
-                existing_seo_config=json.dumps(existing_seo, indent=2),
-                timestamp=timestamp,
+                existing_seo_config=existing_seo_str,
             )
             logger.info(
                 f"[seo_agent] Using UPDATE_TEMPLATE — mode={update_mode}, "
@@ -252,7 +266,6 @@ class SEOAgent(BaseAgent):
                 pages=json.dumps(pages, indent=2),
                 seo_framework=json.dumps(architecture_data.get("seo_framework", {}), indent=2),
                 color_palette=json.dumps(architecture_data.get("color_palette", {}), indent=2),
-                timestamp=timestamp,
             )
 
         # Combine system prompt and user prompt into full prompt string.
@@ -289,16 +302,15 @@ class SEOAgent(BaseAgent):
         if is_update and existing_seo:
             seo_config = self._merge_seo_configs(existing_seo, seo_config, update_mode)
 
-        # ── Step 8: Persist to dual-layer context ────────────────────
+        # ── Step 8: Persist to conversation memory ──────────────────
         # The graph_builder auto-persists the return dict to the
         # dual-layer context (Redis L1 + Postgres L2) as phase="seo".
         # Downstream agents read via:
         #   context.get_agent_output("seo_agent")["seo_config"]  (in-memory)
         #   context.ctx.read("seo")["seo_config"]                (dual-layer)
         #
-        # We also explicitly write to dual-layer context here as a
-        # belt-and-suspenders measure, ensuring data is available even
-        # if the graph_builder persist fails or is skipped.
+        # We also explicitly write to conversation memory here as a
+        # belt-and-suspenders measure for conversational sessions.
         await context.emitter.emit_progress(
             session_id=context.session_id,
             agent_name=self.name,
@@ -308,9 +320,9 @@ class SEOAgent(BaseAgent):
 
         try:
             await context.memory.save_context_phase("seo", seo_config)
-            logger.info("[seo_agent] SEO config persisted to context memory")
+            logger.info("[seo_agent] SEO config persisted to conversation memory")
         except Exception as exc:
-            logger.warning(f"[seo_agent] Failed to persist SEO context to dual-layer: {exc}")
+            logger.warning(f"[seo_agent] Failed to persist SEO to conversation memory: {exc}")
 
         # ── Step 9: Return strict JSON output ───────────────────────
         await context.emitter.emit_progress(
@@ -573,6 +585,10 @@ class SEOAgent(BaseAgent):
             ) from exc
 
         seo_dict = config.model_dump()
+
+        # Inject metadata fields programmatically (not LLM-generated)
+        seo_dict["generated_at"] = datetime.now(timezone.utc).isoformat()
+        seo_dict["version"] = "1.0.0"
 
         # Step 6: Soft validation — log warnings for suboptimal but valid fields
         self._log_quality_warnings(seo_dict)
@@ -901,6 +917,34 @@ class SEOAgent(BaseAgent):
 
     # ── Architecture Extraction ──────────────────────────────────────
 
+    @staticmethod
+    def _resolve_nested_path(data: Dict[str, Any], path: str) -> Any:
+        """
+        Resolve a nested path in a dictionary using dot notation.
+
+        Example:
+            data = {"design_system": {"color_palette": {"primary": "#000"}}}
+            _resolve_nested_path(data, "design_system.color_palette")
+            # Returns: {"primary": "#000"}
+
+        Args:
+            data: The dictionary to traverse.
+            path: Dot-separated path string (e.g., "design_system.color_palette").
+
+        Returns:
+            The value at the nested path, or None if the path doesn't exist.
+        """
+        keys = path.split(".")
+        current = data
+        for key in keys:
+            if isinstance(current, dict):
+                current = current.get(key)
+                if current is None:
+                    return None
+            else:
+                return None
+        return current
+
     async def _extract_architecture(self, context: AgentContext) -> Dict[str, Any]:
         """
         Extract architecture/UI data from the dual-layer context.
@@ -908,18 +952,29 @@ class SEOAgent(BaseAgent):
         Architecture agent runs after intent and builds on its output, so both
         are interconnected.  SEO analyzes intent + architecture together.
 
+        Extraction is **dynamic**: reads field paths from blueprint._pruning_map["seo"]
+        and resolves nested paths (e.g., "design_system.color_palette") from the
+        blueprint. This makes the code future-proof — if the architecture agent
+        changes the pruning map, SEO agent automatically adapts without code changes.
+
         Lookup priority:
             1. context.ctx.read("architecture") — Redis L1 → Postgres L2
             2. context.memory.get_context_phase("architecture") — conversation memory
             3. Fallback: empty dict (validate_input should prevent this)
 
-        Returns a dict with keys: color_scheme, layout_style, framework,
-        pages (raw — may be objects or strings), seo_framework, color_palette.
+        Returns:
+            Dict with dynamically extracted fields from blueprint._pruning_map["seo"].
+            No hardcoded fields — the pruning map is the single source of truth.
+            Typically: pages, seo_framework, color_palette (but can change if pruning map changes).
         """
         raw: Dict[str, Any] = {}
 
         # Priority 1: Read from dual-layer context (Redis L1 → Postgres L2)
-        raw = await context.ctx.read("architecture")
+        try:
+            raw = await context.ctx.read("architecture")
+        except Exception as exc:
+            logger.warning(f"[seo_agent] Failed to read architecture context: {exc}")
+            raw = None
 
         # Priority 2: Read from conversation memory
         if not raw:
@@ -935,29 +990,63 @@ class SEOAgent(BaseAgent):
         # Architecture agent wraps output as {"blueprint": {...}, ...}
         blueprint = raw.get("blueprint", raw)
 
-        # Extract the three fields per DOWNSTREAM_PRUNING_MAP:
-        # seo_framework (optional in blueprint)
-        seo_framework = blueprint.get("seo_framework", {})
-        if isinstance(seo_framework, str):
-            seo_framework = {}
+        # ── Dynamic field extraction using blueprint._pruning_map ──
+        # Read the pruning map from the blueprint itself (architecture agent includes it).
+        pruning_map = blueprint.get("_pruning_map", {})
+        seo_fields = pruning_map.get("seo", [])
 
-        # color_palette from blueprint
-        color_palette = blueprint.get("color_palette", {})
-        if isinstance(color_palette, str):
-            color_palette = {}
+        # Fallback to hardcoded fields if pruning map is missing (backwards compatibility)
+        if not seo_fields:
+            logger.warning(
+                "[seo_agent] No _pruning_map.seo found in blueprint — "
+                "using fallback field list"
+            )
+            seo_fields = [
+                "seo_framework",
+                "design_system.color_palette",
+                "content_requirements.pages",
+            ]
 
-        # pages from blueprint (may be rich objects or flat strings)
-        pages = blueprint.get("pages", [])
+        logger.info(
+            f"[seo_agent] Pruning map fields for SEO: {seo_fields}"
+        )
 
-        # Normalise field names from architecture context
-        return {
-            "color_scheme": raw.get("color_scheme", ""),
-            "layout_style": raw.get("layout_style", ""),
-            "framework": blueprint.get("framework", ""),
-            "pages": pages,
-            "seo_framework": seo_framework,
-            "color_palette": color_palette,
-        }
+        extracted_data: Dict[str, Any] = {}
+
+        for field_path in seo_fields:
+            # Resolve nested path (e.g., "design_system.color_palette" → blueprint["design_system"]["color_palette"])
+            value = self._resolve_nested_path(blueprint, field_path)
+
+            # Normalize field key: use the last segment of the path
+            # "design_system.color_palette" → "color_palette"
+            # "content_requirements.pages" → "pages"
+            # "seo_framework" → "seo_framework"
+            field_key = field_path.split(".")[-1]
+
+            # Type coercion: ensure dicts/lists are correct type, strings become empty dicts/lists
+            if value is None:
+                if field_key == "pages":
+                    extracted_data[field_key] = []
+                else:
+                    extracted_data[field_key] = {}
+            elif isinstance(value, str):
+                if field_key == "pages":
+                    extracted_data[field_key] = []
+                else:
+                    extracted_data[field_key] = {}
+            else:
+                extracted_data[field_key] = value
+
+        # Log extracted fields for observability
+        logger.info(
+            f"[seo_agent] Dynamic extraction from blueprint._pruning_map — "
+            f"fields={list(extracted_data.keys())}, "
+            f"pages_count={len(extracted_data.get('pages', []))}"
+        )
+
+        # Return only the dynamically extracted fields from the pruning map.
+        # No hardcoded fields — the pruning map is the single source of truth.
+        return extracted_data
 
     # ── Text Utilities ──────────────────────────────────────────────
 

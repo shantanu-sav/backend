@@ -128,7 +128,6 @@ Color Palette (use for og_image_hint color guidance and brand-consistent descrip
 Generate and return a single SEOConfig JSON object covering ALL the pages listed above.
 Use the SEO Framework data to align structured data format (e.g. JSON-LD) and sitemap strategy.
 Use the Color Palette to inform og_image_hint creative briefs with brand-accurate colors.
-Use the current timestamp: {timestamp}
 STRICT: Do NOT hallucinate or assume ANY information not explicitly provided above.
 Do NOT invent pricing, shipping policies, discounts, business hours, product counts, or any factual claims.
 Every meta_description MUST end with a complete sentence (no trailing fragments).
@@ -182,10 +181,9 @@ You are updating an existing SEO configuration, NOT creating from scratch.
 If Update Mode is "delta" (new pages added):
   - Generate SEO metadata for ONLY the new pages listed above.
   - Do NOT regenerate SEO for pages that already exist in the existing config.
-  - Ensure new page keywords do NOT cannibalize existing page keywords.
-  - Return a COMPLETE SEOConfig JSON containing ALL pages (existing + new).
-  - Copy existing page SEO entries unchanged into the output.
-  - Only update global_keywords if new pages introduce new keyword themes.
+  - Ensure new page keywords do NOT cannibalize the existing keywords shown in the summary.
+  - Return a SEOConfig JSON containing ONLY the new pages (the pipeline will merge with existing).
+  - Include minimal global_keywords — only add if new pages introduce genuinely new themes.
 
 If Update Mode is "reoptimize" (explicit SEO update request):
   - Regenerate SEO metadata for ALL pages with the change description in mind.
@@ -193,7 +191,6 @@ If Update Mode is "reoptimize" (explicit SEO update request):
   - Return a COMPLETE SEOConfig JSON with all pages re-optimised.
   - Update global_keywords to reflect the new SEO focus.
 
-Use the current timestamp: {timestamp}
 STRICT: Do NOT hallucinate or assume ANY information not explicitly provided above.
 Do NOT invent pricing, shipping policies, discounts, business hours, product counts, or any factual claims.
 Every meta_description MUST end with a complete sentence (no trailing fragments).
