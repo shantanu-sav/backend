@@ -1,5 +1,12 @@
 """
 Terminal Tools — 3 tools for command execution in the E2B sandbox.
+
+Provides shell command execution capabilities for the Frontend Agent:
+- run_terminal: Execute one-off commands (pnpm install, pnpm build, mkdir, etc.)
+- start_dev_server: Start long-running dev server processes
+- stop_process: Stop background processes by PID
+
+All commands execute in the sandbox's /home/user working directory.
 """
 
 from __future__ import annotations
@@ -15,6 +22,12 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 TERMINAL_TOOLS: List[Dict[str, Any]] = [
+    # Tool schemas exposed to the LLM via Anthropic's tool use API.
+    # Each schema defines:
+    # - name: Tool identifier
+    # - description: Natural language usage instructions for the LLM
+    # - input_schema: JSON Schema defining required/optional parameters
+    # The LLM selects tools based on descriptions and constructs valid input.
     {
         "name": "run_terminal",
         "description": (
@@ -85,7 +98,32 @@ async def execute_terminal_tool(
     tool_input: Dict[str, Any],
     sandbox,
 ) -> Dict[str, Any]:
-    """Execute a terminal tool against the sandbox."""
+    """Execute a terminal tool against the E2B sandbox.
+    
+    Routes tool calls to the appropriate sandbox method and returns
+    standardized response dicts with status, output, and timing info.
+    
+    Args:
+        tool_name: One of "run_terminal", "start_dev_server", "stop_process"
+        tool_input: Parameters dict matching the tool's input_schema
+        sandbox: E2B sandbox instance with run_command/start_dev_server/stop_process methods
+        
+    Returns:
+        Dict with keys:
+        - status: "success" or "error"
+        - stdout/stderr: Command output (for run_terminal)
+        - exit_code: Command exit code (for run_terminal)
+        - process_id/url/port: Server info (for start_dev_server)
+        - message: Human-readable status message
+        - error: Error message if status="error"
+        
+    Examples:
+        >>> await execute_terminal_tool("run_terminal", {"command": "pnpm install"}, sandbox)
+        {"status": "success", "stdout": "...", "stderr": "", "exit_code": 0}
+        
+        >>> await execute_terminal_tool("start_dev_server", {"command": "pnpm dev"}, sandbox)
+        {"status": "success", "process_id": "abc123", "url": "https://...", "port": 3000}
+    """
     try:
         if tool_name == "run_terminal":
             command = tool_input["command"]
