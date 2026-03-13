@@ -30,7 +30,7 @@ class PhaseContext(BaseModel):
 
         PhaseContext(
             phase="design",
-            agent_name="design_agent",
+            agent_name="architecture_agent",
             project_uid="proj_abc123",
             data={"layout": "hero-features-cta", "color_scheme": "modern"},
         )
@@ -49,7 +49,7 @@ class PhaseContext(BaseModel):
         json_schema_extra = {
             "example": {
                 "phase": "design",
-                "agent_name": "design_agent",
+                "agent_name": "architecture_agent",
                 "project_uid": "proj_abc123",
                 "data": {"layout": "hero-features-cta"},
                 "trace_id": "trc_1709000000_a1b2c3d4",

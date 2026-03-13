@@ -11,9 +11,9 @@ routing logic lives here.
 Pipeline Map:
   discuss mode        → no pipeline (return None)
   dead_end_detected   → no pipeline (return None)
-  new_project/simple  → ["research_agent", "design_agent", "code_gen_agent", "infra_agent"]
-  new_project/standard→ ["research_agent", "design_agent", "code_gen_agent", "db_agent", "infra_agent"]
-  new_project/complex → ["research_agent", "design_agent", "code_gen_agent", "db_agent", "auth_agent", "infra_agent"]
+  new_project/simple  → ["research_agent", "architecture_agent", "code_gen_agent", "infra_agent"]
+  new_project/standard→ ["research_agent", "architecture_agent", "code_gen_agent", "db_agent", "infra_agent"]
+  new_project/complex → ["research_agent", "architecture_agent", "code_gen_agent", "db_agent", "auth_agent", "infra_agent"]
   modification        → ["code_gen_agent"] (or with db_agent if fullstack)
   bug_fix             → ["repair_agent"]
   resume_intent       → ["state_restore_agent"]
@@ -36,19 +36,19 @@ PIPELINE_MAP = {
     # New project — simple
     ("new_project", "simple"): {
         "name": "build_simple",
-        "agents": ["research_agent", "design_agent", "code_gen_agent", "infra_agent"],
+        "agents": ["research_agent", "architecture_agent", "code_gen_agent", "infra_agent"],
         "stop_on_failure": True,
     },
     # New project — standard
     ("new_project", "standard"): {
         "name": "build_standard",
-        "agents": ["research_agent", "design_agent", "code_gen_agent", "db_agent", "infra_agent"],
+        "agents": ["research_agent", "architecture_agent", "code_gen_agent", "db_agent", "infra_agent"],
         "stop_on_failure": True,
     },
     # New project — complex
     ("new_project", "complex"): {
         "name": "build_complex",
-        "agents": ["research_agent", "design_agent", "code_gen_agent", "db_agent", "auth_agent", "infra_agent"],
+        "agents": ["research_agent", "architecture_agent", "code_gen_agent", "db_agent", "auth_agent", "infra_agent"],
         "stop_on_failure": True,
     },
     # Modification — frontend only

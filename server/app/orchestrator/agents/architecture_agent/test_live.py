@@ -306,7 +306,6 @@ def print_result(result: Dict[str, Any]) -> None:
 
     # Blueprint summary
     print(f"  --- Blueprint Summary ---")
-    print(f"  Version:      {blueprint.get('blueprint_version')}")
     fw = blueprint.get("framework", {})
     print(f"  Frontend:     {fw.get('frontend')}")
     print(f"  Backend:      {fw.get('backend')}")
