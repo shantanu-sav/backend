@@ -2,7 +2,7 @@
 Prompts for the SEO Agent.
 
 Contains the system prompt and user message template used to generate
-SEO configurations from intent and design data.
+SEO configurations from intent and architecture data.
 """
 
 SYSTEM_PROMPT = """\
@@ -118,16 +118,85 @@ Target Audience: {target_audience}
 Features: {features}
 Pages: {pages}
 
-=== DESIGN DATA ===
-Framework: {framework}
-Color Scheme: {color_scheme}
-Layout Style: {layout_style}
+=== ARCHITECTURE DATA (from Architecture Agent blueprint) ===
+SEO Framework (renderer, metadata API, sitemap/robots paths, structured data format):
+{seo_framework}
+Color Palette (use for og_image_hint color guidance and brand-consistent descriptions):
+{color_palette}
 
 === INSTRUCTIONS ===
 Generate and return a single SEOConfig JSON object covering ALL the pages listed above.
+Use the SEO Framework data to align structured data format (e.g. JSON-LD) and sitemap strategy.
+Use the Color Palette to inform og_image_hint creative briefs with brand-accurate colors.
 Use the current timestamp: {timestamp}
 STRICT: Do NOT hallucinate or assume ANY information not explicitly provided above.
 Do NOT invent pricing, shipping policies, discounts, business hours, product counts, or any factual claims.
 Every meta_description MUST end with a complete sentence (no trailing fragments).
 Every title MUST be exactly 50-60 characters — count carefully before finalizing.\
+"""
+
+# ---------------------------------------------------------------------------
+# Update Template — used for conversational update / modification mode.
+#
+# When the pipeline runs in CONVERSATIONAL_UPDATE mode, the SEO agent
+# receives:
+#   - The existing SEO config from the prior build
+#   - The change request describing what the user wants modified
+#   - The new/changed pages that need SEO (may be a subset of all pages)
+#
+# Two update sub-modes:
+#   (a) Delta — new pages added: generate SEO for ONLY the new pages.
+#   (b) Re-optimise — explicit SEO change: regenerate all page metadata.
+# ---------------------------------------------------------------------------
+
+UPDATE_TEMPLATE = """\
+UPDATE an existing SEO configuration for the following website project.
+
+=== UPDATE CONTEXT ===
+Update Mode: {update_mode}
+Change Description: {change_description}
+
+=== INTENT DATA ===
+Business Name: {business_name}
+Business Description: {business_description}
+Business Type: {business_type}
+Tone: {tone}
+Target Audience: {target_audience}
+Features: {features}
+
+=== ARCHITECTURE DATA (from Architecture Agent blueprint) ===
+SEO Framework (renderer, metadata API, sitemap/robots paths, structured data format):
+{seo_framework}
+Color Palette (use for og_image_hint color guidance and brand-consistent descriptions):
+{color_palette}
+
+=== EXISTING SEO CONFIG (from prior build) ===
+{existing_seo_config}
+
+=== PAGES REQUIRING SEO ===
+{pages}
+
+=== INSTRUCTIONS ===
+You are updating an existing SEO configuration, NOT creating from scratch.
+
+If Update Mode is "delta" (new pages added):
+  - Generate SEO metadata for ONLY the new pages listed above.
+  - Do NOT regenerate SEO for pages that already exist in the existing config.
+  - Ensure new page keywords do NOT cannibalize existing page keywords.
+  - Return a COMPLETE SEOConfig JSON containing ALL pages (existing + new).
+  - Copy existing page SEO entries unchanged into the output.
+  - Only update global_keywords if new pages introduce new keyword themes.
+
+If Update Mode is "reoptimize" (explicit SEO update request):
+  - Regenerate SEO metadata for ALL pages with the change description in mind.
+  - Improve titles, descriptions, and keywords based on the update request.
+  - Return a COMPLETE SEOConfig JSON with all pages re-optimised.
+  - Update global_keywords to reflect the new SEO focus.
+
+Use the current timestamp: {timestamp}
+STRICT: Do NOT hallucinate or assume ANY information not explicitly provided above.
+Do NOT invent pricing, shipping policies, discounts, business hours, product counts, or any factual claims.
+Every meta_description MUST end with a complete sentence (no trailing fragments).
+Every title MUST be exactly 50-60 characters — count carefully before finalizing.
+Return ONLY the SEOConfig JSON object — no markdown, no prose.\
 """
