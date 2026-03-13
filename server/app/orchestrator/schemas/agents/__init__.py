@@ -8,7 +8,7 @@ Each agent should have its own file: {agent_name}_schemas.py
 Structure:
     base.py               - Base classes for all agent schemas
     intent_schemas.py     - IntentAgent input/output (when implemented)
-    design_schemas.py     - DesignAgent input/output (when implemented)
+    architecture_schemas.py - ArchitectureAgent input/output (when implemented)
     code_schemas.py       - CodeAgent input/output (when implemented)
     ...
 
@@ -24,7 +24,7 @@ from .base import AgentInputBase, AgentOutputBase
 
 # When agents are implemented, import their schemas here:
 # from .intent_schemas import IntentAgentInput, IntentAgentOutput
-# from .design_schemas import DesignAgentInput, DesignAgentOutput
+# from .architecture_schemas import ArchitectureAgentInput, ArchitectureAgentOutput
 
 __all__ = [
     # Base classes

@@ -276,7 +276,7 @@ In-Memory: Phase Metadata Cache
 │   "phase_metadata_proj_123": {                          │
 │     "intent": PhaseMetadata(...),                       │
 │     "business": PhaseMetadata(...),                     │
-│     "design": PhaseMetadata(...),                       │
+│     \"architecture\": PhaseMetadata(...),                       │
 │     ...                                                  │
 │   },                                                     │
 │   "phase_metadata_proj_456": { ... }                    │

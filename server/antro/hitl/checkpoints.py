@@ -58,7 +58,7 @@ except ImportError:
 
 _CHECKPOINT_TO_AGENT: dict[str, str] = {
     CheckpointID.AFTER_INTENT: "intent",
-    CheckpointID.AFTER_DESIGN: "design",
+    CheckpointID.AFTER_DESIGN: "architecture",
     CheckpointID.AFTER_FRONTEND: "frontend",
     CheckpointID.AFTER_TESTING: "testing",
     CheckpointID.BEFORE_DEPLOY: "deployment",

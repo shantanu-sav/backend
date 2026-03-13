@@ -124,8 +124,8 @@ def get_trace_context(
     
     Example::
     
-        logger.info("Agent started", extra=get_trace_context(agent="design"))
-        # Logs: Agent started | trace_id=trc_123_abc | session_id=orch_456 | agent=design
+        logger.info("Agent started", extra=get_trace_context(agent="architecture"))
+        # Logs: Agent started | trace_id=trc_123_abc | session_id=orch_456 | agent=architecture
     """
     context = {
         "trace_id": trace_id or _trace_id_var.get(),

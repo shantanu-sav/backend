@@ -55,7 +55,7 @@ def set_emitter(emitter: EventEmitter) -> None:
 
 _AGENT_PHASE: dict[str, str] = {
     "intent": "planning",
-    "design": "planning",
+    "architecture": "planning",
     "seo": "generating",
     "content": "generating",
     "database": "generating",
@@ -70,7 +70,7 @@ _AGENT_PHASE: dict[str, str] = {
 
 _AGENT_STATUS: dict[str, str] = {
     "intent": PipelineStatus.PLANNING,
-    "design": PipelineStatus.PLANNING,
+    "architecture": PipelineStatus.PLANNING,
     "seo": PipelineStatus.GENERATING,
     "content": PipelineStatus.GENERATING,
     "database": PipelineStatus.GENERATING,
@@ -224,7 +224,7 @@ def _brief_summary(agent_name: str, data: dict[str, Any]) -> str:
         return ""
     summaries: dict[str, Any] = {
         "intent": lambda d: f"Intent: {d.get('intent_type', '?')}, complexity: {d.get('complexity', '?')}",
-        "design": lambda d: f"Design: {len(d.get('components', []))} components, {len(d.get('layout', {}).get('pages', d.get('layout', [])))} layouts",
+        "architecture": lambda d: f"Architecture: {len(d.get('components', []))} components, {len(d.get('layout', {}).get('pages', d.get('layout', [])))} layouts",
         "seo": lambda d: f"SEO: {len(d.get('meta_tags', {}))} pages configured",
         "content": lambda d: f"Content: {len(d.get('pages', {}))} pages of copy",
         "database": lambda d: f"Database: {len(d.get('tables', []))} tables",
@@ -250,7 +250,7 @@ def _brief_summary(agent_name: str, data: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 run_intent = _make_node("intent")
-run_design = _make_node("design")
+run_architecture = _make_node("architecture")
 run_seo = _make_node("seo")
 run_content = _make_node("content")
 run_database = _make_node("database")
@@ -264,7 +264,7 @@ run_audit = _make_node("audit")
 
 ALL_NODE_FUNCTIONS = {
     "intent": run_intent,
-    "design": run_design,
+    "architecture": run_architecture,
     "seo": run_seo,
     "content": run_content,
     "database": run_database,

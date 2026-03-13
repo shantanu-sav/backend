@@ -37,7 +37,7 @@ class AgentPhase(str, Enum):
     # Pre-code phases
     INTENT = "intent"
     BUSINESS = "business"
-    DESIGN = "design"
+    DESIGN = "architecture"
     CONTENT = "content"
     SEO = "seo"
     INTEGRATION = "integration"

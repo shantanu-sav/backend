@@ -42,7 +42,7 @@ def build_design_review_payload(state: dict) -> dict[str, Any]:
     Shows: color palette, typography, layout direction, component list,
     file tree, and API contract. The core creative review checkpoint.
     """
-    design = state.get("design_output", {})
+    design = state.get("architecture_output", {})
     data = design.get("data", design)
 
     theme = data.get("theme", {})

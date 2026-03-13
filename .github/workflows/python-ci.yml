@@ -79,6 +79,8 @@ jobs:
       SUPABASE_POOL_SIZE : ${{ secrets.SUPABASE_POOL_SIZE }}
       SUPABASE_DEFAULT_USER_EMAIL: ${{ secrets.SUPABASE_DEFAULT_USER_EMAIL }}
       SUPABASE_DEFAULT_USER_PASSWORD: ${{ secrets.SUPABASE_DEFAULT_USER_PASSWORD }}
+      E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
+      
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -141,6 +143,7 @@ jobs:
       SUPABASE_POOL_SIZE: ${{ secrets.SUPABASE_POOL_SIZE }}
       SUPABASE_DEFAULT_USER_EMAIL: ${{ secrets.SUPABASE_DEFAULT_USER_EMAIL }}
       SUPABASE_DEFAULT_USER_PASSWORD: ${{ secrets.SUPABASE_DEFAULT_USER_PASSWORD }}
+      E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
 
     steps:
     - name: Checkout code

@@ -65,7 +65,7 @@ RETRY_CONFIG: Dict[str, RetryConfigDict] = {
         "jitter": True,
     },
     
-    "design_agent": {
+    "architecture_agent": {
         "max_retries": 2,
         "retry_delay_seconds": 5,
         "retry_on_timeout": True,

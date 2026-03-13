@@ -83,7 +83,7 @@ async def test_basic_functionality():
         project_uid=project_uid,
         phase=AgentPhase.DESIGN,
         context_data={"layout": "grid"},
-        agent_name="design_agent",
+        agent_name="architecture_agent",
         user_id=user_id
     )
     
@@ -106,7 +106,7 @@ async def test_basic_functionality():
     
     print(f"✅ Frontend context includes: {list(frontend_ctx.keys())}\n")
     assert "business" in frontend_ctx, "❌ Missing business context"
-    assert "design" in frontend_ctx, "❌ Missing design context"
+    assert "architecture" in frontend_ctx, "❌ Missing architecture context"
     assert "content" in frontend_ctx, "❌ Missing content context"
     
     # Test 7: Cleanup
@@ -132,7 +132,7 @@ async def test_metadata_tracking():
     metadata = phase_context_manager.mark_phase_started(
         project_uid=project_uid,
         phase=AgentPhase.DESIGN,
-        agent_name="design_agent"
+        agent_name="architecture_agent"
     )
     
     print(f"✅ Phase started: {metadata.phase} by {metadata.agent_name}")

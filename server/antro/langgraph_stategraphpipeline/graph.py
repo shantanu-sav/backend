@@ -110,7 +110,7 @@ def build_full_graph(
         run_content,
         run_database,
         run_deployment,
-        run_design,
+        run_architecture,
         run_frontend,
         run_integration,
         run_intent,
@@ -124,7 +124,7 @@ def build_full_graph(
 
     # ── Add agent nodes (12) ──────────────────────────────────────────
     graph.add_node("intent", run_intent)
-    graph.add_node("design", run_design)
+    graph.add_node("architecture", run_architecture)
     graph.add_node("seo", run_seo)
     graph.add_node("content", run_content)
     graph.add_node("database", run_database)
@@ -146,8 +146,8 @@ def build_full_graph(
     # ── Sequential edges (START → Intent → Design) ───────────────────
     graph.add_edge(START, "intent")
     graph.add_edge("intent", "hitl_after_intent")
-    graph.add_edge("hitl_after_intent", "design")
-    graph.add_edge("design", "hitl_after_design")
+    graph.add_edge("hitl_after_intent", "architecture")
+    graph.add_edge("architecture", "hitl_after_design")
 
     # ── Fan-out: Design → parallel [SEO, Content, Database] ──────────
     graph.add_edge("hitl_after_design", "seo")
