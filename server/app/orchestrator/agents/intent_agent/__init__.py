@@ -8,7 +8,7 @@ package is sufficient for the orchestrator to discover the agent.
 
 from .intent_agent import IntentAgent
 from .route import IntentRouter, intent_router
-from .schema import DiscussionOutput, IntentOutput, ValidationResult
+from .schema import IntentOutput, RoutingBlock, ValidationResult
 from .validator import validate_intent_input, validate_intent_output
 
 __all__ = [
@@ -16,7 +16,7 @@ __all__ = [
     "IntentRouter",
     "intent_router",
     "IntentOutput",
-    "DiscussionOutput",
+    "RoutingBlock",
     "ValidationResult",
     "validate_intent_input",
     "validate_intent_output",

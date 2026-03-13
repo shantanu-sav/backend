@@ -33,6 +33,7 @@ from .api.v1.router.third_party_secrets_router import router as third_party_secr
 from .api.v1.router.supabase_data_router import router as supabase_data_router
 from .api.v1.router.orchestration_router import router as orchestration_router
 from .api.v1.router.orchestration_session_router import router as orchestration_session_router
+from .api.v1.router.intent_test_router import router as intent_test_router
 from .core.config import settings, get_docs_config
 from .core.logging_config import setup_logging
 from .core.exceptions import (
@@ -107,6 +108,7 @@ app.add_middleware(
         "/openapi.json",
         "/auth/create_token",
         "/auth/refresh",
+        "/test/intent",
     ],
 )
 
@@ -137,6 +139,7 @@ app.include_router(third_party_secrets_router)
 app.include_router(supabase_data_router)
 app.include_router(orchestration_router)
 app.include_router(orchestration_session_router)
+app.include_router(intent_test_router)
 # app.include_router(memory_status_router)  # Add memory status router
 
 

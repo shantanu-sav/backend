@@ -774,15 +774,17 @@ class BaseAgent(abc.ABC):
         prompt: str,
         *,
         model: str | None = None,
+        system_prompt: str | None = None,
     ) -> Tuple[str, str, Optional[Dict[str, Any]]]:
         """
         Synchronous LLM call with automatic provider fallback.
 
         Args:
             context: The agent context (provides model_manager).
-            prompt:  The full prompt string to send.
+            prompt:  The full prompt string to send (user message).
             model:   Override llm_type for this call (e.g., "openai").
                      Defaults to ``self.preferred_llm['llm_type']``.
+            system_prompt: Optional separate system prompt for caching (Claude only).
 
         Returns:
             (content, model_used, metadata_dict)
@@ -791,7 +793,7 @@ class BaseAgent(abc.ABC):
         # Extract llm_type and model_name from preferred_llm config, or use override for llm_type
         llm_type = model or self.preferred_llm["llm_type"]
         model_name = self.preferred_llm["model_name"] if not model else None
-        return mm.generate_with_fallback(prompt, preferred_model=llm_type, model_name=model_name)
+        return mm.generate_with_fallback(prompt, preferred_model=llm_type, model_name=model_name, system_prompt=system_prompt)
 
     def stream_llm(
         self,
@@ -823,6 +825,7 @@ class BaseAgent(abc.ABC):
         prompt: str,
         *,
         model: str | None = None,
+        system_prompt: str | None = None,
     ) -> Tuple[str, str, Optional[Dict[str, Any]]]:
         """
         Async wrapper around ``call_llm`` (runs in thread pool so the
@@ -830,7 +833,7 @@ class BaseAgent(abc.ABC):
         """
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(
-            None, lambda: self.call_llm(context, prompt, model=model)
+            None, lambda: self.call_llm(context, prompt, model=model, system_prompt=system_prompt)
         )
 
     # ------------------------------------------------------------------

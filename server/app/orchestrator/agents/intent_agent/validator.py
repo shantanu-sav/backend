@@ -130,7 +130,7 @@ def validate_intent_input(prompt: str) -> InputValidationResult:
 
 
 # ---------------------------------------------------------------------------
-# Layer 3: Output validation — 16 rules
+# Layer 3: Output validation
 # ---------------------------------------------------------------------------
 
 VALID_BUSINESS_TYPES = {
@@ -145,31 +145,28 @@ def validate_intent_output(
     has_project_memory: bool = False,
 ) -> ValidationResult:
     """
-    Layer 3: Validate the classified IntentOutput against all 16 rules.
+    Layer 3: Validate the classified IntentOutput against semantic rules.
     Returns ValidationResult with all errors (not fail-fast).
     """
     result = ValidationResult(passed=True)
 
-    # R01: Pydantic schema — already enforced by model parsing.
-    #      We add extra semantic checks below.
-
-    # R02: is_bug_fix requires is_modification
-    if output.is_bug_fix and not output.is_modification:
+    # R01: bug_fix intent requires project memory
+    if output.intent == "bug_fix" and not has_project_memory:
         result.add(
-            "E041_BUGFIX_WITHOUT_MOD",
-            "is_bug_fix=true requires is_modification=true",
-            "is_bug_fix"
+            "E041_BUGFIX_WITHOUT_MEMORY",
+            "intent=bug_fix requires project memory",
+            "intent"
         )
 
-    # R03: is_modification requires project memory
-    if output.is_modification and not has_project_memory:
+    # R02: modification intent requires project memory
+    if output.intent == "modification" and not has_project_memory:
         result.add(
             "E040_MOD_WITHOUT_MEMORY",
-            "is_modification cannot be true without project memory",
-            "is_modification"
+            "intent=modification requires project memory",
+            "intent"
         )
 
-    # R04: needs_backend must equal scope.has_backend
+    # R03: needs_backend must equal scope.has_backend
     if output.needs_backend != output.scope.has_backend:
         result.add(
             "E030_INVARIANT_BACKEND",
@@ -177,7 +174,7 @@ def validate_intent_output(
             "needs_backend"
         )
 
-    # R05: needs_database must equal scope.has_database
+    # R04: needs_database must equal scope.has_database
     if output.needs_database != output.scope.has_database:
         result.add(
             "E031_INVARIANT_DATABASE",
@@ -185,63 +182,71 @@ def validate_intent_output(
             "needs_database"
         )
 
-    # R06: complexity=simple must not have backend, database, or auth
-    if output.project_complexity == "simple":
+    # R05: complexity=simple must not have backend, database, or auth
+    if output.complexity == "simple":
         if output.scope.has_backend:
-            result.add("E_COMPLEXITY_CONFLICT", "complexity=simple cannot have backend", "project_complexity")
+            result.add("E_COMPLEXITY_CONFLICT", "complexity=simple cannot have backend", "complexity")
         if output.scope.has_database:
-            result.add("E_COMPLEXITY_CONFLICT", "complexity=simple cannot have database", "project_complexity")
+            result.add("E_COMPLEXITY_CONFLICT", "complexity=simple cannot have database", "complexity")
         if output.scope.has_auth:
-            result.add("E_COMPLEXITY_CONFLICT", "complexity=simple cannot have auth", "project_complexity")
+            result.add("E_COMPLEXITY_CONFLICT", "complexity=simple cannot have auth", "complexity")
 
-    # R07: complexity=simple: estimated_total_files <= 15 and pages <= 7
-    if output.project_complexity == "simple":
-        if output.estimated_total_files > 15:
-            result.add("E_COMPLEXITY_CONFLICT", "complexity=simple: estimated_total_files must be <= 15", "estimated_total_files")
-        if len(output.scope.pages) > 7:
-            result.add("E_COMPLEXITY_CONFLICT", "complexity=simple: scope.pages must be <= 7", "scope.pages")
+    # R06: valid_prompt=true with intent set must have non-empty pages
+    if output.valid_prompt and output.intent in ("new_project", "plan") and not output.scope.pages:
+        result.add("E060_EMPTY_PAGES", "scope.pages cannot be empty when intent is new_project or plan", "scope.pages")
 
-    # R08: complexity=complex: estimated_total_files >= 20
-    if output.project_complexity == "complex" and output.estimated_total_files > 0:
-        if output.estimated_total_files < 20:
-            result.add("E_COMPLEXITY_CONFLICT", "complexity=complex: estimated_total_files must be >= 20", "estimated_total_files")
-
-    # R09: scope.pages cannot be empty in build mode
-    if output.request_mode == "build" and not output.scope.pages:
-        result.add("E060_EMPTY_PAGES", "scope.pages cannot be empty in build mode", "scope.pages")
-
-    # R10: modification_scope required when is_modification=true
-    if output.is_modification and output.modification_scope is None:
-        result.add("E090_MOD_SCOPE_MISSING", "modification_scope required when is_modification=true", "modification_scope")
-
-    # R11: ambiguity_reason required when confidence < 0.7
-    if output.confidence < 0.7 and not output.ambiguity_reason:
-        result.add("E050_CONFIDENCE_AMBIGUITY", "ambiguity_reason required when confidence < 0.7", "ambiguity_reason")
-
-    # R12: business_type must be canonical
+    # R09: business_type must be canonical
     if output.business_type not in VALID_BUSINESS_TYPES:
         result.add("E020_INVALID_ENUM", f"business_type '{output.business_type}' is not a valid canonical value", "business_type")
 
-    # R13: negative_constraints must not be violated by scope features
-    for constraint in output.negative_constraints:
-        constraint_lower = constraint.lower()
-        for feature in output.scope.features:
-            feature_lower = feature.lower()
-            if "auth" in constraint_lower and "auth" in feature_lower:
-                result.add("E042_NEGATIVE_VIOLATION", f"Scope contains feature '{feature}' that violates constraint: '{constraint}'", "scope.features")
-            elif "backend" in constraint_lower and output.scope.has_backend:
-                result.add("E042_NEGATIVE_VIOLATION", f"has_backend=true violates constraint: '{constraint}'", "scope.has_backend")
+    # R10: complexity must be a valid tier
+    if output.complexity not in ("simple", "standard", "complex"):
+        result.add("E_INVALID_COMPLEXITY", f"complexity '{output.complexity}' must be simple/standard/complex", "complexity")
 
-    # R14: self_consistency_passed=false must have non-empty issues
-    if not output.self_consistency_passed and not output.self_consistency_issues:
-        result.add("E070_CONSISTENCY_FAIL", "self_consistency_passed=false requires non-empty self_consistency_issues", "self_consistency_issues")
+    # R11: third_party_hints with "stripe" requires needs_backend
+    if "stripe" in output.third_party_hints and not output.needs_backend:
+        result.add("E_STRIPE_NO_BACKEND", "stripe in third_party_hints requires needs_backend=true", "needs_backend")
 
-    # R15: estimated_files_touched >= 1 when is_modification
-    if output.is_modification and output.estimated_files_touched < 1:
-        result.add("E_FILES_TOUCHED", "estimated_files_touched >= 1 required when is_modification=true", "estimated_files_touched")
+    # R12: valid_prompt=false should have intent=null
+    if not output.valid_prompt and output.intent is not None:
+        result.add("E_INVALID_PROMPT_INTENT", "valid_prompt=false requires intent=null", "intent")
 
-    # R16: dead_end_reason required when dead_end_detected
-    if output.dead_end_detected and not output.dead_end_reason:
-        result.add("E080_DEAD_END_NO_REASON", "dead_end_reason required when dead_end_detected=true", "dead_end_reason")
+    # ── Iteration 2 Rules ─────────────────────────────────────────────
+
+    # R18: Invalid state cleanup — execute first for valid_prompt=false
+    # When valid_prompt=false, zero out all actionable fields
+    if not output.valid_prompt:
+        output.scope.pages = []
+        output.scope.features = []
+        output.needs_backend = False
+        output.needs_database = False
+        output.scope.has_backend = False
+        output.scope.has_database = False
+        output.scope.has_auth = False
+
+    # R15: Auth requires backend and database
+    if output.scope.has_auth:
+        if not output.scope.has_backend:
+            output.scope.has_backend = True
+            output.needs_backend = True
+        if not output.scope.has_database:
+            output.scope.has_database = True
+            output.needs_database = True
+
+    # R17: Stripe checkout in features requires checkout or cart in pages
+    features = [f.lower() for f in output.scope.features]
+    if "stripe-checkout" in features:
+        page_slugs = [p.lower() for p in output.scope.pages]
+        if "checkout" not in page_slugs and "cart" not in page_slugs:
+            if output.valid_prompt and output.scope.pages:
+                output.scope.pages.append("checkout")
+
+    # R16: Modification/bug_fix needs scope — pages required
+    if output.intent in ["modification", "bug_fix"] and not output.scope.pages:
+        result.add(
+            "E_MOD_NEEDS_SCOPE",
+            "modification/bug_fix intent requires scope.pages",
+            "scope.pages",
+        )
 
     return result
