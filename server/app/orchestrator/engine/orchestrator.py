@@ -247,16 +247,19 @@ class Orchestrator:
                 return pipeline_result
 
             # Override pipeline config with intent-resolved routing.
-            # Agents are always looked up from PIPELINE_AGENTS (derived
-            # from PIPELINE_MAP) — single source of truth.
+            # Use the agent list from _resolve_pipeline() which dynamically
+            # adds/removes research_agent based on should_call.
             if intent_result.pipeline_name:
-               
-                resolved_agents = PIPELINE_AGENTS.get(intent_result.pipeline_name)
+                resolved_agents = intent_result.agent_names
+                if not resolved_agents:
+                    # Fallback to static PIPELINE_MAP if agent_names is empty
+                    resolved_agents = PIPELINE_AGENTS.get(intent_result.pipeline_name)
+
                 if resolved_agents:
                     pipeline = PipelineConfig(
                         name=intent_result.pipeline_name,
                         agent_names=resolved_agents,
-                        stop_on_failure=True,
+                        stop_on_failure=intent_result.stop_on_failure,
                         metadata=pipeline.metadata if hasattr(pipeline, 'metadata') else {},
                     )
                     agent_names = pipeline.all_agent_names()
@@ -341,7 +344,7 @@ class Orchestrator:
         # Inject intent output so downstream agents can read it
         if intent_output:
             initial_state["intent"] = intent_output
-            initial_state["agent_outputs"]["intent_classifier"] = intent_output
+            initial_state["agent_outputs"]["intent_agent"] = intent_output
 
         # --- Reset circuit breakers so stale OPEN states don't poison new runs ---
         from ..config.circuit_breaker import get_circuit_breaker_manager
@@ -614,6 +617,11 @@ class Orchestrator:
                 checkpointer=checkpointer,
             )
             graph = builder.build(pipeline)
+
+            logger.info(
+                f"Resume: pipeline='{pipeline.name}' "
+                f"agents={pipeline.all_agent_names()}"
+            )
 
             # Read back the same thread_id used by the original run
             session_data = await self._session.get_session(session_id)

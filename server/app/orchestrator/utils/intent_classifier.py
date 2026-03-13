@@ -60,7 +60,7 @@ PIPELINE_MAP: Dict[str, Dict[str, Any]] = {
                    "frontend_agent", "backend_agent", "deploy_agent"],
     },
     "landing_page": {
-        "agents": ["research_agent", "architecture", "content_agent",
+        "agents": ["research_agent", "architecture", "content_agent", "seo_agent",
                    "frontend_agent", "deploy_agent"],
     },
     "feature_add": {
