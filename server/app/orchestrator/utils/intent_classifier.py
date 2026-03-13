@@ -379,11 +379,12 @@ class IntentClassifier:
 
         agents = list(PIPELINE_MAP[pipeline_name]["agents"])
 
-        # Inject / remove research_agent based on trigger
-        if research.get("should_call") and "research_agent" not in agents:
+        # Inject research_agent if not already present
+        if "research_agent" not in agents:
             agents.insert(0, "research_agent")
-        elif not research.get("should_call") and "research_agent" in agents:
-            agents.remove("research_agent")
+        # TODO: Re-enable conditional research_agent removal later
+        # elif not research.get("should_call") and "research_agent" in agents:
+        #     agents.remove("research_agent")
 
         logger.info(f"[intent_classifier] {reason} | agents={agents}")
 
@@ -461,11 +462,12 @@ class IntentClassifier:
         """Build an IntentRouteResult from a pipeline definition."""
         agents = list(pipeline.get("agents", []))
 
-        # Inject / remove research_agent based on trigger
-        if research.get("should_call") and "research_agent" not in agents:
+        # Inject research_agent if not already present
+        if "research_agent" not in agents:
             agents.insert(0, "research_agent")
-        elif not research.get("should_call") and "research_agent" in agents:
-            agents.remove("research_agent")
+        # TODO: Re-enable conditional research_agent removal later
+        # elif not research.get("should_call") and "research_agent" in agents:
+        #     agents.remove("research_agent")
 
         logger.info(f"[intent_classifier] {reason} | agents={agents}")
 
