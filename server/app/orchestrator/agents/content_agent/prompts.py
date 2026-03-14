@@ -139,35 +139,54 @@ CRITICAL RULES:
 # Prompt Builders
 # ══════════════════════════════════════════════════════════════════════
 
-def build_content_user_message(intent: Dict[str, Any], blueprint: Dict[str, Any]) -> str:
+def build_content_user_message(
+    intent: Dict[str, Any],
+    blueprint: Dict[str, Any],
+    architecture_data: Dict[str, Any] | None = None,
+) -> str:
     """
     Assemble the user message for content generation.
     
     Args:
         intent: Intent agent output with business_name, business_description, tone, etc.
-        blueprint: Architecture agent blueprint with content_requirements
+        blueprint: Architecture agent blueprint (used as fallback when architecture_data is empty).
+        architecture_data: Dynamically extracted fields from blueprint._pruning_map["content"].
+            Keys are the last segment of each dot-path (e.g. "content_requirements", "typography").
         
     Returns:
         Formatted user message string
     """
+    if architecture_data is None:
+        architecture_data = {}
+
     business_name = intent.get("business_name", "Your Business")
     business_description = intent.get("business_description", "")
     business_type = intent.get("business_type", "website")
     tone = intent.get("tone", "professional")
     target_audience = intent.get("target_audience", "general audience")
     
-    # Extract additional context
+    # Extract additional context from intent
     features = intent.get("scope", {}).get("features", [])
-    style_direction = blueprint.get("design_system", {}).get("style_direction", "")
     
-    content_requirements = blueprint.get("content_requirements", {})
-    pages = content_requirements.get("pages", ["home", "about"])
+    # ── Architecture data (from pruning map) ──
+    # Prefer dynamically extracted fields; fall back to raw blueprint for backwards compat
+    content_requirements = (
+        architecture_data.get("content_requirements")
+        or blueprint.get("content_requirements", {})
+    )
+    typography = architecture_data.get("typography") or blueprint.get("design_system", {}).get("typography", {})
+    style_direction = (
+        architecture_data.get("style_direction")
+        or blueprint.get("design_system", {}).get("style_direction", "")
+    )
+
+    pages = content_requirements.get("pages", ["home", "about"]) if isinstance(content_requirements, dict) else ["home", "about"]
     
     # Build features string
     features_str = ', '.join(features) if features else "standard website features"
     
-    # Build style context
-    style_context = f" with {style_direction} design personality" if style_direction else ""
+    # Serialize all extracted architecture data for the LLM
+    arch_context_str = json.dumps(architecture_data, indent=2) if architecture_data else "Not available"
     
     user_message = f"""Generate complete website content for this business:
 
@@ -178,11 +197,15 @@ def build_content_user_message(intent: Dict[str, Any], blueprint: Dict[str, Any]
 **Target Audience:** {target_audience}
 **Features:** {features_str}
 **Design Personality:** {style_direction if style_direction else 'Not specified'}
+**Typography:** {json.dumps(typography, indent=2) if typography else 'Not specified'}
 
-**Pages Required:** {', '.join(pages)}
+**Pages Required:** {', '.join(pages) if isinstance(pages, list) else pages}
 
 **Content Requirements:**
-{json.dumps(content_requirements, indent=2)}
+{json.dumps(content_requirements, indent=2) if isinstance(content_requirements, dict) else content_requirements}
+
+**Architecture Context (pruned):**
+{arch_context_str}
 
 Generate compelling, specific copy that captures this business's unique personality. Remember:
 - No placeholders or generic text

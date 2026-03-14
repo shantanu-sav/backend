@@ -6,7 +6,7 @@ Generates all user-facing text content for website projects.
 Uses Claude Sonnet 4.5 for premium copywriting quality.
 
 Version: 2.0.0
-Timeout: 30 seconds (fast generation)
+Timeout: 200 seconds (fast generation)
 Failure Mode: Non-fatal (graceful fallback)
 """
 
@@ -100,6 +100,76 @@ class ContentAgent(BaseAgent):
         if not content_reqs:
             logger.warning("Content Agent: content_requirements missing from blueprint")
     
+    # ── Architecture Extraction ──────────────────────────────────────
+
+    @staticmethod
+    def _resolve_nested_path(data: Dict[str, Any], path: str) -> Any:
+        """
+        Resolve a nested path in a dictionary using dot notation.
+
+        Example:
+            _resolve_nested_path(data, "design_system.typography")
+            # Returns: data["design_system"]["typography"]
+        """
+        keys = path.split(".")
+        current = data
+        for key in keys:
+            if isinstance(current, dict):
+                current = current.get(key)
+                if current is None:
+                    return None
+            else:
+                return None
+        return current
+
+    def _extract_architecture(self, blueprint: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Dynamically extract architecture fields using blueprint._pruning_map["content"].
+
+        Reads the pruning map embedded by the architecture agent and resolves
+        each dot-separated field path. This makes the content agent adaptive —
+        if the architecture agent updates the pruning map, content agent
+        automatically picks up the new fields without code changes.
+
+        Returns:
+            Dict with dynamically extracted fields keyed by the last path segment.
+        """
+        pruning_map = blueprint.get("_pruning_map", {})
+        content_fields = pruning_map.get("content", [])
+
+        # Fallback to hardcoded fields if pruning map is missing (backwards compat)
+        if not content_fields:
+            logger.warning(
+                "📝 [content_agent] No _pruning_map.content found in blueprint — "
+                "using fallback field list"
+            )
+            content_fields = [
+                "content_requirements",
+                "design_system.typography",
+            ]
+
+        logger.info(f"📝 [content_agent] Pruning map fields for content: {content_fields}")
+
+        extracted: Dict[str, Any] = {}
+        for field_path in content_fields:
+            value = self._resolve_nested_path(blueprint, field_path)
+
+            # Key = last segment: "design_system.typography" → "typography"
+            field_key = field_path.split(".")[-1]
+
+            if value is None:
+                extracted[field_key] = {} if field_key != "pages" else []
+            elif isinstance(value, str):
+                # Scalar strings kept as-is (e.g. style_direction)
+                extracted[field_key] = value
+            else:
+                extracted[field_key] = value
+
+        logger.info(
+            f"📝 [content_agent] Extracted architecture fields: {list(extracted.keys())}"
+        )
+        return extracted
+
     async def execute(self, context: AgentContext) -> Dict[str, Any]:
         """
         Generate website content using Claude Sonnet.
@@ -119,8 +189,11 @@ class ContentAgent(BaseAgent):
         
         blueprint = agent_outputs.get("architecture", {}).get("blueprint", {})
         
-        # Build user message
-        user_message = build_content_user_message(intent, blueprint)
+        # Dynamic field extraction via pruning map
+        architecture_data = self._extract_architecture(blueprint)
+        
+        # Build user message with pruned architecture data
+        user_message = build_content_user_message(intent, blueprint, architecture_data)
         
         # Combine system and user prompts
         full_prompt = f"{CONTENT_SYSTEM_PROMPT}\n\n{user_message}"
