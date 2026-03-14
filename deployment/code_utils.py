@@ -45,9 +45,9 @@ def get_template_files_for_sandbox(templates_dir=None):
         templates_dir = Path(__file__).parent / 'templates'
     
     files_to_copy = [
-        ('inspector.js', 'public/inspector.js'),
-        ('savBadge.js', 'public/savBadge.js'),
-        ('sav_favicon.svg', 'public/sav_favicon.svg'),
+        ('inspector.js', 'client/public/inspector.js'),
+        ('savBadge.js', 'client/public/savBadge.js'),
+        ('sav_favicon.svg', 'client/public/sav_favicon.svg'),
     ]
     
     copied = []
