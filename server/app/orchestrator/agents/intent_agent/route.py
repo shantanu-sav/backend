@@ -82,7 +82,7 @@ class IntentRouter:
         needs_backend = intent_output.get("needs_backend", False)
 
         # Non-build / invalid prompt
-        if not intent or not valid_prompt:
+        if intent == "discussion" or not intent or not valid_prompt:
             routing = {
                 "should_continue": False,
                 "reason": "Non-build mode - no pipeline triggered",

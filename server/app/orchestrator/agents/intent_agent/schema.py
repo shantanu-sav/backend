@@ -34,7 +34,7 @@ class RoutingBlock(BaseModel):
 
 class IntentOutput(BaseModel):
     # Core Classification
-    intent: Optional[str] = None  # new_project, modification, bug_fix, or null
+    intent: str = "discussion"  # new_project, modification, bug_fix, or discussion
     request_mode: str = "build"   # build, explore, chitchat, meta (internal use)
 
     # Business Context

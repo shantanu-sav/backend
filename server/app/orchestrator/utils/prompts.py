@@ -23,7 +23,7 @@ Given a user message, return a **single** JSON object.  Follow these steps:
 
 STEP 1 — Determine mode
   • If the user's message is a clear request to build, modify, or fix a website → build mode.
-  • If it is chitchat, a question, or off-topic → set intent to null and valid_prompt to true.
+  • If it is chitchat, a question, or off-topic → set intent to "discussion" and valid_prompt to true.
 
 STEP 2 — Classify intent (build modes only)
   • "new_project" — building something from scratch
@@ -58,7 +58,7 @@ STEP 7 — Research agent
 
 OUTPUT FORMAT — return ONLY this JSON (no markdown fences, no commentary):
 {
-    "intent": "<new_project | modification | bug_fix | null>",
+    "intent": "<new_project | modification | bug_fix | discussion>",
     "business_type": "<canonical type>",
     "business_name": "<name or null>",
     "business_description": "<one-sentence summary>",
@@ -149,7 +149,7 @@ User: "Fix the login page — it throws a 500 error when I submit the form"
 
 User: "Who is the president of the United States?"
 {
-    "intent": null,
+    "intent": "discussion",
     "business_type": "other",
     "business_name": null,
     "business_description": "",

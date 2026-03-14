@@ -97,9 +97,9 @@ async def test_plan_mode(request: IntentTestRequest):
 
     intent_value = intent_result.get("intent")
 
-    # Step 2: If non-build mode (intent=null), call GenericMessageHandler for LLM response
+    # Step 2: If non-build mode (intent=discussion), call GenericMessageHandler for LLM response
     plan_response = None
-    if intent_value is None:
+    if intent_value == "discussion":
         plan_response = generic_message_handler.get_generic_response(
             user_query=request.prompt,
         )
