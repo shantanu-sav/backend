@@ -280,6 +280,9 @@ class HumanLoopManager:
                 else float("inf")
             )
             await redis.zadd(REDIS_PENDING_SET_KEY, {iid: expiry})
+        else:
+            # Resolved/cancelled — ensure removal from pending set
+            await redis.zrem(REDIS_PENDING_SET_KEY, iid)
 
     async def _remove_from_pending(self, interrupt_id: str) -> None:
         """Remove an interrupt from the global pending set."""
