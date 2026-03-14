@@ -443,8 +443,6 @@ class ReActExecutor:
                 if tool_name == "write_files_batch":
                     tool_exec_summary["files_count"] = result.get("count", 0)
                     tool_exec_summary["files"] = result.get("files_written", [])
-                    # Emit final is_done event for file_creation stream
-                    await self._events.file_creation("", is_done=True)
                 elif tool_name == "run_terminal":
                     tool_exec_summary["command"] = tool_input.get("command", "")
                     tool_exec_summary["exit_code"] = result.get("exit_code", -1)
@@ -504,7 +502,11 @@ class ReActExecutor:
             # automatically instead of wasting an LLM call on it.
             # Detects monorepo structure and installs in all subdirectories.
             # ──────────────────────────────────────────────────────────
-            if llm_calls == 1 and "package.json" in self._files_created:
+            # Check for any package.json (root or client/)
+            has_package_json = any(
+                f.endswith("package.json") for f in self._files_created
+            )
+            if llm_calls == 1 and has_package_json:
                 has_install = any(
                     b.get("name") == "run_terminal"
                     and "install" in b.get("input", {}).get("command", "")

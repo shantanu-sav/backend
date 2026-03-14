@@ -140,10 +140,19 @@ async def _resolve_expired_interrupts() -> int:
             f"(agent={state.request.agent_name}, default={default_value!r})"
         )
 
-        await human_loop_manager.resolve_interrupt(
+        resolved_ok = await human_loop_manager.resolve_interrupt(
             interrupt_id=interrupt_id,
             value=default_value,
         )
+
+        if not resolved_ok:
+            # Already resolved by user (manual HITL) — skip resume to avoid
+            # duplicate Command(resume=...) which triggers LangGraph bug
+            logger.info(
+                f"Timeout resolver: interrupt {interrupt_id} already resolved "
+                f"(likely by user), skipping resume"
+            )
+            continue
 
         # Resume the LangGraph graph with the default value
         session_id = state.request.session_id
