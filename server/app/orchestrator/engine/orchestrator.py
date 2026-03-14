@@ -31,6 +31,8 @@ import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from langgraph.errors import GraphInterrupt
+
 from ..events.emitter import SSEEmitter, sse_emitter
 from ..events.models import AgentEvent, EventType
 from .agent_factory import AgentFactory, agent_factory
@@ -56,6 +58,9 @@ from ..utils.trace import (
     get_trace_context,
     TraceContextLogger,
 )
+
+# Intent classification (runs BEFORE graph is built)
+from ..utils.intent_classifier import intent_classifier as _intent_classifier, PIPELINE_AGENTS
 
 # Lazy import to avoid circular dependency at module level
 _model_manager = None
@@ -195,6 +200,88 @@ class Orchestrator:
             logger.error(f"⚠️  Failed to create job for orchestrator: {e}")
             # Continue without database tracking
 
+        # ── Run Intent Classification (before graph build) ────────
+        intent_output = None
+        try:
+            await self._emitter.emit(AgentEvent(
+                event_type=EventType.INTENT_STARTED,
+                session_id=session_id,
+                data={"message": "Classifying intent…"},
+            ))
+
+            intent_result = await _intent_classifier.intent_route(
+                prompt=prompt,
+                session_id=session_id,
+                project_uid=project_uid,
+                user_id=user_id,
+                metadata=metadata,
+            )
+            intent_output = intent_result.intent_output
+
+            await self._emitter.emit(AgentEvent(
+                event_type=EventType.INTENT_COMPLETED,
+                session_id=session_id,
+                data={
+                    "pipeline_name": intent_result.pipeline_name,
+                    "agent_names": intent_result.agent_names,
+                    "should_continue": intent_result.should_continue,
+                },
+            ))
+
+            if not intent_result.should_continue:
+                # Non-build mode or dead end — no pipeline to run
+                logger.info(
+                    f"Intent classifier halted pipeline: {intent_result.reason}"
+                )
+                pipeline_result.finalize(
+                    PipelineStateEnum.DONE,
+                    error=None,
+                )
+                # Store intent output so the caller can inspect it
+                pipeline_result.agent_results.append(
+                    AgentResult(
+                        agent_name="intent_classifier",
+                        trace_id=trace_id,
+                        state=AgentStateEnum.COMPLETED,
+                        output=intent_output,
+                    )
+                )
+                await self._session.finalize(session_id, PipelineStateEnum.DONE)
+                await self._emitter.close_session(session_id)
+                return pipeline_result
+
+            # Override pipeline config with intent-resolved routing.
+            # Use the agent list from _resolve_pipeline() which dynamically
+            # adds/removes research_agent based on should_call.
+            if intent_result.pipeline_name:
+                resolved_agents = intent_result.agent_names
+                if not resolved_agents:
+                    # Fallback to static PIPELINE_MAP if agent_names is empty
+                    resolved_agents = PIPELINE_AGENTS.get(intent_result.pipeline_name)
+
+                if resolved_agents:
+                    pipeline = PipelineConfig(
+                        name=intent_result.pipeline_name,
+                        agent_names=resolved_agents,
+                        stop_on_failure=intent_result.stop_on_failure,
+                        metadata=pipeline.metadata if hasattr(pipeline, 'metadata') else {},
+                    )
+                    agent_names = pipeline.all_agent_names()
+                    logger.info(f"Intent resolved pipeline='{pipeline.name}' agents={agent_names}")
+
+                    # Persist the resolved pipeline + agents in the session
+                    # so resume_pipeline rebuilds the exact same graph.
+                    await self._session._update(session_id, {
+                        "pipeline_name": intent_result.pipeline_name,
+                        "agent_names": json.dumps(agent_names),
+                    })
+
+        except Exception as exc:
+            logger.warning(
+                f"Intent classification failed, proceeding with original pipeline: {exc}"
+            )
+            # Non-fatal — fall through with the original pipeline
+
         # Validate agents exist
         try:
             self._factory.validate_agents(agent_names)
@@ -258,6 +345,15 @@ class Orchestrator:
             "current_agent": "",
         }
 
+        # Inject intent output so downstream agents can read it
+        if intent_output:
+            initial_state["intent"] = intent_output
+            initial_state["agent_outputs"]["intent_agent"] = intent_output
+
+        # --- Reset circuit breakers so stale OPEN states don't poison new runs ---
+        from ..config.circuit_breaker import get_circuit_breaker_manager
+        get_circuit_breaker_manager().reset_all()
+
         # --- Pipeline started ---
         pipeline_state.transition(PipelineStateEnum.PLANNING)
         pipeline_result.state = PipelineStateEnum.PLANNING
@@ -274,8 +370,12 @@ class Orchestrator:
 
         # --- Execute via LangGraph ---
         try:
-            # thread_id enables LangGraph checkpointer to persist/resume state
-            lg_config = {"configurable": {"thread_id": session_id}}
+            # Unique thread_id per new run so old checkpoint errors don't
+            # merge into the new state via the operator.add reducer.
+            # Store it in the session so resume() can use the same one.
+            lg_thread_id = f"{session_id}_{trace_id}"
+            await self._session._update(session_id, {"lg_thread_id": lg_thread_id})
+            lg_config = {"configurable": {"thread_id": lg_thread_id}}
             final_state = await graph.ainvoke(initial_state, config=lg_config)
 
             # ── Check if graph was interrupted (HITL pause) ──
@@ -295,15 +395,24 @@ class Orchestrator:
                 await self._session.pause_session(session_id, paused_at)
 
                 # Emit SSE so the client knows the pipeline is paused
-                await self._emitter.emit(AgentEvent(
-                    event_type=EventType.PIPELINE_STARTED,
+                paused_event = AgentEvent(
+                    event_type=EventType.PIPELINE_PAUSED,
                     session_id=session_id,
+                    agent_name=paused_at,
                     data={
                         "pipeline_name": pipeline.name,
-                        "state": "paused",
                         "paused_at_agent": paused_at,
+                        "message": f"Pipeline paused — waiting for user input at '{paused_at}'",
                     },
-                ))
+                )
+                await self._emitter.emit(paused_event)
+
+                # Save the Stream ID of pipeline_paused so resume SSE
+                # can replay from this point (no duplicate old events).
+                if paused_event.event_id:
+                    await self._session._update(session_id, {
+                        "paused_event_id": str(paused_event.event_id),
+                    })
 
                 # Do NOT finalize session or close emitter — pipeline will resume
                 return pipeline_result
@@ -373,7 +482,42 @@ class Orchestrator:
             
             pipeline_state.transition(final_state_enum)
             pipeline_result.finalize(final_state_enum, error=errors[0] if errors else None)
-            
+
+        except GraphInterrupt:
+            # ── LangGraph interrupt() raises GraphInterrupt ──
+            # This is NOT an error — it means an agent requested HITL input.
+            # Checkpoint is already saved. Mark as PAUSED and return so the
+            # Celery worker finishes successfully (no retry).
+            logger.info(
+                f"GraphInterrupt caught: pipeline paused for HITL "
+                f"session={session_id}"
+            )
+            state_snapshot = await graph.aget_state(lg_config)
+            paused_at = state_snapshot.next[0] if state_snapshot.next else "unknown"
+
+            pipeline_state.transition(PipelineStateEnum.PAUSED)
+            pipeline_result.state = PipelineStateEnum.PAUSED
+            await self._session.pause_session(session_id, paused_at)
+
+            paused_event = AgentEvent(
+                event_type=EventType.PIPELINE_PAUSED,
+                session_id=session_id,
+                agent_name=paused_at,
+                data={
+                    "pipeline_name": pipeline.name,
+                    "paused_at_agent": paused_at,
+                    "message": f"Pipeline paused — waiting for user input at '{paused_at}'",
+                },
+            )
+            await self._emitter.emit(paused_event)
+
+            if paused_event.event_id:
+                await self._session._update(session_id, {
+                    "paused_event_id": str(paused_event.event_id),
+                })
+
+            return pipeline_result
+
         except Exception as exc:
             # Graph execution failed
             import traceback
@@ -477,7 +621,8 @@ class Orchestrator:
         pipeline_result = PipelineResult(
             session_id=session_id,
             trace_id=trace_id,
-            pipeline_name=pipeline.name,
+            pipeline_name=pipeline.name or "resume",
+            state=PipelineStateEnum.INIT,
         )
 
         try:
@@ -500,7 +645,40 @@ class Orchestrator:
             )
             graph = builder.build(pipeline)
 
-            lg_config = {"configurable": {"thread_id": session_id}}
+            logger.info(
+                f"Resume: pipeline='{pipeline.name}' "
+                f"agents={pipeline.all_agent_names()}"
+            )
+
+            # Read back the same thread_id used by the original run
+            session_data = await self._session.get_session(session_id)
+            lg_thread_id = (session_data or {}).get("lg_thread_id", session_id)
+            lg_config = {"configurable": {"thread_id": lg_thread_id}}
+
+            logger.info(
+                f"Resume: thread_id={lg_thread_id} "
+                f"resume_value_type={type(resume_value).__name__}"
+            )
+
+            # Verify the checkpoint exists and the graph is actually paused
+            state_snapshot = await graph.aget_state(lg_config)
+            if not state_snapshot or not state_snapshot.next:
+                logger.error(
+                    f"Resume failed: no pending interrupt found for "
+                    f"thread_id={lg_thread_id}. "
+                    f"snapshot.next={getattr(state_snapshot, 'next', None)}"
+                )
+                pipeline_result.state = PipelineStateEnum.FAILED
+                pipeline_result.error = (
+                    "No pending interrupt — the checkpoint may have expired "
+                    "or the thread_id is wrong."
+                )
+                return pipeline_result
+
+            logger.info(
+                f"Resume: checkpoint found, paused at {state_snapshot.next}. "
+                f"Resuming with Command(resume=...)."
+            )
 
             # Resume the graph from the interrupt with user's value
             final_state = await graph.ainvoke(
@@ -518,6 +696,19 @@ class Orchestrator:
                 )
                 pipeline_result.state = PipelineStateEnum.PAUSED
                 await self._session.pause_session(session_id, paused_at)
+
+                # Emit SSE so the client knows the pipeline is paused again
+                await self._emitter.emit(AgentEvent(
+                    event_type=EventType.PIPELINE_PAUSED,
+                    session_id=session_id,
+                    agent_name=paused_at,
+                    data={
+                        "pipeline_name": pipeline.name or "resume",
+                        "paused_at_agent": paused_at,
+                        "message": f"Pipeline paused — waiting for user input at '{paused_at}'",
+                    },
+                ))
+
                 return pipeline_result
 
             # Process results (same as normal run)
@@ -559,6 +750,30 @@ class Orchestrator:
                 final_state_enum = PipelineStateEnum.DONE
 
             pipeline_result.finalize(final_state_enum, error=errors[0] if errors else None)
+
+        except GraphInterrupt:
+            # ── Another interrupt during resume ──
+            logger.info(
+                f"GraphInterrupt caught during resume: pipeline re-paused "
+                f"session={session_id}"
+            )
+            state_snapshot = await graph.aget_state(lg_config)
+            paused_at = state_snapshot.next[0] if state_snapshot.next else "unknown"
+
+            pipeline_result.state = PipelineStateEnum.PAUSED
+            await self._session.pause_session(session_id, paused_at)
+
+            await self._emitter.emit(AgentEvent(
+                event_type=EventType.PIPELINE_PAUSED,
+                session_id=session_id,
+                agent_name=paused_at,
+                data={
+                    "pipeline_name": pipeline.name or "resume",
+                    "paused_at_agent": paused_at,
+                    "message": f"Pipeline paused — waiting for user input at '{paused_at}'",
+                },
+            ))
+            return pipeline_result
 
         except Exception as exc:
             import traceback

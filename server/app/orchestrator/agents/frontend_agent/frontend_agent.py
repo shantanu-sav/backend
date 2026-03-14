@@ -531,7 +531,7 @@ class FrontendAgent(BaseAgent):
                 if _pipelined_tasks:
                     await asyncio.gather(*_pipelined_tasks, return_exceptions=True)
 
-                # Log final SAV content
+                # Log final SAV content (no is_done=True emission - frontend handles completion)
                 full_text = " ".join(
                     b["text"] for b in content_blocks if b.get("type") == "text"
                 )
@@ -572,6 +572,8 @@ class FrontendAgent(BaseAgent):
         """
         Emit incremental SAV tag events as text deltas arrive.
         Returns updated sav_last tracking dict.
+        
+        Note: Always emits is_done=False - frontend handles completion state.
         """
         updated = dict(sav_last)
         for tag, (start_re, end_re) in sav_patterns.items():
@@ -585,7 +587,8 @@ class FrontendAgent(BaseAgent):
                 new_delta = content[len(sav_last[tag]):]
                 if new_delta.strip():
                     emit_fn = getattr(emitter, tag)
-                    await emit_fn(new_delta, is_done=end_m is not None)
+                    # Always emit is_done=False during streaming
+                    await emit_fn(new_delta, is_done=False)
                 updated[tag] = content
         return updated
 

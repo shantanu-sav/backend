@@ -278,6 +278,7 @@ class OrchestratorSessionManager:
             agent_name: Agent that triggered the pause
         """
         await self._update(session_id, {
+            "state": "paused",
             "paused": "true",
             "paused_at_agent": agent_name,
         })

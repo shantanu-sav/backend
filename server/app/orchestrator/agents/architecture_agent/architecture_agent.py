@@ -29,6 +29,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 from . import config
 
+from langgraph.errors import GraphInterrupt
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 from ..utils import extract_intent_and_routing
 from .prompts import SYSTEM_PROMPT, USER_TEMPLATE, RETRY_TEMPLATE
