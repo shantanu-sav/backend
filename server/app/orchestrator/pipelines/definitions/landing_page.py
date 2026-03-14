@@ -12,8 +12,8 @@ This pipeline handles single-page website creation, optimized for:
 
 Flow::
 
-    Intent → Design ─┬─> SEO
-                     └─> Content
+    Intent → Research → Architecture ─┬─> SEO
+                                      └─> Content
                      
     Sync → Frontend → Deploy
 
@@ -118,8 +118,11 @@ class LandingPagePipeline(BasePipeline):
                 # Phase 1: Intent classification
                 PipelineStep(agents=["intent"]),
                 
-                # Phase 2: Pre-code parallel (design, seo, content)
-                # Handled by routing function
+                # Phase 2: Research (runs before architecture)
+                PipelineStep(agents=["research_agent"]),
+                
+                # Phase 2: Pre-code parallel (architecture, seo, content)
+                # Handled by routing function (route_precode_fanout)
                 
                 # Phase 3: Frontend only
                 PipelineStep(agents=["frontend"]),
@@ -137,10 +140,12 @@ class LandingPagePipeline(BasePipeline):
             Dictionary with routing for pre-code fan-out
         """
         from app.orchestrator.pipelines.routing.conditions import (
+            route_after_research,
             route_precode_fanout,
         )
         
         return {
+            "research_agent": route_after_research,
             "route_precode": route_precode_fanout,
         }
     
@@ -178,9 +183,14 @@ class LandingPagePipeline(BasePipeline):
                 "parallel": False
             },
             {
+                "name": "Research",
+                "agents": ["research_agent"],
+                "parallel": False
+            },
+            {
                 "name": "Pre-Code Preparation",
                 "agents": ["architecture", "seo", "content"],
-                "parallel": True
+                "parallel": False
             },
             {
                 "name": "Frontend Development",

@@ -13,10 +13,10 @@ existing codebases:
 
 Flow::
 
-    Intent → Integration → Design
-           → Frontend ─┬─> FE Code
-                       └─> BE Code (optional)
-           → Review → Testing → Deploy
+    Intent → Research → Integration → Architecture
+                       → Frontend ─┬─> FE Code
+                                   └─> BE Code (optional)
+                       → Review → Testing → Deploy
 
 Routing:
 - Integration first to understand existing codebase
@@ -121,6 +121,9 @@ class FeatureAddPipeline(BasePipeline):
                 # Phase 1: Intent classification
                 PipelineStep(agents=["intent"]),
                 
+                # Phase 2: Research (runs before architecture)
+                PipelineStep(agents=["research_agent"]),
+                
                 # Phase 2: Integration analysis
                 PipelineStep(agents=["integration"]),
                 
@@ -196,6 +199,11 @@ class FeatureAddPipeline(BasePipeline):
                 "parallel": False
             },
             {
+                "name": "Research",
+                "agents": ["research_agent"],
+                "parallel": False
+            },
+            {
                 "name": "Integration Analysis",
                 "agents": ["integration"],
                 "parallel": False,
@@ -209,7 +217,7 @@ class FeatureAddPipeline(BasePipeline):
             {
                 "name": "Code Generation",
                 "agents": ["frontend", "backend"],
-                "parallel": True,
+                "parallel": False,
                 "conditional": True
             },
             {

@@ -125,27 +125,37 @@ class HumanLoopHelper:
             "metadata": metadata or {},
         }
 
-        # Emit SSE event so the client renders the interrupt dialog
-        if self._emitter:
-            try:
-                await self._emitter.emit(AgentEvent(
-                    event_type=EventType.APPROVAL_REQUEST,
-                    session_id=self._session_id,
-                    agent_name=self._agent_name,
-                    data=interrupt_data,
-                ))
-            except Exception as e:
-                logger.warning(f"Failed to emit HITL SSE event: {e}")
-
-        # Track in Redis so REST API /interrupts endpoint can query it
+        # Track in Redis FIRST to get the canonical interrupt_id.
+        # This must happen before the SSE emit so the client receives
+        # the same ID that Redis stores (single source of truth).
+        tracked_interrupt_id = f"lg_{self._session_id}_{self._agent_name}"
         try:
-            await human_loop_manager.track_interrupt(
+            tracked_interrupt_id = await human_loop_manager.track_interrupt(
                 session_id=self._session_id,
                 agent_name=self._agent_name,
                 interrupt_data=interrupt_data,
             )
         except Exception as e:
             logger.warning(f"Failed to track HITL interrupt in Redis: {e}")
+
+        # Inject the canonical ID into interrupt_data before SSE + graph state
+        interrupt_data["interrupt_id"] = tracked_interrupt_id
+
+        # Emit SSE event so the client renders the interrupt dialog
+        if self._emitter:
+            try:
+                event = AgentEvent(
+                    event_type=EventType.APPROVAL_REQUEST,
+                    session_id=self._session_id,
+                    agent_name=self._agent_name,
+                    data=interrupt_data,
+                )
+                await self._emitter.emit(event)
+                # Inject the Redis Stream event ID so frontend can use it for reconnect
+                if event.event_id:
+                    interrupt_data["last_event_id"] = event.event_id
+            except Exception as e:
+                logger.warning(f"Failed to emit HITL SSE event: {e}")
 
         logger.info(
             f"HITL interrupt: session={self._session_id} "
@@ -160,12 +170,12 @@ class HumanLoopHelper:
 
         # Build typed response from the resumed value
         response = InterruptResponse(
-            interrupt_id=f"lg_{self._session_id}_{self._agent_name}",
+            interrupt_id=tracked_interrupt_id,
             value=answer,
             auto_resolved=False,
         )
 
-        # Emit resolution SSE event
+        # Emit resolution SSE event + agent-resumed indicator
         if self._emitter:
             try:
                 await self._emitter.emit(AgentEvent(
@@ -176,6 +186,15 @@ class HumanLoopHelper:
                         "kind": kind.value,
                         "value": answer,
                         "auto_resolved": False,
+                    },
+                ))
+                # Let the frontend know the agent is actively working again
+                await self._emitter.emit(AgentEvent(
+                    event_type=EventType.PIPELINE_RESUMED,
+                    session_id=self._session_id,
+                    agent_name=self._agent_name,
+                    data={
+                        "message": f"Agent '{self._agent_name}' resumed after HITL response",
                     },
                 ))
             except Exception as e:

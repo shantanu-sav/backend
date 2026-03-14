@@ -119,7 +119,7 @@ class InterruptRequest(BaseModel):
     options: List[str] = Field(default_factory=list)
     default_value: Optional[Any] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
-    timeout_seconds: float = 300.0
+    timeout_seconds: Optional[float] = 300.0
     created_at: float = Field(default_factory=time.time)
 
 

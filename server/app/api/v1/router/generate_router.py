@@ -84,6 +84,9 @@ async def generate_website(
     - **model**: AI model to use (openai, claude)
     - **use_fallback**: Whether to use fallback models if primary fails
     """
+    if not request.prompt or not request.prompt.strip():
+        raise HTTPException(status_code=422, detail="'prompt' must not be empty.")
+
     logger.info(
         f"User {user_info} requesting website generation with {request.model}"
     )
@@ -137,6 +140,9 @@ async def preview_website(
     """
     Generate and preview website content directly as HTML.
     """
+    if not request.prompt or not request.prompt.strip():
+        raise HTTPException(status_code=422, detail="'prompt' must not be empty.")
+
     logger.info(f"User {user_info} requesting website preview")
 
     response = await model_service.generate_website(request)
@@ -178,7 +184,11 @@ async def generate_website_stream(
         isChat = request.isChat
         project_uid = request.project_uid
         files = request.files or []
-        
+
+        # Guard: prompt required for new generations (not reconnects)
+        if not last_event_id and (not request.prompt or not request.prompt.strip()):
+            raise HTTPException(status_code=422, detail="'prompt' must not be empty.")
+
         # Log resume parameters
         logger.info(f"📥 Stream request: project_uid={project_uid}, last_event_id={last_event_id}")
         
