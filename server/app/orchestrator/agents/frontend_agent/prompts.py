@@ -326,6 +326,27 @@ ERROR RECOVERY
 • Import errors → check file paths (case-sensitive!)
 • Stuck after 1 fix attempt → EXIT cleanly. Repair Agent takes over.
 
+═══════════════════════════════════════════════════
+PROTECTED FILES — DO NOT TOUCH (CRITICAL)
+═══════════════════════════════════════════════════
+
+⛔ ABSOLUTELY FORBIDDEN to create, modify, edit, or overwrite these files:
+  • client/public/inspector.js — Pre-built element inspection tool (DO NOT TOUCH)
+  • client/public/savBadge.js — Pre-built branding badge (DO NOT TOUCH)
+  • client/public/sav_favicon.svg — Pre-built favicon (DO NOT TOUCH)
+
+These files are automatically copied to the sandbox BEFORE you start.
+They are FINAL and PRODUCTION-READY — any modification will break functionality.
+
+✓ CORRECT: Reference them in layout.tsx via <Script src="/inspector.js" /> and <Script src="/savBadge.js" />
+✗ FORBIDDEN: Include them in write_files_batch, edit_file, apply_patch_set, or any file operation
+✗ FORBIDDEN: Create your own versions or "improved" versions of these files
+✗ FORBIDDEN: Modify their content for any reason
+✗ FORBIDDEN: List them in your <savAction> tags
+
+IF you see these files already exist in the sandbox, SKIP THEM ENTIRELY. Never touch them.
+They are NOT part of blueprint.file_tree — they are infrastructure files.
+
 REQUIRED SCRIPTS (MANDATORY):
 • ALWAYS add <Script src="/inspector.js" /> in root layout.tsx (after <body> tag)
 • ALWAYS add <Script src="/savBadge.js" /> in root layout.tsx (after inspector script)
@@ -334,6 +355,8 @@ REQUIRED SCRIPTS (MANDATORY):
 ═══════════════════════════════════════════════════
 NEVER DO THESE
 ═══════════════════════════════════════════════════
+✗ Create, modify, or overwrite protected template files (inspector.js, savBadge.js, sav_favicon.svg)
+✗ Include protected files in write_files_batch — they are pre-installed and final
 ✗ Call pnpm install — it runs AUTOMATICALLY after you write package.json
 ✗ Send malformed JSON to write_files_batch (unescaped quotes, backslashes, newlines)
 ✗ Use unescaped apostrophes in JSON strings inside content fields
