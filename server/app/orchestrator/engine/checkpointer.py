@@ -113,9 +113,26 @@ class AppRedisCheckpointSaver(BaseCheckpointSaver):
 
         try:
             record = json.loads(raw)
+            checkpoint = record["checkpoint"]
+            checkpoint_id = checkpoint.get("id", "")
+
+            # Return config with checkpoint_id so LangGraph can locate
+            # the correct pending writes for interrupt/resume.
+            result_config = {
+                "configurable": {
+                    "thread_id": thread_id,
+                    "checkpoint_ns": checkpoint_ns,
+                    "checkpoint_id": checkpoint_id,
+                }
+            }
+
+            # NOTE: pending_writes are NOT loaded from Redis.
+            # LangGraph interrupt values are complex Python objects that
+            # json.dumps(default=str) corrupts into plain strings.
+            # DualLayerCheckpointer enriches with PG pending_writes.
             return CheckpointTuple(
-                config=config,
-                checkpoint=record["checkpoint"],
+                config=result_config,
+                checkpoint=checkpoint,
                 metadata=record.get("metadata", {}),
                 parent_config=record.get("parent_config"),
             )
@@ -186,11 +203,14 @@ class AppRedisCheckpointSaver(BaseCheckpointSaver):
 
         key = self._writes_key(thread_id, checkpoint_id, checkpoint_ns)
 
-        serialized = [
-            {"channel": ch, "value": val, "task_id": task_id}
-            for ch, val in writes
-        ]
-        await self._redis.set(key, json.dumps(serialized, default=str), ex=self._ttl)
+        # Use a Redis hash keyed by task_id so writes from different
+        # tasks within the same checkpoint are not overwritten.
+        serialized = json.dumps(
+            [{"channel": ch, "value": val} for ch, val in writes],
+            default=str,
+        )
+        await self._redis.hset(key, task_id, serialized)
+        await self._redis.expire(key, self._ttl)
 
     # -- setup / diagnostics ------------------------------------------------
 
@@ -248,44 +268,29 @@ class DualLayerCheckpointer(BaseCheckpointSaver):
         return self._pg.config_specs
 
     # ------------------------------------------------------------------
-    # GET TUPLE  (read path: Redis → PostgreSQL)
+    # GET TUPLE  (read path: PostgreSQL only)
     # ------------------------------------------------------------------
     async def aget_tuple(self, config: RunnableConfig) -> Optional[CheckpointTuple]:
         """
-        Retrieve a checkpoint.  Redis first, PostgreSQL fallback.
+        Retrieve a checkpoint — always reads from PostgreSQL.
 
-        On a PostgreSQL hit (Redis miss), the checkpoint is backfilled
-        into Redis so subsequent reads are fast.
+        Redis L1 cannot faithfully round-trip ``pending_writes`` because
+        LangGraph interrupt values are complex Python objects that
+        ``json.dumps(default=str)`` corrupts into plain strings.  Since
+        ``pending_writes`` are essential for ``Command(resume=...)`` to
+        work, we skip Redis for reads entirely and go straight to PG
+        which uses proper binary serialisation.
+
+        Redis is still used for **writes** (``aput`` / ``aput_writes``)
+        so that other read paths (like ``alist``) can benefit from the
+        cache if needed in the future.
         """
-        # --- Layer 1: Redis ---
-        if self.has_redis:
-            try:
-                result = await self._redis.aget_tuple(config)
-                if result is not None:
-                    logger.debug("Checkpoint hit in Redis (L1)")
-                    return result
-                logger.debug("Checkpoint miss in Redis, falling back to PostgreSQL")
-            except Exception as e:
-                logger.warning(f"Redis checkpoint read failed, falling to PG: {e}")
-
-        # --- Layer 2: PostgreSQL ---
         try:
             result = await self._pg.aget_tuple(config)
             if result is not None:
-                logger.debug("Checkpoint hit in PostgreSQL (L2)")
-                # Backfill Redis for future fast reads
-                if self.has_redis:
-                    try:
-                        await self._redis.aput(
-                            result.config,
-                            result.checkpoint,
-                            result.metadata,
-                            result.parent_config or {},
-                        )
-                        logger.debug("Backfilled checkpoint into Redis")
-                    except Exception as e:
-                        logger.warning(f"Redis backfill failed (non-critical): {e}")
+                logger.debug("Checkpoint loaded from PostgreSQL")
                 return result
+            logger.debug("No checkpoint found in PostgreSQL")
         except Exception as e:
             logger.error(f"PostgreSQL checkpoint read failed: {e}")
 

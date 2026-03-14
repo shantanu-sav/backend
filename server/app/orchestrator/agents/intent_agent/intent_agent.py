@@ -23,7 +23,7 @@ from typing import Any, Dict
 
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 from ...utils.trace import TraceContextLogger
-from .prompts import SYSTEM_PROMPT, build_user_prompt, build_retry_prompt
+from ...utils.prompts import SYSTEM_PROMPT, build_user_prompt, build_retry_prompt
 from .schema import IntentOutput
 from .validator import validate_intent_input, validate_intent_output
 

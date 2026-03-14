@@ -37,11 +37,20 @@ _STREAM_PREFIX = "orchestration"
 # Heartbeat interval for SSE keep-alive (seconds)
 _HEARTBEAT_INTERVAL = 15
 
-# Terminal event types — close the SSE stream when seen
+# Terminal event types — close the SSE stream when seen (both replay & live).
 TERMINAL_EVENTS: Set[str] = {
     "pipeline_completed",
     "pipeline_failed",
     "pipeline_cancelled",
+}
+
+# Events that are terminal only during the LIVE phase (not during replay).
+# approval_request closes the live stream so the client can render the
+# HITL dialog and POST /run?interrupt_id=...&resume_value=... later.
+# During replay on resume, these are delivered without closing.
+_LIVE_ONLY_TERMINAL: Set[str] = {
+    "approval_request",
+    "pipeline_paused",
 }
 
 # Maximum time (seconds) to wait without receiving any event before
@@ -94,6 +103,7 @@ class OrchestrationStreamingService:
         session_id: str,
         user_id: int,
         last_event_id: Optional[str] = None,
+        is_resume: bool = False,
     ) -> AsyncGenerator[str, None]:
         """
         Async generator that yields SSE text frames for an orchestration session.
@@ -103,6 +113,10 @@ class OrchestrationStreamingService:
             user_id:    Authenticated user — must match session owner.
             last_event_id: Redis Stream ID to resume from (optional).
                            Pass ``None`` or ``"0"`` to stream from the beginning.
+            is_resume: When True (HITL resume), old terminal events and
+                       approval_request in the replay phase are delivered
+                       but do NOT close the stream.  Only fresh terminal
+                       events received during the live phase will close it.
 
         Yields:
             SSE-formatted text frames (``id: …\\nevent: …\\ndata: …\\n\\n``).
@@ -185,61 +199,74 @@ class OrchestrationStreamingService:
 
             try:
                 # ── 4. Phase A: Replay missed events from Stream ──────
+                # For new runs (last_event_id is None) we still replay
+                # from "0" so events emitted before the Pub/Sub
+                # subscription was established are not lost.
+                replay_from = last_event_id or "0"
                 last_replayed_id: Optional[str] = None
-                if last_event_id:
-                    logger.info(
-                        f"SSE Replay: session={session_id} from={last_event_id}"
-                    )
+                logger.info(
+                    f"SSE Replay: session={session_id} from={replay_from}"
+                )
 
-                    events = []
-                    for attempt in range(1, _MAX_REDIS_RETRIES + 1):
-                        try:
-                            events = await stream_handler.read_events(
-                                session_id=stream_session_id,
-                                last_event_id=last_event_id,
-                                count=1000,
-                            )
-                            break  # success
-                        except (RedisConnectionError, RedisError) as exc:
-                            logger.warning(
-                                f"SSE Replay: Redis read failed (attempt {attempt}/{_MAX_REDIS_RETRIES}) "
-                                f"for session={session_id}: {exc}"
-                            )
-                            if attempt == _MAX_REDIS_RETRIES:
-                                yield _sse_error(
-                                    "Failed to replay events — Redis unavailable after retries",
-                                    "REPLAY_FAILED",
-                                )
-                                return
-                            await asyncio.sleep(_REDIS_RETRY_DELAY)
-
-                    for event_id, event_data in events:
-                        event_type = event_data.get("type", "unknown")
-                        payload = event_data.get("data", {})
-                        if isinstance(payload, str):
-                            try:
-                                payload = json.loads(payload)
-                            except (json.JSONDecodeError, TypeError):
-                                pass
-
-                        yield (
-                            f"id: {event_id}\n"
-                            f"event: {event_type}\n"
-                            f"data: {json.dumps(payload)}\n\n"
+                events = []
+                for attempt in range(1, _MAX_REDIS_RETRIES + 1):
+                    try:
+                        events = await stream_handler.read_events(
+                            session_id=stream_session_id,
+                            last_event_id=replay_from,
+                            count=1000,
                         )
-                        last_replayed_id = event_id
+                        break  # success
+                    except (RedisConnectionError, RedisError) as exc:
+                        logger.warning(
+                            f"SSE Replay: Redis read failed (attempt {attempt}/{_MAX_REDIS_RETRIES}) "
+                            f"for session={session_id}: {exc}"
+                        )
+                        if attempt == _MAX_REDIS_RETRIES:
+                            yield _sse_error(
+                                "Failed to replay events — Redis unavailable after retries",
+                                "REPLAY_FAILED",
+                            )
+                            return
+                        await asyncio.sleep(_REDIS_RETRY_DELAY)
 
-                        if event_type in TERMINAL_EVENTS:
+                for event_id, event_data in events:
+                    event_type = event_data.get("type", "unknown")
+                    payload = event_data.get("data", {})
+                    if isinstance(payload, str):
+                        try:
+                            payload = json.loads(payload)
+                        except (json.JSONDecodeError, TypeError):
+                            pass
+
+                    yield (
+                        f"id: {event_id}\n"
+                        f"event: {event_type}\n"
+                        f"data: {json.dumps(payload)}\n\n"
+                    )
+                    last_replayed_id = event_id
+
+                    if event_type in TERMINAL_EVENTS:
+                        if is_resume:
+                            # During HITL resume, old terminal events
+                            # (e.g. pipeline_failed from a prior attempt)
+                            # are delivered but do NOT close the stream.
+                            logger.info(
+                                f"SSE Replay: skipping terminal close for "
+                                f"'{event_type}' (is_resume=True) "
+                                f"session={session_id}"
+                            )
+                        else:
                             logger.info(
                                 f"SSE Replay: terminal event '{event_type}' for "
                                 f"session={session_id} — closing"
                             )
                             return
 
-                    logger.info(
-                        f"SSE Replay: replayed {len(events)} events for "
-                        f"session={session_id}"
-                    )
+                logger.info(
+                    f"SSE Replay: replayed {len(events)} events for "
+                    f"session={session_id}"
+                )
 
                 # ── 5. Phase B: Live Pub/Sub ──────────────────────────
                 # Drain any pub/sub messages that arrived during replay,
@@ -333,6 +360,24 @@ class OrchestrationStreamingService:
                                 f"session={session_id} — closing"
                             )
                             break
+
+                        if event_type in _LIVE_ONLY_TERMINAL:
+                            if is_resume and event_type == "approval_request":
+                                # During resume, LangGraph re-executes the node
+                                # which re-emits approval_request before interrupt()
+                                # returns the resume value.  Don't close — the
+                                # approval_resolved and pipeline_resumed events
+                                # follow immediately after.
+                                logger.info(
+                                    f"SSE Live: skipping approval_request close "
+                                    f"(is_resume=True) session={session_id}"
+                                )
+                            else:
+                                logger.info(
+                                    f"SSE Live: terminal event '{event_type}' for "
+                                    f"session={session_id} — closing"
+                                )
+                                break
 
                     # Extra heartbeat check after processing
                     if heartbeat.should_send_heartbeat():
