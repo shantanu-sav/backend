@@ -165,6 +165,8 @@ class ResearchAgent(BaseAgent):
             kind=InterruptKind.TEXT_INPUT,
             title="Follow-up questions",
             description="Please answer these questions to help us build your project.",
+            default_value="No additional context provided.",
+            timeout_seconds=600,
             metadata={
                 "type": "business_context",
                 "project_uid": context.project_uid,
