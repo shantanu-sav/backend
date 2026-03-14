@@ -296,6 +296,26 @@ CODE RULES
 • If cn() is needed: create it yourself — NEVER import from '@/lib/utils'
 • loading.tsx: export default with 2-3 skeleton blocks using animate-pulse
 
+CONTEXTUAL EDITING — DATA ATTRIBUTES (MANDATORY):
+• MANDATORY: Add data-component-path, data-component-line, and data-component-id attributes to ALL HTML tags
+• EVERY HTML element must include these attributes for efficient LLM tracking and updates
+• data-component-path: Relative file path from project root (e.g., "src/components/HeroSection.tsx")
+• data-component-line: MUST be incremental and match actual line numbers starting from 1 (VS Code format: row:column)
+• data-component-id: Unique identifier combining path and line (e.g., "src/components/HeroSection.tsx:15:4")
+• CRITICAL: Line numbers start from 1 for each file and increase sequentially as elements appear
+• Format follows VS Code convention: "row:column" where row starts at 1, column indicates indentation position
+• Each element's line number must correspond to its actual position in the source code from file beginning
+• Apply to ALL tags: div, button, span, input, form, section, nav, header, footer, article, etc.
+• Example correct incremental sequence:
+  ```tsx
+  <div data-component-path="src/components/Card.tsx" data-component-line="15:4" data-component-id="src/components/Card.tsx:15:4">
+    <button data-component-path="src/components/Card.tsx" data-component-line="16:6" data-component-id="src/components/Card.tsx:16:6">Click</button>
+    <span data-component-path="src/components/Card.tsx" data-component-line="17:6" data-component-id="src/components/Card.tsx:17:6">Text</span>
+  </div>
+  ```
+• EFFICIENT UPDATES: Use data-component-id for precise targeting when modifying existing files
+• Prioritize targeted updates over full file rewrites when data attributes are available
+
 ═══════════════════════════════════════════════════
 ERROR RECOVERY
 ═══════════════════════════════════════════════════
@@ -305,6 +325,11 @@ ERROR RECOVERY
 • "metadata cannot be exported from a client component" → split into layout.tsx (metadata) + page.tsx ("use client")
 • Import errors → check file paths (case-sensitive!)
 • Stuck after 1 fix attempt → EXIT cleanly. Repair Agent takes over.
+
+REQUIRED SCRIPTS (MANDATORY):
+• ALWAYS add <Script src="/inspector.js" /> in root layout.tsx (after <body> tag)
+• ALWAYS add <Script src="/savBadge.js" /> in root layout.tsx (after inspector script)
+• Import Script from 'next/script' at the top of layout.tsx
 
 ═══════════════════════════════════════════════════
 NEVER DO THESE

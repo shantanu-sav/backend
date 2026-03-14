@@ -18,6 +18,7 @@ import anthropic
 
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 from ....core.constants import STATIC_FILES_PATH
+from deployment.code_utils import copy_template_files, get_template_files_for_sandbox
 from .errors import (
     FrontendErrorCode,
     create_frontend_error,
@@ -212,6 +213,12 @@ class FrontendAgent(BaseAgent):
             await sandbox.create(template=E2B_TEMPLATE)
             sandbox_creation_ms = int((time.time() - sandbox_start) * 1000)
             logger.info(f"E2B sandbox created in {sandbox_creation_ms}ms")
+            
+            # Copy template files to sandbox BEFORE build (inspector.js, savBadge.js, sav_favicon.svg)
+            template_files = get_template_files_for_sandbox()
+            for dest_path, content in template_files:
+                await sandbox.write_file(dest_path, content)
+            logger.info(f"📋 Copied {len(template_files)} template files to sandbox public folder")
         except SandboxError as exc:
             error = create_frontend_error(
                 FrontendErrorCode.FE_TOOL_ERROR,
@@ -267,6 +274,11 @@ class FrontendAgent(BaseAgent):
                     files_created=result.files_created,
                 )
                 logger.info(f"💾 Saved {saved_files_info['saved_count']} files to static/{project_uid}")
+                
+                # Copy template files to static folder for persistence
+                base_dir = Path(STATIC_FILES_PATH) / project_uid
+                copy_template_files(base_dir)
+                logger.info(f"📋 Copied template files to static/{project_uid}/client/public")
             except Exception as exc:
                 logger.warning(f"Failed to save files to static folder (non-critical): {exc}")
 
