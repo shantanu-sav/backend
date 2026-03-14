@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 import uuid
 from enum import Enum
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, Optional
 from pydantic import BaseModel, Field
 
 
@@ -48,7 +48,7 @@ class EventType(str, Enum):
     PIPELINE_PAUSED = "pipeline_paused"
     PIPELINE_RESUMED = "pipeline_resumed"
 
-    # Generic / conversational response (plan mode)
+    # Generic response (plan/discussion mode)
     GENERIC_RESPONSE = "generic_response"
 
     # Heartbeat (keeps SSE connection alive)
@@ -65,7 +65,7 @@ class AgentEvent(BaseModel):
         id: <event_id>
     """
 
-    event_type: Union[EventType, str]
+    event_type: EventType
     session_id: str
     trace_id: Optional[str] = None  # Trace ID for request tracking
     agent_name: Optional[str] = None
@@ -105,7 +105,7 @@ class AgentEvent(BaseModel):
         }
 
         payload = {
-            "event": self.event_type.value if hasattr(self.event_type, 'value') else self.event_type,
+            "event": self.event_type.value,
             "data": inner_data,
         }
 

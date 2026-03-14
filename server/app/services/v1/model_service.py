@@ -48,7 +48,7 @@ class ModelService:
 
             if request.use_fallback:
                 # Use hardcoded preferred model for fallback
-                content, model_used, _metadata = self.model_manager.generate_with_fallback(
+                content, model_used = self.model_manager.generate_with_fallback(
                     prompt=request.prompt,
                     preferred_model="claude",  # Hardcoded preferred model
                 )
@@ -61,7 +61,7 @@ class ModelService:
                         message="Model type is required when not using fallback",
                         code=400,
                     )
-                content, _metadata = self.model_manager.generate_content(
+                content = self.model_manager.generate_content(
                     prompt=request.prompt, model_type=request.model.value
                 )
                 model_used = request.model.value

@@ -1,6 +1,5 @@
 import time
 import logging
-import json
 from typing import Dict, List, Tuple, Optional, Iterator
 from abc import ABC, abstractmethod
 from pydantic.v1 import SecretStr
@@ -14,7 +13,6 @@ from langchain_core.prompts import (
     SystemMessagePromptTemplate,
     HumanMessagePromptTemplate,
 )
-from anthropic import Anthropic
 
 import httpx
 
@@ -222,7 +220,6 @@ class ClaudeProvider(BaseProvider):
     def __init__(self, api_key: Optional[str]):
         self.api_key = api_key
         self.model = None
-        self.anthropic_client = None
         if self.api_key:
             try:
                 self.model = ChatAnthropic(
@@ -230,11 +227,9 @@ class ClaudeProvider(BaseProvider):
                     anthropic_api_key=api_key,
                     temperature=settings.claude_temperature,
                     max_tokens=settings.claude_max_tokens,
-                    # Prompt caching enabled (default=True) for faster repeated classifications
+                    cache=False,
                 )
-                # Direct SDK client for proper prompt caching support (30s timeout)
-                self.anthropic_client = Anthropic(api_key=api_key, timeout=30.0)
-                logger.info("Claude provider initialized successfully with prompt caching enabled")
+                logger.info("Claude provider initialized successfully with cache disabled")
             except Exception as e:
                 logger.error(f"Failed to initialize Claude: {e}")
 
@@ -252,7 +247,7 @@ class ClaudeProvider(BaseProvider):
         """
         return self.is_available()
 
-    def generate(self, prompt: str, model: Optional[str] = None, system_prompt: Optional[str] = None) -> ModelCallResult:
+    def generate(self, prompt: str, model: Optional[str] = None) -> ModelCallResult:
         if not self.model:
             raise Exception("Claude model not initialized")
 
@@ -266,29 +261,16 @@ class ClaudeProvider(BaseProvider):
                 anthropic_api_key=self.api_key,
                 temperature=settings.claude_temperature,
                 max_tokens=settings.claude_max_tokens,
+                cache=False,
             )
 
         start_time = time.time()
-        
-        # Build messages with optional prompt caching on system message
-        if system_prompt:
-            # Use provided system prompt with cache_control for faster repeated requests
-            messages = [
-                SystemMessage(
-                    content=system_prompt,
-                    additional_kwargs={"cache_control": {"type": "ephemeral"}}
-                ),
-                HumanMessage(content=prompt),
-            ]
-            logger.debug(f"Claude: Using custom system prompt ({len(system_prompt)} chars) with cache_control")
-        else:
-            # Fallback to default system message (legacy behavior)
-            messages = [
-                SystemMessage(
-                    content="You are an expert web developer. Generate only valid HTML code."
-                ),
-                HumanMessage(content=prompt),
-            ]
+        messages = [
+            SystemMessage(
+                content="You are an expert web developer. Generate only valid HTML code."
+            ),
+            HumanMessage(content=prompt),
+        ]
 
         response = model_instance.invoke(messages)
         end_time = time.time()
@@ -297,19 +279,11 @@ class ClaudeProvider(BaseProvider):
         usage = getattr(response, "usage_metadata", {})
         input_tokens = usage.get('input_tokens', 0)
         output_tokens = usage.get('output_tokens', 0)
-        cache_creation_tokens = usage.get('cache_creation_input_tokens', 0)
-        cache_read_tokens = usage.get('cache_read_input_tokens', 0)
-        
-        cache_info = ""
-        if cache_creation_tokens > 0:
-            cache_info = f", Cache write: {cache_creation_tokens}"
-        if cache_read_tokens > 0:
-            cache_info = f", Cache read: {cache_read_tokens}"
         
         logger.info(
             f"Claude {model_name} - Time taken: {execution_time:.2f}s, "
             f"Input tokens: {input_tokens}, "
-            f"Output tokens: {output_tokens}{cache_info}"
+            f"Output tokens: {output_tokens}"
         )
 
         return ModelCallResult(
@@ -320,67 +294,7 @@ class ClaudeProvider(BaseProvider):
             model_name=model_name
         )
 
-    def generate_with_caching(self, user_prompt: str, system_prompt: str, model: Optional[str] = None) -> ModelCallResult:
-        """
-        Generate using Anthropic SDK directly with proper prompt caching support.
-        Uses cache_control on system message for <2.5s latency on cache hits.
-        """
-        if not self.anthropic_client:
-            raise Exception("Anthropic SDK client not initialized")
-
-        model_name = model or "claude-sonnet-4-5-20250929"
-        
-        start_time = time.time()
-        
-        # Build system with cache_control (requires >1024 tokens to cache)
-        response = self.anthropic_client.messages.create(
-            model=model_name,
-            max_tokens=settings.claude_max_tokens,
-            temperature=settings.claude_temperature,
-            system=[{
-                "type": "text",
-                "text": system_prompt,
-                "cache_control": {"type": "ephemeral"}
-            }],
-            messages=[{
-                "role": "user",
-                "content": user_prompt
-            }]
-        )
-        
-        end_time = time.time()
-        execution_time = end_time - start_time
-        
-        # Extract usage data including cache metrics
-        input_tokens = response.usage.input_tokens
-        output_tokens = response.usage.output_tokens
-        cache_creation_tokens = response.usage.cache_creation_input_tokens or 0
-        cache_read_tokens = response.usage.cache_read_input_tokens or 0
-        
-        cache_info = ""
-        if cache_creation_tokens > 0:
-            cache_info = f", Cache WRITE: {cache_creation_tokens} tokens"
-        if cache_read_tokens > 0:
-            cache_info = f", Cache READ: {cache_read_tokens} tokens (saved ~{cache_read_tokens//4*3}ms)"
-        
-        logger.info(
-            f"Claude {model_name} (SDK) - Time taken: {execution_time:.2f}s, "
-            f"Input tokens: {input_tokens}, "
-            f"Output tokens: {output_tokens}{cache_info}"
-        )
-        
-        # Extract text content
-        content = response.content[0].text if response.content else ""
-        
-        return ModelCallResult(
-            content=content,
-            execution_time=execution_time,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            model_name=model_name
-        )
-
-    def stream(self, prompt: str, model: Optional[str] = None, system_prompt: Optional[str] = None) -> Iterator[str]:
+    def stream(self, prompt: str, model: Optional[str] = None) -> Iterator[str]:
         if not self.model:
             raise Exception("Claude model not initialized")
 
@@ -394,24 +308,15 @@ class ClaudeProvider(BaseProvider):
                 anthropic_api_key=self.api_key,
                 temperature=settings.claude_temperature,
                 max_tokens=settings.claude_max_tokens,
+                cache=False,
             )
 
-        # Build messages with optional prompt caching on system message
-        if system_prompt:
-            messages = [
-                SystemMessage(
-                    content=system_prompt,
-                    additional_kwargs={"cache_control": {"type": "ephemeral"}}
-                ),
-                HumanMessage(content=prompt),
-            ]
-        else:
-            messages = [
-                SystemMessage(
-                    content="You are an expert web developer. Generate only valid HTML code."
-                ),
-                HumanMessage(content=prompt),
-            ]
+        messages = [
+            SystemMessage(
+                content="You are an expert web developer. Generate only valid HTML code."
+            ),
+            HumanMessage(content=prompt),
+        ]
 
         def _stream() -> Iterator[str]:
             start_time = time.time()
@@ -494,7 +399,7 @@ class ModelManager:
             name for name, provider in self.providers.items() if provider.is_available()
         ]
 
-    def generate_content(self, prompt: str, model_type: str = "claude", model_name: Optional[str] = None, system_prompt: Optional[str] = None) -> Tuple[str, Optional[Dict]]:
+    def generate_content(self, prompt: str, model_type: str = "claude", model_name: Optional[str] = None) -> Tuple[str, Optional[Dict]]:
         """Generate content using specified model and return content with metadata."""
         if model_type not in self.providers:
             raise ValueError(f"Unknown model type: {model_type}")
@@ -509,11 +414,7 @@ class ModelManager:
         try:
             logger.info(f"Starting generation with {model_type} model" + (f" ({model_name})" if model_name else ""))
 
-            # Pass system_prompt to provider if supported (Claude)
-            if hasattr(provider.generate, '__code__') and 'system_prompt' in provider.generate.__code__.co_varnames:
-                result = provider.generate(prompt, model=model_name, system_prompt=system_prompt)
-            else:
-                result = provider.generate(prompt, model=model_name)
+            result = provider.generate(prompt, model=model_name)
             logger.info(f"Successfully generated content with {model_type}")
             
             metadata = {
@@ -672,7 +573,7 @@ class ModelManager:
 
         return _stream_with_fallback()
 
-    def generate_with_fallback(self, prompt: str, preferred_model: str = "openai", model_name: Optional[str] = None, system_prompt: Optional[str] = None) -> Tuple[str, str, Optional[Dict]]:
+    def generate_with_fallback(self, prompt: str, preferred_model: str = "openai", model_name: Optional[str] = None) -> Tuple[str, str, Optional[Dict]]:
         """Generate content with fallback to other available models. Returns (content, model_used, metadata)."""
         available_models = self.get_available_models()
         
@@ -682,7 +583,7 @@ class ModelManager:
         # Try preferred model first
         if preferred_model in available_models:
             try:
-                content, metadata = self.generate_content(prompt, preferred_model, model_name=model_name, system_prompt=system_prompt)
+                content, metadata = self.generate_content(prompt, preferred_model, model_name=model_name)
                 return content, preferred_model, metadata
             except Exception as e:
                 logger.warning(f"Preferred model {preferred_model} failed: {e}")
@@ -690,7 +591,7 @@ class ModelManager:
         # Use OpenAI as the first fallback if available
         if 'openai' in available_models and 'openai' != preferred_model:
             try:
-                content, metadata = self.generate_content(prompt, 'openai', model_name=model_name, system_prompt=system_prompt)
+                content, metadata = self.generate_content(prompt, 'openai', model_name=model_name)
                 return content, 'openai', metadata
             except Exception as e:
                 logger.warning(f"OpenAI fallback failed: {e}")
@@ -699,7 +600,7 @@ class ModelManager:
         for model in available_models:
             if model != preferred_model and model != 'openai':
                 try:
-                    content, metadata = self.generate_content(prompt, model, model_name=model_name, system_prompt=system_prompt)
+                    content, metadata = self.generate_content(prompt, model, model_name=model_name)
                     return content, model, metadata
                 except Exception as e:
                     logger.warning(f"Model {model} failed: {e}")
