@@ -444,6 +444,15 @@ class AgentContext(dict):
         return self["_phase_helper"]
 
     @property
+    def is_resuming(self) -> bool:
+        """
+        True when this node is being re-executed by LangGraph after
+        ``Command(resume=value)``.  Agents should skip expensive
+        pre-interrupt work (LLM calls, SSE events) when this is True.
+        """
+        return bool(self.get("_resuming", False))
+
+    @property
     def ask_human(self):
         """
         Return a helper for requesting human-in-the-loop input.
@@ -478,6 +487,7 @@ class AgentContext(dict):
                 session_id=self.session_id,
                 agent_name=self.get("current_agent", "unknown"),
                 emitter=self.get("emitter"),
+                is_resuming=self.is_resuming,
             )
         return self["_ask_human_helper"]
 

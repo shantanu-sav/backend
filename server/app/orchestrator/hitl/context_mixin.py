@@ -68,10 +68,12 @@ class HumanLoopHelper:
         session_id: str,
         agent_name: str,
         emitter: Any | None = None,
+        is_resuming: bool = False,
     ) -> None:
         self._session_id = session_id
         self._agent_name = agent_name
         self._emitter = emitter
+        self._is_resuming = is_resuming
 
     # ------------------------------------------------------------------
     # Generic ask  (full control)
@@ -111,7 +113,41 @@ class HumanLoopHelper:
             ``InterruptResponse`` — inspect ``.value`` for the answer
             and ``.auto_resolved`` to check if it was a timeout default.
         """
-        # Build the interrupt payload that gets persisted in graph state
+        # ── Resume fast-path ──
+        # On resume, LangGraph re-executes the node from the top.
+        # The interrupt is already resolved in Redis.  Return the
+        # resolved value directly — no interrupt(), no tracking, no SSE.
+        # This works for ANY agent that calls ask(), not just research.
+        if self._is_resuming:
+            existing = await human_loop_manager.get_all_for_session(self._session_id)
+            resolved = next(
+                (s for s in existing
+                 if s.request.agent_name == self._agent_name
+                 and s.is_terminal()),
+                None,
+            )
+            if resolved and resolved.response:
+                logger.info(
+                    f"HITL resume fast-path: returning resolved value "
+                    f"for {self._agent_name}"
+                )
+                return InterruptResponse(
+                    interrupt_id=resolved.request.interrupt_id,
+                    value=resolved.response.value,
+                    auto_resolved=resolved.response.auto_resolved,
+                )
+            # Fallback: no resolved interrupt found — use default_value
+            logger.warning(
+                f"HITL resume fast-path: no resolved interrupt found "
+                f"for {self._agent_name}, using default_value"
+            )
+            return InterruptResponse(
+                interrupt_id=f"lg_{self._session_id}_{self._agent_name}",
+                value=default_value,
+                auto_resolved=True,
+            )
+
+        # ── First-run path: track + SSE + interrupt() ──
         interrupt_data = {
             "session_id": self._session_id,
             "agent_name": self._agent_name,
@@ -125,9 +161,6 @@ class HumanLoopHelper:
             "metadata": metadata or {},
         }
 
-        # Track in Redis FIRST to get the canonical interrupt_id.
-        # This must happen before the SSE emit so the client receives
-        # the same ID that Redis stores (single source of truth).
         tracked_interrupt_id = f"lg_{self._session_id}_{self._agent_name}"
         try:
             tracked_interrupt_id = await human_loop_manager.track_interrupt(
@@ -138,10 +171,8 @@ class HumanLoopHelper:
         except Exception as e:
             logger.warning(f"Failed to track HITL interrupt in Redis: {e}")
 
-        # Inject the canonical ID into interrupt_data before SSE + graph state
         interrupt_data["interrupt_id"] = tracked_interrupt_id
 
-        # Emit SSE event so the client renders the interrupt dialog
         if self._emitter:
             try:
                 event = AgentEvent(
@@ -151,7 +182,6 @@ class HumanLoopHelper:
                     data=interrupt_data,
                 )
                 await self._emitter.emit(event)
-                # Inject the Redis Stream event ID so frontend can use it for reconnect
                 if event.event_id:
                     interrupt_data["last_event_id"] = event.event_id
             except Exception as e:
@@ -163,9 +193,6 @@ class HumanLoopHelper:
         )
 
         # ── LangGraph interrupt() ──
-        # This pauses the graph and persists state via the dual-layer
-        # checkpointer (Redis L1 + PostgreSQL L2).
-        # When the user responds via API, Command(resume=value) resumes here.
         answer = interrupt(interrupt_data)
 
         # Build typed response from the resumed value
@@ -188,7 +215,6 @@ class HumanLoopHelper:
                         "auto_resolved": False,
                     },
                 ))
-                # Let the frontend know the agent is actively working again
                 await self._emitter.emit(AgentEvent(
                     event_type=EventType.PIPELINE_RESUMED,
                     session_id=self._session_id,
