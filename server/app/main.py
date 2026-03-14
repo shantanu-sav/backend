@@ -109,6 +109,7 @@ app.add_middleware(
         "/auth/create_token",
         "/auth/refresh",
         "/test/intent",
+        "/test/plan",
     ],
 )
 

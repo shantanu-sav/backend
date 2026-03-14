@@ -38,6 +38,9 @@ class EventType(str, Enum):
     PIPELINE_PAUSED = "pipeline_paused"
     PIPELINE_RESUMED = "pipeline_resumed"
 
+    # Generic / conversational response (plan mode)
+    GENERIC_RESPONSE = "generic_response"
+
     # Heartbeat (keeps SSE connection alive)
     HEARTBEAT = "heartbeat"
 

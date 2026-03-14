@@ -10,11 +10,11 @@ routing logic lives here.
 
 Pipeline Map (maps intents to actual pipelines in pipelines/definitions/):
   valid_prompt=false   → no pipeline (conversational)
+  intent="plan"        → no pipeline (conversational/ChatGPT mode, just chatting)
   intent="new_project" → website_full pipeline (complete full-stack build)
   intent="frontend_only"→ landing_page pipeline (frontend-only with design/SEO)
   intent="modification"→ feature_add pipeline (add features to existing project)
   intent="bug_fix"     → feature_add pipeline (reused for repairs)
-  intent="plan"        → website_full pipeline (planning agents only)
 """
 
 from __future__ import annotations
@@ -131,14 +131,8 @@ class IntentRouter:
 
         # ── Plan path ──────────────────────────────────────────────────────
         if intent == "plan":
-            pipeline = PIPELINE_MAP.get("plan", {})
-            return self._pipeline(
-                pipeline=pipeline,
-                intent="plan",
-                complexity=complexity,
-                research_agent=research_agent,
-                reason="Plan intent — routing to planning pipeline (no codegen)",
-                scope_type=scope_type,
+            return self._no_pipeline(
+                reason="Plan intent — conversational/ChatGPT mode, no pipeline triggered",
             )
 
         # ── Bug fix (FIX path) ─────────────────────────────────────────────

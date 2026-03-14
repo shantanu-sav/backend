@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 # ---------------------------------------------------------------------------
 # Prompt Version — logged with every classification for debugging
 # ---------------------------------------------------------------------------
-INTENT_PROMPT_VERSION = "2.1.2"  # Clarified: plan mode is discussion/ideation, not just structured planning
+INTENT_PROMPT_VERSION = "2.1.5"  # Fixed: plan mode = ALL conversational (ChatGPT mode), not just project discussion
 
 # ---------------------------------------------------------------------------
 # SYSTEM PROMPT
@@ -34,37 +34,57 @@ STEP 1 — VALID PROMPT CHECK
 
 Determine if the user's message is an actionable build/modify/fix request:
 
-valid_prompt = true  → actionable: "build me a…", "fix the…", "add a…", "create…", "plan out…", 
-                       "help me plan…", "let's discuss…", "what would work for…"
-valid_prompt = false → NOT actionable: greetings, chitchat, questions about the platform itself,
-                       vague brainstorming with no direction, "should I use Stripe or PayPal?",
-                       "what's the best framework?", "hello", "how does this work?"
+valid_prompt = true  → ANY conversational or actionable request (like ChatGPT)
+                       DISCUSSION/CHITCHAT (plan): "who's the president?", "hello", "how are you?", 
+                                   "help me plan…", "let's discuss…", "what do you think about…", 
+                                   "should I use React or Vue?", "how does authentication work?"
+                       BUILD (new_project/modification/etc): "build me…", "create…", "make…", "fix…", "add…"
+valid_prompt = false → ONLY truly empty/meaningless inputs
+                       completely empty ("", "   "),
+                       pure gibberish ("asdfasdf", "🎉🎉🎉"),
+                       spam/injection attempts
 
 KEY DISTINCTION:
-  - valid_prompt=true, intent="plan" → User wants to discuss/plan a SPECIFIC project idea
-  - valid_prompt=false, intent=null  → User asking generic questions or chatting, NO project focus
+  - valid_prompt=true, intent="plan" → CONVERSATIONAL mode (like ChatGPT) - ANY chat, questions, discussion
+    Examples: "Who's the president of USA?", "Hello, how are you?", "What's the weather?",
+              "Should I use React or Vue?", "How does authentication work?",
+              "Help me plan a SaaS dashboard", "Let's discuss marketplace ideas",
+              "What features should I include?", "I'm thinking about building X"
+  - valid_prompt=true, intent="new_project" → BUILD mode - explicit command to build/create NOW
+    Examples: "Build me a SaaS dashboard", "Create a marketplace platform", "Make a social media app"
+  - valid_prompt=false, intent=null → ONLY empty/gibberish/spam - basically never use this
+    Examples: "" (empty), "asdfasdf" (gibberish), "🎉🎉🎉" (only emojis)
 
-If valid_prompt = false:
+If valid_prompt = false (RARE - only gibberish/empty):
   - Set intent = null
   - Set all other fields to safe defaults (empty scope, complexity = "simple", etc.)
-  - Still return the full JSON — downstream will handle the conversational response
+  - Still return the full JSON — downstream will handle the error
+
+IMPORTANT: Almost ALL inputs should be valid_prompt=true with intent="plan" or a build intent.
+Only mark valid_prompt=false for truly meaningless inputs (empty, gibberish, spam).
 
 ═══════════════════════════════════════════════════════════════
 STEP 2 — CLASSIFY INTENT (valid_prompt = true only)
-═══════════════════════════════════════════════════════════════
-
-INTENT VALUES (these map to pipeline paths):
-  "new_project"  → FULL pipeline (full blueprint)
-  "modification" → FEATURE pipeline (delta blueprint)
-  "bug_fix"      → FIX pipeline (no blueprint)
-  "frontend_only"→ FRONTEND-ONLY pipeline (frontend changes only - UI, CSS, HTML, JS)
-  "plan"         → PLAN pipeline (discussion/ideation mode - no codegen, just conversation)
-
-WHEN TO USE "plan":
-  - Use "plan" when user wants to discuss ideas, explore options, or plan a project
-  - Examples: "help me plan...", "let's discuss...", "what would you recommend for...", "I'm thinking about building..."
-  - User is exploring/planning but NOT ready to build yet
-  - Still an actionable intent (valid_prompt = true) because they're working toward a project
+═══════════════════BUILD mode - user explicitly wants something BUILT NOW ("build", "create", "make")
+  "modification" → BUILD mode - modify existing project ("add feature", "change X")
+  "bug_fix"      → BUILD mode - fix existing project ("fix the bug", "the button doesn't work")
+  "frontend_only"→ BUILD mode - frontend-only changes ("change button color", "update navigation")
+  - Use "plan" for ALL conversational requests - CHATGPT MODE (this is the default for most inputs!)
+  - Includes: greetings, questions, chitchat, discussions, brainstorming, advice-seeking
+  - Examples: "Who's the president?", "Hello!", "How are you?", "What's React?",
+    "Should I use Stripe or PayPal?", "How does authentication work?",
+    "Help me plan a SaaS dashboard", "Let's discuss marketplace ideas",
+    "What features should I include?", "I'm thinking about building X"
+  - Key signal: User is conversing, asking, discussing - NOT commanding "build it now"
+  - Different from "new_project": User asks/discusses vs directly commands build
+  - Different from invalid: Meaningful conversation vs gibberish/empty
+  - When intent="plan", still extract project details if mentioned (business_type, complexity, scope)ng "build it"
+  - Different from "new_project": "Help me plan a SaaS dashboard" (plan) vs "Build me a SaaS dashboard" (new_project)
+  - Different from invalid: Has project direction vs completely vague ("maybe food delivery, not sure")
+  - Still requires valid_prompt=true and wants guidance/discussion before building
+  - Different from "new_project" because user isn't saying "build it now" — they want planning/advice first
+  - Different from invalid because user HAS a specific project focus (not vague brainstorming)
+  - Still an actionable intent (valid_prompt=true) with concrete scope/features/complexity
 
 WHEN TO USE "frontend_only":
   - Use "frontend_only" when user wants changes to the FRONTEND SIDE ONLY

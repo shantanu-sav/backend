@@ -24,8 +24,11 @@ SSE events fire within 100ms of each state change (acceptance criterion).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
+import uuid
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from ..events.emitter import SSEEmitter, sse_emitter
@@ -308,6 +311,29 @@ class Orchestrator:
             # Extract results from final state
             agent_outputs = final_state.get("agent_outputs", {})
             errors = final_state.get("errors", [])
+
+            # ── Plan mode: conversational response (no pipeline) ──────
+            intent_output = agent_outputs.get("intent_agent", {})
+            routing = intent_output.get("routing", {})
+            if (
+                intent_output.get("intent") == "plan"
+                and not routing.get("should_continue", True)
+            ):
+                await self._handle_plan_mode(
+                    session_id=session_id,
+                    prompt=prompt,
+                    project_uid=project_uid,
+                    user_id=user_id,
+                    db=db,
+                    job_id=job_id,
+                    pipeline=pipeline,
+                    pipeline_result=pipeline_result,
+                    pipeline_state=pipeline_state,
+                    agent_names=agent_names,
+                    agent_outputs=agent_outputs,
+                    trace_id=trace_id,
+                )
+                return pipeline_result
             
             # Build agent results from outputs
             for agent_name in agent_names:
@@ -564,6 +590,185 @@ class Orchestrator:
         """Close the LangGraph checkpointer connection pool."""
         await close_checkpointer()
         logger.info("Orchestrator shutdown complete")
+
+    # ------------------------------------------------------------------
+    # Plan mode — conversational LLM response (no pipeline)
+    # ------------------------------------------------------------------
+
+    async def _handle_plan_mode(
+        self,
+        session_id: str,
+        prompt: str,
+        project_uid: str,
+        user_id: int,
+        db,
+        job_id: int | None,
+        pipeline: PipelineConfig,
+        pipeline_result: PipelineResult,
+        pipeline_state: PipelineState,
+        agent_names: List[str],
+        agent_outputs: Dict[str, Any],
+        trace_id: str | None,
+    ) -> None:
+        """
+        Handle plan/conversational intent: call GenericMessageHandler,
+        emit the response as an SSE event, and persist to chat history
+        + conversation memory.
+
+        Mutates *pipeline_result* and *pipeline_state* in place.
+        """
+        from app.orchestrator.agents.utils.generic_message_handler import (
+            generic_message_handler,
+        )
+
+        logger.info(
+            f"Plan mode detected — generating conversational response "
+            f"(session={session_id})"
+        )
+
+        # ── 1. Call LLM via GenericMessageHandler ─────────────────────
+        try:
+            handler_result = await asyncio.to_thread(
+                generic_message_handler.get_generic_response,
+                user_query=prompt,
+            )
+            llm_response = handler_result.get("response", "")
+            success = handler_result.get("success", False)
+        except Exception as exc:
+            logger.error(f"GenericMessageHandler failed: {exc}", exc_info=True)
+            llm_response = (
+                "I'm having trouble responding right now. "
+                "Could you try again in a moment?"
+            )
+            success = False
+
+        # ── 2. Emit SSE generic_response event ───────────────────────
+        message_id = f"aimsg_{uuid.uuid4().hex[:20]}"
+        await self._emitter.emit(AgentEvent(
+            event_type=EventType.GENERIC_RESPONSE,
+            session_id=session_id,
+            agent_name="plan_mode",
+            data={
+                "message_id": message_id,
+                "response": llm_response,
+                "intent": "plan",
+                "is_generic": True,
+            },
+        ))
+
+        # ── 3. Persist to ChatHistory + memory (best-effort) ─────────
+        project_id, workspace_id = self._resolve_project_details(
+            project_uid, user_id, db,
+        )
+
+        if project_id is not None:
+            now_iso = datetime.utcnow().isoformat()
+            chat_data = {
+                "chat_history": [
+                    {"sender": "user", "prompt": prompt, "time": now_iso},
+                    {
+                        "sender": "assistant",
+                        "ai_response": {"chat": llm_response},
+                        "time": now_iso,
+                    },
+                ]
+            }
+            try:
+                from app.services.v1.chat_history_service import ChatHistoryService
+                await ChatHistoryService.save_final_accumulated_data(
+                    project_id=str(project_id),
+                    user_id=user_id,
+                    workspace_id=workspace_id or 0,
+                    final_chat_data=chat_data,
+                )
+                logger.info(f"Saved plan-mode chat history (project_id={project_id})")
+            except Exception as exc:
+                logger.warning(f"Failed to save chat history: {exc}")
+
+            try:
+                from app.services.v1.memory_service import memory_service, MemoryPhase
+                await asyncio.to_thread(
+                    memory_service.add_conversation_turn,
+                    user_message=prompt,
+                    ai_response=llm_response,
+                    project_uid=project_uid,
+                    project_id=project_id,
+                    phase=MemoryPhase.CHAT,
+                    user_id=user_id,
+                    workspace_id=workspace_id,
+                )
+                logger.info(f"Saved plan-mode conversation to memory (phase=CHAT)")
+            except Exception as exc:
+                logger.warning(f"Failed to save conversation memory: {exc}")
+
+        # ── 4. Finalize pipeline as DONE ──────────────────────────────
+        # Build agent result for intent_agent
+        intent_result = AgentResult(
+            agent_name="intent_agent",
+            trace_id=trace_id,
+            state=AgentStateEnum.COMPLETED,
+            output=agent_outputs.get("intent_agent", {}),
+            has_checkpoint=True,
+        )
+        intent_result.finalize(AgentStateEnum.COMPLETED, output=intent_result.output)
+        pipeline_result.agent_results.append(intent_result)
+        await self._session.append_agent_result(session_id, intent_result)
+
+        pipeline_state.transition(PipelineStateEnum.DONE)
+        pipeline_result.finalize(PipelineStateEnum.DONE)
+
+        # Finalize session + job
+        await self._session.finalize(session_id, PipelineStateEnum.DONE, None)
+
+        if job_id and db:
+            try:
+                JobService.complete_job(
+                    db=db,
+                    job_id=job_id,
+                    output_data={
+                        "session_id": session_id,
+                        "pipeline": pipeline.name,
+                        "mode": "plan",
+                        "response_length": len(llm_response),
+                    },
+                )
+            except Exception as exc:
+                logger.warning(f"Failed to complete job: {exc}")
+
+        await self._emit_pipeline_completed(
+            session_id, pipeline.name, pipeline_result.duration_ms,
+        )
+        await self._emitter.close_session(session_id)
+
+        logger.info(
+            f"Plan mode completed: session={session_id} "
+            f"response_len={len(llm_response)} success={success}"
+        )
+
+    @staticmethod
+    def _resolve_project_details(
+        project_uid: str, user_id: int, db=None,
+    ) -> tuple[int | None, int | None]:
+        """
+        Resolve project_uid → (project_id, workspace_id) for storage.
+
+        Returns (None, None) if the project cannot be found.
+        """
+        try:
+            from app.models.project import Project
+
+            if db is None:
+                db = next(get_db())
+            project = db.query(Project).filter(
+                Project.project_uid == project_uid
+            ).first()
+            if project:
+                return project.id, getattr(project, "workspace_id", None)
+        except Exception as exc:
+            logger.warning(
+                f"Could not resolve project details for {project_uid}: {exc}"
+            )
+        return None, None
 
     # ------------------------------------------------------------------
     # SSE emission helpers  (fire within 100ms — effectively instant)

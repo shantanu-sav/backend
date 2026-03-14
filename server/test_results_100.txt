@@ -1,0 +1,788 @@
+================================================================================
+100 INTEGRATION TESTS FOR INTENT AGENT
+================================================================================
+
+Checking server health... ✅ OK
+
+Running 100 tests...
+
+[░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 1/100 (1.0%) - Last: 4.08s[░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 2/100 (2.0%) - Last: 7.39s[█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 3/100 (3.0%) - Last: 5.11s[█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 4/100 (4.0%) - Last: 4.43s[██░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 5/100 (5.0%) - Last: 3.59s[██░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 6/100 (6.0%) - Last: 4.59s[██░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 7/100 (7.0%) - Last: 4.31s[███░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 8/100 (8.0%) - Last: 4.64s[███░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 9/100 (9.0%) - Last: 4.07s[████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 10/100 (10.0%) - Last: 3.97s[████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 11/100 (11.0%) - Last: 3.66s[████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 12/100 (12.0%) - Last: 3.59s[█████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 13/100 (13.0%) - Last: 4.04s[█████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 14/100 (14.0%) - Last: 4.50s[██████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 15/100 (15.0%) - Last: 8.33s[██████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 16/100 (16.0%) - Last: 4.12s[██████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 17/100 (17.0%) - Last: 3.59s[███████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 18/100 (18.0%) - Last: 3.79s[███████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 19/100 (19.0%) - Last: 4.71s[████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 20/100 (20.0%) - Last: 6.64s[████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 21/100 (21.0%) - Last: 4.87s[████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 22/100 (22.0%) - Last: 4.03s[█████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 23/100 (23.0%) - Last: 4.81s[█████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 24/100 (24.0%) - Last: 4.30s[██████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 25/100 (25.0%) - Last: 3.95s[██████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 26/100 (26.0%) - Last: 4.51s[██████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 27/100 (27.0%) - Last: 4.42s[███████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 28/100 (28.0%) - Last: 4.81s[███████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 29/100 (29.0%) - Last: 4.09s[████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 30/100 (30.0%) - Last: 3.89s[████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 31/100 (31.0%) - Last: 5.49s[████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░] 32/100 (32.0%) - Last: 4.29s[█████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░] 33/100 (33.0%) - Last: 3.31s[█████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░] 34/100 (34.0%) - Last: 4.47s[██████████████░░░░░░░░░░░░░░░░░░░░░░░░░░] 35/100 (35.0%) - Last: 4.10s[██████████████░░░░░░░░░░░░░░░░░░░░░░░░░░] 36/100 (36.0%) - Last: 4.43s[██████████████░░░░░░░░░░░░░░░░░░░░░░░░░░] 37/100 (37.0%) - Last: 4.08s[███████████████░░░░░░░░░░░░░░░░░░░░░░░░░] 38/100 (38.0%) - Last: 4.21s[███████████████░░░░░░░░░░░░░░░░░░░░░░░░░] 39/100 (39.0%) - Last: 4.09s[████████████████░░░░░░░░░░░░░░░░░░░░░░░░] 40/100 (40.0%) - Last: 3.76s[████████████████░░░░░░░░░░░░░░░░░░░░░░░░] 41/100 (41.0%) - Last: 3.81s[████████████████░░░░░░░░░░░░░░░░░░░░░░░░] 42/100 (42.0%) - Last: 7.11s[█████████████████░░░░░░░░░░░░░░░░░░░░░░░] 43/100 (43.0%) - Last: 3.94s[█████████████████░░░░░░░░░░░░░░░░░░░░░░░] 44/100 (44.0%) - Last: 7.17s[██████████████████░░░░░░░░░░░░░░░░░░░░░░] 45/100 (45.0%) - Last: 4.37s[██████████████████░░░░░░░░░░░░░░░░░░░░░░] 46/100 (46.0%) - Last: 3.65s[██████████████████░░░░░░░░░░░░░░░░░░░░░░] 47/100 (47.0%) - Last: 8.21s[███████████████████░░░░░░░░░░░░░░░░░░░░░] 48/100 (48.0%) - Last: 3.62s[███████████████████░░░░░░░░░░░░░░░░░░░░░] 49/100 (49.0%) - Last: 4.50s[████████████████████░░░░░░░░░░░░░░░░░░░░] 50/100 (50.0%) - Last: 11.82s[████████████████████░░░░░░░░░░░░░░░░░░░░] 51/100 (51.0%) - Last: 3.15s[████████████████████░░░░░░░░░░░░░░░░░░░░] 52/100 (52.0%) - Last: 3.09s[█████████████████████░░░░░░░░░░░░░░░░░░░] 53/100 (53.0%) - Last: 4.87s[█████████████████████░░░░░░░░░░░░░░░░░░░] 54/100 (54.0%) - Last: 3.37s[██████████████████████░░░░░░░░░░░░░░░░░░] 55/100 (55.0%) - Last: 4.10s[██████████████████████░░░░░░░░░░░░░░░░░░] 56/100 (56.0%) - Last: 3.34s[██████████████████████░░░░░░░░░░░░░░░░░░] 57/100 (57.0%) - Last: 4.64s[███████████████████████░░░░░░░░░░░░░░░░░] 58/100 (58.0%) - Last: 3.47s[███████████████████████░░░░░░░░░░░░░░░░░] 59/100 (59.0%) - Last: 5.89s[████████████████████████░░░░░░░░░░░░░░░░] 60/100 (60.0%) - Last: 4.71s[████████████████████████░░░░░░░░░░░░░░░░] 61/100 (61.0%) - Last: 6.51s[████████████████████████░░░░░░░░░░░░░░░░] 62/100 (62.0%) - Last: 4.67s[█████████████████████████░░░░░░░░░░░░░░░] 63/100 (63.0%) - Last: 3.89s[█████████████████████████░░░░░░░░░░░░░░░] 64/100 (64.0%) - Last: 3.89s[██████████████████████████░░░░░░░░░░░░░░] 65/100 (65.0%) - Last: 3.52s[██████████████████████████░░░░░░░░░░░░░░] 66/100 (66.0%) - Last: 4.67s[██████████████████████████░░░░░░░░░░░░░░] 67/100 (67.0%) - Last: 4.08s[███████████████████████████░░░░░░░░░░░░░] 68/100 (68.0%) - Last: 3.99s[███████████████████████████░░░░░░░░░░░░░] 69/100 (69.0%) - Last: 4.20s[████████████████████████████░░░░░░░░░░░░] 70/100 (70.0%) - Last: 6.04s[████████████████████████████░░░░░░░░░░░░] 71/100 (71.0%) - Last: 3.58s[████████████████████████████░░░░░░░░░░░░] 72/100 (72.0%) - Last: 4.14s[█████████████████████████████░░░░░░░░░░░] 73/100 (73.0%) - Last: 3.73s[█████████████████████████████░░░░░░░░░░░] 74/100 (74.0%) - Last: 4.38s[██████████████████████████████░░░░░░░░░░] 75/100 (75.0%) - Last: 4.14s[██████████████████████████████░░░░░░░░░░] 76/100 (76.0%) - Last: 3.55s[██████████████████████████████░░░░░░░░░░] 77/100 (77.0%) - Last: 4.42s[███████████████████████████████░░░░░░░░░] 78/100 (78.0%) - Last: 9.82s[███████████████████████████████░░░░░░░░░] 79/100 (79.0%) - Last: 3.57s[████████████████████████████████░░░░░░░░] 80/100 (80.0%) - Last: 4.35s[████████████████████████████████░░░░░░░░] 81/100 (81.0%) - Last: 3.84s[████████████████████████████████░░░░░░░░] 82/100 (82.0%) - Last: 3.64s[█████████████████████████████████░░░░░░░] 83/100 (83.0%) - Last: 2.82s[█████████████████████████████████░░░░░░░] 84/100 (84.0%) - Last: 2.86s[██████████████████████████████████░░░░░░] 85/100 (85.0%) - Last: 3.84s[██████████████████████████████████░░░░░░] 86/100 (86.0%) - Last: 4.18s[██████████████████████████████████░░░░░░] 87/100 (87.0%) - Last: 9.27s[███████████████████████████████████░░░░░] 88/100 (88.0%) - Last: 6.44s[███████████████████████████████████░░░░░] 89/100 (89.0%) - Last: 7.07s[████████████████████████████████████░░░░] 90/100 (90.0%) - Last: 4.41s[████████████████████████████████████░░░░] 91/100 (91.0%) - Last: 4.83s[████████████████████████████████████░░░░] 92/100 (92.0%) - Last: 2.81s[█████████████████████████████████████░░░] 93/100 (93.0%) - Last: 3.34s[█████████████████████████████████████░░░] 94/100 (94.0%) - Last: 2.71s[██████████████████████████████████████░░] 95/100 (95.0%) - Last: 3.83s[██████████████████████████████████████░░] 96/100 (96.0%) - Last: 6.71s[██████████████████████████████████████░░] 97/100 (97.0%) - Last: 4.64s[███████████████████████████████████████░] 98/100 (98.0%) - Last: 4.81s[███████████████████████████████████████░] 99/100 (99.0%) - Last: 3.90s[████████████████████████████████████████] 100/100 (100.0%) - Last: 3.55s
+
+================================================================================
+SUMMARY
+================================================================================
+Total tests:  100
+Passed:       0 (0.0%)
+Failed:       100 (100.0%)
+Errors:       0 (0.0%)
+
+LATENCY STATISTICS:
+  Mean:     4.59s
+  Median:   4.14s
+  Min:      2.71s
+  Max:      11.82s
+  Stdev:    1.51s
+  P95:      8.21s
+  Total:    458.58s
+
+CATEGORY BREAKDOWN:
+  agency              :  0/ 3 (  0.0%)
+  ambiguous           :  0/ 2 (  0.0%)
+  blog                :  0/10 (  0.0%)
+  directory           :  0/ 1 (  0.0%)
+  ecommerce           :  0/10 (  0.0%)
+  education           :  0/ 5 (  0.0%)
+  event               :  0/ 3 (  0.0%)
+  fitness             :  0/ 5 (  0.0%)
+  frontend_only       :  0/ 5 (  0.0%)
+  hybrid              :  0/ 1 (  0.0%)
+  invalid             :  0/ 5 (  0.0%)
+  landing             :  0/10 (  0.0%)
+  marketplace         :  0/ 1 (  0.0%)
+  nonprofit           :  0/ 2 (  0.0%)
+  plan                :  0/ 5 (  0.0%)
+  portfolio           :  0/10 (  0.0%)
+  realestate          :  0/ 2 (  0.0%)
+  restaurant          :  0/10 (  0.0%)
+  saas                :  0/10 (  0.0%)
+
+================================================================================
+FAILED TESTS:
+================================================================================
+
+[Test #1] ecommerce
+  Prompt: Build an online store for handmade jewelry with St...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected ecommerce, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #2] ecommerce
+  Prompt: Create a bookstore website with shopping cart and ...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected ecommerce, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #3] ecommerce
+  Prompt: I need an electronics shop with product reviews an...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected ecommerce, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #4] ecommerce
+  Prompt: Build a fashion boutique with inventory management...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected ecommerce, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #5] ecommerce
+  Prompt: Create a simple product catalog for my craft store...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected ecommerce, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #6] ecommerce
+  Prompt: Build a marketplace for vintage items with seller ...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected marketplace, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #7] ecommerce
+  Prompt: I want a pet supplies store with subscription boxe...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected ecommerce, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #8] ecommerce
+  Prompt: Create a grocery delivery platform with real-time ...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected ecommerce, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #9] ecommerce
+  Prompt: Build an organic food store with farmer profiles a...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected ecommerce, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #10] ecommerce
+  Prompt: I need a merch store for my band with limited edit...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected ecommerce, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #11] portfolio
+  Prompt: Create a photography portfolio with dark theme and...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected portfolio, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+    - complexity: expected simple, got None
+
+[Test #12] portfolio
+  Prompt: I need a developer portfolio showcasing my GitHub ...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected portfolio, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #13] portfolio
+  Prompt: Build a creative portfolio for my design work with...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected portfolio, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #14] portfolio
+  Prompt: Create a video production portfolio with embedded ...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected portfolio, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #15] portfolio
+  Prompt: I want a writing portfolio with blog integration a...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected portfolio, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #16] portfolio
+  Prompt: Build an architecture portfolio with 3D model view...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected portfolio, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #17] portfolio
+  Prompt: Create an artist portfolio with gallery and contac...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected portfolio, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #18] portfolio
+  Prompt: I need a music producer portfolio with audio sampl...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected portfolio, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #19] portfolio
+  Prompt: Build a UX designer portfolio with interactive pro...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected portfolio, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #20] portfolio
+  Prompt: Create a chef portfolio with recipe cards and cook...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected portfolio, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #21] saas
+  Prompt: Build a project management tool with team collabor...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected saas, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+    - complexity: expected complex, got None
+
+[Test #22] saas
+  Prompt: Create a CRM dashboard with contact management and...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected saas, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #23] saas
+  Prompt: I need an invoicing platform with Stripe billing a...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected saas, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #24] saas
+  Prompt: Build a time tracking app with team reports and ex...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected saas, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #25] saas
+  Prompt: Create a social media scheduler with multi-account...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected saas, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #26] saas
+  Prompt: I want a helpdesk platform with ticket management ...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected saas, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #27] saas
+  Prompt: Build an email marketing tool with campaign analyt...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected saas, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #28] saas
+  Prompt: Create a form builder with conditional logic and i...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected saas, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #29] saas
+  Prompt: I need a booking management system for service bus...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected saas, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #30] saas
+  Prompt: Build a knowledge base platform with search and ca...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected saas, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #31] restaurant
+  Prompt: Create a restaurant website with online table rese...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected restaurant, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #32] restaurant
+  Prompt: Build a pizza delivery site with online ordering a...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected restaurant, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #33] restaurant
+  Prompt: I need a cafe website with menu display and contac...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected restaurant, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #34] restaurant
+  Prompt: Create a fine dining restaurant site with chef pro...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected restaurant, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #35] restaurant
+  Prompt: Build a food truck website with live location trac...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected restaurant, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #36] restaurant
+  Prompt: I want a sushi restaurant with online ordering and...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected restaurant, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #37] restaurant
+  Prompt: Create a bakery website showcasing daily specials ...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected restaurant, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #38] restaurant
+  Prompt: Build a brunch spot website with waitlist manageme...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected restaurant, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #39] restaurant
+  Prompt: I need a steakhouse site with private dining room ...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected restaurant, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #40] restaurant
+  Prompt: Create a vegan restaurant website with nutritional...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected restaurant, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #41] blog
+  Prompt: Build a personal blog about travel adventures
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected blog, got None
+    - complexity: expected simple, got None
+
+[Test #42] blog
+  Prompt: Create a tech blog with code syntax highlighting
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected blog, got None
+
+[Test #43] blog
+  Prompt: I need a food blog with recipe cards and ratings
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected blog, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #44] blog
+  Prompt: Build a fashion blog with Instagram integration
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected blog, got None
+
+[Test #45] blog
+  Prompt: Create a parenting blog with newsletter and commen...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected blog, got None
+    - needs_backend: expected True, got None
+
+[Test #46] blog
+  Prompt: I want a photography blog with image galleries
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected blog, got None
+
+[Test #47] blog
+  Prompt: Build a minimalist writing blog with dark mode
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected blog, got None
+    - complexity: expected simple, got None
+
+[Test #48] blog
+  Prompt: Create a gaming blog with video embeds and Twitch ...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected blog, got None
+
+[Test #49] blog
+  Prompt: I need a finance blog with stock charts and analys...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected blog, got None
+
+[Test #50] blog
+  Prompt: Build a wellness blog with meditation guides and r...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected blog, got None
+
+[Test #51] landing
+  Prompt: Create a product launch landing page with email ca...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected landing, got None
+    - complexity: expected simple, got None
+
+[Test #52] landing
+  Prompt: Build a SaaS landing page with pricing tiers and d...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected landing, got None
+
+[Test #53] landing
+  Prompt: I need a webinar registration landing page
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected landing, got None
+    - complexity: expected simple, got None
+
+[Test #54] landing
+  Prompt: Create an app download page with app store badges
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected landing, got None
+    - complexity: expected simple, got None
+
+[Test #55] landing
+  Prompt: Build a coming soon page with countdown timer
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected landing, got None
+    - complexity: expected simple, got None
+
+[Test #56] landing
+  Prompt: I want an ebook download landing page with lead ma...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected landing, got None
+    - complexity: expected simple, got None
+
+[Test #57] landing
+  Prompt: Create a black Friday sale landing page with urgen...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected landing, got None
+    - complexity: expected simple, got None
+
+[Test #58] landing
+  Prompt: Build a course enrollment landing page with testim...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected landing, got None
+
+[Test #59] landing
+  Prompt: I need a consultation booking landing page for my ...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected landing, got None
+
+[Test #60] landing
+  Prompt: Create a newsletter signup page with social proof
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected landing, got None
+    - complexity: expected simple, got None
+
+[Test #61] fitness
+  Prompt: Build a gym website with class schedules and membe...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected fitness, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #62] fitness
+  Prompt: Create a yoga studio site with online booking and ...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected fitness, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #63] fitness
+  Prompt: I need a personal trainer website with client port...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected fitness, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #64] fitness
+  Prompt: Build a CrossFit gym site with workout tracking
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected fitness, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #65] fitness
+  Prompt: Create a wellness center with appointment booking ...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected fitness, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #66] education
+  Prompt: Build an online course platform with video lessons...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected education, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #67] education
+  Prompt: Create a tutoring website with booking and payment
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected education, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #68] education
+  Prompt: I need a school website with calendar and announce...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected education, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #69] education
+  Prompt: Build a language learning platform with flashcards
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected education, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #70] education
+  Prompt: Create a coding bootcamp site with curriculum and ...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected education, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #71] nonprofit
+  Prompt: Build a charity website with donation processing
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected nonprofit, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #72] nonprofit
+  Prompt: Create an environmental nonprofit site with volunt...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected nonprofit, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #73] event
+  Prompt: I need a conference website with ticket sales and ...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected event, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #74] event
+  Prompt: Build a wedding website with RSVP and gift registr...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected event, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #75] event
+  Prompt: Create a music festival site with lineup and map
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected event, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #76] realestate
+  Prompt: Build a real estate website with property listings...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected realestate, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #77] realestate
+  Prompt: Create a property management site with tenant port...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected realestate, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #78] agency
+  Prompt: I need a marketing agency website with case studie...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected agency, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #79] agency
+  Prompt: Build a creative agency site with portfolio and co...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected agency, got None
+    - needs_backend: expected False, got None
+    - needs_database: expected False, got None
+
+[Test #80] agency
+  Prompt: Create a recruitment agency platform with job boar...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected agency, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #81] plan
+  Prompt: Help me plan out a SaaS dashboard with billing and...
+  Mismatches:
+    - intent: expected plan, got None
+    - valid_prompt: expected True, got None
+
+[Test #82] plan
+  Prompt: Let's discuss ideas for a marketplace platform
+  Mismatches:
+    - intent: expected plan, got None
+    - valid_prompt: expected True, got None
+
+[Test #83] plan
+  Prompt: What would you recommend for a social media app?
+  Mismatches:
+    - intent: expected plan, got None
+    - valid_prompt: expected True, got None
+
+[Test #84] plan
+  Prompt: I'm thinking about building a community platform, ...
+  Mismatches:
+    - intent: expected plan, got None
+    - valid_prompt: expected True, got None
+
+[Test #85] plan
+  Prompt: Help me brainstorm a booking system for my busines...
+  Mismatches:
+    - intent: expected plan, got None
+    - valid_prompt: expected True, got None
+
+[Test #86] frontend_only
+  Prompt: Change the homepage button colors to blue and make...
+  Mismatches:
+    - intent: expected frontend_only, got None
+    - complexity: expected simple, got None
+
+[Test #87] frontend_only
+  Prompt: Update the hero section font size and add animatio...
+  Mismatches:
+    - intent: expected frontend_only, got None
+    - complexity: expected simple, got None
+
+[Test #88] frontend_only
+  Prompt: Redesign the pricing page with gradient background...
+  Mismatches:
+    - intent: expected frontend_only, got None
+
+[Test #89] frontend_only
+  Prompt: Add a modal popup for newsletter signup on the hom...
+  Mismatches:
+    - intent: expected frontend_only, got None
+
+[Test #90] frontend_only
+  Prompt: Make the website mobile responsive and fix padding...
+  Mismatches:
+    - intent: expected frontend_only, got None
+
+[Test #91] invalid
+  Prompt: Hello
+  Mismatches:
+    - valid_prompt: expected False, got None
+
+[Test #92] invalid
+  Prompt: How are you?
+  Mismatches:
+    - valid_prompt: expected False, got None
+
+[Test #93] invalid
+  Prompt: Should I use React or Vue?
+  Mismatches:
+    - valid_prompt: expected False, got None
+
+[Test #94] invalid
+  Prompt: What's the best payment processor?
+  Mismatches:
+    - valid_prompt: expected False, got None
+
+[Test #95] invalid
+  Prompt: Tell me about web development
+  Mismatches:
+    - valid_prompt: expected False, got None
+
+[Test #96] ambiguous
+  Prompt: website
+  Mismatches:
+    - valid_prompt: expected True, got None
+    - intent: expected new_project, got None
+    - complexity: expected simple, got None
+
+[Test #97] ambiguous
+  Prompt: Build something cool
+  Mismatches:
+    - valid_prompt: expected True, got None
+    - intent: expected new_project, got None
+
+[Test #98] marketplace
+  Prompt: Build an Airbnb-like platform for boats
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected marketplace, got None
+    - complexity: expected complex, got None
+    - needs_backend: expected True, got None
+
+[Test #99] hybrid
+  Prompt: Gym website with merchandise store and class booki...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected fitness, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+[Test #100] directory
+  Prompt: Create a business directory with search and filter...
+  Mismatches:
+    - intent: expected new_project, got None
+    - business_type: expected directory, got None
+    - needs_backend: expected True, got None
+    - needs_database: expected True, got None
+
+================================================================================
+❌ MANY TESTS FAILED
+================================================================================
