@@ -289,9 +289,22 @@ class GraphBuilder:
             # Get project_uid for checkpoint tracking
             project_uid = state.get("project_uid", session_id)
             
+            # Detect resume replay: if there is a resolved (non-pending)
+            # interrupt for this agent, LangGraph is re-executing the node
+            # after Command(resume=value).  Set a flag so the agent can
+            # skip expensive pre-interrupt work.
+            _resuming = False
+            try:
+                from app.orchestrator.hitl.manager import human_loop_manager
+                _all = await human_loop_manager.get_all_for_session(session_id)
+                _resuming = any(
+                    s.request.agent_name == agent_name and s.is_terminal()
+                    for s in _all
+                )
+            except Exception:
+                pass
+
             # Build agent context
-            # Note: LangGraph checkpointer handles state persistence/resume.
-            # HITL uses LangGraph interrupt() — no manual pending check needed.
             context = AgentContext({
                 "session_id": session_id,
                 "project_uid": state["project_uid"],
@@ -302,6 +315,7 @@ class GraphBuilder:
                 "model_manager": self.model_manager,
                 "metadata": state.get("metadata", {}),
                 "current_agent": agent_name,  # For HITL context binding
+                "_resuming": _resuming,
             })
             
             # Retry loop
@@ -348,22 +362,22 @@ class GraphBuilder:
                     "current_agent": agent_name,
                 })
                 
-                # --- JOB CHECKPOINT TRACKING (Database only) ---
-                # LangGraph checkpointer handles state persistence.
-                # We only track start/complete/fail in the job audit table.
-                if self.job_id and self.db:
-                    try:
-                        JobService.start_checkpoint(self.db, self.job_id, agent_name)
-                    except Exception as e:
-                        logger.warning(f"⚠️  Failed to start DB checkpoint: {e}")
-                
-                # Emit started event
-                await self.emitter.emit(AgentEvent(
-                    event_type=EventType.AGENT_STARTED,
-                    session_id=session_id,
-                    agent_name=agent_name,
-                    data={"retry": current_retry, "is_retry": is_retry},
-                ))
+                # Skip redundant setup on resume replay
+                if not _resuming:
+                    # --- JOB CHECKPOINT TRACKING (Database only) ---
+                    if self.job_id and self.db:
+                        try:
+                            JobService.start_checkpoint(self.db, self.job_id, agent_name)
+                        except Exception as e:
+                            logger.warning(f"⚠️  Failed to start DB checkpoint: {e}")
+                    
+                    # Emit started event
+                    await self.emitter.emit(AgentEvent(
+                        event_type=EventType.AGENT_STARTED,
+                        session_id=session_id,
+                        agent_name=agent_name,
+                        data={"retry": current_retry, "is_retry": is_retry},
+                    ))
                 
                 started_at = time.time()
                 

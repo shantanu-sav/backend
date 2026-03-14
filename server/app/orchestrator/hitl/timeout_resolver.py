@@ -122,46 +122,60 @@ async def _resolve_expired_interrupts() -> int:
     for raw_id in expired_ids:
         interrupt_id = raw_id.decode() if isinstance(raw_id, bytes) else raw_id
 
-        # Atomic claim: ZREM returns 1 only for the first process that removes it.
-        # With multiple uvicorn workers running timeout resolvers concurrently,
-        # this ensures exactly ONE worker processes each expired interrupt.
-        claimed = await redis.zrem(REDIS_PENDING_SET_KEY, interrupt_id)
+        # Atomic claim: use SET NX as a distributed lock so only one
+        # uvicorn worker processes each expired interrupt.
+        lock_key = f"orch:hitl:lock:{interrupt_id}"
+        claimed = await redis.set(lock_key, "1", nx=True, ex=30)
         if not claimed:
             # Another worker already claimed this interrupt
             continue
 
-        state = await human_loop_manager.get_interrupt(interrupt_id)
-        if state is None:
-            continue
+        try:
+            state = await human_loop_manager.get_interrupt(interrupt_id)
+            if state is None:
+                await redis.zrem(REDIS_PENDING_SET_KEY, interrupt_id)
+                continue
 
-        if state.is_terminal():
-            continue
+            if state.is_terminal():
+                await redis.zrem(REDIS_PENDING_SET_KEY, interrupt_id)
+                continue
 
-        # Auto-resolve with the default value via the manager's resolve method
-        default_value = state.request.default_value
-        logger.info(
-            f"Timeout resolver: auto-resolving interrupt {interrupt_id} "
-            f"(agent={state.request.agent_name}, default={default_value!r})"
-        )
-
-        resolved_ok = await human_loop_manager.resolve_interrupt(
-            interrupt_id=interrupt_id,
-            value=default_value,
-        )
-
-        if not resolved_ok:
-            # Already resolved by user (manual HITL) — skip resume
+            # Auto-resolve with the default value via the manager's resolve method
+            default_value = state.request.default_value
             logger.info(
-                f"Timeout resolver: interrupt {interrupt_id} already resolved "
-                f"(likely by user), skipping resume"
+                f"Timeout resolver: auto-resolving interrupt {interrupt_id} "
+                f"(agent={state.request.agent_name}, default={default_value!r})"
             )
-            continue
 
-        # Resume the LangGraph graph with the default value
-        session_id = state.request.session_id
-        await _resume_graph_for_timeout(session_id, default_value)
+            resolved_ok = await human_loop_manager.resolve_interrupt(
+                interrupt_id=interrupt_id,
+                value=default_value,
+            )
 
-        resolved += 1
+            if not resolved_ok:
+                # Already resolved by user (manual HITL) — skip resume
+                logger.info(
+                    f"Timeout resolver: interrupt {interrupt_id} already resolved "
+                    f"(likely by user), skipping resume"
+                )
+                await redis.zrem(REDIS_PENDING_SET_KEY, interrupt_id)
+                continue
+
+            # Resume the LangGraph graph with the default value
+            session_id = state.request.session_id
+            await _resume_graph_for_timeout(session_id, default_value)
+
+            # Only remove from pending AFTER successful handling
+            await redis.zrem(REDIS_PENDING_SET_KEY, interrupt_id)
+            resolved += 1
+
+        except Exception as e:
+            # Release lock and leave pending entry intact for retry
+            logger.error(
+                f"Timeout resolver: failed to process interrupt {interrupt_id}: {e}",
+                exc_info=True,
+            )
+            await redis.delete(lock_key)
 
     return resolved
 
