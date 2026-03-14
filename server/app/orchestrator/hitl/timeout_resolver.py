@@ -122,15 +122,19 @@ async def _resolve_expired_interrupts() -> int:
     for raw_id in expired_ids:
         interrupt_id = raw_id.decode() if isinstance(raw_id, bytes) else raw_id
 
+        # Atomic claim: ZREM returns 1 only for the first process that removes it.
+        # With multiple uvicorn workers running timeout resolvers concurrently,
+        # this ensures exactly ONE worker processes each expired interrupt.
+        claimed = await redis.zrem(REDIS_PENDING_SET_KEY, interrupt_id)
+        if not claimed:
+            # Another worker already claimed this interrupt
+            continue
+
         state = await human_loop_manager.get_interrupt(interrupt_id)
         if state is None:
-            # Stale entry — remove from pending set
-            await redis.zrem(REDIS_PENDING_SET_KEY, interrupt_id)
             continue
 
         if state.is_terminal():
-            # Already resolved/cancelled — just clean up pending set
-            await redis.zrem(REDIS_PENDING_SET_KEY, interrupt_id)
             continue
 
         # Auto-resolve with the default value via the manager's resolve method
@@ -146,8 +150,7 @@ async def _resolve_expired_interrupts() -> int:
         )
 
         if not resolved_ok:
-            # Already resolved by user (manual HITL) — skip resume to avoid
-            # duplicate Command(resume=...) which triggers LangGraph bug
+            # Already resolved by user (manual HITL) — skip resume
             logger.info(
                 f"Timeout resolver: interrupt {interrupt_id} already resolved "
                 f"(likely by user), skipping resume"
