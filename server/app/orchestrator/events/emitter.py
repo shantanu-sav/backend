@@ -127,7 +127,7 @@ class SSEEmitter:
             **event.data,
         }
         event_data: Dict[str, Any] = {
-            "event": event.event_type.value,
+            "event": event.event_type.value if hasattr(event.event_type, 'value') else event.event_type,
             "data": inner_data,
         }
 

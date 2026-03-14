@@ -102,7 +102,7 @@ class AgentEvent(BaseModel):
         }
 
         payload = {
-            "event": self.event_type.value,
+            "event": self.event_type.value if hasattr(self.event_type, 'value') else self.event_type,
             "data": inner_data,
         }
 
