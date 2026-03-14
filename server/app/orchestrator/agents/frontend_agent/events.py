@@ -12,7 +12,7 @@ import logging
 import time
 from typing import Any, Dict, List, Optional
 
-from app.orchestrator.events.models import AgentEvent, EventType
+from app.orchestrator.events.models import AgentEvent
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,7 @@ class FrontendEventEmitter:
         }
 
         await self._emitter.emit(AgentEvent(
-            event_type=EventType.AGENT_PROGRESS,
+            event_type=frontend_event,
             session_id=self._session_id,
             agent_name=AGENT_NAME,
             data=payload,
@@ -128,7 +128,7 @@ class FrontendEventEmitter:
 
     async def file_creation(self, content: str, is_done: bool = False) -> None:
         """Emitted when each file is being created. Streamed per-file."""
-        await self._emit("file_creation", {
+        await self._emit("file", {
             "message_id": f"fe_{self._session_id}",
             "content": content,
             "is_done": is_done,

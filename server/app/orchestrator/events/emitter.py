@@ -127,7 +127,7 @@ class SSEEmitter:
             **event.data,
         }
         event_data: Dict[str, Any] = {
-            "event": event.event_type.value,
+            "event": event.event_type.value if hasattr(event.event_type, 'value') else event.event_type,
             "data": inner_data,
         }
 
@@ -138,7 +138,7 @@ class SSEEmitter:
             event_id, subscriber_count = (
                 await self._pubsub_handler.publish_to_stream_and_pubsub(
                     session_id=stream_session_id,
-                    event_type=event.event_type.value,
+                    event_type=event.event_type.value if hasattr(event.event_type, 'value') else event.event_type,
                     event_data=event_data,
                     stream_handler=self._stream_handler,
                     maxlen=_STREAM_MAXLEN,
@@ -148,13 +148,13 @@ class SSEEmitter:
             event.event_id = event_id
 
             logger.debug(
-                f"SSEEmitter: emitted {event.event_type.value} for "
+                f"SSEEmitter: emitted {event.event_type.value if hasattr(event.event_type, 'value') else event.event_type} for "
                 f"session={event.session_id} event_id={event_id} "
                 f"subscribers={subscriber_count}"
             )
         except Exception:
             logger.exception(
-                f"SSEEmitter: failed to emit {event.event_type.value} "
+                f"SSEEmitter: failed to emit {event.event_type.value if hasattr(event.event_type, 'value') else event.event_type} "
                 f"for session={event.session_id}"
             )
 
