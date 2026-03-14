@@ -3,16 +3,13 @@ intent_agent/schema.py
 ======================
 Pydantic models for IntentAgent outputs.
 
-Two output types:
-  - IntentOutput   : Build Mode — 60+ fields, drives full pipeline routing
-  - DiscussionOutput: Discuss Mode — 4 fields, no pipeline triggered
-
+Simplified schema focused on what downstream agents need.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field, model_validator
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, Field
 
 
 # ---------------------------------------------------------------------------
@@ -20,170 +17,62 @@ from pydantic import BaseModel, Field, model_validator
 # ---------------------------------------------------------------------------
 
 class ScopeBlock(BaseModel):
-    pages: List[str] = Field(..., description="Canonical kebab-case page slugs")
-    features: List[str] = Field(default_factory=list)
-    has_backend: bool = False
-    has_database: bool = False
-    has_auth: bool = False
+    pages: List[str] = Field(default_factory=list, description="Canonical kebab-case page slugs")
+    features: List[str] = Field(default_factory=list, description="Canonical kebab-case feature slugs")
 
 
-class LocaleBlock(BaseModel):
-    language_code: str = "en"
-    country_code: Optional[str] = None
-    currency: Optional[str] = None
-    jurisdiction: str = "unknown"
-    rtl: bool = False
-
-
-class ThirdPartyHints(BaseModel):
-    confirmed: List[str] = Field(default_factory=list)
-    uncertain: List[str] = Field(default_factory=list)
-
-
-class ResearchAgentBlock(BaseModel):
-    should_call: bool
-    tier: int
-    reason: str
-
-
-class MetadataBlock(BaseModel):
-    used_project_memory: bool = False
-    project_memory_age_days: Optional[int] = None
-    used_conversation_history: bool = False
-    history_turns_considered: int = 0
-    is_returning_user: bool = False
-    is_onboarding: bool = True
-    is_high_frequency_session: bool = False
-    session_risk_flag: str = "normal"
-    classification_delta: bool = False
-    vocab_version: str = "1.0"
-    processing_hints: List[str] = Field(default_factory=list)
+class RoutingBlock(BaseModel):
+    should_continue: bool = True
+    reason: str = ""
+    pipeline_name: Optional[str] = None
+    pipeline_path: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
-# IntentOutput — Build Mode
+# IntentOutput
 # ---------------------------------------------------------------------------
 
 class IntentOutput(BaseModel):
-    # ── Meta ──────────────────────────────────────────────────────────────
-    schema_version: str = "2.1"
-    vocab_version: str = "1.0"
-    request_mode: str = "build"
-    attempt_number: int = 1
-    input_fingerprint: str = ""
-    classification_id: str = ""
-    debug_mode: bool = False
-    reasoning_trace: Optional[str] = None
+    # Core Classification
+    intent: Optional[str] = None  # new_project, modification, bug_fix, or null
+    request_mode: str = "build"   # build, explore, chitchat, meta (internal use)
 
-    # ── Core Classification ────────────────────────────────────────────────
-    intent: Optional[str] = None
-    is_modification: bool = False
-    is_bug_fix: bool = False
-    is_resume_intent: bool = False
-    multi_intent_detected: bool = False
-    multi_intent_detail: Optional[str] = None
-
-    # ── Business Context ──────────────────────────────────────────────────
+    # Business Context
     business_type: str = "other"
-    business_type_raw: Optional[str] = None
     business_name: Optional[str] = None
     business_description: str = ""
-    brand_maturity: str = "none"
 
-    # ── Complexity ────────────────────────────────────────────────────────
-    project_complexity: str = "simple"
-    task_complexity: str = "simple"
-    upgrade_triggers: List[str] = Field(default_factory=list)
+    # Complexity
+    complexity: str = "simple"  # simple, standard, complex
 
-    # ── Scope ─────────────────────────────────────────────────────────────
-    scope: ScopeBlock = Field(default_factory=lambda: ScopeBlock(pages=["home"]))
-    scope_completeness: str = "medium"
-    negative_constraints: List[str] = Field(default_factory=list)
-    resolved_dependencies: List[str] = Field(default_factory=list)
-    expected_artifacts: List[str] = Field(default_factory=list)
-    capability_gaps: List[str] = Field(default_factory=list)
+    # Scope
+    scope: ScopeBlock = Field(default_factory=ScopeBlock)
 
-    # ── Routing Signals ───────────────────────────────────────────────────
+    # Routing Signals
     needs_backend: bool = False
     needs_database: bool = False
-    third_party_hints: ThirdPartyHints = Field(default_factory=ThirdPartyHints)
-    dead_end_detected: bool = False
-    dead_end_reason: Optional[str] = None
+    third_party_hints: List[str] = Field(default_factory=list)
 
-    # ── Migration & Data ──────────────────────────────────────────────────
-    migration_detected: bool = False
-    migration_source: Optional[str] = None
-    has_existing_data: bool = False
-    data_migration_hint: Optional[str] = None
-    content_scale: Optional[str] = None
-    external_system_integrations: List[str] = Field(default_factory=list)
-
-    # ── Locale & Market ───────────────────────────────────────────────────
-    locale: LocaleBlock = Field(default_factory=LocaleBlock)
-    compliance_flags: List[str] = Field(default_factory=list)
-    accessibility_required: bool = False
-
-    # ── Temporal & Team ───────────────────────────────────────────────────
-    temporal_context: Optional[str] = None
-    is_team_project: bool = False
-
-    # ── Design Hints ──────────────────────────────────────────────────────
+    # Design Hints
     tone: Optional[str] = None
     target_audience: Optional[str] = None
     color_preferences: Optional[str] = None
     reference_sites: List[str] = Field(default_factory=list)
-    framework_preference: Optional[str] = None
-    urgency: Optional[str] = None
-    user_technical_level: str = "beginner"
 
-    # ── Deployment ────────────────────────────────────────────────────────
-    deployment_preference: Optional[str] = None
-    environment_target: str = "production"
+    # Prompt Quality
+    valid_prompt: bool = True
 
-    # ── Modification-Specific ─────────────────────────────────────────────
-    modification_scope: Optional[str] = None
-    affected_files_hint: List[str] = Field(default_factory=list)
-    conflict_detected: bool = False
-    conflict_resolution: Optional[str] = None
-    rollback_risk: Optional[str] = None
-    rollback_reason: Optional[str] = None
+    # Research Agent Trigger
+    research_agent: bool = False
 
-    # ── File Estimates ────────────────────────────────────────────────────
-    estimated_total_files: int = 0
-    estimated_files_touched: int = 0
-
-    # ── Confidence ────────────────────────────────────────────────────────
-    confidence: float = 0.5
-    low_confidence_fields: List[str] = Field(default_factory=list)
-    ambiguity_reason: Optional[str] = None
-
-    # ── Self-Consistency ──────────────────────────────────────────────────
-    self_consistency_passed: bool = True
-    self_consistency_issues: List[str] = Field(default_factory=list)
-
-    # ── Prompt Enrichment ─────────────────────────────────────────────────
-    prompt_enrichment_applied: bool = False
-    prompt_enrichment_detail: Optional[str] = None
-    relative_language_resolved: bool = False
-
-    # ── Research Agent Trigger ────────────────────────────────────────────
-    research_agent: ResearchAgentBlock = Field(
-        default_factory=lambda: ResearchAgentBlock(
-            should_call=False, tier=3, reason="Default — not evaluated"
-        )
-    )
-
-    # ── Pipeline Control ──────────────────────────────────────────────────
-    reclassification_allowed: bool = True
-
-    # ── Handoff Metadata ──────────────────────────────────────────────────
-    metadata: MetadataBlock = Field(default_factory=MetadataBlock)
+    # Routing (populated post-classification by router)
+    routing: Optional[RoutingBlock] = None
 
     model_config = {"extra": "ignore"}
 
 
 # ---------------------------------------------------------------------------
-# DiscussionOutput — Discussion Mode
+# DiscussionOutput
 # ---------------------------------------------------------------------------
 
 class DiscussionOutput(BaseModel):

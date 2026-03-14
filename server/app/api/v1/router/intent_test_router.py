@@ -91,15 +91,15 @@ async def test_plan_mode(request: IntentTestRequest):
         metadata=metadata,
     )
 
-    # Step 1: Intent classification
+    # Step 1: Intent classification (includes routing block)
     agent = IntentAgent()
     intent_result = await agent.execute(context)
 
-    request_mode = intent_result.get("request_mode", "build")
+    intent_value = intent_result.get("intent")
 
-    # Step 2: If discussion/plan mode, call GenericMessageHandler for LLM response
+    # Step 2: If non-build mode (intent=null), call GenericMessageHandler for LLM response
     plan_response = None
-    if request_mode != "build":
+    if intent_value is None:
         plan_response = generic_message_handler.get_generic_response(
             user_query=request.prompt,
         )

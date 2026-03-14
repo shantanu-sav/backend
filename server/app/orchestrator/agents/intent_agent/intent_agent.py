@@ -25,6 +25,7 @@ from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 from ...utils.trace import TraceContextLogger
 from ...utils.prompts import SYSTEM_PROMPT, build_user_prompt, build_retry_prompt
 from .schema import IntentOutput
+from .route import intent_router
 from .validator import validate_intent_input, validate_intent_output
 
 logger = TraceContextLogger(__name__)
@@ -54,9 +55,9 @@ class IntentAgent(BaseAgent):
     First agent in the pipeline — sets foundation for all others.
 
     Uses a structured LLM call with SYSTEM_PROMPT to classify the user's
-    prompt into an IntentOutput (60+ fields), then validates the output
-    with 16 semantic rules. Retries up to 2 times on validation failure
-    with a targeted retry prompt.
+    prompt into a simplified IntentOutput (~15 fields), then validates
+    and routes via IntentRouter. Retries up to 2 times on validation
+    failure with a targeted retry prompt.
     """
     
     @property
@@ -69,7 +70,7 @@ class IntentAgent(BaseAgent):
     
     @property
     def version(self) -> str:
-        return "2.0.0"
+        return "3.0.0"
     
     @property
     def agent_type(self) -> AgentType:
@@ -193,7 +194,7 @@ class IntentAgent(BaseAgent):
                 logger.info(
                     f"[intent_agent] Validation passed on attempt {attempt} -- "
                     f"intent={intent_output.intent} mode={intent_output.request_mode} "
-                    f"complexity={intent_output.project_complexity}"
+                    f"complexity={intent_output.complexity}"
                 )
                 break  # Success!
 
@@ -227,11 +228,9 @@ class IntentAgent(BaseAgent):
             return self._fallback_output(prompt, error="Failed to produce valid output")
 
         output_dict = intent_output.model_dump()
-        output_dict["_meta"] = {
-            "model_used": model_used,
-            "attempts": attempt,
-            "llm_metadata": llm_metadata,
-        }
+
+        # Add routing block via IntentRouter
+        intent_router.route(output_dict)
 
         logger.info("[intent_agent] COMPLETED")
         return output_dict
@@ -270,18 +269,12 @@ class IntentAgent(BaseAgent):
         """
         logger.error(f"[intent_agent] Returning fallback output -- {error}")
         fallback = IntentOutput(
-            request_mode="build",
             intent="new_project",
-            project_complexity="simple",
-            task_complexity="simple",
-            confidence=0.3,
-            ambiguity_reason=(
-                "I wasn't fully able to analyze your request. "
-                "I'll proceed with a simple project setup — you can refine it later."
-            ),
-            self_consistency_passed=False,
-            self_consistency_issues=[f"Fallback triggered: {error}"],
+            business_type="other",
+            complexity="simple",
+            valid_prompt=True,
         )
         output = fallback.model_dump()
-        output["_meta"] = {"fallback": True, "error": error}
+        # Add routing block
+        intent_router.route(output)
         return output

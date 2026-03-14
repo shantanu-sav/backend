@@ -234,8 +234,9 @@ class Orchestrator:
                 )
 
                 # ── Plan/discussion mode: call GenericMessageHandler for LLM response ──
-                request_mode = (intent_output or {}).get("request_mode", "")
-                if request_mode and request_mode != "build":
+                intent_value = (intent_output or {}).get("intent")
+                valid_prompt = (intent_output or {}).get("valid_prompt", True)
+                if intent_value is None and valid_prompt:
                     await self._handle_plan_mode(
                         session_id=session_id,
                         trace_id=trace_id,

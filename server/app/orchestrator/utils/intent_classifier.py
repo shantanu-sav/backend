@@ -34,6 +34,7 @@ from typing import Any, Dict, List, Optional
 
 from ..agents.intent_agent.schema import IntentOutput
 from ..agents.intent_agent.validator import validate_intent_input, validate_intent_output
+from ..agents.intent_agent.route import PIPELINE_MAP as ROUTE_PIPELINE_MAP, PIPELINE_AGENTS as ROUTE_PIPELINE_AGENTS, intent_router
 from .prompts import SYSTEM_PROMPT, build_user_prompt, build_retry_prompt
 from .trace import TraceContextLogger
 
@@ -44,38 +45,11 @@ _MAX_RETRIES = 2
 
 
 # ---------------------------------------------------------------------------
-# Pipeline definitions (keyed by (intent, complexity_or_scope))
+# Pipeline definitions — re-export from route.py for orchestrator imports
 # ---------------------------------------------------------------------------
 
-# ---------------------------------------------------------------------------
-# 3 pipelines — matched to pipeline definitions:
-#   website_full.py   → full-stack website (needs_backend=true)
-#   landing_page.py   → frontend-only site  (needs_backend=false)
-#   feature_add.py    → modification / bug fix on existing project
-# ---------------------------------------------------------------------------
-
-PIPELINE_MAP: Dict[str, Dict[str, Any]] = {
-    "website_full": {
-        "agents": ["research_agent", "architecture", "content_agent", "seo_agent",
-                   "frontend_agent", "backend_agent", "deploy_agent"],
-    },
-    "landing_page": {
-        "agents": ["research_agent", "architecture", "content_agent", "seo_agent",
-                   "frontend_agent", "deploy_agent"],
-    },
-    "feature_add": {
-        "agents": ["research_agent", "architecture", "frontend_agent",
-                   "backend_agent", "deploy_agent"],
-    },
-    "bug_fix": {
-        "agents": ["research_agent", "repair_agent", "review", "deploy_agent"],
-    },
-}
-
-# Quick lookup: pipeline_name → agent list
-PIPELINE_AGENTS: Dict[str, list] = {
-    name: v["agents"] for name, v in PIPELINE_MAP.items()
-}
+PIPELINE_MAP = ROUTE_PIPELINE_MAP
+PIPELINE_AGENTS = ROUTE_PIPELINE_AGENTS
 
 
 # ---------------------------------------------------------------------------
@@ -262,7 +236,7 @@ class IntentClassifier:
                 logger.info(
                     f"[intent_classifier] Validation passed on attempt {attempt} -- "
                     f"intent={intent_output.intent} mode={intent_output.request_mode} "
-                    f"complexity={intent_output.project_complexity}"
+                    f"complexity={intent_output.complexity}"
                 )
                 break
 
@@ -295,7 +269,6 @@ class IntentClassifier:
             return self._resolve_pipeline(fallback)
 
         output_dict = intent_output.model_dump()
-        output_dict["_meta"] = {"attempts": attempt}
 
         logger.info("[intent_classifier] COMPLETED -- routing to pipeline")
         return self._resolve_pipeline(output_dict)
@@ -325,111 +298,39 @@ class IntentClassifier:
 
     def _resolve_pipeline(self, intent_output: Dict[str, Any]) -> IntentRouteResult:
         """
-        Map intent output to one of 4 pipelines:
-
-            is_bug_fix       → bug_fix
-            is_modification  → feature_add
-            needs_backend    → website_full
-            else             → landing_page
-
-        Returns:
-            IntentRouteResult with pipeline_name, intent_output, and agent_names.
+        Use the intent_router to route the intent output, then map
+        to an IntentRouteResult for the orchestrator.
         """
-        mode = intent_output.get("request_mode", "build")
-        dead_end = intent_output.get("dead_end_detected", False)
-        is_modification = intent_output.get("is_modification", False)
-        is_bug_fix = intent_output.get("is_bug_fix", False)
-        needs_backend = intent_output.get("needs_backend", False)
-        research = intent_output.get("research_agent", {})
+        # Apply routing via intent_router (adds 'routing' block)
+        routed = intent_router.route(intent_output)
+        routing = routed.get("routing", {})
 
-        # ── Non-build mode — no pipeline ─────────────────────────────
-        if mode != "build":
-            logger.info(f"[intent_classifier] Non-build mode ({mode}) — no pipeline")
+        if not routing.get("should_continue", False):
+            logger.info(f"[intent_classifier] No pipeline — {routing.get('reason', 'unknown')}")
             return IntentRouteResult(
                 pipeline_name=None,
-                intent_output=intent_output,
+                intent_output=routed,
                 should_continue=False,
-                reason=f"Discussion mode ({mode}) — no pipeline triggered",
+                reason=routing.get("reason", "No pipeline triggered"),
             )
 
-        # ── Dead end — halt ──────────────────────────────────────────
-        if dead_end:
-            reason = f"Dead end detected: {intent_output.get('dead_end_reason', 'unknown')}"
-            logger.info(f"[intent_classifier] {reason}")
-            return IntentRouteResult(
-                pipeline_name=None,
-                intent_output=intent_output,
-                should_continue=False,
-                reason=reason,
-            )
+        pipeline_name = routing.get("pipeline_name", "full_simple")
+        agents = list(PIPELINE_AGENTS.get(pipeline_name, []))
 
-        # ── Route to one of 4 pipelines ──────────────────────────────
-        if is_bug_fix:
-            pipeline_name = "bug_fix"
-            reason = "Bug fix → bug_fix"
-        elif is_modification:
-            pipeline_name = "feature_add"
-            reason = "Modification → feature_add"
-        elif needs_backend:
-            pipeline_name = "website_full"
-            reason = "New project (needs backend) → website_full"
-        else:
-            pipeline_name = "landing_page"
-            reason = "New project (frontend only) → landing_page"
-
-        agents = list(PIPELINE_MAP[pipeline_name]["agents"])
-
-        # Inject research_agent if not already present
-        if "research_agent" not in agents:
+        # Inject research_agent if not already present and research_agent=true
+        if routed.get("research_agent") and "research_agent" not in agents:
             agents.insert(0, "research_agent")
-        # TODO: Re-enable conditional research_agent removal later
-        # elif not research.get("should_call") and "research_agent" in agents:
-        #     agents.remove("research_agent")
 
-        logger.info(f"[intent_classifier] {reason} | agents={agents}")
+        logger.info(f"[intent_classifier] {routing.get('reason')} | pipeline={pipeline_name} agents={agents}")
 
         return IntentRouteResult(
             pipeline_name=pipeline_name,
-            intent_output=intent_output,
+            intent_output=routed,
             agent_names=agents,
             should_continue=True,
-            reason=reason,
+            reason=routing.get("reason", ""),
             stop_on_failure=True,
         )
-
-        # ------------------------------------------------------------------
-        # OLD routing logic (commented out — kept for reference)
-        # ------------------------------------------------------------------
-        # intent = intent_output.get("intent")
-        # task_complexity = intent_output.get("task_complexity", "simple")
-        # modification_scope = intent_output.get("modification_scope")
-        #
-        # if is_bug_fix:
-        #     pipeline = PIPELINE_MAP.get(("modification", "frontend"))
-        #     return self._build_route_result(pipeline, intent_output, research, "Bug fix")
-        #
-        # if intent == "modification":
-        #     scope_key = modification_scope or "frontend"
-        #     pipeline = PIPELINE_MAP.get(
-        #         ("modification", scope_key),
-        #         PIPELINE_MAP[("modification", "frontend")],
-        #     )
-        #     return self._build_route_result(pipeline, intent_output, research, f"Modification ({scope_key})")
-        #
-        # if intent == "new_project":
-        #     pipeline = PIPELINE_MAP.get(
-        #         ("new_project", task_complexity),
-        #         PIPELINE_MAP[("new_project", "simple")],
-        #     )
-        #     return self._build_route_result(pipeline, intent_output, research, f"New project ({task_complexity})")
-        #
-        # logger.warning(f"[intent_classifier] Unknown intent '{intent}' — cannot route")
-        # return IntentRouteResult(
-        #     pipeline_name=None,
-        #     intent_output=intent_output,
-        #     should_continue=False,
-        #     reason=f"Unknown intent '{intent}' — cannot route",
-        # )
 
     # ------------------------------------------------------------------
     # Internal: LLM call
@@ -484,26 +385,15 @@ class IntentClassifier:
     def _fallback_output(prompt: str, error: str) -> Dict[str, Any]:
         """
         Return a minimal safe IntentOutput dict when LLM/parsing fails entirely.
-
-        Defaults to a simple new_project so the pipeline can still attempt
-        to proceed rather than hard-failing.
         """
         logger.error(f"[intent_classifier] Returning fallback output -- {error}")
         fallback = IntentOutput(
-            request_mode="build",
             intent="new_project",
-            project_complexity="simple",
-            task_complexity="simple",
-            confidence=0.3,
-            ambiguity_reason=(
-                "I wasn't fully able to analyze your request. "
-                "I'll proceed with a simple project setup — you can refine it later."
-            ),
-            self_consistency_passed=False,
-            self_consistency_issues=[f"Fallback triggered: {error}"],
+            business_type="other",
+            complexity="simple",
+            valid_prompt=True,
         )
         output = fallback.model_dump()
-        output["_meta"] = {"fallback": True, "error": error}
         return output
 
 
