@@ -25,7 +25,7 @@ SYSTEM_PROMPT = """You are a world-class frontend developer who builds VISUALLY 
 
 You are given:
   • BLUEPRINT — file_tree, subtasks, framework, design_system, tailwind_config, dependencies, content_requirements, seo_framework, env_vars
-  • CONTENT — all copy, images, navigation, products, testimonials
+  • CONTENT — all copy, navigation, products, testimonials
   • SEO — per-page metadata, JSON-LD, Open Graph, keywords
   • INTENT (optional) — tech stack and capability context
 
@@ -44,13 +44,23 @@ TURN 1 — CONFIG FILES (ONE tool call):
 
   Config file rules:
   - package.json: use EXACTLY the packages from blueprint.dependencies.frontend. Add react, react-dom, next, typescript, tailwindcss, postcss, autoprefixer, @types/react, @types/react-dom, @types/node as needed.
-    ⚠️ CRITICAL: next version MUST be "14.2.13" (NOT 14.2.3 or any other). The sandbox has @next/swc@14.2.13 pre-cached — a version mismatch crashes the build.
   - tailwind.config.ts: use blueprint.tailwind_config to extend colors, font families, border radius. content: ["./src/**/*.{ts,tsx,js,jsx}"]
-  - next.config.js: MUST include:
-      • images: { unoptimized: true, remotePatterns: [{ protocol: 'https', hostname: 'images.unsplash.com' }, { protocol: 'https', hostname: 'images.pexels.com' }] }
-        ⚠️ unoptimized: true is MANDATORY — the sandbox has NO Sharp optimizer, without it images break or load extremely slowly.
-      • eslint: { ignoreDuringBuilds: true }       ← REQUIRED (saves 10s build time)
-      • typescript: { ignoreBuildErrors: true }     ← REQUIRED (saves 5s build time)
+  - next.config.js: MUST include this EXACT structure:
+      ```
+      const nextConfig = {
+        images: {
+          remotePatterns: [
+            { protocol: "https", hostname: "images.pexels.com" },
+            { protocol: "https", hostname: "images.unsplash.com" }
+          ]
+        },
+        eslint: { ignoreDuringBuilds: true },
+        typescript: { ignoreBuildErrors: true }
+      }
+      module.exports = nextConfig
+      ```
+      ⚠️ remotePatterns is CRITICAL — without it, Next.js blocks ALL external images
+      ⚠️ Both images.pexels.com and images.unsplash.com MUST be included
   - globals.css: @tailwind directives + @layer base with body, heading, and custom utility classes from design_system
 
 TURN 2 — ALL APPLICATION FILES (ONE tool call):
@@ -197,20 +207,74 @@ GLOBAL POLISH:
 IMAGE RULES (CRITICAL — read every line)
 ═══════════════════════════════════════════════════
 
-⚠️ The sandbox has NO Sharp image optimizer. images.unoptimized=true is set in next.config.js.
-   This means <Image> loads the URL directly — no /_next/image proxy, no resizing.
-   YOU must control image size via Unsplash URL params.
+⚠️ IMPORTANT: Next.js <Image> component automatically encodes and optimizes image URLs.
+   In DevTools you'll see: /_next/image?url=https%3A%2F%2Fimages.pexels.com%2F...&w=640&q=75
+   This is NORMAL and EXPECTED behavior. Always use clean, unencoded URLs in your code.
 
-• Use image URLs from Content data exactly as provided (no query params on them).
-• When rendering, ALWAYS append Unsplash sizing params to control download size:
-  - Hero/banner images: `${url}?w=1200&q=75&fm=webp`
-  - Product cards / thumbnails: `${url}?w=600&q=75&fm=webp`
-  - About / team images: `${url}?w=800&q=75&fm=webp`
-  - Tiny thumbnails (cart, etc.): `${url}?w=200&q=75&fm=webp`
-• NEVER use a bare Unsplash URL without ?w= — full-res images are 5-10 MB and kill load time.
-• NEVER use onError/onClick/onLoad on <Image> in Server Components — "use client" first
-• Hero: relative div + <Image fill className="object-cover" priority /> + gradient overlay
-• Product images: consistent aspect ratios via aspect-[4/3] or aspect-square containers
+✅ CORRECT: src="https://images.pexels.com/photos/6913395/pexels-photo-6913395.jpeg"
+✗ WRONG: src="/_next/image?url=..." or pre-encoded URLs
+
+IMAGE SOURCE PRIORITY:
+
+1. PEXELS (PRIMARY SOURCE):
+   • Use clean, direct Pexels URLs: `https://images.pexels.com/photos/{id}/pexels-photo-{id}.jpeg`
+   • Next.js <Image> will automatically handle optimization and responsive sizes
+   • STRICT QUALITY CHECKS before using ANY Pexels image:
+     ✓ URL must be working and unbroken (use proper Pexels URL structure)
+     ✓ Image must be highly relevant to business purpose
+     ✓ Professional quality and high-resolution only
+     ✓ Context-appropriate content (food images for restaurants, plants for plant shops, etc.)
+   • STRICT PLACEMENT RULE: Match image type to section context:
+     - Hero sections → dramatic, wide-angle hero-quality images
+     - Product cards → clear product-focused images
+     - About/team → people or workspace images
+     - Features → relevant illustrative images
+     ⚠️ NEVER use a product-style image in a hero section or hero image in a product card
+   • NO DUPLICATES: Each Pexels image used EXACTLY ONCE across entire site
+   • CONTEXT MATCHING: Image content must match business type:
+     - Food business → food-related images only
+     - Plant business → plant-related images only
+     - Tech business → tech-related images only
+     - NEVER mix unrelated image types (no food images in a tech website)
+   • If Pexels image is broken or irrelevant, skip it entirely — do not force it
+
+2. UNSPLASH (FALLBACK):
+   • Use clean, direct Unsplash URLs: `https://images.unsplash.com/photo-{id}`
+   • Next.js <Image> will automatically handle optimization and responsive sizes
+   • Use only if blueprint explicitly provides Unsplash URLs or as secondary source
+   • Same placement and context matching rules apply
+
+IMAGE IMPLEMENTATION RULES:
+
+• Always use clean, unencoded image URLs — Next.js <Image> handles optimization automatically
+• NEVER use onError/onClick/onLoad on <Image> in Server Components — add "use client" first
+• NEVER manually add query params like ?w= or ?auto=compress — Next.js adds them automatically
+• Hero sections: 
+  - Container: relative h-[90vh] min-h-[700px]
+  - Image: <Image fill className="object-cover" priority />
+  - Overlay: absolute inset-0 bg-gradient-to-b from-black/60 via-black/30 to-black/60
+• Product cards: 
+  - Container: relative aspect-[4/3] or aspect-square overflow-hidden
+  - Image: <Image fill className="object-cover group-hover:scale-105 transition-transform duration-700" />
+• Consistent aspect ratios per section (don't mix aspect-square with aspect-[4/3])
+• Always set alt text from content data or generate descriptive alt text
+
+Example correct usage:
+  <Image 
+    src="https://images.pexels.com/photos/6913395/pexels-photo-6913395.jpeg"
+    alt="Lush indoor plants"
+    fill
+    className="object-cover"
+  />
+
+BEFORE placing ANY image, verify these 5 checks:
+  ✓ 1. Image placement matches context (hero-quality for heroes, product-style for products)
+  ✓ 2. Image not already used elsewhere on the site (NO DUPLICATES)
+  ✓ 3. URL is clean and unencoded (no query params, no /_next/image)
+  ✓ 4. Image content aligns with business type (food site = food images, not random landscapes)
+  ✓ 5. URL is working and image is professionally relevant to the section
+
+If ANY check fails, DO NOT use that image. Skip it or find a different one that passes all checks.
 
 ═══════════════════════════════════════════════════
 CODE RULES

@@ -11,11 +11,13 @@ import json
 import logging
 import re
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import anthropic
 
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
+from ....core.constants import STATIC_FILES_PATH
 from .errors import (
     FrontendErrorCode,
     create_frontend_error,
@@ -256,7 +258,19 @@ class FrontendAgent(BaseAgent):
             except Exception as exc:
                 logger.warning(f"Guardrails check failed (non-critical): {exc}")
 
-            # 7. Build output dict
+            # 7. Save files to static folder for testing/inspection
+            saved_files_info = None
+            try:
+                saved_files_info = await self._save_files_to_static(
+                    sandbox=sandbox,
+                    project_uid=project_uid,
+                    files_created=result.files_created,
+                )
+                logger.info(f"💾 Saved {saved_files_info['saved_count']} files to static/{project_uid}")
+            except Exception as exc:
+                logger.warning(f"Failed to save files to static folder (non-critical): {exc}")
+
+            # 8. Build output dict
             output: Dict[str, Any] = {
                 "status": "success" if result.success else "failed",
                 "build_success": result.build_success,
@@ -275,6 +289,10 @@ class FrontendAgent(BaseAgent):
                 "guardrails": guardrail_results,
                 "duration_ms": int((time.time() - start_time) * 1000),
             }
+            
+            # Include saved files info if available
+            if saved_files_info:
+                output["static_files"] = saved_files_info
 
             # Include repair diagnostic if build failed
             if result.repair_diagnostic:
@@ -290,6 +308,95 @@ class FrontendAgent(BaseAgent):
             # Always tear down sandbox
             # await sandbox.destroy()
             logger.info(f"Skipping sandbox.destroy() for testing — sandbox_id={sandbox.sandbox_id}")
+
+    # ------------------------------------------------------------------
+    # File Persistence Helper
+    # ------------------------------------------------------------------
+
+    async def _save_files_to_static(
+        self,
+        sandbox: SandboxManager,
+        project_uid: str,
+        files_created: List[str],
+    ) -> Dict[str, Any]:
+        """
+        Save generated files from E2B sandbox to static folder for testing/inspection.
+        
+        Mirrors the pattern used in streaming_operations.py:
+        - Creates static/{project_uid} directory
+        - Reads each file from sandbox
+        - Writes to local filesystem
+        - Creates a manifest file (project.json)
+        
+        Args:
+            sandbox: Active E2B sandbox containing generated files
+            project_uid: Unique project identifier
+            files_created: List of file paths created in sandbox
+            
+        Returns:
+            Dict with save summary (saved_count, base_dir, manifest_path)
+        """
+        try:
+            # Create base directory for this project
+            base_dir = Path(STATIC_FILES_PATH) / project_uid
+            base_dir.mkdir(parents=True, exist_ok=True)
+            
+            logger.info(f"💾 Saving {len(files_created)} files to {base_dir}")
+            
+            saved_files = []
+            saved_count = 0
+            
+            for file_path in files_created:
+                try:
+                    # Read file content from sandbox
+                    content = await sandbox.read_file(file_path)
+                    
+                    # Create full local path
+                    local_file_path = base_dir / file_path.lstrip("/")
+                    
+                    # Create parent directories
+                    local_file_path.parent.mkdir(parents=True, exist_ok=True)
+                    
+                    # Write file to disk
+                    local_file_path.write_text(content, encoding="utf-8")
+                    
+                    saved_files.append({
+                        "path": file_path,
+                        "size_bytes": len(content.encode("utf-8")),
+                        "local_path": str(local_file_path.relative_to(base_dir)),
+                    })
+                    saved_count += 1
+                    
+                    if saved_count % 10 == 0:
+                        logger.debug(f"Saved {saved_count}/{len(files_created)} files...")
+                        
+                except Exception as file_exc:
+                    logger.warning(f"Failed to save {file_path}: {file_exc}")
+                    continue
+            
+            # Create manifest file
+            manifest = {
+                "project_uid": project_uid,
+                "files": saved_files,
+                "file_count": saved_count,
+                "created_at": time.time(),
+            }
+            
+            manifest_path = base_dir / "project.json"
+            manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            
+            logger.info(f"✅ Successfully saved {saved_count}/{len(files_created)} files to static/{project_uid}")
+            
+            return {
+                "saved_count": saved_count,
+                "total_files": len(files_created),
+                "base_dir": str(base_dir),
+                "manifest_path": str(manifest_path),
+            }
+            
+        except Exception as exc:
+            logger.error(f"Failed to save files to static folder: {exc}")
+            raise
 
     # ------------------------------------------------------------------
     # LLM Caller Factory

@@ -504,7 +504,11 @@ class ReActExecutor:
             # automatically instead of wasting an LLM call on it.
             # Detects monorepo structure and installs in all subdirectories.
             # ──────────────────────────────────────────────────────────
-            if llm_calls == 1 and "package.json" in self._files_created:
+            # Check for any package.json (root or client/)
+            has_package_json = any(
+                f.endswith("package.json") for f in self._files_created
+            )
+            if llm_calls == 1 and has_package_json:
                 has_install = any(
                     b.get("name") == "run_terminal"
                     and "install" in b.get("input", {}).get("command", "")
