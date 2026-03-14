@@ -18,8 +18,8 @@ class GenerateRequest(BaseModel):
         extra = "forbid"  # Strictly forbid any extra fields not defined in the schema
     
     prompt: str = Field(
-        min_length=1,
-        max_length=MAX_CHARACTERS,  # Max characters allowed
+        default="",
+        max_length=MAX_CHARACTERS,
         description=f"Description of the website to generate (max ~{MAX_CHARACTERS} characters). Can be empty when resuming."
     )
     model: Optional[ModelType] = Field(ModelType.CLAUDE, description="AI model to use for generation")
@@ -61,9 +61,9 @@ class GenerateRequest(BaseModel):
         default=None,
         description="Extra metadata for orchestration pipeline",
     )
-    last_event_id: Optional[str] = Field(
+    resume_value: Optional[Any] = Field(
         default=None,
-        description="Last received Redis Stream event ID for reconnect/resume.",
+        description="User's response value for resuming a paused HITL interrupt (e.g. QA answers)",
     )
 
 

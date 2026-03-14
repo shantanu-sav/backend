@@ -129,12 +129,33 @@ class AgentContextManager:
         self.project_uid = project_uid
         self.user_id = user_id
         self.workspace_id = workspace_id
+        self._project_id: int | None = None
 
         # Lazy-loaded service references (avoid import at module level)
         self._memory_service = None
         self._context_history_service = None
 
     # -- lazy service accessors -------------------------------------------
+
+    def _resolve_project_id(self) -> int | None:
+        """Resolve project_uid → project_id from database (cached)."""
+        if self._project_id is not None:
+            return self._project_id
+        try:
+            from app.models.database import get_db
+            from app.models.project import Project
+
+            db = next(get_db())
+            try:
+                project = db.query(Project).filter(
+                    Project.project_uid == self.project_uid
+                ).first()
+                self._project_id = project.id if project else None
+            finally:
+                db.close()
+        except Exception as exc:
+            logger.warning(f"AgentContextManager: failed to resolve project_id: {exc}")
+        return self._project_id
 
     def _get_memory_service(self):
         if self._memory_service is None:
@@ -237,12 +258,20 @@ class AgentContextManager:
         """
         svc = self._get_context_history_service()
         try:
+            project_id = self._resolve_project_id()
+            if project_id is None:
+                logger.warning(
+                    f"AgentContextManager: cannot save phase '{phase}' — "
+                    f"project_id not found for project_uid={self.project_uid}"
+                )
+                return
             await svc.save_context_phase(
                 project_uid=self.project_uid,
+                project_id=project_id,
                 user_id=self.user_id,
                 workspace_id=self.workspace_id,
                 phase=phase,
-                data=data,
+                phase_data=data,
             )
         except Exception as exc:
             logger.error(f"AgentContextManager: failed to save phase '{phase}': {exc}")

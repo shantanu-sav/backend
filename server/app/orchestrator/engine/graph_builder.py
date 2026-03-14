@@ -20,6 +20,7 @@ from typing import Any
 
 from langgraph.graph import StateGraph, END
 from langgraph.types import Send
+from langgraph.errors import GraphInterrupt
 from sqlalchemy.orm import Session
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -248,20 +249,8 @@ class GraphBuilder:
                     # Fan-out router - no path_map
                     graph.add_conditional_edges(node_name, route_fn)
                 else:
-                    # Single-path router - needs path_map
-                    # Path map should be provided in pipeline metadata
-                    # For now, use a default mapping
-                    path_map = {
-                        "full": "architecture",
-                        "fix": "repair",
-                        "feature": "integration",
-                        "skip": END,
-                        "review": "review",
-                        "audit": "audit",
-                        "deploy": "deploy",
-                        "repair": "repair",
-                    }
-                    graph.add_conditional_edges(node_name, route_fn, path_map)
+                    # Single-path conditional router
+                    graph.add_conditional_edges(node_name, route_fn)
             
             logger.info(
                 f"Graph built with routing: {len(routing_functions)} routers, "
@@ -502,7 +491,10 @@ class GraphBuilder:
                     return {
                         "agent_outputs": {agent_name: output or {}},
                     }
-                
+
+                except GraphInterrupt:
+                    raise  # Let LangGraph handle HITL interrupts
+
                 except Exception as exc:
                     tb = traceback.format_exc()
                     error_msg = f"{type(exc).__name__}: {exc}"
@@ -588,7 +580,20 @@ class GraphBuilder:
         )
 
         started = time.time()
-        output = await agent.execute(context)
+        result = agent.execute(context)
+        # Guard: if execute() returns a non-awaitable (e.g. CompiledStateGraph),
+        # fail fast instead of raising a confusing TypeError from await.
+        if not asyncio.iscoroutine(result) and not asyncio.isfuture(result):
+            try:
+                import inspect
+                if not inspect.isawaitable(result):
+                    raise TypeError(
+                        f"{agent_name}.execute() returned {type(result).__name__} "
+                        f"instead of a coroutine — check the agent implementation"
+                    )
+            except TypeError:
+                raise
+        output = await result
         elapsed_ms = round((time.time() - started) * 1000, 2)
 
         logger.info(f"✅ [{agent_name}] Agent completed in {elapsed_ms}ms")

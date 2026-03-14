@@ -104,13 +104,31 @@ class SSEEmitter:
         if not event.trace_id:
             event.trace_id = get_trace_id()
 
-        # Build event data payload
-        event_data: Dict[str, Any] = {
+        # Build event data payload — matches streaming_service format:
+        # {"event": "<type>", "data": {"message_id": "...", "content": "...", ...}}
+        # Terminal events automatically set is_done=True
+        _terminal_types = {
+            EventType.PIPELINE_COMPLETED,
+            EventType.PIPELINE_FAILED,
+            EventType.PIPELINE_CANCELLED,
+        }
+        is_done = event.data.get("is_done", event.event_type in _terminal_types)
+
+        inner_data: Dict[str, Any] = {
+            "message_id": event.message_id,
+            "content": event.data.get("message", "") or event.data.get("content", ""),
+            "is_done": is_done,
+            "project_uid": event.data.get("project_uid", event.session_id),
+            # Preserve orchestrator-specific fields
             "session_id": event.session_id,
             "agent_name": event.agent_name,
             "trace_id": event.trace_id,
             "timestamp": event.timestamp,
             **event.data,
+        }
+        event_data: Dict[str, Any] = {
+            "event": event.event_type.value,
+            "data": inner_data,
         }
 
         stream_session_id = f"{_STREAM_PREFIX}_{event.session_id}"

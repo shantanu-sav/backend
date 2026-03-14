@@ -28,6 +28,7 @@ from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 from ...utils.trace import TraceContextLogger
 from .config import ResearchAgentConfig
 from .schema import ResearchOutput
+from ...hitl.models import InterruptKind
 
 logger = TraceContextLogger(__name__)
 
@@ -152,18 +153,123 @@ class ResearchAgent(BaseAgent):
             message="scraping_complete",
         )
 
-        logger.info("🔍 [research_agent] ── COMPLETED")
-        temp_output = {"success": True, "project_uid": "ficbp4", "questions": {"follow_up_questions": [{"id": 1, "topic": "business core", "question": "We have that you want to create an electronics store website, but no store details yet. What is the exact business name you want to use for the store?", "answer_format": "A short name, e.g., \"TechZone Electronics\""}, {"id": 2, "topic": "products & services", "question": "We have that it\u2019s an electronics store, but not what you\u2019ll sell. What main product categories will you offer (for example, phones, laptops, gaming, home appliances, accessories)?", "answer_format": "A bullet-style list of 4\u201310 main categories"}, {"id": 3, "topic": "target customers", "question": "We have the idea of an electronics store, but not who it\u2019s for. Who is your primary target audience (for example, budget shoppers, gamers, small businesses, professionals, students)?", "answer_format": "1\u20133 short audience descriptions"}, {"id": 4, "topic": "website goals", "question": "We have that you need an electronics store website, but not the main goal. Is your website mainly for online sales, showcasing products before in-store purchase, or just presenting your brand and catalog?", "answer_format": "Choose one main goal and optionally 1\u20132 secondary goals"}, {"id": 5, "topic": "design & branding", "question": "We have no branding details yet. What style and colors do you want for the website (for example, modern and dark with neon accents, or clean and light with blue and white)?", "answer_format": "2\u20133 adjectives for style plus 2\u20133 main colors or a hex code palette if you have one"}]}, "message": "Context and questions generated successfully", "type": "business_context"}
+        # ── Step 3: Generate follow-up questions via LLM ─────────────
+        # TODO: Replace stub with LLM-generated questions based on
+        #       research findings and intent gaps.
+        questions = self._build_questions(context)
+
+        # ── Step 4: Interrupt — send questions to UI, wait for answers ─
+        
+
+        response = await context.ask_human.ask(
+            kind=InterruptKind.TEXT_INPUT,
+            title="Follow-up questions",
+            description="Please answer these questions to help us build your project.",
+            metadata={
+                "type": "business_context",
+                "project_uid": context.project_uid,
+                "questions": {"follow_up_questions": questions},
+            },
+        )
+
+        # response.value contains the user's answers
+        user_response = response.value
+
+        logger.info("🔍 [research_agent] ── RESUMED with user answers")
+
+        await context.emitter.emit_progress(
+            session_id=context.session_id,
+            agent_name=self.name,
+            progress_pct=90,
+            message="answers_received",
+        )
+
+        # ── Step 5: Build final output ────────────────────────────────
+        # Store user answers as qa_answer phase in output for downstream agents
+        research_output = {
+            "success": True,
+            "project_uid": context.project_uid,
+            "type": "business_context",
+            "message": "Research complete with user context",
+            "qa_answers": user_response,
+            "research": output.model_dump(),
+        }
 
         await context.emitter.emit_progress(
             session_id=context.session_id,
             agent_name=self.name,
             progress_pct=100,
-            message=json.dumps(temp_output),
+            message=json.dumps(research_output),
         )
-        
-        return temp_output
-        # return output.model_dump()
+
+        logger.info("🔍 [research_agent] ── COMPLETED")
+        return research_output
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    def _build_questions(self, context: AgentContext) -> List[Dict[str, Any]]:
+        """
+        Build follow-up questions based on intent and research gaps.
+
+        TODO: Replace with LLM-generated questions using research findings.
+        """
+        intent_output = context.get_agent_output("intent_agent") or {}
+        app_name = intent_output.get("app_name", "your project")
+
+        return [
+            {
+                "id": 1,
+                "topic": "business core",
+                "question": (
+                    f"We see you want to create {app_name}, but we need more details. "
+                    "What is the exact business name you want to use?"
+                ),
+                "answer_format": 'A short name, e.g., "TechZone Electronics"',
+                "answer": None,
+            },
+            {
+                "id": 2,
+                "topic": "products & services",
+                "question": (
+                    "What main product categories or services will you offer? "
+                    "(e.g., phones, laptops, gaming, home appliances, accessories)"
+                ),
+                "answer_format": "A bullet-style list of 4\u201310 main categories",
+                "answer": None,
+            },
+            {
+                "id": 3,
+                "topic": "target customers",
+                "question": (
+                    "Who is your primary target audience? "
+                    "(e.g., budget shoppers, gamers, small businesses, professionals)"
+                ),
+                "answer_format": "1\u20133 short audience descriptions",
+                "answer": None,
+            },
+            {
+                "id": 4,
+                "topic": "website goals",
+                "question": (
+                    "Is your website mainly for online sales, showcasing products "
+                    "before in-store purchase, or just presenting your brand and catalog?"
+                ),
+                "answer_format": "Choose one main goal and optionally 1\u20132 secondary goals",
+                "answer": None,
+            },
+            {
+                "id": 5,
+                "topic": "design & branding",
+                "question": (
+                    "What style and colors do you want for the website? "
+                    "(e.g., modern and dark with neon accents, or clean and light)"
+                ),
+                "answer_format": "2\u20133 adjectives for style plus 2\u20133 main colors",
+                "answer": None,
+            },
+        ]
 
     # ------------------------------------------------------------------
     # Lifecycle hooks

@@ -15,17 +15,12 @@ Design Pattern: Strategy Pattern
 Example::
 
     from langgraph.graph import StateGraph
-    from .conditions import route_by_plan
+    from .conditions import route_precode_fanout
     
     graph = StateGraph(PipelineState)
     graph.add_conditional_edges(
-        "intent",
-        route_by_plan,
-        {
-            "full": "architecture",
-            "fix": "repair",
-            "feature": "integration"
-        }
+        "route_precode",
+        route_precode_fanout,
     )
 """
 
@@ -63,16 +58,18 @@ def route_by_plan(state: dict[str, Any]) -> Literal["full", "fix", "feature", "s
     execution_plan = state.get("execution_plan", {})
     plan_type = execution_plan.get("type", "full")
     
-    # Map plan types to route keys
+    # Map plan types to route keys (3 pipelines: full, fix, feature)
     route_map = {
         "full_build": "full",
         "full_website": "full",
         "new_project": "full",
+        "backend": "full",
         "fix_bug": "fix",
         "repair": "fix",
         "debug": "fix",
         "add_feature": "feature",
         "enhance": "feature",
+        "modification": "feature",
         "integration": "feature",
         "query": "skip",
         "info": "skip"
@@ -81,12 +78,25 @@ def route_by_plan(state: dict[str, Any]) -> Literal["full", "fix", "feature", "s
     return route_map.get(plan_type, "full")
 
 
+def route_after_research(state: dict[str, Any]) -> str:
+    """
+    Route after research agent completes.
+
+    Research always feeds into the pre-code fanout so that architecture
+    and other pre-code agents have research context available.
+
+    Returns:
+        "route_precode" to trigger the pre-code fan-out.
+    """
+    return "route_precode"
+
+
 def route_precode_fanout(state: dict[str, Any]) -> List[Send]:
     """
     Fan-out router for pre-code parallel execution.
     
     Spawns parallel branches for design, SEO, content, and integration
-    based on execution plan.
+    based on execution plan.  Research has already run before this point.
     
     Args:
         state: Current pipeline state
