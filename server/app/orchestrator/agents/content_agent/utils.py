@@ -301,6 +301,46 @@ def transform_content_output(raw_output: Dict[str, Any]) -> Dict[str, Any]:
         if "footer_groups" not in nav:
             nav["footer_groups"] = []
     
+    # Fix products: generate missing fields
+    products = output.get("products", [])
+    if isinstance(products, list):
+        for product in products:
+            if isinstance(product, dict):
+                # Remove unexpected 'id' field
+                if "id" in product:
+                    product.pop("id")
+                
+                # Generate slug from name if missing
+                if "slug" not in product and "name" in product:
+                    name = product["name"]
+                    # Convert to lowercase, replace spaces/special chars with hyphens
+                    import re
+                    slug = re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')
+                    product["slug"] = slug
+                elif "slug" not in product:
+                    product["slug"] = "product"  # Fallback
+                
+                # Provide default features list if missing
+                if "features" not in product:
+                    # Try to extract from description or provide empty list
+                    product["features"] = []
+        
+        output["products"] = products
+    
+    # Fix sections: ensure heading is not None
+    pages = output.get("pages", [])
+    if isinstance(pages, list):
+        for page in pages:
+            if isinstance(page, dict):
+                sections = page.get("sections", [])
+                if isinstance(sections, list):
+                    # Filter out sections with None heading
+                    valid_sections = [
+                        section for section in sections
+                        if isinstance(section, dict) and section.get("heading") is not None
+                    ]
+                    page["sections"] = valid_sections
+    
     return output
 
 

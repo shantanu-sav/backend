@@ -74,7 +74,18 @@ Respond with ONLY a valid JSON object. No markdown, no explanation, no preamble.
       "sections": [{"section_id": "story", "heading": "Our Story", "subheading": null, "body": "Company history.", "items": null}]
     }
   ],
-  "products": [],
+  "products": [
+    {
+      "name": "Premium Package",
+      "slug": "premium-package",
+      "short_description": "Complete solution for growing businesses.",
+      "long_description": "Our premium package includes everything you need to scale your business operations efficiently. Tailored support, advanced features, and priority service.",
+      "price": 299.00,
+      "category": "services",
+      "features": ["24/7 Support", "Advanced Analytics", "Custom Integration", "Priority Processing"],
+      "care_notes": null
+    }
+  ],
   "blog_posts": [],
   "testimonials": [
     {"quote": "Their service transformed our workflow completely.", "author_name": "Jane Smith", "author_role": "CTO, TechCorp", "rating": 5}
@@ -107,7 +118,11 @@ Respond with ONLY a valid JSON object. No markdown, no explanation, no preamble.
 CRITICAL RULES:
 - pages MUST be an ARRAY (not a dict like {home: {...}})
 - Each page needs "page" field with the slug
+- products MUST include "slug" and "features" fields (both required)
+- products slug should be URL-friendly (lowercase, hyphens): "Yoga Mat Pro" → "yoga-mat-pro"
+- products features is an ARRAY of strings (3-5 bullet points)
 - testimonials need "author_name" (not "author")
+- sections need "heading" as a string (cannot be null)
 - navigation.primary_links is a direct ARRAY (not nested under "main")
 
 ## Content Volume Guidelines
@@ -141,8 +156,18 @@ def build_content_user_message(intent: Dict[str, Any], blueprint: Dict[str, Any]
     tone = intent.get("tone", "professional")
     target_audience = intent.get("target_audience", "general audience")
     
+    # Extract additional context
+    features = intent.get("scope", {}).get("features", [])
+    style_direction = blueprint.get("design_system", {}).get("style_direction", "")
+    
     content_requirements = blueprint.get("content_requirements", {})
     pages = content_requirements.get("pages", ["home", "about"])
+    
+    # Build features string
+    features_str = ', '.join(features) if features else "standard website features"
+    
+    # Build style context
+    style_context = f" with {style_direction} design personality" if style_direction else ""
     
     user_message = f"""Generate complete website content for this business:
 
@@ -151,6 +176,8 @@ def build_content_user_message(intent: Dict[str, Any], blueprint: Dict[str, Any]
 **Description:** {business_description}
 **Tone:** {tone}
 **Target Audience:** {target_audience}
+**Features:** {features_str}
+**Design Personality:** {style_direction if style_direction else 'Not specified'}
 
 **Pages Required:** {', '.join(pages)}
 

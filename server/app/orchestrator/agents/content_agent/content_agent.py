@@ -17,7 +17,7 @@ from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 from ...utils.trace import TraceContextLogger
 
 # Import from organized modules
-from .config import CONTENT_MODEL, CONTENT_TIMEOUT, MAX_RETRIES
+from .config import MAX_RETRIES
 from .prompts import CONTENT_SYSTEM_PROMPT, build_content_user_message
 from .schema import ContentOutput
 from .utils import validate_content_output, generate_content_fallback, transform_content_output
@@ -52,15 +52,15 @@ class ContentAgent(BaseAgent):
     
     @property
     def agent_type(self) -> AgentType:
-        return AgentType.SHALLOW_REACT
+        return AgentType.SINGLE_PASS
     
     @property
     def timeout_seconds(self) -> int:
-        return 90  # Content generation needs more time
+        return 200  # Sonnet 4.5 needs ~180-200s for complex content (10K+ tokens)
     
     @property
     def preferred_llm(self) -> LLMConfig:
-        return {"llm_type": "claude", "model_name": "claude-haiku-4-5-20251001"}
+        return {"llm_type": "claude", "model_name": "claude-sonnet-4-5-20250929"}
     
     @property
     def fallback_llms(self) -> List[LLMConfig]:
@@ -73,11 +73,32 @@ class ContentAgent(BaseAgent):
         """Validate that intent and blueprint are available."""
         agent_outputs = context.get("agent_outputs", {})
         
-        if not agent_outputs.get("intent_agent"):
+        intent_raw = agent_outputs.get("intent_agent")
+        if not intent_raw:
             raise ValueError("Content Agent requires intent_agent output (business brief)")
         
-        if not agent_outputs.get("architecture"):
+        # Handle wrapped format: {"intent_output": {...}} or flat format
+        intent = intent_raw.get("intent_output", intent_raw) if isinstance(intent_raw, dict) else intent_raw
+        
+        # Validate recommended fields (business_name can be null for generic sites)
+        recommended_fields = ["business_description", "tone", "target_audience"]
+        for field in recommended_fields:
+            if not intent.get(field):
+                logger.warning(f"Content Agent: missing recommended field '{field}'")
+        
+        # business_name is optional (can be null)
+        if not intent.get("business_name"):
+            logger.info("Content Agent: business_name is null (generic site)")
+        
+        architecture = agent_outputs.get("architecture")
+        if not architecture:
             logger.warning("Content Agent: architecture output missing. Content requirements may be limited.")
+            return
+        
+        # Validate content_requirements exists
+        content_reqs = architecture.get("blueprint", {}).get("content_requirements")
+        if not content_reqs:
+            logger.warning("Content Agent: content_requirements missing from blueprint")
     
     async def execute(self, context: AgentContext) -> Dict[str, Any]:
         """
@@ -91,7 +112,11 @@ class ContentAgent(BaseAgent):
         
         # Extract inputs
         agent_outputs = context.get("agent_outputs", {})
-        intent = agent_outputs.get("intent_agent", {})
+        
+        # Handle wrapped intent format
+        intent_raw = agent_outputs.get("intent_agent", {})
+        intent = intent_raw.get("intent_output", intent_raw) if isinstance(intent_raw, dict) else intent_raw
+        
         blueprint = agent_outputs.get("architecture", {}).get("blueprint", {})
         
         # Build user message
@@ -101,7 +126,7 @@ class ContentAgent(BaseAgent):
         full_prompt = f"{CONTENT_SYSTEM_PROMPT}\n\n{user_message}"
         
         # Call LLM with retry logic
-        max_retries = 1
+        max_retries = MAX_RETRIES
         for attempt in range(max_retries + 1):
             try:
                 logger.info(f"📝 [content_agent] Generating content (attempt {attempt + 1})")
@@ -129,7 +154,25 @@ class ContentAgent(BaseAgent):
                 except Exception as validation_error:
                     logger.error(f"📝 [content_agent] Pydantic validation error: {validation_error}")
                     if attempt < max_retries:
-                        user_message += f"\n\nPrevious output failed schema validation: {validation_error}. Ensure output matches ContentOutput schema."
+                        # Summarize errors instead of dumping full message to avoid timeout
+                        error_str = str(validation_error)
+                        if "validation error" in error_str.lower():
+                            # Extract just the field names that failed
+                            import re
+                            failed_fields = re.findall(r'(\w+\.\w+(?:\.\w+)*)', error_str)
+                            if failed_fields:
+                                error_summary = f"Missing or invalid fields: {', '.join(set(failed_fields[:10]))}"  # Limit to 10
+                            else:
+                                error_summary = "Schema validation failed"
+                        else:
+                            error_summary = error_str[:200]  # Truncate long errors
+                        
+                        retry_msg = (
+                            f"\n\nPrevious output failed schema validation: {error_summary}. "
+                            "CRITICAL: products need 'slug' and 'features' fields, "
+                            "sections need 'heading' string. Fix and regenerate."
+                        )
+                        user_message += retry_msg
                         full_prompt = f"{CONTENT_SYSTEM_PROMPT}\n\n{user_message}"  # Rebuild full prompt
                         continue
                     # Continue with unvalidated output if retries exhausted
