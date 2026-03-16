@@ -346,7 +346,7 @@ async def test_single_request_latency():
     
     assert success, "Request should succeed"
     assert latency <= 3.0, f"Single request latency {latency:.3f}s exceeds 3s"
-    assert intent in ["new_project", "modification", "bug_fix", "plan"], f"Invalid intent: {intent}"
+    assert intent in ["new_project", "modification", "bug_fix", "discussion"], f"Invalid intent: {intent}"
 
 
 # ---------------------------------------------------------------------------
