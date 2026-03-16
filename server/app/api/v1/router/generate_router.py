@@ -20,7 +20,7 @@ from app.models.database import get_db
 from app.models.chat_history import ChatHistory
 from app.services.v1.user_service import UserService
 from app.services.v1.streaming_service import StreamingService
-from app.services.v1.model_service import model_service
+#from app.services.v1.model_service import model_service
 from app.services.v1.project_service import ProjectService
 from app.services.v1.chat_history_service import ChatHistoryService
 from app.utils.resume_helper import can_resume
