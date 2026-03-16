@@ -91,7 +91,7 @@ async def generate_website(
         f"User {user_info} requesting website generation with {request.model}"
     )
 
-    response = await model_service.generate_website(request)
+    response = await model_manager.generate_website(request)
 
     if not response.success:
         logger.error(
@@ -145,7 +145,7 @@ async def preview_website(
 
     logger.info(f"User {user_info} requesting website preview")
 
-    response = await model_service.generate_website(request)
+    response = await model_manager.generate_website(request)
 
     if not response.success:
         raise HTTPException(
