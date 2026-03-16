@@ -149,7 +149,8 @@ app.include_router(third_party_secrets_router)
 app.include_router(supabase_data_router)
 app.include_router(orchestration_router)
 app.include_router(orchestration_session_router)
-app.include_router(intent_test_router)
+if settings.debug:
+    app.include_router(intent_test_router)
 # app.include_router(memory_status_router)  # Add memory status router
 
 
