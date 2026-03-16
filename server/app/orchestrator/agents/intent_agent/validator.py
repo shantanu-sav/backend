@@ -156,7 +156,16 @@ def validate_intent_output(
             "complexity"
         )
 
-    # R03: scope.pages cannot be empty for new_project
+    # R03: intent must be one of the supported values
+    valid_intents = ("new_project", "modification", "bug_fix", "discussion")
+    if output.intent not in valid_intents:
+        result.add(
+            "E_INVALID_INTENT",
+            f"intent '{output.intent}' is not valid; must be one of {', '.join(valid_intents)}",
+            "intent"
+        )
+
+    # R04: scope.pages cannot be empty for new_project
     if output.intent == "new_project" and not output.scope.pages:
         result.add(
             "E_EMPTY_PAGES",
@@ -164,7 +173,7 @@ def validate_intent_output(
             "scope.pages"
         )
 
-    # R04: modification/bug_fix require project memory
+    # R05: modification/bug_fix require project memory
     if output.intent in ("modification", "bug_fix") and not has_project_memory:
         result.add(
             "E_MOD_WITHOUT_MEMORY",
@@ -172,7 +181,7 @@ def validate_intent_output(
             "intent"
         )
 
-    # R05: needs_backend consistency
+    # R06: needs_backend consistency
     backend_features = {"stripe-checkout", "subscriptions", "auth", "role-based-access",
                         "admin-panel", "cms", "booking", "donations"}
     has_backend_feature = any(f in backend_features for f in output.scope.features)
