@@ -827,6 +827,19 @@ class Orchestrator:
 
             response_text = llm_result.get("response", "I'm sorry, I couldn't generate a response.")
 
+            # Derive intent and mode for SSE payload
+            safe_intent_output = intent_output or {}
+            intent = safe_intent_output.get("intent")
+            request_mode = safe_intent_output.get("request_mode")
+
+            # If the classifier left request_mode at a default (e.g., "build")
+            # but the intent is discussion/plan, ensure the emitted mode reflects that.
+            derived_mode = request_mode
+            if isinstance(intent, str) and intent.lower() == "discussion":
+                derived_mode = "discussion"
+            if not derived_mode:
+                derived_mode = "discuss"
+
             # Emit SSE event with the LLM response
             await self._emitter.emit(AgentEvent(
                 event_type=EventType.GENERIC_RESPONSE,
@@ -835,8 +848,8 @@ class Orchestrator:
                 agent_name="plan_mode",
                 data={
                     "message": response_text,
-                    "intent": (intent_output or {}).get("intent"),
-                    "mode": (intent_output or {}).get("request_mode", "discuss"),
+                    "intent": intent,
+                    "mode": derived_mode,
                     "project_uid": project_uid,
                 },
             ))
