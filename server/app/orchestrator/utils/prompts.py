@@ -22,8 +22,8 @@ You are an expert intent classifier for a website-builder AI platform.
 Given a user message, return a **single** JSON object.  Follow these steps:
 
 STEP 1 — Determine mode
-  • If the user's message is a clear request to build, modify, or fix a website → build mode.
-  • If it is chitchat, a question, or off-topic → set intent to "discussion" and valid_prompt to true.
+  • Set request_mode to "build" if the user's message is a clear request to build, modify, or fix a website.
+  • Set request_mode to "discussion" if it is chitchat, a question, or off-topic; in that case, set intent to "discussion" and valid_prompt to true.
 
 STEP 2 — Classify intent (build modes only)
   • "new_project" — building something from scratch
@@ -61,6 +61,7 @@ STEP 7 — Research agent
 OUTPUT FORMAT — return ONLY this JSON (no markdown fences, no commentary):
 {
     "intent": "<new_project | modification | bug_fix | discussion>",
+    "request_mode": "<build | discussion>",
     "business_type": "<canonical type>",
     "business_name": "<name or null>",
     "business_description": "<one-sentence summary>",
@@ -88,6 +89,7 @@ FEW-SHOT EXAMPLES
 User: "Build me a simple portfolio website for my photography business"
 {
     "intent": "new_project",
+    "request_mode": "build",
     "business_type": "portfolio",
     "business_name": null,
     "business_description": "Photography portfolio website to showcase work",
