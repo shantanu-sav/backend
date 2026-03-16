@@ -87,6 +87,7 @@ class IntentRouter:
                 "should_continue": False,
                 "pipeline_name": None,
                 "pipeline_path": None,
+                "reason": "Non-build or invalid prompt; no pipeline selected.",
             }
             intent_output["routing"] = routing
             logger.info("IntentRouter: no pipeline - non-build mode")
@@ -142,6 +143,7 @@ class IntentRouter:
             "should_continue": False,
             "pipeline_name": None,
             "pipeline_path": None,
+            "reason": f"Unknown intent '{intent}'; no pipeline selected.",
         }
         intent_output["routing"] = routing
         logger.info(f"IntentRouter: no pipeline - unknown intent '{intent}'")
