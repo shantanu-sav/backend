@@ -29,7 +29,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-
+from contextlib import closing
 from langgraph.errors import GraphInterrupt
 
 from ..events.emitter import SSEEmitter, sse_emitter
@@ -907,24 +907,15 @@ class Orchestrator:
     @staticmethod
     async def _resolve_project_details(project_uid: str):
         """Resolve project_uid → (project_id, workspace_id)."""
-        db = None
         try:
-            from app.models.database import get_db
             from app.models.project import Project
-            db = next(get_db())
-            project = db.query(Project).filter(Project.uid == project_uid).first()
-            if project:
-                return project.id, project.workspace_id
+            with closing(next(get_db())) as db:
+                project = db.query(Project).filter(Project.uid == project_uid).first()
+                if project:
+                    return project.id, project.workspace_id
         except Exception:
             # Swallow exceptions to preserve existing behavior; caller gets (None, None).
             pass
-        finally:
-            if db is not None:
-                try:
-                    db.close()
-                except Exception:
-                    # Ignore close errors to avoid impacting caller behavior.
-                    pass
         return None, None
 
     # ------------------------------------------------------------------
