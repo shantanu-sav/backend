@@ -9,7 +9,7 @@ Simplified schema focused on what downstream agents need.
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 # ---------------------------------------------------------------------------
@@ -50,11 +50,21 @@ class IntentOutput(BaseModel):
     # Modification flag
     is_modification: bool = False
 
-    # Routing Signals
+    # Routing Signals (hard-coded to False — backend/db/third-party not supported yet)
     needs_backend: bool = False
     needs_database: bool = False
     needs_third_party: bool = False
     third_party_hints: List[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def force_routing_signals_false(cls, values: Any) -> Any:
+        """Override LLM output: always disable backend/db/third-party flags."""
+        if isinstance(values, dict):
+            values["needs_backend"] = False
+            values["needs_database"] = False
+            values["needs_third_party"] = False
+        return values
 
     # Design Hints
     tone: Optional[str] = None

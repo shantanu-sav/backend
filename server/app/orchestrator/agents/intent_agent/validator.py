@@ -181,15 +181,6 @@ def validate_intent_output(
             "intent"
         )
 
-    # R06: needs_backend consistency
-    backend_features = {"stripe-checkout", "subscriptions", "auth", "role-based-access",
-                        "admin-panel", "cms", "booking", "donations"}
-    has_backend_feature = any(f in backend_features for f in output.scope.features)
-    if has_backend_feature and not output.needs_backend:
-        result.add(
-            "E_BACKEND_MISMATCH",
-            "Features suggest backend is needed but needs_backend=false",
-            "needs_backend"
-        )
+    # R06: needs_backend consistency — skipped; these flags are hard-coded to False.
 
     return result
