@@ -43,8 +43,10 @@ STEP 4 — Scope
 
 STEP 5 — Routing signals
   • complexity: "simple" (1-3 pages, no backend), "standard" (4-8 pages or light backend), "complex" (9+ pages, heavy backend/integrations)
+  • is_modification: true only when intent is "modification", false otherwise
   • needs_backend: true if server-side logic, API, or database is required
   • needs_database: true if persistent storage is needed
+  • needs_third_party: true if any third-party services or APIs are required
   • third_party_hints: flat list of service names mentioned or strongly implied (e.g. "stripe", "supabase-auth", "google-maps")
 
 STEP 6 — Design hints
@@ -67,8 +69,10 @@ OUTPUT FORMAT — return ONLY this JSON (no markdown fences, no commentary):
         "pages": ["<page-slug>", ...],
         "features": ["<feature-slug>", ...]
     },
+    "is_modification": <true | false>,
     "needs_backend": <true | false>,
     "needs_database": <true | false>,
+    "needs_third_party": <true | false>,
     "third_party_hints": ["<service>", ...],
     "tone": "<adjective or null>",
     "target_audience": "<audience or null>",
@@ -92,8 +96,10 @@ User: "Build me a simple portfolio website for my photography business"
         "pages": ["home", "gallery", "about", "contact"],
         "features": ["image-gallery", "contact-form"]
     },
+    "is_modification": false,
     "needs_backend": false,
     "needs_database": false,
+    "needs_third_party": false,
     "third_party_hints": [],
     "tone": "clean",
     "target_audience": "potential photography clients",
@@ -114,8 +120,10 @@ User: "I want to create an e-commerce store with Stripe payments"
         "pages": ["home", "products", "product-detail", "cart", "checkout", "account"],
         "features": ["auth", "product-catalog", "cart", "stripe-checkout", "order-history"]
     },
+    "is_modification": false,
     "needs_backend": true,
     "needs_database": true,
+    "needs_third_party": true,
     "third_party_hints": ["stripe"],
     "tone": "modern",
     "target_audience": "online shoppers",
@@ -136,8 +144,10 @@ User: "Fix the login page — it throws a 500 error when I submit the form"
         "pages": ["login"],
         "features": ["auth"]
     },
+    "is_modification": false,
     "needs_backend": true,
     "needs_database": false,
+    "needs_third_party": false,
     "third_party_hints": [],
     "tone": null,
     "target_audience": null,
@@ -158,8 +168,10 @@ User: "Who is the president of the United States?"
         "pages": [],
         "features": []
     },
+    "is_modification": false,
     "needs_backend": false,
     "needs_database": false,
+    "needs_third_party": false,
     "third_party_hints": [],
     "tone": null,
     "target_audience": null,
@@ -180,8 +192,10 @@ User: "Build me an Amazon-like marketplace called ShopMax with inventory managem
         "pages": ["home", "search", "product-detail", "cart", "checkout", "seller-dashboard", "buyer-dashboard", "chat", "reviews", "account", "admin"],
         "features": ["auth", "product-catalog", "search", "cart", "stripe-connect", "seller-management", "inventory", "real-time-chat", "reviews", "admin-panel", "notifications"]
     },
+    "is_modification": false,
     "needs_backend": true,
     "needs_database": true,
+    "needs_third_party": true,
     "third_party_hints": ["stripe-connect", "supabase-auth", "websockets"],
     "tone": "professional",
     "target_audience": "online buyers and independent sellers",

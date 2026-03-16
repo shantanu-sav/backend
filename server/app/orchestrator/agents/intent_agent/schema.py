@@ -23,7 +23,6 @@ class ScopeBlock(BaseModel):
 
 class RoutingBlock(BaseModel):
     should_continue: bool = True
-    reason: str = ""
     pipeline_name: Optional[str] = None
     pipeline_path: Optional[str] = None
 
@@ -48,9 +47,13 @@ class IntentOutput(BaseModel):
     # Scope
     scope: ScopeBlock = Field(default_factory=ScopeBlock)
 
+    # Modification flag
+    is_modification: bool = False
+
     # Routing Signals
     needs_backend: bool = False
     needs_database: bool = False
+    needs_third_party: bool = False
     third_party_hints: List[str] = Field(default_factory=list)
 
     # Design Hints

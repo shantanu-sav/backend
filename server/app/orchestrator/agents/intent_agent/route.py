@@ -85,12 +85,11 @@ class IntentRouter:
         if intent == "discussion" or not intent or not valid_prompt:
             routing = {
                 "should_continue": False,
-                "reason": "Non-build mode - no pipeline triggered",
                 "pipeline_name": None,
                 "pipeline_path": None,
             }
             intent_output["routing"] = routing
-            logger.info(f"IntentRouter: no pipeline - {routing['reason']}")
+            logger.info("IntentRouter: no pipeline - non-build mode")
             return intent_output
 
         # Bug fix
@@ -141,12 +140,11 @@ class IntentRouter:
         # Fallback
         routing = {
             "should_continue": False,
-            "reason": f"Unknown intent '{intent}' - cannot route",
             "pipeline_name": None,
             "pipeline_path": None,
         }
         intent_output["routing"] = routing
-        logger.info(f"IntentRouter: no pipeline - {routing['reason']}")
+        logger.info(f"IntentRouter: no pipeline - unknown intent '{intent}'")
         return intent_output
 
     # ------------------------------------------------------------------
@@ -161,11 +159,9 @@ class IntentRouter:
         complexity: str,
         design: str,
     ) -> Dict[str, Any]:
-        reason = f"pipeline_path={pipeline_path} scope={scope} complexity={complexity} design={design}"
-        logger.info(f"IntentRouter: {reason} | pipeline={pipeline_name}")
+        logger.info(f"IntentRouter: pipeline_path={pipeline_path} scope={scope} complexity={complexity} design={design} | pipeline={pipeline_name}")
         return {
             "should_continue": True,
-            "reason": reason,
             "pipeline_name": pipeline_name,
             "pipeline_path": pipeline_path,
         }
