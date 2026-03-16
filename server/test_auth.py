@@ -2,11 +2,20 @@
 import jwt
 import json
 import urllib.request
+import os
+
+username = os.environ.get("TEST_AUTH_USERNAME")
+password = os.environ.get("TEST_AUTH_PASSWORD")
+if not username or not password:
+    raise RuntimeError(
+        "Please set TEST_AUTH_USERNAME and TEST_AUTH_PASSWORD environment variables "
+        "before running server/test_auth.py"
+    )
 
 # Get fresh token
 req = urllib.request.Request(
     "http://localhost:8000/auth/create_token",
-    data=json.dumps({"username": "admin", "password": "admin123"}).encode(),
+    data=json.dumps({"username": username, "password": password}).encode(),
     headers={"Content-Type": "application/json"},
     method="POST",
 )
