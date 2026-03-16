@@ -32,3 +32,34 @@ def copy_template_files(project_path):
             
     except Exception as e:
         print(f"❌ Failed to copy template files: {e}")
+
+
+def get_template_files_for_sandbox(templates_dir=None):
+    """
+    Get template files to copy to E2B sandbox's public directory.
+    
+    Returns list of (dest_path, content) tuples for async writing to sandbox.
+    This prepares files before build for runtime availability.
+    """
+    if templates_dir is None:
+        templates_dir = Path(__file__).parent / 'templates'
+    
+    files_to_copy = [
+        ('inspector.js', 'client/public/inspector.js'),
+        ('savBadge.js', 'client/public/savBadge.js'),
+        ('sav_favicon.svg', 'client/public/sav_favicon.svg'),
+    ]
+    
+    copied = []
+    for src_name, dest_path in files_to_copy:
+        src_file = templates_dir / src_name
+        if src_file.exists():
+            try:
+                content = src_file.read_text(encoding='utf-8')
+                copied.append((dest_path, content))
+            except Exception as e:
+                print(f"⚠️ Failed to read {src_name}: {e}")
+        else:
+            print(f"⚠️ Template {src_name} not found at {src_file}")
+    
+    return copied

@@ -18,6 +18,7 @@ import anthropic
 
 from ..base_agent import BaseAgent, AgentContext, AgentType, LLMConfig
 from ....core.constants import STATIC_FILES_PATH
+from deployment.code_utils import copy_template_files, get_template_files_for_sandbox
 from .errors import (
     FrontendErrorCode,
     create_frontend_error,
@@ -212,6 +213,20 @@ class FrontendAgent(BaseAgent):
             await sandbox.create(template=E2B_TEMPLATE)
             sandbox_creation_ms = int((time.time() - sandbox_start) * 1000)
             logger.info(f"E2B sandbox created in {sandbox_creation_ms}ms")
+            
+            # Copy template files to sandbox BEFORE build (inspector.js, savBadge.js, sav_favicon.svg)
+            try:
+                template_files = get_template_files_for_sandbox()
+                logger.info(f"📋 Preparing to copy {len(template_files)} template files to sandbox...")
+                
+                for dest_path, content in template_files:
+                    await sandbox.write_file(dest_path, content)
+                    logger.info(f"  ✓ Copied {dest_path} ({len(content)} bytes)")
+                
+                logger.info(f"✅ Successfully copied {len(template_files)} template files to sandbox")
+            except Exception as template_exc:
+                logger.error(f"❌ Failed to copy template files to sandbox: {template_exc}", exc_info=True)
+                # Continue anyway - template files are nice-to-have, not critical for build
         except SandboxError as exc:
             error = create_frontend_error(
                 FrontendErrorCode.FE_TOOL_ERROR,
@@ -245,6 +260,32 @@ class FrontendAgent(BaseAgent):
             )
             result: ExecutionResult = await executor.run(messages)
 
+            # Log all files created in sandbox (tracked by executor)
+            logger.info("📂 Files created in E2B sandbox:")
+            logger.info(f"📊 SANDBOX FILE INVENTORY: {len(result.files_created)} files tracked")
+            logger.info("=" * 80)
+            
+            # Group files by directory for better readability
+            public_files = [f for f in result.files_created if "/public/" in f or f.startswith("public/")]
+            src_files = [f for f in result.files_created if "/src/" in f or f.startswith("src/")]
+            config_files = [f for f in result.files_created if f.endswith(('.json', '.js', '.ts', '.config.js', '.config.ts'))]
+            
+            logger.info(f"📁 Public folder: {len(public_files)} files")
+            for f in public_files:
+                logger.info(f"  ✓ {f}")
+            
+            logger.info(f"📁 Src folder: {len(src_files)} files (showing first 10)")
+            for f in src_files[:10]:
+                logger.info(f"  ✓ {f}")
+            if len(src_files) > 10:
+                logger.info(f"  ... and {len(src_files) - 10} more")
+            
+            logger.info(f"📁 Config files: {len(config_files)} files")
+            for f in config_files:
+                logger.info(f"  ✓ {f}")
+                
+            logger.info("=" * 80)
+
             # 6. Run guardrails (soft — logged, not blocking)
             guardrail_results = {}
             try:
@@ -267,6 +308,11 @@ class FrontendAgent(BaseAgent):
                     files_created=result.files_created,
                 )
                 logger.info(f"💾 Saved {saved_files_info['saved_count']} files to static/{project_uid}")
+                
+                # Copy template files to static folder for persistence
+                base_dir = Path(STATIC_FILES_PATH) / project_uid
+                copy_template_files(base_dir)
+                logger.info(f"📋 Copied template files to static/{project_uid}/client/public")
             except Exception as exc:
                 logger.warning(f"Failed to save files to static folder (non-critical): {exc}")
 

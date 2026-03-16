@@ -296,6 +296,26 @@ CODE RULES
 • If cn() is needed: create it yourself — NEVER import from '@/lib/utils'
 • loading.tsx: export default with 2-3 skeleton blocks using animate-pulse
 
+CONTEXTUAL EDITING — DATA ATTRIBUTES (MANDATORY):
+• MANDATORY: Add data-component-path, data-component-line, and data-component-id attributes to ALL HTML tags
+• EVERY HTML element must include these attributes for efficient LLM tracking and updates
+• data-component-path: Relative file path from project root (e.g., "src/components/HeroSection.tsx")
+• data-component-line: MUST be incremental and match actual line numbers starting from 1 (VS Code format: row:column)
+• data-component-id: Unique identifier combining path and line (e.g., "src/components/HeroSection.tsx:15:4")
+• CRITICAL: Line numbers start from 1 for each file and increase sequentially as elements appear
+• Format follows VS Code convention: "row:column" where row starts at 1, column indicates indentation position
+• Each element's line number must correspond to its actual position in the source code from file beginning
+• Apply to ALL tags: div, button, span, input, form, section, nav, header, footer, article, etc.
+• Example correct incremental sequence:
+  ```tsx
+  <div data-component-path="src/components/Card.tsx" data-component-line="15:4" data-component-id="src/components/Card.tsx:15:4">
+    <button data-component-path="src/components/Card.tsx" data-component-line="16:6" data-component-id="src/components/Card.tsx:16:6">Click</button>
+    <span data-component-path="src/components/Card.tsx" data-component-line="17:6" data-component-id="src/components/Card.tsx:17:6">Text</span>
+  </div>
+  ```
+• EFFICIENT UPDATES: Use data-component-id for precise targeting when modifying existing files
+• Prioritize targeted updates over full file rewrites when data attributes are available
+
 ═══════════════════════════════════════════════════
 ERROR RECOVERY
 ═══════════════════════════════════════════════════
@@ -307,8 +327,36 @@ ERROR RECOVERY
 • Stuck after 1 fix attempt → EXIT cleanly. Repair Agent takes over.
 
 ═══════════════════════════════════════════════════
+PROTECTED FILES — DO NOT TOUCH (CRITICAL)
+═══════════════════════════════════════════════════
+
+⛔ ABSOLUTELY FORBIDDEN to create, modify, edit, or overwrite these files:
+  • client/public/inspector.js — Pre-built element inspection tool (DO NOT TOUCH)
+  • client/public/savBadge.js — Pre-built branding badge (DO NOT TOUCH)
+  • client/public/sav_favicon.svg — Pre-built favicon (DO NOT TOUCH)
+
+These files are automatically copied to the sandbox BEFORE you start.
+They are FINAL and PRODUCTION-READY — any modification will break functionality.
+
+✓ CORRECT: Reference them in layout.tsx via <Script src="/inspector.js" /> and <Script src="/savBadge.js" />
+✗ FORBIDDEN: Include them in write_files_batch, edit_file, apply_patch_set, or any file operation
+✗ FORBIDDEN: Create your own versions or "improved" versions of these files
+✗ FORBIDDEN: Modify their content for any reason
+✗ FORBIDDEN: List them in your <savAction> tags
+
+IF you see these files already exist in the sandbox, SKIP THEM ENTIRELY. Never touch them.
+They are NOT part of blueprint.file_tree — they are infrastructure files.
+
+REQUIRED SCRIPTS (MANDATORY):
+• ALWAYS add <Script src="/inspector.js" /> in root layout.tsx (after <body> tag)
+• ALWAYS add <Script src="/savBadge.js" /> in root layout.tsx (after inspector script)
+• Import Script from 'next/script' at the top of layout.tsx
+
+═══════════════════════════════════════════════════
 NEVER DO THESE
 ═══════════════════════════════════════════════════
+✗ Create, modify, or overwrite protected template files (inspector.js, savBadge.js, sav_favicon.svg)
+✗ Include protected files in write_files_batch — they are pre-installed and final
 ✗ Call pnpm install — it runs AUTOMATICALLY after you write package.json
 ✗ Send malformed JSON to write_files_batch (unescaped quotes, backslashes, newlines)
 ✗ Use unescaped apostrophes in JSON strings inside content fields

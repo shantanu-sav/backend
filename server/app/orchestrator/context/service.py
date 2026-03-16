@@ -315,11 +315,19 @@ class OrchestratorContextService:
             # We use the "web" phase pattern: replace entirely.
             phase_data = data
 
+            effective_workspace_id = workspace_id
+            if not effective_workspace_id:
+                logger.warning(
+                    f"Postgres L2 skipped — no workspace_id for project={project_uid} phase={phase}",
+                    extra={"project_uid": project_uid, "phase": phase},
+                )
+                return False
+
             await svc.save_context_phase(
                 project_uid=project_uid,
                 project_id=project_id,
                 user_id=user_id,
-                workspace_id=workspace_id or 1,
+                workspace_id=effective_workspace_id,
                 phase=f"orch_{phase}",  # Prefix to avoid collision with legacy phases
                 phase_data=phase_data,
             )
@@ -437,6 +445,9 @@ class OrchestratorContextService:
     ) -> Dict[str, Any]:
         """Read a single phase from Postgres. Returns data dict or ``{}``."""
         try:
+            if not workspace_id:
+                return {}
+
             svc = self._get_context_history_service()
             loop = asyncio.get_running_loop()
 
@@ -446,7 +457,7 @@ class OrchestratorContextService:
                 svc.get_context_phase,
                 project_uid,
                 user_id,
-                workspace_id or 1,
+                workspace_id,
                 f"orch_{phase}",  # Match the prefixed key used in write
             )
             return data or {}
@@ -687,6 +698,9 @@ class OrchestratorContextService:
     ) -> Dict[str, Dict[str, Any]]:
         """Read all phases from Postgres via ContextHistoryService."""
         try:
+            if not workspace_id:
+                return {}
+
             svc = self._get_context_history_service()
             loop = asyncio.get_running_loop()
 
@@ -695,7 +709,7 @@ class OrchestratorContextService:
                 svc.get_context_history,
                 project_uid,
                 user_id,
-                workspace_id or 1,
+                workspace_id,
             )
 
             if not full_context:

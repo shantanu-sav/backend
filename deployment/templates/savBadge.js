@@ -103,7 +103,7 @@
     const parentHostname = (window.parent !== window)
       ? window.parent.location.hostname
       : window.location.hostname;
-    if (!parentHostname.endsWith('.sav.case')
+    if (!parentHostname.endsWith('.e2b.app')
       || parentHostname.endsWith('.sav.com')
     ) {
       // Do not show badge

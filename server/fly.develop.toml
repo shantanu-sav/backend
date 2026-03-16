@@ -72,3 +72,12 @@ primary_region = 'iad'
     timeout = '10s'
     tls_skip_verify = false
     headers = {}
+
+[[services]]
+  protocol = 'tcp'
+  internal_port = 5555
+  processes = ['app']
+
+  [[services.ports]]
+    port = 5555
+    handlers = ['tls', 'http']
