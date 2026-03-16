@@ -272,6 +272,7 @@ class IntentAgent(BaseAgent):
             intent="new_project",
             business_type="other",
             complexity="simple",
+            pages=["home"],
             valid_prompt=True,
         )
         output = fallback.model_dump()
