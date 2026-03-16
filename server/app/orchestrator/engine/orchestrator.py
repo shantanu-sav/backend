@@ -858,21 +858,6 @@ class Orchestrator:
             try:
                 project_id, workspace_id = await self._resolve_project_details(project_uid)
                 if project_id:
-                    from app.services.v1.chat_history_service import ChatHistoryService
-                    add_message = getattr(ChatHistoryService, "add_message", None)
-                    if callable(add_message):
-                        add_message(
-                            project_id=project_id,
-                            role="assistant",
-                            content=response_text,
-                            message_type="plan_response",
-                        )
-                    else:
-                        TraceContextLogger(__name__).warning(
-                            "ChatHistoryService.add_message is not implemented; "
-                            "skipping chat history persistence for plan_response."
-                        )
-
                     from app.services.v1.memory_service import memory_service, MemoryPhase
                     msg_id = str(uuid.uuid4())
                     now = datetime.now(timezone.utc).isoformat()
