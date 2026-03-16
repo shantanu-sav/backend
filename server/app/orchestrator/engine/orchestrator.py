@@ -907,6 +907,7 @@ class Orchestrator:
     @staticmethod
     async def _resolve_project_details(project_uid: str):
         """Resolve project_uid → (project_id, workspace_id)."""
+        db = None
         try:
             from app.models.database import get_db
             from app.models.project import Project
@@ -915,7 +916,15 @@ class Orchestrator:
             if project:
                 return project.id, project.workspace_id
         except Exception:
+            # Swallow exceptions to preserve existing behavior; caller gets (None, None).
             pass
+        finally:
+            if db is not None:
+                try:
+                    db.close()
+                except Exception:
+                    # Ignore close errors to avoid impacting caller behavior.
+                    pass
         return None, None
 
     # ------------------------------------------------------------------
