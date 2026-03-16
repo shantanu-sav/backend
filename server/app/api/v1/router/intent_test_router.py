@@ -65,9 +65,9 @@ async def test_intent_agent(request: IntentTestRequest):
 @router.post("/plan")
 async def test_plan_mode(request: IntentTestRequest):
     """
-    Test the full plan mode flow: intent classification → GenericMessageHandler.
+    Test the full "plan mode" flow: intent classification → GenericMessageHandler.
 
-    If intent == "plan", calls the LLM to generate a conversational response.
+    If intent == "discussion", calls the LLM to generate a conversational response.
     No auth, no DB, no Redis, no Celery needed.
     """
     from app.orchestrator.agents.utils.generic_message_handler import (
@@ -97,7 +97,7 @@ async def test_plan_mode(request: IntentTestRequest):
 
     intent_value = intent_result.get("intent")
 
-    # Step 2: If non-build mode (intent=discussion), call GenericMessageHandler for LLM response
+    # Step 2: For discussion intent, call GenericMessageHandler for LLM response
     plan_response = None
     if intent_value == "discussion":
         plan_response = generic_message_handler.get_generic_response(
