@@ -6,7 +6,7 @@ Handles generic, vague, or conversational user prompts (e.g., "any information",
 "tell me something", general questions, chitchat) by calling the LLM to generate
 a contextual response — **without** invoking any agents or pipelines.
 
-The intent classifier routes ``plan`` intent requests here for a conversational
+The intent classifier routes ``discussion`` intent requests here for a conversational
 LLM-powered reply.
 
 Guardrails:
@@ -23,7 +23,7 @@ from typing import Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
 
-# ── System prompt for plan/conversational mode ──────────────────────────
+# ── System prompt for discussion/conversational mode ───────────────────
 # Kept separate from DiscussionPrompts (which is website-only focused).
 # This prompt allows the handler to respond to ANY conversational input.
 PLAN_MODE_SYSTEM_PROMPT = """You are a friendly, knowledgeable AI assistant embedded in a web application builder.
@@ -73,7 +73,7 @@ class GenericMessageHandler:
     ) -> Dict[str, Any]:
         """
         Call the LLM to generate a conversational response for the user's
-        plan-mode query.
+        discussion-mode (non-build) query.
 
         Args:
             user_query:  The raw user input.
@@ -112,7 +112,7 @@ class GenericMessageHandler:
 
             return {
                 "success": True,
-                "intent": "plan",
+                "intent": "discussion",
                 "response": content,
                 "mode": "generic_message",
                 "should_continue": False,
