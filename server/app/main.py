@@ -99,18 +99,27 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+excluded_paths = [
+    "/health",
+    "/docs",
+    "/redoc",
+    "/openapi.json",
+    "/auth/create_token",
+    "/auth/refresh",
+]
+
+# Only expose test endpoints without JWT in debug or non-production environments
+if settings.debug or getattr(settings, "env", None) != PRODUCTION_ENV:
+    excluded_paths.extend(
+        [
+            "/test/intent",
+            "/test/plan",
+        ]
+    )
+
 app.add_middleware(
     JWTMiddleware,
-    excluded_paths=[
-        "/health",
-        "/docs",
-        "/redoc",
-        "/openapi.json",
-        "/auth/create_token",
-        "/auth/refresh",
-        "/test/intent",
-        "/test/plan",
-    ],
+    excluded_paths=excluded_paths,
 )
 
 # Register exception handlers
